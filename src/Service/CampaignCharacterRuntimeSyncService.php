@@ -51,6 +51,152 @@ class CampaignCharacterRuntimeSyncService {
   }
 
   /**
+   * Project authoritative campaign actors into compiled district hex objects.
+   *
+   * District runtime payloads do not contain a room or entity placement
+   * authority.  Hex objects are a live projection of the campaign actor rows;
+   * actor state and H3 location remain authoritative in dc_campaign_characters.
+   */
+  public function syncDistrictActorProjection(
+    array $district_payload,
+    int $campaign_id,
+    string $preferred_actor_id = '',
+  ): array {
+    if ($campaign_id <= 0) {
+      throw new \RuntimeException('District actor projection requires campaign_id.');
+    }
+    $district = is_array($district_payload['district'] ?? NULL)
+      ? $district_payload['district']
+      : (is_array($district_payload ?? NULL) ? $district_payload : []);
+    $district_id = trim((string) (
+      $district['district_id']
+      ?? $district_payload['district_id']
+      ?? ''
+    ));
+    $hexes = is_array($district['hexes'] ?? NULL) ? $district['hexes'] : [];
+    $world_id = $district['world_id'] ?? NULL;
+    $level_id = $district['level_id'] ?? NULL;
+    if ($district_id === '' || $hexes === [] || !is_string($world_id)
+      || $world_id === '' || !is_int($level_id)) {
+      throw new \RuntimeException(sprintf(
+        'District actor projection contract violation: campaign %d has no compiled district hexes.',
+        $campaign_id
+      ));
+    }
+
+    $hex_by_h3 = [];
+    foreach ($hexes as $index => $hex) {
+      if (!is_array($hex)) {
+        continue;
+      }
+      $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
+      if ($h3 !== '') {
+        $hex_by_h3[$h3] = $index;
+        if (!is_array($hex['objects'] ?? NULL)) {
+          $district['hexes'][$index]['objects'] = [];
+        }
+      }
+    }
+
+    $rows = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', [
+        'id', 'instance_id', 'name', 'type', 'character_data', 'state_data', 'portrait',
+        'position_h3', 'position_world_id', 'position_level_id',
+        'hp_current', 'hp_max', 'armor_class', 'is_active',
+      ])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('position_world_id', $world_id)
+      ->condition('position_level_id', $level_id)
+      ->condition('is_active', 1)
+      ->condition('type', ['pc', 'npc'], 'IN')
+      ->isNotNull('position_h3')
+      ->condition('position_h3', '', '<>')
+      ->execute()
+      ->fetchAll(FetchAs::Associative) ?: [];
+
+    foreach ($district['hexes'] as $index => $hex) {
+      $objects = [];
+      foreach ((array) ($hex['objects'] ?? []) as $object) {
+        if (is_array($object) && ($object['definition_ref']['family'] ?? NULL) === 'actor') {
+          if ((int) ($object['state']['metadata']['character_id'] ?? 0) > 0) {
+            continue;
+          }
+          throw new \UnexpectedValueException('district_runtime_static_actor_invalid:' . $district_id);
+        }
+        $objects[] = $object;
+      }
+      $district['hexes'][$index]['objects'] = $objects;
+    }
+
+    foreach ($rows as $record) {
+      $instance_id = trim((string) ($record['instance_id'] ?? ''));
+      if ($instance_id === '') {
+        throw new \RuntimeException(sprintf(
+          'District actor projection contract violation: campaign %d actor row %d has no instance_id.',
+          $campaign_id,
+          (int) ($record['id'] ?? 0)
+        ));
+      }
+      $h3 = strtolower(trim((string) ($record['position_h3'] ?? '')));
+      if (!isset($hex_by_h3[$h3])) {
+        continue;
+      }
+
+      $hex_index = $hex_by_h3[$h3];
+      $objects = is_array($district['hexes'][$hex_index]['objects'] ?? NULL)
+        ? $district['hexes'][$hex_index]['objects']
+        : [];
+      $objects = array_values(array_filter(
+        $objects,
+        static fn(array $object): bool => trim((string) ($object['instance_id'] ?? '')) !== $instance_id
+      ));
+      $character_data = json_decode((string) ($record['character_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+      $state = json_decode((string) ($record['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($character_data) || !is_array($state)) {
+        throw new \UnexpectedValueException('district_actor_state_invalid:' . $instance_id);
+      }
+      $metadata = is_array($state['metadata'] ?? NULL) ? $state['metadata'] : [];
+      $metadata['display_name'] = trim((string) ($record['name'] ?? ''));
+      $metadata['character_id'] = (int) $record['id'];
+      $metadata['team'] = $record['type'] === 'pc' ? 'player' : 'neutral';
+      $metadata['stats'] = is_array($metadata['stats'] ?? NULL) ? $metadata['stats'] : [];
+      foreach (['hp_current' => 'currentHp', 'hp_max' => 'maxHp', 'armor_class' => 'ac'] as $column => $key) {
+        if ($record[$column] !== NULL) {
+          $metadata['stats'][$key] = (int) $record[$column];
+        }
+      }
+      if (is_string($record['portrait'] ?? NULL) && $record['portrait'] !== '') {
+        $metadata['portrait_url'] = $record['portrait'];
+      }
+      $state['entity_type'] = $record['type'] === 'pc' ? 'player_character' : 'npc';
+      $state['character_data'] = $character_data;
+      $state['metadata'] = $metadata;
+      $objects[] = [
+        'instance_id' => $instance_id,
+        'family' => 'actor',
+        'definition_ref' => [
+          'family' => 'actor',
+          'definition_id' => (string) ($state['content_id'] ?? $instance_id),
+        ],
+        'anchor' => TRUE,
+        'anchor_hex' => [
+          'q' => (int) ($district['hexes'][$hex_index]['q'] ?? 0),
+          'r' => (int) ($district['hexes'][$hex_index]['r'] ?? 0),
+          'h3_index_res14' => $h3,
+        ],
+        'state' => $state,
+      ];
+      $district['hexes'][$hex_index]['objects'] = $objects;
+    }
+
+    $district_payload['district'] = $district;
+    if (is_array($district_payload['district'] ?? NULL)) {
+      $district_payload['district']['district_id'] = $district_id;
+    }
+    return $district_payload;
+  }
+
+  /**
    * Read map-only markers for campaign actors in scoped neighboring rooms.
    *
    * This does not synchronize, initialize, or persist actor state.
@@ -357,11 +503,15 @@ class CampaignCharacterRuntimeSyncService {
           continue;
         }
         $record_room_id = $this->resolveRecordRoomId($record);
+        $requires_payload_scope = $this->payloadHasRoomHexes(
+          $dungeon_payload,
+          $record_room_id !== '' ? $record_room_id : $active_room_id,
+        );
         $is_in_scope = $this->payloadContainsH3(
           $dungeon_payload,
           $record_room_id !== '' ? $record_room_id : $active_room_id,
           $record_h3,
-        );
+        ) || !$requires_payload_scope;
         if (!$is_in_scope) {
           if ($is_preferred_actor) {
             throw new \RuntimeException(sprintf(
@@ -721,6 +871,26 @@ class CampaignCharacterRuntimeSyncService {
     return array_values($followers);
   }
 
+  public function resolveActorRoomId(int $campaign_id, string $actor_id): ?string {
+    $actor_id = trim($actor_id);
+    if ($campaign_id <= 0 || $actor_id === '') {
+      return NULL;
+    }
+    $record = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['campaign_id', 'position_h3', 'position_world_id', 'position_level_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('instance_id', $actor_id)
+      ->condition('is_active', 1)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($record)) {
+      return NULL;
+    }
+    $room_id = $this->resolveRecordRoomId($record);
+    return $room_id !== '' ? $room_id : NULL;
+  }
+
   /**
    * Load active player-character runtime rows for a campaign.
    *
@@ -835,14 +1005,7 @@ class CampaignCharacterRuntimeSyncService {
 
     $stage_started_at = hrtime(true);
     $query = $this->database->select('dc_campaign_characters', 'cc');
-    $query->leftJoin(
-      'dc_campaign_actor_runtime_state',
-      'a',
-      'a.campaign_id = cc.campaign_id AND a.actor_instance_id = cc.instance_id'
-    );
     $query->fields('cc', ['id', 'campaign_id', 'instance_id', 'name', 'portrait', 'state_data', 'character_data', 'uid', 'source_character_id', 'hp_current', 'hp_max', 'armor_class', 'position_h3', 'position_world_id', 'position_level_id']);
-    $query->addField('a', 'room_id', 'runtime_room_id');
-    $query->addField('a', 'entity_payload', 'runtime_entity_payload');
     $records = $query
       ->condition('cc.campaign_id', $campaign_id)
       ->condition('cc.type', 'npc')
@@ -868,22 +1031,13 @@ class CampaignCharacterRuntimeSyncService {
       [$record, $state, $instance_id, $content_id] = $this->ensurePersistentNpcRuntimeIdentity($record, $campaign_id, $dungeon_payload);
       $identity_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       $record_room_id = $this->resolveRecordRoomId($record);
-      $runtime_room_id = trim((string) ($record['runtime_room_id'] ?? ''));
-      $authoritative_room_id = $record_room_id !== '' ? $record_room_id : $runtime_room_id;
-      $runtime_entity = json_decode(
-        (string) ($record['runtime_entity_payload'] ?? '{}'),
-        TRUE,
-        512,
-        JSON_THROW_ON_ERROR,
-      );
-      $runtime_h3 = strtolower(trim((string) (
-        $runtime_entity['placement']['h3_index_res14']
-        ?? $runtime_entity['placement']['hex']['h3_index_res14']
-        ?? ''
-      )));
+      $authoritative_room_id = $record_room_id;
+      $runtime_h3 = strtolower(trim((string) ($record['position_h3'] ?? '')));
+      $requires_payload_scope = $this->payloadHasRoomHexes($dungeon_payload, $active_room_id);
       if ($preserve_native_actor_placement
-        && ($runtime_h3 === ''
-          || !$this->payloadContainsH3($dungeon_payload, $active_room_id, $runtime_h3)
+        && (($runtime_h3 !== ''
+            && $requires_payload_scope
+            && !$this->payloadContainsH3($dungeon_payload, $active_room_id, $runtime_h3))
           || ($authoritative_room_id !== '' && $authoritative_room_id !== $active_room_id))) {
         $record_id = (int) ($record['id'] ?? 0);
         $dungeon_payload['entities'] = array_values(array_filter(
@@ -898,9 +1052,6 @@ class CampaignCharacterRuntimeSyncService {
           }
         ));
         continue;
-      }
-      if ($runtime_h3 !== '') {
-        $record['position_h3'] = $runtime_h3;
       }
       $character_data = $this->decodeCharacterData($record);
       $runtime_equipment = array_values(is_array($state['equipment'] ?? NULL) ? $state['equipment'] : []);
@@ -1872,6 +2023,25 @@ class CampaignCharacterRuntimeSyncService {
   }
 
   /**
+   * Determine whether a payload includes hex data for a room.
+   */
+  protected function payloadHasRoomHexes(array $dungeon_payload, string $room_id): bool {
+    $room_id = trim($room_id);
+    if ($room_id === '') {
+      return FALSE;
+    }
+
+    foreach ((array) ($dungeon_payload['rooms'] ?? []) as $room) {
+      if (!is_array($room) || trim((string) ($room['room_id'] ?? '')) !== $room_id) {
+        continue;
+      }
+      return is_array($room['hexes'] ?? NULL) && $room['hexes'] !== [];
+    }
+
+    return FALSE;
+  }
+
+  /**
    * Preserve native actor placement by validating its canonical H3 authority.
    *
    * Room identity is presentation-only; H3 membership is the placement
@@ -2257,7 +2427,7 @@ class CampaignCharacterRuntimeSyncService {
   }
 
   /**
-   * Fail the navigation write if either actor authority retained the old room.
+   * Fail the navigation write if the character authority retained the old room.
    */
   public function assertTraversingPlacementsPersisted(int $campaign_id, string $actor_id, string $room_id): void {
     $owner = $this->database->select('dc_campaign_characters', 'c')
@@ -2288,11 +2458,6 @@ class CampaignCharacterRuntimeSyncService {
       if ($instance_id === '') {
         throw new \RuntimeException(sprintf('Navigation verification contract violation: campaign %d character row %d lacks instance_id.', $campaign_id, (int) $row['id']));
       }
-      $actor_room = $this->database->select('dc_campaign_actor_runtime_state', 'a')
-        ->fields('a', ['room_id'])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('actor_instance_id', $instance_id)
-        ->range(0, 1)->execute()->fetchField();
       $runtime_h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
       $runtime_native = $runtime_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findTuple(
         $campaign_id,
@@ -2301,7 +2466,7 @@ class CampaignCharacterRuntimeSyncService {
         $runtime_h3,
       ) : NULL;
       if (!is_array($runtime_native) || (string) $runtime_native['room_id'] !== $room_id) {
-        throw new \RuntimeException(sprintf('Navigation verification contract violation: campaign %d actor %s did not persist destination %s in character and actor runtime rows.', $campaign_id, $instance_id, $room_id));
+        throw new \RuntimeException(sprintf('Navigation verification contract violation: campaign %d actor %s did not persist destination %s in the character row.', $campaign_id, $instance_id, $room_id));
       }
     }
   }

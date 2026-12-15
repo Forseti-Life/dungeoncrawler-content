@@ -122,7 +122,7 @@ class CombatEngineTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {encounters} (id INTEGER PRIMARY KEY, status TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, uuid TEXT, campaign_id INTEGER, instance_id TEXT, source_character_id INTEGER, type TEXT, state_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, uuid TEXT, campaign_id INTEGER, instance_id TEXT, source_character_id INTEGER, type TEXT, state_data TEXT, position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER)');
     $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY, actor_uuid TEXT, campaign_id INTEGER, instance_id TEXT, actor_id TEXT, source_character_id INTEGER, source_hash TEXT)');
     $db->query('CREATE TABLE {dc_campaign_relationships} (relationship_id TEXT, campaign_id INTEGER, relationship_type TEXT, relationship_state TEXT)');
     $db->insert('encounters')->fields(['id' => 9, 'status' => 'active'])->execute();

@@ -12,12 +12,24 @@ const dungeonService = read('src/Service/DungeonEditorService.php');
 const controller = read('src/Controller/RoomEditorController.php');
 const shell = read('js/v2/editor/RoomEditorShell.js');
 const dungeonShell = read('js/v2/editor/DungeonEditorShell.js');
+const roomTemplate = read('templates/room-editor.html.twig');
 const projection = read('js/v2/editor/DungeonMapProjection.js');
 const entry = read('js/room-editor.js');
 const statusCard = read('js/v2/editor/EditorDraftStatusCard.js');
 
 assert(roomService.includes("['district_drafts'] ="), 'street room drafts expose editable parent district drafts');
 assert(dungeonService.includes('districtDraftsForRoom'), 'district draft discovery is owned by DungeonEditorService');
+assert(
+  roomTemplate.includes('{% block header_actions %}')
+    && roomTemplate.includes('data-room-editor-action="new-room"')
+    && roomTemplate.indexOf('data-room-editor-action="new-room"') < roomTemplate.indexOf('{% block gm %}'),
+  'Room Editor exposes New Room as a page-header action before the GM and map',
+);
+assert(
+  roomTemplate.includes('data-room-editor-action="trim-to-room"')
+    && shell.includes("this._sendCommand('trim_to_room', {})"),
+  'Room Editor can trim a district-sized template down to its authored room',
+);
 assert(controller.includes('dungeonDescribe') && controller.includes('dungeonCommand'), 'Room Editor uses the existing Dungeon Editor read and command APIs');
 assert(shell.includes('restore_published_base'), 'untouched stale street drafts restore the dungeon-pinned room version');
 assert(shell.includes("this.bus.emit('map:changed'"), 'district rooms are projected onto the Room Editor canvas');

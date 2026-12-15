@@ -3,7 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\FeatEffectManager;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -13,11 +13,11 @@ use Symfony\Component\HttpFoundation\JsonResponse;
  */
 class FeatEffectController extends ControllerBase {
 
-  protected CharacterManager $characterManager;
+  protected CharacterRepository $characterRepository;
   protected FeatEffectManager $featEffectManager;
 
-  public function __construct(CharacterManager $character_manager, FeatEffectManager $feat_effect_manager) {
-    $this->characterManager = $character_manager;
+  public function __construct(CharacterRepository $character_repository, FeatEffectManager $feat_effect_manager) {
+    $this->characterRepository = $character_repository;
     $this->featEffectManager = $feat_effect_manager;
   }
 
@@ -26,7 +26,7 @@ class FeatEffectController extends ControllerBase {
    */
   public static function create(ContainerInterface $container): self {
     return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
       $container->get('dungeoncrawler_content.feat_effect_manager'),
     );
   }
@@ -108,7 +108,7 @@ class FeatEffectController extends ControllerBase {
    * @return array{record:mixed,character_data:array,error:?JsonResponse}
    */
   private function loadAuthorizedCharacter(int $character_id): array {
-    $record = $this->characterManager->loadCharacter($character_id);
+    $record = $this->characterRepository->loadCharacter($character_id);
     if (!$record) {
       return [
         'record' => NULL,
@@ -120,7 +120,7 @@ class FeatEffectController extends ControllerBase {
       ];
     }
 
-    if (!$this->characterManager->isOwner($record) && !$this->currentUser()->hasPermission('administer site configuration')) {
+    if (!$this->characterRepository->isOwner($record) && !$this->currentUser()->hasPermission('administer site configuration')) {
       return [
         'record' => NULL,
         'character_data' => [],
@@ -131,7 +131,7 @@ class FeatEffectController extends ControllerBase {
       ];
     }
 
-    $decoded = $this->characterManager->getCharacterData($record);
+    $decoded = $this->characterRepository->getCharacterData($record);
     $char_data = is_array($decoded['character'] ?? NULL) ? $decoded['character'] : $decoded;
 
     return [

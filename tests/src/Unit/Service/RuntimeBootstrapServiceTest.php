@@ -4,7 +4,6 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
-use Drupal\dungeoncrawler_content\Service\ActorRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\ConnectionRuntimeStateStore;
@@ -21,6 +20,79 @@ use Psr\Log\LoggerInterface;
  * @group dungeoncrawler_content
  */
 class RuntimeBootstrapServiceTest extends UnitTestCase {
+
+  public function testBootstrapNormalizesGameStateWithTheResolvedLocation(): void {
+    foreach ([FALSE, TRUE] as $trusted_copy) {
+      $sync = $this->createMock(CampaignCharacterRuntimeSyncService::class);
+      $sync->method('syncActiveRoomPlayerEntities')
+        ->willReturnCallback(static fn(array $payload): array => $payload);
+      $sync->method('syncDistrictActorProjection')
+        ->willReturnCallback(static fn(array $payload): array => $payload);
+      $graph = $this->createMock(RuntimeGraphAssemblerService::class);
+      $graph->method('buildRuntimeGraph')->willReturnCallback(static fn($campaign, $dungeon, $payload) => $payload);
+      $persistence = $this->createMock(DungeonPayloadStatePersistenceService::class);
+      $persistence->expects(self::once())->method('mutateStateByRowId')
+        ->willReturnCallback(function ($campaign, $row, $mutator) use ($trusted_copy): bool {
+          $payload = $mutator(['district' => ['hexes' => []]]);
+          self::assertSame('district-a', $payload['game_state']['encounter_context']['room_id']);
+          if ($trusted_copy) {
+            self::assertSame([], $payload['district']['hexes']);
+          }
+          throw new \RuntimeException('persistence reached');
+        });
+      $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+      $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+      $service = $this->getMockBuilder(RuntimeBootstrapService::class)
+        ->setConstructorArgs([
+          $this->createMock(Connection::class),
+          $sync,
+          $persistence,
+          $graph,
+          $this->createMock(CampaignRuntimeStateStore::class),
+          $this->createMock(RoomRuntimeStateStore::class),
+          $this->createMock(ConnectionRuntimeStateStore::class),
+          $logger_factory,
+        ])
+        ->onlyMethods(['loadCampaign', 'loadRuntimeCharacterRow', 'loadAuthoritativeDungeonRowForBootstrap'])
+        ->getMock();
+      $context = $trusted_copy ? ['source_kind' => 'published_district_copy'] : [];
+      $service->method('loadCampaign')->willReturn([
+        'campaign_data' => json_encode(['init' => ['phase' => 'structural_ready', 'context' => $context]]),
+      ]);
+      $service->method('loadRuntimeCharacterRow')->willReturn(['instance_id' => 'hero']);
+      $payload = $trusted_copy
+        ? [
+          'district' => [
+            'district_id' => 'district-a',
+            'hexes' => [
+              ['objects' => [['instance_id' => 'hero', 'state' => ['entity_type' => 'player_character']]]],
+            ],
+          ],
+        ]
+        : [
+          'active_room_id' => 'district-a',
+          'entities' => [
+            [
+              'instance_id' => 'hero',
+              'entity_type' => 'player_character',
+              'placement' => ['room_id' => 'district-a'],
+            ],
+          ],
+        ];
+      $service->method('loadAuthoritativeDungeonRowForBootstrap')->willReturn([
+        'id' => 1,
+        'dungeon_id' => 'district-a',
+        'dungeon_data' => json_encode($payload),
+      ]);
+      try {
+        $service->ensureRuntimeReady(9, 1);
+        self::fail('Expected runtime bootstrap to reach persistence.');
+      }
+      catch (\RuntimeException $exception) {
+        self::assertSame('persistence reached', $exception->getMessage());
+      }
+    }
+  }
 
   public function testFreshRuntimeStateIsNotTreatedAsActiveCombat(): void {
     $service = $this->getMockBuilder(RuntimeBootstrapService::class)
@@ -62,8 +134,6 @@ class RuntimeBootstrapServiceTest extends UnitTestCase {
     $graph->method('buildRuntimeGraph')->willReturnCallback(static fn($campaign, $dungeon, $payload) => $payload);
     $game = $this->createMock(CampaignRuntimeStateStore::class);
     $game->method('loadGameState')->willReturn(['active_room_id' => 'stale']);
-    $actors = $this->createMock(ActorRuntimeStateStore::class);
-    $actors->method('loadActorEntities')->willReturn([]);
     $rooms = $this->createMock(RoomRuntimeStateStore::class);
     $rooms->method('loadRoomStates')->willReturn([]);
     $persistence = $this->createMock(DungeonPayloadStatePersistenceService::class);
@@ -72,7 +142,7 @@ class RuntimeBootstrapServiceTest extends UnitTestCase {
     $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
     $service = $this->getMockBuilder(RuntimeBootstrapService::class)
       ->setConstructorArgs([
-        $database, $sync, $persistence, $graph, $game, $actors, $rooms,
+        $database, $sync, $persistence, $graph, $game, $rooms,
         $this->createMock(ConnectionRuntimeStateStore::class), $logger_factory,
       ])
       ->onlyMethods(['loadCampaign', 'loadRuntimeCharacterRow', 'loadAuthoritativeDungeonRowForBootstrap'])
@@ -111,8 +181,6 @@ class RuntimeBootstrapServiceTest extends UnitTestCase {
       $graph->method('buildRuntimeGraph')->willReturnCallback(static fn($campaign, $dungeon, $payload) => $payload);
       $game = $this->createMock(CampaignRuntimeStateStore::class);
       $game->method('loadGameState')->willReturn(['active_room_id' => 'stale']);
-      $actors = $this->createMock(ActorRuntimeStateStore::class);
-      $actors->method('loadActorEntities')->willReturn([]);
       $rooms = $this->createMock(RoomRuntimeStateStore::class);
       $rooms->method('loadRoomStates')->willReturn([]);
       $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
@@ -124,7 +192,6 @@ class RuntimeBootstrapServiceTest extends UnitTestCase {
           $this->createMock(DungeonPayloadStatePersistenceService::class),
           $graph,
           $game,
-          $actors,
           $rooms,
           $this->createMock(ConnectionRuntimeStateStore::class),
           $logger_factory,

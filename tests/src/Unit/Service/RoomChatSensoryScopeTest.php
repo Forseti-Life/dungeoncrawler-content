@@ -148,7 +148,23 @@ class RoomChatSensoryScopeTest extends UnitTestCase {
       $options
     );
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, name TEXT, type TEXT, role TEXT, instance_id TEXT, position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER, state_data TEXT, is_active INTEGER)');
-    $database->query('CREATE TABLE {dc_campaign_actor_runtime_state} (campaign_id INTEGER, actor_instance_id TEXT, entity_payload TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, world_id TEXT, level_id INTEGER)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER, cell_role TEXT)');
+    $database->insert('dc_campaign_maps')->fields([
+      'campaign_id' => 7,
+      'dungeon_id' => 'district-1',
+      'world_id' => 'world-a',
+      'level_id' => 0,
+    ])->execute();
+    $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
+      'dungeon_id' => 'district-1',
+      'room_id' => 'room-1',
+      'h3_index' => '8e754e64b8ae8df',
+      'h3_resolution' => 14,
+      'source_q' => 2,
+      'source_r' => 1,
+      'cell_role' => 'room_hex',
+    ])->execute();
     $database->insert('dc_campaign_characters')->fields([
       'id' => 42,
       'campaign_id' => 7,
@@ -156,7 +172,7 @@ class RoomChatSensoryScopeTest extends UnitTestCase {
       'type' => 'pc',
       'role' => 'player',
       'instance_id' => 'pc-42',
-      'position_h3' => '',
+      'position_h3' => '8e754e64b8ae8df',
       'position_world_id' => 'world-a',
       'position_level_id' => 0,
       'state_data' => '{}',
@@ -174,21 +190,6 @@ class RoomChatSensoryScopeTest extends UnitTestCase {
       'position_level_id' => 0,
       'state_data' => '{}',
       'is_active' => 1,
-    ])->execute();
-    $database->insert('dc_campaign_actor_runtime_state')->fields([
-      'campaign_id' => 7,
-      'actor_instance_id' => 'pc-42',
-      'entity_payload' => json_encode([
-        'entity_instance_id' => 'pc-42',
-        'entity_type' => 'pc',
-        'placement' => [
-          'room_id' => 'room-1',
-          'hex' => ['q' => 2, 'r' => 1],
-        ],
-        'state' => [
-          'metadata' => ['character_id' => 42],
-        ],
-      ], JSON_THROW_ON_ERROR),
     ])->execute();
     (new \ReflectionProperty(RoomChatService::class, 'database'))
       ->setValue($service, $database);

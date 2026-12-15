@@ -286,6 +286,32 @@ The two historical published module dungeons contain only a generated entry room
   `EditorGmIntentParser` own conversational management above every editor
   surface. Basic questions, status, next-step guidance, and finding review are
   answered from the assembled grounded context without subsystem execution.
+  Storylines bind districts and reusable room placements, not dungeon
+  topology. A room is placed in a canonical district first; a storyline scene
+  then references that placed room.
+  New district authoring starts on the World Editor: select an unoccupied H3
+  R10 cell, create it, link the selected storyline draft, and transition
+  directly to that District Editor. Creation claims the world/level/cell and
+  materializes the entire fixed tactical footprint as blocking `wall` terrain.
+  There are no automatic stairs or elevation changes; the author opens paths
+  and adds transitions later.
+  The Storyline Builder runs as a question-response session over its existing
+  `current_state.missing_content` and validation error/warning sources. The
+  saved order begins with premise and description, then advances one item at
+  a time. A plain-language response to the active identity question is an
+  implicit save authorization: it is persisted as that field without requiring
+  an additional "save", "edit", or "apply" keyword. Only one question is active.
+  One question can produce at most ten
+  compact operations in a checkpoint; larger generated work is split into
+  automatically continued checkpoints without asking more questions. A plan
+  can contain at most 64 checkpoints. The UI
+  keeps the exact remaining worklist in a collapsed summary so it does not
+  compete with the current question.
+  The interactive turn carries the latest 20 persisted messages as
+  conversation context. Checkpointed work then applies each generated unit to
+  the same editing draft automatically; continuation phrases resume that
+  checkpoint until the planned units are complete. Revision rows remain
+  technical CAS/audit records, not separate user drafts.
   Surfaces and tools remain internal capabilities. Storyline remediation may
   reach generation authorities only after explicit author authorization; a
   conversational review request cannot trigger generation.
@@ -304,8 +330,8 @@ The two historical published module dungeons contain only a generated entry room
   The authored route is Grandma's parlor -> house exit -> Absalom Streets ->
   sewer entrance -> cistern, not a direct parlor-to-cistern link. Dungeon
   publication resolves exact room versions and proves internal reachability;
-  Storyline Builder's blocking `authored_room_dungeon_bindings` stage verifies
-  every authored room is placed in its declared site dungeon; campaign
+  Storyline Builder's blocking `authored_room_district_bindings` stage verifies
+  every authored room placement exists in its declared district; campaign
   attachment resolves each separate site against the campaign hub and verifies
   connector endpoints, gateway ports, and travel cost.
 - **NpcSheetGenerationService / NpcPsychologyService**: NPC sheet and psychology generation

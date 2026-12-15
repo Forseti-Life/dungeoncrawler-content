@@ -4394,6 +4394,9 @@ function dungeoncrawler_content_schema() {
       'published_at' => ['published_at'],
     ],
   ];
+  $schema['dc_forest_cave_district_jobs'] = _dungeoncrawler_content_forest_cave_district_jobs_schema();
+  $schema['dc_forest_cave_district_sources'] = _dungeoncrawler_content_forest_cave_district_sources_schema();
+  $schema['dc_forest_cave_population'] = _dungeoncrawler_content_forest_cave_population_schema();
   $schema['dungeoncrawler_content_dungeon_editor_drafts'] = [
     'description' => 'Mutable dungeon editor drafts.',
     'fields' => [
@@ -4457,7 +4460,7 @@ function dungeoncrawler_content_schema() {
     ],
   ];
   $schema['dungeoncrawler_content_storyline_draft_revisions'] = [
-    'description' => 'Immutable payload snapshots for Storyline Builder draft revisions.',
+    'description' => 'Current mutable payload snapshot for each Storyline Builder draft.',
     'fields' => [
       'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
       'draft_id' => ['type' => 'varchar', 'length' => 36, 'not null' => TRUE],
@@ -5080,6 +5083,26 @@ function dungeoncrawler_content_update_10282(): string {
 }
 
 /**
+ * Retains one active snapshot per storyline draft before publication.
+ */
+function dungeoncrawler_content_update_10289(): string {
+  $database = \Drupal::database();
+  $revision_table = 'dungeoncrawler_content_storyline_draft_revisions';
+  $draft_table = 'dungeoncrawler_content_storyline_authoring_drafts';
+  $rows = $database->select($draft_table, 'd')
+    ->fields('d', ['draft_id', 'revision'])
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+  foreach ($rows as $row) {
+    $database->delete($revision_table)
+      ->condition('draft_id', $row['draft_id'])
+      ->condition('revision', (int) $row['revision'], '<>')
+      ->execute();
+  }
+  return 'Reduced storyline draft history to one active snapshot; publication remains the permanent version boundary.';
+}
+
+/**
  * Index native room-cell centers by their containing r11 chunk.
  */
 function dungeoncrawler_content_update_10263(&$sandbox): string {
@@ -5241,7 +5264,7 @@ function dungeoncrawler_content_install() {
   }
   try {
     $core_ancestries = ['Human', 'Elf', 'Dwarf', 'Gnome', 'Goblin', 'Halfling'];
-    $all_ancestries = \Drupal\dungeoncrawler_content\Service\CharacterManager::ANCESTRIES;
+    $all_ancestries = \Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog::ANCESTRIES;
     foreach ($core_ancestries as $ancestry_name) {
       if (!isset($all_ancestries[$ancestry_name])) {
         continue;
@@ -8712,4 +8735,90 @@ function dungeoncrawler_content_update_10286(): string {
     );
   }
   return 'Indexed district copy packages by H3 context.';
+}
+
+/**
+ * Schema for campaign-owned generated district readiness.
+ */
+function _dungeoncrawler_content_forest_cave_district_jobs_schema(): array {
+  return [
+    'description' => 'Generated campaign district provisioning and readiness.',
+    'fields' => [
+      'job_key' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'level_id' => ['type' => 'int', 'not null' => TRUE],
+      'district_h3' => ['type' => 'varchar_ascii', 'length' => 15, 'not null' => TRUE],
+      'seed' => ['type' => 'varchar', 'length' => 256, 'not null' => TRUE],
+      'party_level' => ['type' => 'int', 'not null' => TRUE],
+      'population_rule' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'status' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE],
+      'runtime_district_id' => ['type' => 'varchar', 'length' => 100, 'not null' => FALSE],
+      'last_error' => ['type' => 'varchar', 'length' => 1000, 'not null' => FALSE],
+      'updated' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['job_key'],
+    'indexes' => ['status' => ['status', 'updated'], 'campaign' => ['campaign_id']],
+  ];
+}
+
+/**
+ * Installs generated district readiness storage.
+ */
+function dungeoncrawler_content_update_10287(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_forest_cave_district_jobs')) {
+    $schema->createTable('dc_forest_cave_district_jobs', _dungeoncrawler_content_forest_cave_district_jobs_schema());
+  }
+  if (!$schema->tableExists('dc_forest_cave_district_sources')) {
+    $schema->createTable('dc_forest_cave_district_sources', _dungeoncrawler_content_forest_cave_district_sources_schema());
+  }
+  if (!$schema->tableExists('dc_forest_cave_population')) {
+    $schema->createTable('dc_forest_cave_population', _dungeoncrawler_content_forest_cave_population_schema());
+  }
+  return 'Created generated campaign district readiness storage.';
+}
+
+/**
+ * Campaign-private immutable generated canonical source snapshots.
+ */
+function _dungeoncrawler_content_forest_cave_district_sources_schema(): array {
+  return [
+    'fields' => [
+      'source_id' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'source_payload' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'payload_hash' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'created' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['source_id'],
+    'indexes' => ['campaign' => ['campaign_id']],
+  ];
+}
+
+/**
+ * Campaign-private immutable generated population snapshots.
+ */
+function _dungeoncrawler_content_forest_cave_population_schema(): array {
+  return [
+    'fields' => [
+      'runtime_district_id' => ['type' => 'varchar_ascii', 'length' => 100, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'population_payload' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'payload_hash' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'created' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['campaign_id', 'runtime_district_id'],
+  ];
+}
+
+/**
+ * Installs generated population snapshots if the earlier update already ran.
+ */
+function dungeoncrawler_content_update_10288(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_forest_cave_population')) {
+    $schema->createTable('dc_forest_cave_population', _dungeoncrawler_content_forest_cave_population_schema());
+  }
+  return 'Created generated campaign population snapshot storage.';
 }

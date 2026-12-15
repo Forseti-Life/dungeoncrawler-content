@@ -923,7 +923,7 @@ Move from fragmented effect handling to a unified effect lifecycle subsystem **w
 - `src/Service/GameplayActionProcessor.php`
 - `src/Service/RoomStateService.php`
 - `src/Service/NavigationRuntimeService.php`
-- `js/hexmap.js`
+- `js/hexmap.deprecated.js`
 - `js/v2/**`
 
 ### Acceptance criteria
@@ -943,7 +943,7 @@ Move from fragmented effect handling to a unified effect lifecycle subsystem **w
 ### Likely files
 
 - `js/v2/panels/CharacterPanel.js`
-- `js/hexmap.js`
+- `js/hexmap.deprecated.js`
 - `templates/hexmap-v2.html.twig`
 - `templates/character-sheet.html.twig`
 - optional admin/debug controller or report

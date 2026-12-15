@@ -990,7 +990,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       $invalid = array_values(array_filter($rows, static fn(array $row): bool => empty($row['valid'])));
       $valid_count = count($rows) - count($invalid);
       $result['assistant_response'] = sprintf(
-        "Dungeon validation complete.\n%d of %d dungeon%s %s valid for %s. %d error%s and %d warning%s were found.%s",
+        "District validation complete.\n%d of %d district%s %s valid for %s. %d error%s and %d warning%s were found.%s",
         $valid_count,
         count($rows),
         count($rows) === 1 ? '' : 's',
@@ -1000,11 +1000,11 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         (int) $result['error_count'] === 1 ? '' : 's',
         (int) $result['warning_count'],
         (int) $result['warning_count'] === 1 ? '' : 's',
-        $invalid === [] ? '' : "\nInvalid dungeons: " . implode(', ', array_column($invalid, 'name')) . '.',
+        $invalid === [] ? '' : "\nInvalid districts: " . implode(', ', array_column($invalid, 'name')) . '.',
       );
       $result['next_steps'] = $invalid === []
         ? ['Review warnings if any remain, then continue storyline authoring.']
-        : ['Open each invalid dungeon in the Dungeon Editor and address its first validation error.'];
+        : ['Open each invalid district in the District Editor and address its first validation error.'];
     }
     $result['revalidated_at'] = gmdate(DATE_RFC3339);
     return $this->envelope(
@@ -1411,7 +1411,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
               'room_id' => $room_route,
               'name' => $room_name,
               'task' => sprintf(
-                'Create and publish room %s (%s) for the Dungeon Editor. Use its Storyline story brief and the author direction: %s',
+                'Create and publish reusable room %s (%s) for District Editor placement. Use its Storyline story brief and the author direction: %s',
                 $room_name,
                 $room_route,
                 $author_message,
@@ -1447,6 +1447,12 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $snapshot['conversation_context'] = $scope['conversation_context'];
       }
       $intent = $this->intentParser->parse($utterance, $snapshot, $surface->registry(), $surface->label());
+      if ($surface->id() === StorylineBuilderGmSurface::ID
+        && !empty($intent['answers_current_question'])) {
+        $scope['storyline_draft_write_intent'] = TRUE;
+        $snapshot['storyline_draft_write_intent'] = TRUE;
+        $dry_run = FALSE;
+      }
       if ($intent['type'] === 'direct_response') {
         $answer = $this->synthesizeGroundedResponse($author_message, 'storyline_lookup', ['lookups' => $evidence], $snapshot, $surface->label());
         $result['tool_result']['assistant_response'] = $answer['answer'];
@@ -2386,10 +2392,10 @@ class EditorGmHarnessService implements AgentHarnessInterface {
           [
             'version' => '1.0.0',
             'expected_revision' => (int) $room_draft['revision'],
-            'publication_note' => 'Published by the Room Editor GM for Dungeon Editor placement.',
+            'publication_note' => 'Published by the Room Editor GM for District Editor placement.',
           ],
           FALSE,
-          'Publish the delegated room so the Dungeon Editor can place it.',
+          'Publish the delegated room so the District Editor can place it.',
           ['delegated_authorization' => TRUE],
           [],
           '',
@@ -3295,7 +3301,8 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       );
     }
 
-    if ($definition->mutating || $definition->name === 'get_storyline_draft_status') {
+    if (($definition->mutating && $definition->name !== 'edit_district_hex')
+      || $definition->name === 'get_storyline_draft_status') {
       $context = $this->createContext($surface, $draft_id, $profile, $scope);
       $snapshot = $surface->assembler()->assemble($context);
       if (isset($scope['lookup_evidence'])) {
@@ -3303,6 +3310,13 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       }
       if ($conversation_context !== '') {
         $snapshot['conversation_context'] = $conversation_context;
+      }
+    }
+    if ($definition->name === 'edit_district_hex') {
+      $revision = (int) ($result['final_revision'] ?? ($snapshot['draft']['revision'] ?? 0));
+      $snapshot['draft']['revision'] = $revision;
+      if (is_array($snapshot['current_state'] ?? NULL)) {
+        $snapshot['current_state']['revision'] = $revision;
       }
     }
     if ($definition->name === 'decide_dungeon_warnings') {
@@ -3369,13 +3383,34 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       $evidence['troubleshooting'] = is_array($packet) ? $packet : [];
       $evidence['finding_scope'] = 'When discussing a warning, focus on troubleshooting.finding rather than unrelated warnings. Answer other requested topics, including progression, from their own grounded context.';
     }
-    $response = $this->synthesizeGroundedResponse(
-      $utterance,
-      'governing_harness_context',
-      $evidence,
-      $snapshot,
-      $surface->label(),
-    );
+    if ($surface->id() === StorylineBuilderGmSurface::ID && $focus === 'status') {
+      $next_steps = $this->harnessManagement->storylineNextStepFromSavedState($snapshot);
+      $state = is_array($snapshot['current_state'] ?? NULL) ? $snapshot['current_state'] : [];
+      $missing_count = count(array_filter((array) ($state['missing_content'] ?? []), 'is_string'));
+      $error_count = (int) ($snapshot['validation_summary']['error_count'] ?? $state['error_count'] ?? 0);
+      $warning_count = (int) ($snapshot['validation_summary']['warning_count'] ?? $state['warning_count'] ?? 0);
+      $response = [
+        'answer' => "Current question\n"
+          . ($next_steps[0] ?? 'Review the updated storyline.')
+          . "\n\nRemaining work\n"
+          . sprintf(
+            '%d minimum-content item(s), %d error(s), and %d warning(s) remain in the saved validation state.',
+            $missing_count,
+            $error_count,
+            $warning_count,
+          ),
+        'next_steps' => $next_steps,
+      ];
+    }
+    else {
+      $response = $this->synthesizeGroundedResponse(
+        $utterance,
+        'governing_harness_context',
+        $evidence,
+        $snapshot,
+        $surface->label(),
+      );
+    }
     return $this->envelope(
       $surface,
       'editor_management_response',
@@ -3441,6 +3476,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       return FALSE;
     }
     if ($this->isStorylineDraftApproval($text)
+      || EditorGmIntentParser::isNoActorRequiredDirective($text)
       || preg_match('/\b(?:review and (?:create|publish)|finalize the storyline|publish the (?:storyline|draft))\b/', $text) === 1
       || preg_match("/^{$polite}(?:build|generate)\\b.*\\b(?:characters?|actors?|character sheets?|actor sheets?)\\b/u", $text) === 1
       || preg_match("/^{$polite}(?:defer|restore)\\b.*\\b(?:checks?|requirements?|beats?|conflicts?|decisions?|scaffolding|elements?)\\b/u", $text) === 1
@@ -3583,6 +3619,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     $harness_owns_next_step = in_array($surface_label, ['Storyline Builder', 'Dungeon Editor', 'Room Editor'], TRUE)
       && is_array($context_snapshot['current_state'] ?? NULL) && (
       $tool_name === 'governing_harness_validation_review'
+      || ($surface_label === 'Storyline Builder' && $tool_name === 'governing_harness_context')
       || ($tool_name === 'governing_harness_context' && in_array($tool_result['focus'] ?? '', ['status', 'validation_review'], TRUE))
     );
     $saved_next_steps = $harness_owns_next_step
@@ -3852,6 +3889,16 @@ Hard rules:
   example, a conflict left open needs a resolving scene or an explicit
   intentional open thread, not objective completion criteria. If evidence
   is insufficient, identify the specific missing fact instead of guessing.
+- On Storyline Builder, operate as a question-and-response authoring session.
+  The existing current_state.missing_content list is the minimum-content
+  worklist; validation_summary errors follow it, then validation_summary
+  warnings. Ask only the single current question supplied by the harness from
+  that saved state. Treat the author's answer as input to the current question,
+  report only what was actually saved, and continue to the next item only after
+  the draft refresh. For a generic "generate", "start", "continue", or "next"
+  request, ask the current question instead of producing an unstructured
+  discussion. Never create a second checklist or repeat the full worklist in
+  prose; the UI shows the existing list and the exact remaining findings.
 - When discussing a specific warning, use its selected finding, owning object,
   allowed fields and evidence; do not inventory unrelated warnings.
   Troubleshooting does not restrict answers about progression or other topics
@@ -3985,6 +4032,12 @@ PROMPT, $surface_label, $next_step_rule);
     }
     elseif (($tool_context['draft_id'] ?? NULL) !== $draft_id) {
       throw new \InvalidArgumentException('editor_gm_draft_id_mismatch');
+    }
+    if ($surface->id() === DungeonEditorGmSurface::ID && is_array($tool_context['scope'] ?? NULL)) {
+      $storyline_draft_id = trim((string) ($tool_context['scope']['storyline_draft_id'] ?? ''));
+      if ($storyline_draft_id !== '') {
+        $scope['storyline_draft_id'] = $storyline_draft_id;
+      }
     }
     if ($surface->id() === RoomEditorGmSurface::ID
       && is_array($tool_context['scope'] ?? NULL)

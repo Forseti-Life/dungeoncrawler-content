@@ -23,7 +23,6 @@ class RuntimeBootstrapService {
   protected DungeonPayloadStatePersistenceService $dungeonPayloadStatePersistence;
   protected RuntimeGraphAssemblerService $runtimeGraphAssembler;
   protected CampaignRuntimeStateStore $campaignRuntimeStateStore;
-  protected ActorRuntimeStateStore $actorRuntimeStateStore;
   protected RoomRuntimeStateStore $roomRuntimeStateStore;
   protected ConnectionRuntimeStateStore $connectionRuntimeStateStore;
 
@@ -33,7 +32,6 @@ class RuntimeBootstrapService {
     DungeonPayloadStatePersistenceService $dungeon_payload_state_persistence,
     RuntimeGraphAssemblerService $runtime_graph_assembler,
     CampaignRuntimeStateStore $campaign_runtime_state_store,
-    ActorRuntimeStateStore $actor_runtime_state_store,
     RoomRuntimeStateStore $room_runtime_state_store,
     ConnectionRuntimeStateStore $connection_runtime_state_store,
     LoggerChannelFactoryInterface $logger_factory,
@@ -43,7 +41,6 @@ class RuntimeBootstrapService {
     $this->dungeonPayloadStatePersistence = $dungeon_payload_state_persistence;
     $this->runtimeGraphAssembler = $runtime_graph_assembler;
     $this->campaignRuntimeStateStore = $campaign_runtime_state_store;
-    $this->actorRuntimeStateStore = $actor_runtime_state_store;
     $this->roomRuntimeStateStore = $room_runtime_state_store;
     $this->connectionRuntimeStateStore = $connection_runtime_state_store;
     $this->logger = $logger_factory->get('dungeoncrawler_content');
@@ -165,12 +162,6 @@ class RuntimeBootstrapService {
       ]
     );
     $runtime_graph_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
-    $runtime_entities = $this->actorRuntimeStateStore->loadActorEntities($campaign_id);
-    if ($runtime_entities !== []) {
-      $dungeon_data['entities'] = $runtime_entities;
-    }
-    unset($runtime_entities);
-
     $active_room_id = trim((string) ($dungeon_data['active_room_id'] ?? ''));
     if ($active_room_id === '') {
       if ($runtime_active_room_id !== '') {
@@ -241,9 +232,6 @@ class RuntimeBootstrapService {
         $campaign_id
       ));
     }
-    if (is_array($dungeon_data['entities'] ?? NULL)) {
-      $this->actorRuntimeStateStore->syncFromEntities($campaign_id, $dungeon_data['entities']);
-    }
     if (is_array($dungeon_data['rooms'] ?? NULL)) {
       $this->roomRuntimeStateStore->syncFromRooms($campaign_id, $dungeon_data['rooms']);
     }
@@ -292,43 +280,38 @@ class RuntimeBootstrapService {
         $campaign_id,
       ));
     }
-    $active_room_id = trim((string) (
-      $dungeon_data['active_room_id']
-      ?? $campaign_data['init']['runtime_active_room_id']
-      ?? $campaign_data['init']['context']['runtime_active_room_id']
+    $district_id = trim((string) (
+      $dungeon_data['district']['district_id']
+      ?? $dungeon_data['district_id']
       ?? ''
     ));
-    if ($active_room_id === '') {
+    if ($district_id === '') {
       throw new \RuntimeException(sprintf(
-        'Trusted copy runtime bootstrap contract violation: campaign %d has no active room.',
+        'Trusted copy runtime bootstrap contract violation: campaign %d has no compiled district.',
         $campaign_id,
       ));
     }
     $dungeon_data['campaign_id'] = $campaign_id;
-    $dungeon_data['active_room_id'] = $active_room_id;
-    $dungeon_data = $this->campaignCharacterRuntimeSync->syncActiveRoomPlayerEntities(
+    $dungeon_data = $this->campaignCharacterRuntimeSync->syncDistrictActorProjection(
       $dungeon_data,
       $campaign_id,
       $instance_id,
-      [
-        'trace_id' => 'trusted_copy_actor_insert',
-        'membership_projection_mode' => 'trusted_copy',
-        'skip_npc_sync' => TRUE,
-      ],
-      TRUE,
     );
     $this->assertActivePlayerParticipant(
       $dungeon_data,
-      $active_room_id,
+      $district_id,
       $instance_id,
       $campaign_id,
       $runtime_character_id,
     );
-    $dungeon_data['game_state'] = $this->normalizeGameState($dungeon_data, $active_room_id);
+    $dungeon_data['game_state'] = $this->normalizeGameState($dungeon_data, $district_id);
     $updated = $this->dungeonPayloadStatePersistence->mutateStateByRowId(
       $campaign_id,
       (int) ($dungeon['id'] ?? 0),
-      static fn(array $payload): array => $dungeon_data,
+      static function (array $payload) use ($dungeon_data): array {
+        $payload['game_state'] = $dungeon_data['game_state'];
+        return $payload;
+      },
     );
     if (!$updated) {
       throw new \RuntimeException(sprintf(
@@ -339,18 +322,12 @@ class RuntimeBootstrapService {
     if (!$this->campaignRuntimeStateStore->persistGameState(
       $campaign_id,
       $dungeon_data['game_state'],
-      $active_room_id,
+      $district_id,
     )) {
       throw new \RuntimeException(sprintf(
         'Trusted copy runtime bootstrap contract violation: campaign %d runtime state was not persisted.',
         $campaign_id,
       ));
-    }
-    if (is_array($dungeon_data['entities'] ?? NULL)) {
-      $this->actorRuntimeStateStore->syncFromEntities($campaign_id, $dungeon_data['entities']);
-    }
-    if (is_array($dungeon_data['rooms'] ?? NULL)) {
-      $this->roomRuntimeStateStore->syncFromRooms($campaign_id, $dungeon_data['rooms']);
     }
     $this->connectionRuntimeStateStore->syncFromConnections(
       $campaign_id,
@@ -359,7 +336,7 @@ class RuntimeBootstrapService {
     $this->persistInitPhase($campaign_id, $campaign_data, self::INIT_PHASE_RUNTIME_READY, [
       'runtime_ready_for_character_id' => $runtime_character_id,
       'runtime_ready_for_instance_id' => $instance_id,
-      'runtime_active_room_id' => $active_room_id,
+      'runtime_active_room_id' => $district_id,
       'runtime_dungeon_id' => (string) ($dungeon['dungeon_id'] ?? ''),
       'runtime_ready_at' => gmdate('c'),
       'runtime_bootstrap_mode' => 'trusted_copy_actor_overlay',
@@ -396,23 +373,30 @@ class RuntimeBootstrapService {
       return FALSE;
     }
 
-    foreach ($this->actorRuntimeStateStore->loadActorEntities($campaign_id) as $entity) {
-      if (!is_array($entity)) {
-        continue;
-      }
-      $entity_instance_id = trim((string) (
-        $entity['entity_instance_id']
-        ?? $entity['instance_id']
-        ?? $entity['id']
-        ?? ''
-      ));
-      if ($entity_instance_id !== $instance_id) {
-        continue;
-      }
-      return trim((string) ($entity['placement']['room_id'] ?? '')) === $active_room_id;
+    $actor = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['position_h3', 'position_world_id', 'position_level_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('instance_id', $instance_id)
+      ->condition('is_active', 1)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($actor)) {
+      return FALSE;
     }
-
-    return FALSE;
+    $h3 = trim((string) ($actor['position_h3'] ?? ''));
+    $world_id = trim((string) ($actor['position_world_id'] ?? ''));
+    if ($h3 === '' || $world_id === '') {
+      return FALSE;
+    }
+    $position = (new NativeRoomPositionResolver($this->database))->findTuple(
+      $campaign_id,
+      $world_id,
+      (int) ($actor['position_level_id'] ?? 0),
+      $h3,
+    );
+    return is_array($position)
+      && (string) $position['room_id'] === $active_room_id;
   }
 
   /**
@@ -673,6 +657,36 @@ class RuntimeBootstrapService {
   }
 
   protected function assertActivePlayerParticipant(array $dungeon_data, string $active_room_id, string $instance_id, int $campaign_id, int $runtime_character_id): void {
+    $district = is_array($dungeon_data['district'] ?? NULL) ? $dungeon_data['district'] : [];
+    if ($district !== []) {
+      foreach ((array) ($district['hexes'] ?? []) as $hex) {
+        foreach ((array) ($hex['objects'] ?? []) as $object) {
+          if (!is_array($object)) {
+            continue;
+          }
+          $object_instance = trim((string) ($object['instance_id'] ?? ''));
+          if ($object_instance !== $instance_id) {
+            continue;
+          }
+          $entity_type = strtolower(trim((string) ($object['state']['entity_type'] ?? '')));
+          if ($entity_type !== 'player_character') {
+            throw new \RuntimeException(sprintf(
+              'Runtime bootstrap contract violation: campaign %d actor %s is not a player_character entity.',
+              $campaign_id,
+              $instance_id
+            ));
+          }
+          return;
+        }
+      }
+      throw new \RuntimeException(sprintf(
+        'Runtime bootstrap contract violation: campaign %d runtime row %d actor %s was not materialized in district %s.',
+        $campaign_id,
+        $runtime_character_id,
+        $instance_id,
+        $active_room_id
+      ));
+    }
     $entities = is_array($dungeon_data['entities'] ?? NULL) ? $dungeon_data['entities'] : [];
     foreach ($entities as $entity) {
       if (!is_array($entity)) {

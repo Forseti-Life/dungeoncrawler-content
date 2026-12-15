@@ -4,7 +4,9 @@ namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Database\Connection;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\FamiliarService;
 use Drupal\dungeoncrawler_content\Service\FollowerSubsystemService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -27,13 +29,17 @@ use Symfony\Component\HttpFoundation\Request;
 class FamiliarController extends ControllerBase {
 
   protected FamiliarService $familiarService;
-  protected CharacterManager $characterManager;
+  protected CharacterRepository $characterRepository;
+  protected CharacterCanonicalizer $characterCanonicalizer;
+  protected ActorCommandProcessor $actorCommands;
   protected FollowerSubsystemService $followerSubsystem;
   protected Connection $database;
 
-  public function __construct(FamiliarService $familiar_service, CharacterManager $character_manager, FollowerSubsystemService $follower_subsystem, Connection $database) {
+  public function __construct(FamiliarService $familiar_service, CharacterRepository $character_repository, CharacterCanonicalizer $character_canonicalizer, ActorCommandProcessor $actor_commands, FollowerSubsystemService $follower_subsystem, Connection $database) {
     $this->familiarService = $familiar_service;
-    $this->characterManager = $character_manager;
+    $this->characterRepository = $character_repository;
+    $this->characterCanonicalizer = $character_canonicalizer;
+    $this->actorCommands = $actor_commands;
     $this->followerSubsystem = $follower_subsystem;
     $this->database        = $database;
   }
@@ -41,7 +47,9 @@ class FamiliarController extends ControllerBase {
   public static function create(ContainerInterface $container): static {
     return new static(
       $container->get('dungeoncrawler_content.familiar'),
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
+      $container->get('dungeoncrawler_content.character_canonicalizer'),
+      $container->get('dungeoncrawler_content.actor_command_processor'),
       $container->get('dungeoncrawler_content.follower_subsystem'),
       $container->get('database'),
     );
@@ -314,12 +322,12 @@ class FamiliarController extends ControllerBase {
    * Recompute and persist canonical familiar actor record as authoritative state.
    */
   private function syncFamiliarActorRecord(string $character_id): array {
-    $record = $this->characterManager->loadCharacter((int) $character_id);
+    $record = $this->characterRepository->loadCharacter((int) $character_id);
     if (!$record) {
       throw new \RuntimeException('Character not found while syncing familiar actor record.');
     }
-    $decoded = $this->characterManager->getCharacterData($record);
-    $canonical = $this->characterManager->canonicalizeCharacterData($decoded);
+    $decoded = $this->characterRepository->getCharacterData($record);
+    $canonical = $this->characterCanonicalizer->canonicalizeCharacterData($decoded);
     $canonical['character_id'] = (int) $character_id;
     $actor_record = $this->followerSubsystem->resolveFollowerActorRecord(
       $canonical,
@@ -331,10 +339,16 @@ class FamiliarController extends ControllerBase {
       FollowerSubsystemService::FOLLOWER_KIND_FAMILIAR,
       $actor_record
     );
-    $saved = $this->characterManager->updateCharacter((int) $character_id, [
-      'character_data' => json_encode($persistable, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
-    ]);
-    if (!$saved) {
+    $receipt = $this->actorCommands->commitPrepared(
+      (string) $record->uuid,
+      (int) ($record->version ?? 0),
+      'actor.creation.save',
+      [
+        'character_data' => json_encode($persistable, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
+      ],
+      $this->currentUser()
+    );
+    if (($receipt['committed'] ?? FALSE) !== TRUE) {
       throw new \RuntimeException('Failed to persist familiar actor record.');
     }
     return $actor_record;

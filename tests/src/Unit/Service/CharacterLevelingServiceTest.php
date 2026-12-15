@@ -3,7 +3,6 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterLevelingService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService;
 use Drupal\dungeoncrawler_content\Service\CharacterProgressionRegistry;
@@ -910,29 +909,22 @@ class CharacterLevelingServiceTest extends UnitTestCase {
    * Verifies ranked spell validation reuses the canonical spell manager catalog.
    */
   public function testValidateSelectedRankedSpellForTraditionUsesCanonicalSpellIds(): void {
-    $character_manager = $this->createMock(CharacterManager::class);
-    $character_manager->expects($this->exactly(6))
-      ->method('getSpellsByTradition')
-      ->willReturnCallback(static function (string $tradition, int $rank): array {
-        if ($tradition !== 'arcane') {
-          return [];
-        }
-
-        return match ($rank) {
-          1 => [['id' => 'magic-missile']],
-          2 => [['id' => 'mirror-image']],
-          3 => [['id' => 'fireball']],
-          default => [],
-        };
+    $spell_catalog = $this->createMock(\Drupal\dungeoncrawler_content\Service\SpellCatalogService::class);
+    $spell_catalog->expects($this->exactly(2))
+      ->method('getSpells')
+      ->with(['tradition' => 'arcane'])
+      ->willReturnCallback(static function (): array {
+        return [
+          ['id' => 'magic-missile', 'level' => 1],
+          ['id' => 'mirror-image', 'level' => 2],
+          ['id' => 'fireball', 'level' => 3],
+        ];
       });
-
-    $container = new ContainerBuilder();
-    $container->set('dungeoncrawler_content.character_manager', $character_manager);
-    \Drupal::setContainer($container);
 
     $service = new CharacterLevelingService(
       $this->createMock(Connection::class),
       progression_registry: $this->createMock(CharacterProgressionRegistry::class),
+      spell_catalog: $spell_catalog,
     );
 
     $method = new \ReflectionMethod($service, 'validateSelectedRankedSpellForTradition');

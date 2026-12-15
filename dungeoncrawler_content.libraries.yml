@@ -113,7 +113,7 @@ character-setup-tabs:
     - core/drupal.ajax
 
 editor-gm-chat-style:
-  version: 20261126-compact-actor-portraits-1
+  version: 20261215-recommended-content-active-1
   css:
     theme:
       css/gm-storyline-builder.css: {}
@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261208-validation-report-gm-2
+  version: 20261215-single-active-draft-1
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:
@@ -158,7 +158,7 @@ gm-storyline-builder:
     - dungeoncrawler_content/object-image-panel
 
 district-world-map:
-  version: 20261210-h3-authority-1
+  version: 20261215-hex-elevation-25d-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
   css:
@@ -166,7 +166,7 @@ district-world-map:
       css/district-world-map.css: {}
 
 world-management:
-  version: 20261207-underworld-slope-1
+  version: 20261215-hex-elevation-25d-1
   js:
     js/world-management.js: { attributes: { type: module } }
   css:
@@ -294,7 +294,7 @@ hexmap:
 # All js/v2/** modules are imported inside hexmap-v2.js (ES module imports);
 # only the entry point is listed here.
 hexmap-v2:
-  version: 20261212-clean-transcript-1
+  version: 20261215-hex-elevation-25d-1
   js:
     # PixiJS CDN (version locked — same as hexmap library)
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
@@ -312,7 +312,7 @@ hexmap-v2:
     - core/once
 
 room-editor:
-  version: 20261208-elevation-boundary-2
+  version: 20261215-interaction-modes-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/room-editor.js: { attributes: { type: module } }
@@ -385,7 +385,7 @@ module-explorer:
     - core/once
 
 dungeon-editor:
-  version: 20261208-elevation-boundary-2
+  version: 20261215-sidebar-publish-feedback-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/dungeon-editor.js: { attributes: { type: module } }

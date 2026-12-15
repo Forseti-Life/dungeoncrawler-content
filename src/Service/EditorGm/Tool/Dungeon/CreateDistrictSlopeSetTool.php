@@ -20,7 +20,7 @@ final class CreateDistrictSlopeSetTool implements EditorGmToolInterface {
     return new EditorGmToolDefinition(
       'create_district_slope_set',
       EditorGmToolDefinition::FAMILY_EXECUTION,
-      'Create a connected run of generic stairs on the district ground. Supply 3 to 100 adjacent hexes in order with explicit elevation_ft values from -50 to 200; elevations must rise or fall monotonically. The tool publishes one room version with stairs terrain and those elevations, then returns the repin command plan. Uphill arrows are derived from neighboring elevations; this tool does not create cross-district movement connectors.',
+      'Create a connected run of generic stairs on the district ground. Supply 3 to 100 adjacent hexes in order with explicit elevation_ft values from -20 to 20; elevations must rise or fall monotonically. The tool publishes one room version with stairs terrain and those elevations, then returns the repin command plan. Uphill arrows are derived from neighboring elevations; this tool does not create cross-district movement connectors.',
       TRUE,
       'CanonicalRoomBuildService::createSlopeSet()',
       [

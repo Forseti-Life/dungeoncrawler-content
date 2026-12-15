@@ -41,20 +41,38 @@ assert(
   'the compact state summary does not introduce a second sidebar card',
 );
 assert(
-  script.includes("status.setAttribute('data-step-tab-status', '')")
-    && script.includes('tab.classList.toggle(\'is-complete\', complete)')
-    && script.includes('Complete'),
-  'each process menu item reflects its completion state',
+  controller.includes('<strong>Recommended Content</strong>')
+    && controller.includes('data-storyline-status-pending')
+    && script.includes('dataset.deferContentId = check.id')
+    && script.includes("className = 'btn btn-sm gm-storyline-status__defer'")
+    && script.includes('recommendedDisabledReason')
+    && script.includes("tool_name: 'apply_storyline_draft_operations'")
+    && script.includes("path: '/process_flow/narrative_architecture/deferred_checks'"),
+  'recommended content exposes revision-safe defer actions',
 );
 assert(
-  draftController.includes("$draft['current_state'] = $this->drafts->summarizeDraftStatus((string) $draft['draft_id'])")
+  script.includes('pending_publication')
+    && script.includes('No draft objects are pending publication.'),
+  'new draft objects are listed separately from validation warnings',
+);
+assert(
+  script.includes("status.setAttribute('data-step-tab-status', '')")
+    && script.includes('tab.classList.toggle(\'is-complete\', complete)')
+    && script.includes("9: []")
+    && !script.includes('data-step-tab-findings')
+    && script.includes('Complete'),
+  'each process menu item reflects its completion state without duplicating reviewable warnings',
+);
+assert(
+  draftController.includes("$draft['current_state'] = $this->drafts->persistedDraftStatus((string) $draft['draft_id'])")
     && script.includes('renderCurrentState(draft.current_state, storylineStatusElements)'),
   'the normal draft load hydrates status even when the GM assistant is read-only',
 );
 assert(
   stylesheet.includes('.gm-storyline-status--menu')
     && stylesheet.includes('.character-setup-page__tab-status')
-    && stylesheet.includes('.character-setup-page__tab.is-complete'),
+    && stylesheet.includes('.character-setup-page__tab.is-complete')
+    && stylesheet.includes('.gm-storyline-status__recommendation'),
   'combined state summary and per-step status have distinct menu styling',
 );
 

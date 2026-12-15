@@ -14,7 +14,7 @@ use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
 use Drupal\dungeoncrawler_content\Service\CampaignMembershipService;
 use Drupal\dungeoncrawler_content\Service\CampaignStateService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\CharacterStateService;
 use Drupal\dungeoncrawler_content\Service\FeatEffectManager;
@@ -47,8 +47,8 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $authorization->method('canManageCampaign')->willReturnCallback(static fn(int $campaign, int $uid): bool => $campaign === 4 && $uid === 9);
     $spells = $this->createMock(\Drupal\dungeoncrawler_content\Service\SpellCatalogService::class);
     $spells->method('getSpellsByTradition')->willReturn([]);
-    $manager = new CharacterManager($db, $principal, $this->createMock(\Drupal\Component\Uuid\UuidInterface::class), spell_catalog: $spells);
-    $catalog = (new \ReflectionMethod($manager, 'getQuickPlayEquipmentCatalog'))->invoke($manager);
+    $actor_processor = $this->storylineDetailsProcessor($db, $authorization);
+    $catalog = \Drupal\dungeoncrawler_content\Service\EquipmentCatalogService::getQuickPlayEquipmentCatalog();
     foreach ($catalog as $items) {
       foreach ($items as $item) {
         $db->insert('dungeoncrawler_content_registry')->fields([
@@ -64,13 +64,16 @@ class StorylineActorContinuityTest extends UnitTestCase {
       'version' => '1.0.0', 'source_file' => 'items/test.json',
     ])->execute();
     $container = new ContainerBuilder();
-    $container->set('dungeoncrawler_content.actor_command_processor', $this->storylineDetailsProcessor($db, $authorization));
+    $container->set('dungeoncrawler_content.actor_command_processor', $actor_processor);
     $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
     \Drupal::setContainer($container);
     try {
-      $profile_builder = new \ReflectionMethod($manager, 'buildQuickPlayCharacterProfile');
-      foreach (array_keys(CharacterManager::CLASSES) as $index => $class_id) {
-        $profile = $profile_builder->invoke($manager, $class_id, $index);
+      $quick_play_builder = new \Drupal\dungeoncrawler_content\Service\CharacterQuickPlayBuilder(
+        spellCatalog: $spells
+      );
+      $profile_builder = new \ReflectionMethod($quick_play_builder, 'buildQuickPlayCharacterProfile');
+      foreach (array_keys(\Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog::CLASSES) as $index => $class_id) {
+        $profile = $profile_builder->invoke($quick_play_builder, $class_id, $index, 9);
         $this->assertNotEmpty($profile['options']['inventory']['carried'], $class_id);
         foreach ($profile['options']['inventory']['carried'] as $item) {
           $this->assertNotFalse($db->select('dungeoncrawler_content_registry', 'r')
@@ -78,7 +81,19 @@ class StorylineActorContinuityTest extends UnitTestCase {
             ->condition('content_id', $item['id'])->execute()->fetchField(), $class_id . ':' . $item['id']);
         }
       }
-      $id = $manager->createQuickPlayCampaignCharacter(4);
+      $canonicalizer = new \Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer($db, NULL, NULL, $spells, $quick_play_builder);
+      $completion = new \Drupal\dungeoncrawler_content\Service\CharacterCompletionService($canonicalizer, $quick_play_builder);
+      $builder = new \Drupal\dungeoncrawler_content\Service\CharacterBuilder(NULL, $canonicalizer, $completion);
+      $creation = new \Drupal\dungeoncrawler_content\Service\CharacterCreationService(
+        $db,
+        $principal,
+        $builder,
+        $quick_play_builder,
+        new CharacterRepository($db, $principal),
+        $actor_processor,
+        $this->createMock(\Drupal\dungeoncrawler_content\Service\InventoryManagementService::class),
+      );
+      $id = $creation->createQuickPlayCampaignCharacter(4);
       $row = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', $id)->execute()->fetchAssoc();
       $data = json_decode($row['character_data'], TRUE, 512, JSON_THROW_ON_ERROR);
       $this->assertSame(4, (int) $row['campaign_id']);
@@ -97,7 +112,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
       $db->delete('dungeoncrawler_content_registry')->condition('content_id', 'backpack')->execute();
       $db->delete('dc_campaign_content_registry')->condition('content_id', 'backpack')->execute();
       try {
-        $manager->createQuickPlayCampaignCharacter(4);
+        $creation->createQuickPlayCampaignCharacter(4);
         $this->fail('A missing published starter item must abort creation.');
       }
       catch (\OutOfBoundsException $exception) {
@@ -167,6 +182,23 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $db = $this->database();
     $db->query('ALTER TABLE {dc_campaigns} ADD COLUMN status TEXT');
     $db->query('ALTER TABLE {dc_campaigns} ADD COLUMN changed INTEGER');
+    $db->query('CREATE TABLE {dc_campaign_maps} (dungeon_id TEXT, campaign_id INTEGER, world_id TEXT, level_id INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, source_q INTEGER, source_r INTEGER, h3_index TEXT, h3_resolution INTEGER, cell_role TEXT)');
+    $db->insert('dc_campaign_maps')->fields([
+      'dungeon_id' => 'district-4',
+      'campaign_id' => 4,
+      'world_id' => 'world',
+      'level_id' => 0,
+    ])->execute();
+    $db->insert('dungeoncrawler_content_h3_room_cells')->fields([
+      'dungeon_id' => 'district-4',
+      'room_id' => 'surface',
+      'source_q' => 3,
+      'source_r' => 2,
+      'h3_index' => 'hex',
+      'h3_resolution' => 14,
+      'cell_role' => 'room_hex',
+    ])->execute();
     $db->insert('dc_campaign_characters')->fields([
       'id' => 40, 'uuid' => 'pc-uuid', 'campaign_id' => 4, 'uid' => 9,
       'instance_id' => 'pc-instance', 'type' => 'pc', 'status' => 1,
@@ -188,7 +220,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
     });
     $institutions = $this->createMock(InstitutionMembershipService::class);
     $resolver = new class(
-      $db, $this->createMock(CharacterManager::class), $institutions,
+      $db, $this->createMock(CharacterRepository::class), $institutions,
       $this->createMock(FollowerSubsystemService::class), $clock, $membership,
       $this->storylineDetailsProcessor($db, $authorization), $principal
     ) extends CampaignCharacterRuntimeResolverService {
@@ -254,13 +286,30 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $db = $this->database();
     $db->query('ALTER TABLE {dc_campaigns} ADD COLUMN status TEXT');
     $db->query('ALTER TABLE {dc_campaigns} ADD COLUMN changed INTEGER');
+    $db->query('CREATE TABLE {dc_campaign_maps} (dungeon_id TEXT, campaign_id INTEGER, world_id TEXT, level_id INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, source_q INTEGER, source_r INTEGER, h3_index TEXT, h3_resolution INTEGER, cell_role TEXT)');
+    $db->insert('dc_campaign_maps')->fields([
+      'dungeon_id' => 'district-4',
+      'campaign_id' => 4,
+      'world_id' => 'world',
+      'level_id' => 0,
+    ])->execute();
+    $db->insert('dungeoncrawler_content_h3_room_cells')->fields([
+      'dungeon_id' => 'district-4',
+      'room_id' => 'surface',
+      'source_q' => 3,
+      'source_r' => 2,
+      'h3_index' => 'hex',
+      'h3_resolution' => 14,
+      'cell_role' => 'room_hex',
+    ])->execute();
     $db->insert('dc_campaign_characters')->fields([
       'id' => 77, 'uuid' => 'library-pc', 'campaign_id' => 0, 'uid' => 9,
       'instance_id' => 'library-hero', 'type' => 'pc', 'status' => 1,
       'lifecycle_state' => 'ready_library', 'name' => 'Hero',
       'character_data' => '{"name":"Hero","hp":7}', 'state_data' => '{}',
     ])->execute();
-    $manager = $this->createMock(CharacterManager::class);
+    $manager = $this->createMock(CharacterRepository::class);
     $manager->method('resolveHotColumnsForRecord')->willReturn([
       'hp_current' => 7, 'hp_max' => 7, 'armor_class' => 12, 'experience_points' => 0,
     ]);
@@ -286,7 +335,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
       $followers, $clock, $membership, $this->storylineDetailsProcessor($db, $authorization), $principal,
     ) extends CampaignCharacterRuntimeResolverService {
       protected function resolveRuntimeLocationFields(int $campaign_id, ?array $existing_row, object $selected_character, array $launch_context = []): array {
-        return ['position_q' => 3, 'position_r' => 2, 'position_h3' => 'hex', 'last_room_id' => 'surface', 'location_type' => 'room', 'location_ref' => 'surface'];
+        return ['position_q' => 3, 'position_r' => 2, 'position_h3' => 'hex', 'position_world_id' => 'world', 'position_level_id' => 0, 'last_room_id' => 'surface', 'location_type' => 'room', 'location_ref' => 'surface'];
       }
     };
     $library = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 77)->execute()->fetchObject();
@@ -2390,7 +2439,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
       }
     };
     $source = $sync->materialize();
-    $resolver = new class($db, $this->createMock(CharacterManager::class), $this->createMock(InstitutionMembershipService::class), $this->createMock(FollowerSubsystemService::class), $this->createMock(\Drupal\Component\Datetime\TimeInterface::class), $this->createMock(CampaignMembershipService::class), $authority, $principal) extends CampaignCharacterRuntimeResolverService {
+    $resolver = new class($db, $this->createMock(CharacterRepository::class), $this->createMock(InstitutionMembershipService::class), $this->createMock(FollowerSubsystemService::class), $this->createMock(\Drupal\Component\Datetime\TimeInterface::class), $this->createMock(CampaignMembershipService::class), $authority, $principal) extends CampaignCharacterRuntimeResolverService {
       public function cloneFollower(int $campaign_id, array $source): int {
         $transaction = $this->database->startTransaction();
         try {
@@ -2457,7 +2506,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
         'name' => 'Familiar', 'type' => 'npc', 'role' => 'familiar', 'character_data' => '{}', 'state_data' => '{}',
       ])->execute();
     }
-    $resolver = new class($db, $this->createMock(CharacterManager::class), $this->createMock(InstitutionMembershipService::class), $this->createMock(FollowerSubsystemService::class), $this->createMock(\Drupal\Component\Datetime\TimeInterface::class), $this->createMock(CampaignMembershipService::class)) extends CampaignCharacterRuntimeResolverService {
+    $resolver = new class($db, $this->createMock(CharacterRepository::class), $this->createMock(InstitutionMembershipService::class), $this->createMock(FollowerSubsystemService::class), $this->createMock(\Drupal\Component\Datetime\TimeInterface::class), $this->createMock(CampaignMembershipService::class)) extends CampaignCharacterRuntimeResolverService {
       public function candidates(bool $library): array {
         $signals = ['instance_ids' => ['pet-a', 'pet-b', 'pet-c'], 'content_ids' => [], 'display_names' => ['Familiar'], 'roles' => []];
         $rows = $library
@@ -2474,7 +2523,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
 
   public function testFollowerLibrarySelectionUsesExplicitScopeAndRejectsAmbiguity(): void {
     $db = $this->database();
-    $resolver = new class($db, $this->createMock(CharacterManager::class), $this->createMock(InstitutionMembershipService::class), $this->createMock(FollowerSubsystemService::class), $this->createMock(\Drupal\Component\Datetime\TimeInterface::class), $this->createMock(CampaignMembershipService::class)) extends CampaignCharacterRuntimeResolverService {
+    $resolver = new class($db, $this->createMock(CharacterRepository::class), $this->createMock(InstitutionMembershipService::class), $this->createMock(FollowerSubsystemService::class), $this->createMock(\Drupal\Component\Datetime\TimeInterface::class), $this->createMock(CampaignMembershipService::class)) extends CampaignCharacterRuntimeResolverService {
       public function select(array $rows, ?int $campaign = NULL): array {
         return $this->selectBestFollowerRowsAcrossCampaigns($rows, $campaign);
       }
@@ -2508,7 +2557,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $followers = $this->createMock(FollowerSubsystemService::class);
     $followers->method('backfillPersistedActorRecordsOnCharacterData')->willReturn(['updated' => FALSE]);
     $resolver = new CampaignCharacterRuntimeResolverService(
-      $db, $this->createMock(CharacterManager::class),
+      $db, $this->createMock(CharacterRepository::class),
       $this->createMock(InstitutionMembershipService::class), $followers,
       $this->createMock(\Drupal\Component\Datetime\TimeInterface::class),
       $this->createMock(CampaignMembershipService::class)
@@ -2535,7 +2584,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
       ])->execute();
     }
     $resolver = new CampaignCharacterRuntimeResolverService(
-      $db, $this->createMock(CharacterManager::class),
+      $db, $this->createMock(CharacterRepository::class),
       $this->createMock(InstitutionMembershipService::class),
       $this->createMock(FollowerSubsystemService::class),
       $this->createMock(\Drupal\Component\Datetime\TimeInterface::class),
@@ -2546,7 +2595,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
 
   public function testLibrarySynchronizationRejectsCampaignFollowers(): void {
     $resolver = new CampaignCharacterRuntimeResolverService(
-      $this->database(), $this->createMock(CharacterManager::class),
+      $this->database(), $this->createMock(CharacterRepository::class),
       $this->createMock(InstitutionMembershipService::class),
       $this->createMock(FollowerSubsystemService::class),
       $this->createMock(\Drupal\Component\Datetime\TimeInterface::class),

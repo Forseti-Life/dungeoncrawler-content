@@ -7,6 +7,45 @@
  * uses. Shared editor status and layout additions live here.
  */
 
+.dungeon-editor__hex-menu {
+  position: fixed;
+  z-index: 1000;
+  width: min(20rem, calc(100vw - 1rem));
+  padding: 0.85rem;
+  border: 1px solid #64748b;
+  border-radius: 0.6rem;
+  background: #fff;
+  color: #1f2937;
+  box-shadow: 0 0.75rem 2rem rgba(15, 23, 42, 0.35);
+}
+
+.dungeon-editor__hex-menu-title,
+.dungeon-editor__hex-menu-note {
+  display: block;
+}
+
+.dungeon-editor__hex-menu form,
+.dungeon-editor__hex-menu-field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.dungeon-editor__hex-menu form {
+  margin-top: 0.65rem;
+  gap: 0.65rem;
+}
+
+.dungeon-editor__hex-menu-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.dungeon-editor__hex-menu-note {
+  color: #4b5563;
+  line-height: 1.35;
+}
+
 .editor-page__load-state {
   display: flex;
   align-items: center;

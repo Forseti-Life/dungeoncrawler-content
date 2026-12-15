@@ -14,6 +14,36 @@ use Drupal\Tests\UnitTestCase;
  */
 class MapVisualStateProjectorTest extends UnitTestCase {
 
+  public function testDistrictProjectionUsesRuntimeVisibilityAndDiscovery(): void {
+    $visible = '8e754e64b8ae8df';
+    $hidden = '8e754e64b8ae8d7';
+    $result = (new MapVisualStateProjector())->project([
+      'district' => [
+        'district_id' => 'district-a',
+        'state' => [
+          'visible_hex_ids' => [$visible],
+          'discovered_hexes' => [$hidden],
+        ],
+        'hexes' => [
+          [
+            'q' => 0, 'r' => 0, 'h3_index_res14' => $visible,
+            'objects' => [['instance_id' => 'pc', 'definition_ref' => ['family' => 'actor'], 'state' => ['entity_type' => 'player_character']]],
+          ],
+          [
+            'q' => 1, 'r' => 0, 'h3_index_res14' => $hidden,
+            'objects' => [['instance_id' => 'npc', 'definition_ref' => ['family' => 'actor'], 'state' => ['entity_type' => 'npc']]],
+          ],
+        ],
+      ],
+    ]);
+
+    $this->assertTrue($result['topology']['hexes'][0]['is_visible']);
+    $this->assertFalse($result['topology']['hexes'][1]['is_visible']);
+    $this->assertTrue($result['topology']['hexes'][1]['is_discovered']);
+    $this->assertSame([$visible], $result['visibility']['visible_hex_ids']);
+    $this->assertSame(['pc'], array_column($result['occupants']['actors'], 'occupant_id'));
+  }
+
   public function testOffScopeActorH3UnloadsInsteadOfUsingStaleCoordinates(): void {
     $loaded_h3 = '8e754e64992d6df';
     $actor_h3 = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($loaded_h3, 20, 0);

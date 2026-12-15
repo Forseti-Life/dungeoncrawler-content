@@ -70,7 +70,7 @@ services:
     class: Drupal\dungeoncrawler_content\Commands\ActorHarnessLangGraphCommands
     arguments:
       - '@dungeoncrawler_content.campaign_initialization'
-      - '@dungeoncrawler_content.character_manager'
+      - '@dungeoncrawler_content.character_repository'
       - '@dungeoncrawler_content.campaign_character_runtime_resolver'
       - '@dungeoncrawler_content.quest_tracker'
       - '@dungeoncrawler_content.navigation_service'

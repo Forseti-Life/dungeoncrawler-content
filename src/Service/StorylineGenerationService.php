@@ -186,8 +186,7 @@ class StorylineGenerationService {
       'speaker_npc_id' => (string) ($request['speaker_npc_id'] ?? ''),
       'speaker_name' => (string) ($request['speaker_name'] ?? ''),
       'lead_location_id' => (string) ($request['lead_location_id'] ?? ''),
-      'entry_dungeon_id' => (string) (($package['campaign_outline']['entry_dungeon']['dungeon_id'] ?? '')),
-      'entry_room_id' => (string) (($package['campaign_outline']['entry_dungeon']['entrance_room_id'] ?? '')),
+      'entry_district_id' => (string) (($package['campaign_outline']['entry_dungeon']['district_id'] ?? '')),
       'first_quest_id' => (string) (($package['storyline_definition']['questline']['primary_quest_id'] ?? '')),
     ]);
 
@@ -217,6 +216,9 @@ class StorylineGenerationService {
     }
 
     $request = $this->normalizeRequest($request);
+    if ($request['entry_district_id'] === '') {
+      throw new \InvalidArgumentException('Storyline expansion requires an entry_district_id.', 400);
+    }
     $payload = $this->buildExpansionJobPayload($campaign_id, $storyline_id, $request);
     $this->database->merge('dc_storyline_expansion_jobs')
       ->keys([
@@ -516,6 +518,9 @@ class StorylineGenerationService {
    * Normalize incoming request payload for generation.
    */
   protected function normalizeRequest(array $request): array {
+    if (array_key_exists('entry_dungeon_id', $request) || array_key_exists('entry_room_id', $request)) {
+      throw new \InvalidArgumentException('Storyline generation requires entry_district_id instead of dungeon or room entry fields.', 400);
+    }
     $prompt = trim((string) ($request['prompt'] ?? $request['goal'] ?? $request['story_prompt'] ?? ''));
     if ($prompt === '') {
       throw new \InvalidArgumentException('Storyline generation requires a prompt.', 400);
@@ -529,8 +534,7 @@ class StorylineGenerationService {
       'theme' => trim((string) ($request['theme'] ?? '')),
       'source' => trim((string) ($request['source'] ?? 'storyline-generator')),
       'template_id' => trim((string) ($request['template_id'] ?? '')),
-      'entry_dungeon_id' => trim((string) ($request['entry_dungeon_id'] ?? '')),
-      'entry_room_id' => trim((string) ($request['entry_room_id'] ?? '')),
+      'entry_district_id' => trim((string) ($request['entry_district_id'] ?? '')),
       'first_quest_id' => trim((string) ($request['first_quest_id'] ?? '')),
       'speaker_npc_id' => trim((string) ($request['speaker_npc_id'] ?? '')),
       'speaker_name' => trim((string) ($request['speaker_name'] ?? '')),
@@ -989,9 +993,7 @@ class StorylineGenerationService {
   /**
    * Stage 8 — generated outline and asset contract validation.
    *
-   * Ensures generated dungeons/rooms/npcs/items are declared in storyline
-   * asset references and that generated item ids resolve to canonical item
-   * registry rows.
+   * Ensures generated district, actor, and item references are declared.
    *
    * @return array<int, string>
    */
@@ -1004,8 +1006,7 @@ class StorylineGenerationService {
 
     $asset_refs = array_values(array_filter(is_array($storyline['asset_references'] ?? NULL) ? $storyline['asset_references'] : [], 'is_array'));
     $assets_by_type = [
-      'dungeon' => [],
-      'room' => [],
+      'district' => [],
       'npc' => [],
       'item' => [],
     ];
@@ -1020,64 +1021,42 @@ class StorylineGenerationService {
 
     $outline_npc_ids = [];
     $outline_item_ids = [];
-    $outline_room_ids = [];
-    $outline_dungeon_ids = [];
+    $outline_district_ids = [];
 
     $generation_phase = strtolower(trim((string) ($outline['generation_phase'] ?? '')));
     if ($generation_phase === 'bootstrap') {
       $entry_dungeon = is_array($outline['entry_dungeon'] ?? NULL) ? $outline['entry_dungeon'] : [];
-      $entry_dungeon_id = trim((string) ($entry_dungeon['dungeon_id'] ?? ''));
-      $entry_room_id = trim((string) ($entry_dungeon['entrance_room_id'] ?? ''));
-      if ($entry_dungeon_id === '') {
-        $errors[] = 'bootstrap outline requires entry_dungeon.dungeon_id.';
+      $entry_district_id = trim((string) ($entry_dungeon['district_id'] ?? ''));
+      if ($entry_district_id === '') {
+        $errors[] = 'bootstrap outline requires entry_dungeon.district_id.';
       }
-      if ($entry_room_id === '') {
-        $errors[] = 'bootstrap outline requires entry_dungeon.entrance_room_id.';
+      if (array_key_exists('rooms', $entry_dungeon) || array_key_exists('entrance_room_id', $entry_dungeon)) {
+        $errors[] = 'bootstrap outline must not contain room topology.';
       }
-      if ($entry_dungeon_id !== '') {
-        $outline_dungeon_ids[$entry_dungeon_id] = TRUE;
-      }
-      if ($entry_room_id !== '') {
-        $outline_room_ids[$entry_room_id] = TRUE;
+      if ($entry_district_id !== '') {
+        $outline_district_ids[$entry_district_id] = TRUE;
       }
     }
     else {
       $dungeons = array_values(array_filter(is_array($outline['dungeons'] ?? NULL) ? $outline['dungeons'] : [], 'is_array'));
       foreach ($dungeons as $dungeon_index => $dungeon) {
-        $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
-        if ($dungeon_id === '') {
-          $errors[] = "outline.dungeons[{$dungeon_index}].dungeon_id is required.";
+        $district_id = trim((string) ($dungeon['district_id'] ?? ''));
+        if ($district_id === '') {
+          $errors[] = "outline.dungeons[{$dungeon_index}].district_id is required.";
           continue;
         }
-        $outline_dungeon_ids[$dungeon_id] = TRUE;
-
-        $entrance_room_id = trim((string) ($dungeon['entrance_room_id'] ?? ''));
-        if ($entrance_room_id === '') {
-          $errors[] = "outline.dungeons[{$dungeon_index}] '{$dungeon_id}' requires entrance_room_id.";
+        $outline_district_ids[$district_id] = TRUE;
+        if (array_key_exists('rooms', $dungeon) || array_key_exists('entrance_room_id', $dungeon)) {
+          $errors[] = "outline.dungeons[{$dungeon_index}] '{$district_id}' must not contain room topology.";
         }
-        else {
-          $outline_room_ids[$entrance_room_id] = TRUE;
-        }
-
-        $rooms = array_values(array_filter(is_array($dungeon['rooms'] ?? NULL) ? $dungeon['rooms'] : [], 'is_array'));
-        if ($rooms === []) {
-          $errors[] = "outline.dungeons[{$dungeon_index}] '{$dungeon_id}' must include rooms.";
-        }
-        foreach ($rooms as $room_index => $room) {
-          $room_id = trim((string) ($room['room_id'] ?? ''));
-          if ($room_id === '') {
-            $errors[] = "outline.dungeons[{$dungeon_index}].rooms[{$room_index}].room_id is required.";
-            continue;
-          }
-          $outline_room_ids[$room_id] = TRUE;
-
-          foreach (array_values(array_filter(array_map('strval', is_array($room['npc_ids'] ?? NULL) ? $room['npc_ids'] : []))) as $npc_id) {
+        foreach (array_values(array_filter((array) ($dungeon['location_targets'] ?? []), 'is_array')) as $location) {
+          foreach (array_values(array_filter(array_map('strval', is_array($location['npc_ids'] ?? NULL) ? $location['npc_ids'] : []))) as $npc_id) {
             $npc_id = trim($npc_id);
             if ($npc_id !== '') {
               $outline_npc_ids[$npc_id] = TRUE;
             }
           }
-          foreach (array_values(array_filter(array_map('strval', is_array($room['item_ids'] ?? NULL) ? $room['item_ids'] : []))) as $item_id) {
+          foreach (array_values(array_filter(array_map('strval', is_array($location['item_ids'] ?? NULL) ? $location['item_ids'] : []))) as $item_id) {
             $item_id = trim($item_id);
             if ($item_id !== '') {
               $outline_item_ids[$item_id] = TRUE;
@@ -1087,14 +1066,9 @@ class StorylineGenerationService {
       }
     }
 
-    foreach (array_keys($outline_dungeon_ids) as $dungeon_id) {
-      if (!isset($assets_by_type['dungeon'][$dungeon_id])) {
-        $errors[] = "generated dungeon '{$dungeon_id}' must be declared in asset_references as asset_type=dungeon.";
-      }
-    }
-    foreach (array_keys($outline_room_ids) as $room_id) {
-      if (!isset($assets_by_type['room'][$room_id])) {
-        $errors[] = "generated room '{$room_id}' must be declared in asset_references as asset_type=room.";
+    foreach (array_keys($outline_district_ids) as $district_id) {
+      if (!isset($assets_by_type['district'][$district_id])) {
+        $errors[] = "generated district '{$district_id}' must be declared in asset_references as asset_type=district.";
       }
     }
     foreach (array_keys($outline_npc_ids) as $npc_id) {
@@ -1241,6 +1215,10 @@ class StorylineGenerationService {
    * Normalize and validate a queued expansion payload loaded from storage.
    */
   protected function normalizeExpansionJobPayload(array $payload): array {
+    if (!is_array($payload['request'] ?? NULL) || trim((string) ($payload['request']['entry_district_id'] ?? '')) === ''
+      || array_key_exists('entry_dungeon_id', $payload['request']) || array_key_exists('entry_room_id', $payload['request'])) {
+      throw new \InvalidArgumentException('Stored storyline expansion job requires the district-based request contract.', 400);
+    }
     $payload['schema_version'] = (string) ($payload['schema_version'] ?? '');
     $payload['campaign_id'] = (int) ($payload['campaign_id'] ?? 0);
     $payload['storyline_id'] = trim((string) ($payload['storyline_id'] ?? ''));
@@ -1298,8 +1276,10 @@ class StorylineGenerationService {
     $goal = $this->normalizeSentence($request['prompt']);
     $canonical_storyline_template_id = 'torment-and-legacy';
     $canonical_quest_template_id = 'tal-accept-the-mission';
-    $canonical_entry_dungeon_id = 'onboarding';
-    $canonical_entry_room_id = 'tal-briefing-room';
+    $canonical_entry_district_id = trim((string) ($request['entry_district_id'] ?? ''));
+    if ($canonical_entry_district_id === '') {
+      throw new \InvalidArgumentException('Storyline bootstrap requires entry_district_id.', 400);
+    }
     $canonical_speaker_id = 'tal-mission-handler';
     $canonical_speaker_name = 'Venture-Captain Celia Arvanxi';
     $canonical_storyline_name = 'Torment and Legacy';
@@ -1309,8 +1289,8 @@ class StorylineGenerationService {
     $quest_template = $this->loadCanonicalQuestTemplateById($canonical_quest_template_id);
     $quest_template['story_impact'] = is_array($quest_template['story_impact'] ?? NULL) ? $quest_template['story_impact'] : [];
     $quest_template['story_impact']['storyline_id'] = $canonical_storyline_template_id;
-    $quest_template['story_impact']['chapter_id'] = $canonical_entry_dungeon_id;
-    $quest_template['story_impact']['scene_id'] = $canonical_entry_room_id;
+    $quest_template['story_impact']['chapter_id'] = $canonical_entry_district_id;
+    $quest_template['story_impact']['scene_id'] = $canonical_entry_district_id . '-arrival';
 
     $outline = [
       'generation_phase' => 'bootstrap',
@@ -1318,18 +1298,17 @@ class StorylineGenerationService {
       'entry_point' => [
         'primary_quest_giver_id' => $request['speaker_npc_id'] !== '' ? $request['speaker_npc_id'] : $canonical_speaker_id,
         'primary_quest_giver_name' => $request['speaker_name'] !== '' ? $request['speaker_name'] : $canonical_speaker_name,
-        'primary_dungeon_id' => $canonical_entry_dungeon_id,
-        'primary_chapter_id' => $canonical_entry_dungeon_id,
-        'primary_scene_id' => $canonical_entry_room_id,
-        'primary_location_id' => $canonical_entry_room_id,
+        'primary_district_id' => $canonical_entry_district_id,
+        'primary_chapter_id' => $canonical_entry_district_id,
+        'primary_scene_id' => $canonical_entry_district_id . '-arrival',
+        'primary_location_id' => $canonical_entry_district_id,
         'introduction_path' => 'direct',
         'detail_summary' => ($request['speaker_name'] !== '' ? $request['speaker_name'] : $canonical_speaker_name) . ' briefs the party on the goal "' . $goal . '" and directs them to the onboarding briefing room.',
       ],
       'entry_dungeon' => [
-        'dungeon_id' => $canonical_entry_dungeon_id,
-        'name' => 'Onboarding',
-        'style' => 'canonical onboarding',
-        'entrance_room_id' => $canonical_entry_room_id,
+        'district_id' => $canonical_entry_district_id,
+        'name' => 'Entry District',
+        'style' => 'canonical district',
         'lead_location_id' => $lead_location_id,
         'lead_location_hint' => 'Start at ' . str_replace('_', ' ', $lead_location_id) . ' and follow the first lead toward the briefing room.',
       ],
@@ -1340,8 +1319,7 @@ class StorylineGenerationService {
           'source_id' => $request['speaker_npc_id'] !== '' ? $request['speaker_npc_id'] : $canonical_speaker_id,
           'mechanism' => 'npc_direction',
           'from_location_id' => $lead_location_id,
-          'target_dungeon_id' => $canonical_entry_dungeon_id,
-          'target_room_id' => $canonical_entry_room_id,
+          'target_district_id' => $canonical_entry_district_id,
           'narrative' => ($request['speaker_name'] !== '' ? $request['speaker_name'] : $canonical_speaker_name) . ' points the party toward the briefing room.',
         ],
       ],
@@ -1376,26 +1354,18 @@ class StorylineGenerationService {
             'notes' => 'The current location where the questgiver gives the first lead.',
           ],
           [
-            'asset_type' => 'dungeon',
-            'asset_id' => $canonical_entry_dungeon_id,
-            'asset_role' => 'entry-dungeon',
-            'chapter_id' => $canonical_entry_dungeon_id,
-            'notes' => 'Canonical onboarding dungeon used for bootstrap.',
-          ],
-          [
-            'asset_type' => 'room',
-            'asset_id' => $canonical_entry_room_id,
-            'asset_role' => 'entrance-room',
-            'chapter_id' => $canonical_entry_dungeon_id,
-            'scene_id' => $canonical_entry_room_id,
-            'notes' => 'Initial storyline entrance room.',
+            'asset_type' => 'district',
+            'asset_id' => $canonical_entry_district_id,
+            'asset_role' => 'entry-district',
+            'chapter_id' => $canonical_entry_district_id,
+            'notes' => 'Canonical entry district used for bootstrap.',
           ],
           [
             'asset_type' => 'npc',
             'asset_id' => $request['speaker_npc_id'] !== '' ? $request['speaker_npc_id'] : $canonical_speaker_id,
             'asset_role' => 'quest-giver',
-            'chapter_id' => $canonical_entry_dungeon_id,
-            'scene_id' => $canonical_entry_room_id,
+            'chapter_id' => $canonical_entry_district_id,
+            'scene_id' => $canonical_entry_district_id . '-arrival',
           ],
         ],
         'contacts' => [
@@ -1409,8 +1379,7 @@ class StorylineGenerationService {
             'availability' => 'available',
             'notes' => 'Questgiver who bootstrapped this storyline.',
             'relationship_state' => [
-              'points_to_dungeon_id' => $canonical_entry_dungeon_id,
-              'points_to_room_id' => $canonical_entry_room_id,
+              'points_to_district_id' => $canonical_entry_district_id,
               'mechanism' => 'npc_direction',
             ],
             'introduces_to' => [],
@@ -1418,26 +1387,26 @@ class StorylineGenerationService {
         ],
         'chapters' => [
           [
-            'chapter_id' => $canonical_entry_dungeon_id,
+            'chapter_id' => $canonical_entry_district_id,
             'name' => 'Onboarding',
             'summary' => 'Reach the first dungeon entrance and commit to the storyline goal.',
             'asset_references' => [
               [
-                'asset_type' => 'dungeon',
-                'asset_id' => $canonical_entry_dungeon_id,
+                'asset_type' => 'district',
+                'asset_id' => $canonical_entry_district_id,
                 'asset_role' => 'chapter-space',
               ],
             ],
             'scenes' => [
               [
-                'scene_id' => $canonical_entry_room_id,
+                'scene_id' => $canonical_entry_district_id . '-arrival',
                 'name' => 'Briefing Room',
                 'summary' => 'The first threshold tied to "' . $goal . '".',
                 'quest_ids' => [$canonical_quest_template_id],
                 'asset_references' => [
                   [
-                    'asset_type' => 'room',
-                    'asset_id' => $canonical_entry_room_id,
+                    'asset_type' => 'district',
+                    'asset_id' => $canonical_entry_district_id,
                     'asset_role' => 'entrance',
                   ],
                 ],
@@ -1505,18 +1474,17 @@ class StorylineGenerationService {
    * Reuse bootstrap identifiers in the first expansion handoff when provided.
    */
   protected function preserveBootstrapAnchors(array $storyline, array $quest_templates, array $request): array {
-    $entry_dungeon_id = trim((string) ($request['entry_dungeon_id'] ?? ''));
-    $entry_room_id = trim((string) ($request['entry_room_id'] ?? ''));
+    $entry_district_id = trim((string) ($request['entry_district_id'] ?? ''));
     $first_quest_id = trim((string) ($request['first_quest_id'] ?? ''));
     $speaker_npc_id = trim((string) ($request['speaker_npc_id'] ?? ''));
     $speaker_name = trim((string) ($request['speaker_name'] ?? ''));
     $lead_location_id = trim((string) ($request['lead_location_id'] ?? ''));
 
-    if ($entry_dungeon_id !== '' && !empty($storyline['chapters'][0])) {
-      $storyline['chapters'][0]['chapter_id'] = $entry_dungeon_id;
+    if ($entry_district_id !== '' && !empty($storyline['chapters'][0])) {
+      $storyline['chapters'][0]['chapter_id'] = $entry_district_id;
     }
-    if ($entry_room_id !== '' && !empty($storyline['chapters'][0]['scenes'][0])) {
-      $storyline['chapters'][0]['scenes'][0]['scene_id'] = $entry_room_id;
+    if ($entry_district_id !== '' && !empty($storyline['chapters'][0]['scenes'][0])) {
+      $storyline['chapters'][0]['scenes'][0]['scene_id'] = $entry_district_id . '-arrival';
     }
     if ($first_quest_id !== '' && !empty($storyline['chapters'][0]['scenes'][0])) {
       $storyline['chapters'][0]['scenes'][0]['quest_ids'] = [$first_quest_id];
@@ -1529,49 +1497,32 @@ class StorylineGenerationService {
     if ($speaker_name !== '' && !empty($storyline['contacts'][0])) {
       $storyline['contacts'][0]['display_name'] = $speaker_name;
     }
-    if ($entry_dungeon_id !== '' && !empty($storyline['contacts'][0]['relationship_state']) && is_array($storyline['contacts'][0]['relationship_state'])) {
-      $storyline['contacts'][0]['relationship_state']['points_to_dungeon_id'] = $entry_dungeon_id;
-    }
-    if ($entry_room_id !== '' && !empty($storyline['contacts'][0]['relationship_state']) && is_array($storyline['contacts'][0]['relationship_state'])) {
-      $storyline['contacts'][0]['relationship_state']['points_to_room_id'] = $entry_room_id;
+    if ($entry_district_id !== '' && !empty($storyline['contacts'][0]['relationship_state']) && is_array($storyline['contacts'][0]['relationship_state'])) {
+      unset($storyline['contacts'][0]['relationship_state']['points_to_dungeon_id'], $storyline['contacts'][0]['relationship_state']['points_to_room_id']);
+      $storyline['contacts'][0]['relationship_state']['points_to_district_id'] = $entry_district_id;
     }
 
     foreach ((array) ($storyline['asset_references'] ?? []) as $index => $reference) {
       if (!is_array($reference)) {
         continue;
       }
-      if ($entry_dungeon_id !== '' && (string) ($reference['asset_type'] ?? '') === 'dungeon' && $index === 0) {
-        $storyline['asset_references'][$index]['asset_id'] = $entry_dungeon_id;
-        $storyline['asset_references'][$index]['chapter_id'] = $entry_dungeon_id;
-      }
-      if ($entry_room_id !== '' && (string) ($reference['asset_type'] ?? '') === 'room' && (($reference['scene_id'] ?? '') !== '' || ($reference['asset_role'] ?? '') === 'entrance-room')) {
-        $storyline['asset_references'][$index]['asset_id'] = $entry_room_id;
-        $storyline['asset_references'][$index]['scene_id'] = $entry_room_id;
-        if ($entry_dungeon_id !== '') {
-          $storyline['asset_references'][$index]['chapter_id'] = $entry_dungeon_id;
-        }
-        break;
+      if ($entry_district_id !== '' && (string) ($reference['asset_type'] ?? '') === 'district') {
+        $storyline['asset_references'][$index]['asset_id'] = $entry_district_id;
+        $storyline['asset_references'][$index]['chapter_id'] = $entry_district_id;
       }
     }
 
     $outline = is_array($storyline['metadata']['generated_outline'] ?? NULL) ? $storyline['metadata']['generated_outline'] : [];
-    if ($entry_dungeon_id !== '' && !empty($outline['dungeons'][0])) {
-      $outline['dungeons'][0]['dungeon_id'] = $entry_dungeon_id;
-    }
-    if ($entry_room_id !== '' && !empty($outline['dungeons'][0])) {
-      $outline['dungeons'][0]['entrance_room_id'] = $entry_room_id;
-      if (!empty($outline['dungeons'][0]['rooms'][0]) && is_array($outline['dungeons'][0]['rooms'][0])) {
-        $outline['dungeons'][0]['rooms'][0]['room_id'] = $entry_room_id;
-      }
+    if ($entry_district_id !== '' && !empty($outline['entry_dungeon'])) {
+      unset($outline['entry_dungeon']['dungeon_id'], $outline['entry_dungeon']['entrance_room_id'], $outline['entry_dungeon']['rooms']);
+      $outline['entry_dungeon']['district_id'] = $entry_district_id;
     }
     if ($lead_location_id !== '' && !empty($outline['progression_connectors'][0])) {
       $outline['progression_connectors'][0]['from_location_id'] = $lead_location_id;
     }
-    if ($entry_dungeon_id !== '' && !empty($outline['progression_connectors'][0])) {
-      $outline['progression_connectors'][0]['target_dungeon_id'] = $entry_dungeon_id;
-    }
-    if ($entry_room_id !== '' && !empty($outline['progression_connectors'][0])) {
-      $outline['progression_connectors'][0]['target_room_id'] = $entry_room_id;
+    if ($entry_district_id !== '' && !empty($outline['progression_connectors'][0])) {
+      unset($outline['progression_connectors'][0]['target_dungeon_id'], $outline['progression_connectors'][0]['target_room_id']);
+      $outline['progression_connectors'][0]['target_district_id'] = $entry_district_id;
     }
     if ($speaker_npc_id !== '' && !empty($outline['progression_connectors'][0])) {
       $outline['progression_connectors'][0]['source_id'] = $speaker_npc_id;

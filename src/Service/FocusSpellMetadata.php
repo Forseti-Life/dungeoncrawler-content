@@ -6,14 +6,14 @@ namespace Drupal\dungeoncrawler_content\Service;
  * Shared metadata for canonical focus spell runtime behavior.
  *
  * This keeps lightweight focus-pool and class-specific API metadata out of
- * CharacterManager now that spell definitions are registry-backed.
+ * the legacy character facade now that spell definitions are registry-backed.
  */
 final class FocusSpellMetadata {
 
   /**
    * Class-level focus pool defaults.
    */
-  private const FOCUS_POOLS = [
+  public const FOCUS_POOLS = [
     'oracle' => [
       'start' => 2,
       'cap' => 3,

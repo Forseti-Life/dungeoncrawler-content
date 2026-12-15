@@ -25,9 +25,9 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261211-move-contract-1';
-import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261211-move-observability-1';
-import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261206-los-2';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261215-hex-elevation-25d-1';
+import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261215-hex-elevation-25d-1';
+import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261215-hex-elevation-25d-1';
 import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261206-explore-controls-1';
 import { EncounterSystem } from './systems/EncounterSystem.js?v=20261205-protect-companion-1';
 import { NavigationSystem } from './systems/NavigationSystem.js?v=20261211-hydration-simplify-1';
@@ -45,10 +45,10 @@ import { StatusPanel } from './panels/StatusPanel.js?v=20261109-visible-runtime-
 import { normalizeInventoryState } from './utils/inventory-utils.js';
 import { normalizeQuestSummaryPayload } from './utils/quest-utils.js?v=20261115-quest-goals-4';
 import { normalizeAuthoritativeStateActorRef } from './utils/authoritative-state-utils.js';
-import { GameShellFetchBridge } from './shell/GameShellFetchBridge.js?v=20261211-r10-merchant-scope-1';
+import { GameShellFetchBridge } from './shell/GameShellFetchBridge.js?v=20261213-room-id-canonical-1';
 import { GameShellCampaignSettingsCoordinator } from './shell/GameShellCampaignSettingsCoordinator.js?v=20261207-storyline-attachment-1';
 import { GameShellTargetPickController } from './shell/GameShellTargetPickController.js';
-import { GameShellQuestCoordinator } from './shell/GameShellQuestCoordinator.js?v=20261206-los-2';
+import { GameShellQuestCoordinator } from './shell/GameShellQuestCoordinator.js?v=20261214-district-visibility-1';
 import { GameShellRoomGenerationCoordinator } from './shell/GameShellRoomGenerationCoordinator.js';
 import { SpriteService } from '../SpriteService.js?v=20260828-v5-map-actor-portraits-1';
 import { GameCoordinator } from '../game-coordinator/GameCoordinator.js?v=20261129-pinned-state-identity-1';
@@ -104,7 +104,7 @@ import {
   _buildRenderableProjectionKey,
   _buildLogicalActorIdentityKey,
   _buildRuntimeBundleQueryForRoom,
-} from './shell/GameShellProjectionHelpers.js?v=20261211-navigation-tdz-1';
+} from './shell/GameShellProjectionHelpers.js?v=20261214-district-visibility-1';
 /** Canvas config defaults — matches old hexmap behavior.config */
 const DEFAULT_CANVAS_CONFIG = {
   hexSize: 30,
@@ -3016,19 +3016,41 @@ export class GameShell {
 
   // --- ported from hexmap.js ---
   resolveActiveRoomId() {
-    const visualRoomId = this.mapVisualState?.map_meta?.active_room_id
-      || Object.keys(this.mapVisualState?.topology?.rooms || {})[0]
-      || null;
-    return visualRoomId || this.activeRoomId || this.state?.activeRoomId || this.launchContext?.room_id || null;
+    const rooms = this.mapVisualState?.topology?.rooms;
+    const roomKeys = rooms && typeof rooms === 'object' ? Object.keys(rooms) : [];
+    const candidates = [
+      String(this.mapVisualState?.map_meta?.active_room_id || '').trim(),
+      String(this.activeRoomId || '').trim(),
+      String(this.state?.activeRoomId || '').trim(),
+      String(this.launchContext?.room_id || '').trim(),
+    ].filter(Boolean);
+
+    if (roomKeys.length === 0) {
+      return candidates[0] || null;
+    }
+
+    for (const candidate of candidates) {
+      if (Object.prototype.hasOwnProperty.call(rooms, candidate)) {
+        return candidate;
+      }
+    }
+
+    return roomKeys[0] || null;
   }
 
   _syncActiveRoomAuthorityFromRuntimePayload() {
+    const rooms = this.mapVisualState?.topology?.rooms;
+    const roomKeys = rooms && typeof rooms === 'object' ? Object.keys(rooms) : [];
     const runtimeRoomId = String(
       this.dungeonData?.active_room_id
       || this.dungeonData?.current_room_id
       || ''
     ).trim();
-    if (runtimeRoomId !== '') {
+    const runtimeRoomIsKnown = runtimeRoomId !== '' && (
+      roomKeys.length === 0
+      || Object.prototype.hasOwnProperty.call(rooms, runtimeRoomId)
+    );
+    if (runtimeRoomIsKnown) {
       if (!this.mapVisualState || typeof this.mapVisualState !== 'object') {
         this.mapVisualState = {};
       }
@@ -3036,12 +3058,13 @@ export class GameShell {
         this.mapVisualState.map_meta = {};
       }
       this.mapVisualState.map_meta.active_room_id = runtimeRoomId;
+    } else if (runtimeRoomId !== '') {
+      console.warn('[GameShell] Ignoring runtime active_room_id not present in visual topology', {
+        runtimeRoomId,
+        knownRoomIds: roomKeys.slice(0, 20),
+      });
     }
-    this.activeRoomId =
-      this.mapVisualState?.map_meta?.active_room_id
-      || this.launchContext?.room_id
-      || this.activeRoomId
-      || null;
+    this.activeRoomId = this.resolveActiveRoomId();
   }
 
   // --- ported from hexmap.js ---

@@ -22,7 +22,6 @@ function assert(condition, message) {
   }
 }
 
-const hexmapSource = fs.readFileSync(path.resolve(__dirname, '../js/hexmap.js'), 'utf8');
 const hexmapV2Source = fs.readFileSync(path.resolve(__dirname, '../js/hexmap-v2.js'), 'utf8');
 const gameShellSource = require('./helpers/js-source.js').readGameShellSource();
 const actionRailPanelSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/panels/ActionRailPanel.js'), 'utf8');
@@ -38,57 +37,19 @@ const explorationPhaseSource = fs.readFileSync(path.resolve(__dirname, '../src/S
 const encounterPhaseSource = require('./helpers/php-source.js').readEncounterPhaseHandlerSource();
 
 console.log('\n=== Action rail Search bindings ===');
-assert(
-  hexmapSource.includes('handleActionRailDirectAction(actionKey, button = null)')
-    && hexmapSource.includes("if (actionKey === 'search') {\n        this.executeDirectSearch(button);"),
-  'legacy action rail Search direct action executes the shared search handler'
-);
 // Pinning literal tokens made this assertion break on every legitimate bump.
 // The durable invariant is ordering: a browser that has GameCoordinator.js
 // cached under a stale token never observes a newer nested import token, so the
 // outer token must never be older than the nested one it carries.
 {
   const coordinatorSource = fs.readFileSync(path.resolve(__dirname, '../js/game-coordinator/GameCoordinator.js'), 'utf8');
-  const outerToken = (hexmapSource.match(/\.\/game-coordinator\/GameCoordinator\.js\?v=([0-9a-z-]+)/) || [])[1] || '';
+  const outerToken = (gameShellSource.match(/\.\.\/game-coordinator\/GameCoordinator\.js\?v=([0-9a-z-]+)/) || [])[1] || '';
   const innerToken = (coordinatorSource.match(/\.\/GameCoordinatorApi\.js\?v=([0-9a-z-]+)/) || [])[1] || '';
   assert(
     outerToken !== '' && innerToken !== '' && outerToken >= innerToken,
-    'legacy nested coordinator imports are cache-busted when Search contracts change'
+    'v2 nested coordinator imports are cache-busted when Search contracts change'
   );
 }
-assert(
-  hexmapSource.includes("search_mode: 'explicit'")
-    && hexmapSource.includes('character_id: characterId')
-    && hexmapSource.includes('runtimeContext.campaignId || hexmap?.resolveCampaignId?.() || null')
-    && hexmapSource.includes('|| phaseSnapshot?.actionContract?.actor_id')
-    && hexmapSource.includes('|| phaseSnapshot?.turn?.entity')
-    && !hexmapSource.includes('await fetch(`/api/game/${campaignId}/state`')
-    && !hexmapSource.includes('explicit_search: true')
-    && !hexmapSource.includes('perception_bonus: perceptionBonus')
-    && !hexmapSource.includes('searches the room.'),
-  'legacy explicit Search sends standardized search params without client state fallback fetches'
-);
-assert(
-  hexmapSource.includes("const actionSearchBtn = document.getElementById('action-search');")
-    && hexmapSource.includes("addTrackedListener(actionSearchBtn, 'click', async function ()"),
-  'standalone #action-search button has a click binding'
-);
-assert(
-  hexmapSource.includes('const canSearchExplorationRoom = Boolean(')
-    && hexmapSource.includes('const canInteract = canAct || canSearchExplorationRoom;'),
-  'standalone Search remains enabled for active exploration-room actors without combat turns'
-);
-assert(
-  hexmapSource.includes('runtimeContext?.characterId')
-    && hexmapSource.includes('hexmap?.launchContext?.character_id'),
-  'action rail resolves character id from launch/runtime context before character-sheet hydration'
-);
-assert(
-  hexmapSource.includes('resolveLaunchCharacterRuntimeContext: function ()')
-    && hexmapSource.includes('campaignId: this.resolveCampaignId()')
-    && hexmapSource.includes('roomId: this.resolveActiveRoomId(),'),
-  'legacy runtime context resolves campaign/room ids from canonical fallback sources'
-);
 assert(
   actionRailContextServiceSource.includes("const contractActorRef = String(phaseSnapshot?.actionContract?.actor_id || '').trim();")
     && actionRailContextServiceSource.includes('const hasTurnScopedAction = availableActions.some((entry) => [')

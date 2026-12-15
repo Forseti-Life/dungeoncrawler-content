@@ -98,6 +98,26 @@
   margin-bottom: 0.75rem;
 }
 
+[data-world-create][data-working="true"]::after,
+[data-world-create][aria-busy="true"]::after {
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-left: 0.5rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  content: "";
+  vertical-align: -0.15rem;
+  animation: world-district-working 0.8s linear infinite;
+}
+
+@keyframes world-district-working {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .world-editor .district-world-map__cell {
   border: 1px solid #94a3b8;
   border-radius: 6px;
@@ -117,4 +137,15 @@
 
 .world-editor__cell {
   margin-top: 1rem;
+}
+.world-editor__primary-action--map {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.world-editor__action-wait {
+  color: #6b5a34;
 }

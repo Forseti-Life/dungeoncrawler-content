@@ -56,7 +56,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ]];
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT, owner_uid INTEGER, revision INTEGER, status TEXT, updated_at INTEGER, draft_payload TEXT, payload_hash TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT, owner_uid INTEGER, revision INTEGER, status TEXT, active_storyline_key TEXT, updated_at INTEGER, draft_payload TEXT, payload_hash TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_storyline_draft_revisions} (draft_id TEXT, revision INTEGER, owner_uid INTEGER, draft_payload TEXT, payload_hash TEXT, created_at INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, character_data TEXT)');
     $original = '{"canonical_actor_version":"1.0.0","institution_refs":[]}';
@@ -78,13 +78,14 @@ class StorylineDraftPatchTest extends UnitTestCase {
         $this->createMock(UuidInterface::class), $time,
         NULL, NULL, NULL, NULL, $library, NULL, NULL, $this->createMock(ActorDefinitionMirror::class),
       ])
-      ->onlyMethods(['getDraft', 'summarizeDraftStatus'])->getMock();
+      ->onlyMethods(['getDraft', 'summarizeDraftStatus', 'persistedDraftStatus'])->getMock();
     $service->method('getDraft')->willReturnCallback(static function () use ($database): array {
       $row = $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')->fields('d')->execute()->fetchAssoc();
       $row['payload'] = json_decode($row['draft_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
       return $row;
     });
     $service->method('summarizeDraftStatus')->willReturn([]);
+    $service->method('persistedDraftStatus')->willReturn([]);
     $payload = $draft['payload'];
     $payload['objects']['actors']['generation_specs'][0]['affiliations'] = [
       ['institution_id' => $institution_id, 'standing' => 'member'],
@@ -95,6 +96,12 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('village-watch', $contacts[0]['source_asset_id']);
     unset($payload['objects']['actors']['generation_specs'][0]['affiliations']);
     $service->saveDraft('draft-1', 13, $payload);
+    $snapshots = $database->select('dungeoncrawler_content_storyline_draft_revisions', 'r')
+      ->fields('r', ['revision'])
+      ->condition('draft_id', 'draft-1')
+      ->execute()
+      ->fetchCol();
+    $this->assertSame(['14'], array_map('strval', $snapshots));
     $this->assertSame($original, $database->select('dc_campaign_characters', 'c')
       ->fields('c', ['character_data'])->condition('id', 42)->execute()->fetchField());
   }
@@ -105,7 +112,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
   public function testLatestDraftUsesMostRecentRevisionWhenEditsShareASecond(): void {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (id INTEGER PRIMARY KEY, draft_id TEXT, source_template_id TEXT, published_template_id TEXT, revision INTEGER, status TEXT, updated_at INTEGER)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (id INTEGER PRIMARY KEY, draft_id TEXT, source_template_id TEXT, published_template_id TEXT, revision INTEGER, status TEXT, active_storyline_key TEXT, draft_payload TEXT, updated_at INTEGER)');
     $database->query('CREATE TABLE {dungeoncrawler_content_storyline_draft_revisions} (id INTEGER PRIMARY KEY, draft_id TEXT, revision INTEGER)');
     foreach ([[1, 'older-draft', 2], [2, 'newer-draft', 1]] as [$id, $draft_id, $revision]) {
       $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
@@ -114,6 +121,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
         'source_template_id' => 'story',
         'revision' => $revision,
         'status' => 'editing',
+        'active_storyline_key' => hash('sha256', 'story'),
+        'draft_payload' => json_encode(['storyline_id' => 'story'], JSON_THROW_ON_ERROR),
         'updated_at' => 100,
       ])->execute();
     }
@@ -130,8 +139,18 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $account = $this->createMock(AccountProxyInterface::class);
     $account->method('id')->willReturn(1);
     $account->method('hasPermission')->willReturn(TRUE);
+    $storylines = $this->createMock(StorylineManagerService::class);
+    $storylines->method('getTemplate')->with('story')->willReturn([
+      'template_id' => 'story',
+      'name' => 'Story',
+      'synopsis' => '',
+      'template_data' => [
+        'template_id' => 'story',
+        'name' => 'Story',
+      ],
+    ]);
     $service = new class(
-      $database, $this->createMock(StorylineManagerService::class), $account,
+      $database, $storylines, $account,
       $this->createMock(UuidInterface::class), $this->createMock(TimeInterface::class)
     ) extends StorylineAuthoringDraftService {
 
@@ -250,7 +269,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
   }
 
   /**
-   * Every materialized scene needs a nonempty room reference.
+   * Every materialized scene needs a district or nonempty room reference.
    */
   public function testSceneRoomAssignmentsAreValidated(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'roomSceneFindings');
@@ -272,12 +291,12 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ]]]];
 
     $findings = $method->invoke(NULL, $payload, $definition);
-    $this->assertSame(['room_scene_unknown', 'scene_room_missing', 'scene_room_missing'], array_column($findings, 'code'));
+    $this->assertSame(['room_scene_unknown', 'scene_location_missing', 'scene_location_missing'], array_column($findings, 'code'));
     $this->assertSame(['unknown', 'missing', 'blank'], array_column($findings, 'scene_id'));
     $this->assertSame(['error', 'error', 'error'], array_column($findings, 'severity'));
 
     $definition['chapters'][0]['scenes'][1]['asset_references'][] = ['asset_type' => 'room', 'asset_id' => 'room-b'];
-    $definition['chapters'][0]['scenes'][2]['asset_references'][] = ['asset_type' => 'room', 'asset_id' => 'room-a'];
+    $definition['chapters'][0]['scenes'][2]['asset_references'][] = ['asset_type' => 'district', 'asset_id' => 'district-a'];
     $payload['objects']['rooms']['generation_specs'][1]['scene_id'] = 'missing';
     $this->assertSame([], $method->invoke(NULL, $payload, $definition));
   }
@@ -301,7 +320,154 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $findings = (new \ReflectionMethod($service, 'roomSceneFindings'))->invoke(NULL, $payload, $definition);
 
     $this->assertSame(['unassigned'], array_column($findings, 'scene_id'));
-    $this->assertSame(['scene_room_missing'], array_column($findings, 'code'));
+    $this->assertSame(['scene_location_missing'], array_column($findings, 'code'));
+  }
+
+  public function testChapterDistrictLocatesScenesWithoutRoomGroupings(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'roomSceneFindings');
+    $payload = [
+      'process_flow' => ['journal_entries' => [['scene_id' => 'opening', 'title' => 'Opening']]],
+      'objects' => ['rooms' => ['generation_specs' => []]],
+    ];
+    $definition = ['chapters' => [[
+      'chapter_id' => 'chapter-1',
+      'asset_references' => [],
+      'scenes' => [['scene_id' => 'opening', 'asset_references' => []]],
+    ]], 'asset_references' => [[
+      'asset_type' => 'district',
+      'asset_id' => 'rocks',
+      'chapter_id' => 'chapter-1',
+      'scene_id' => '',
+    ]]];
+
+    $this->assertSame([], $method->invoke(NULL, $payload, $definition));
+  }
+
+  public function testOnlyOptionalProgressDeferralsCanCarryValidationForward(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'isProgressDeferralOnly');
+    $check = StorylineAuthoringDraftService::deferrableProgressChecks()[0];
+
+    $this->assertTrue($method->invoke(NULL, [[
+      'type' => 'set',
+      'path' => '/process_flow/narrative_architecture/deferred_checks',
+      'value' => [$check],
+    ]]));
+    $this->assertFalse($method->invoke(NULL, [[
+      'type' => 'set',
+      'path' => '/process_flow/narrative_architecture/deferred_checks',
+      'value' => ['scene_room_missing'],
+    ]]));
+    $this->assertFalse($method->invoke(NULL, [[
+      'type' => 'set',
+      'path' => '/title',
+      'value' => 'Changed title',
+    ]]));
+  }
+
+  public function testCleanDraftObjectsArePendingPublicationNotWarnings(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'draftPendingPublication');
+    $item_warning = '[entity_type_contracts:item] asset_references[1] (new-item): referenced item is missing from canonical registry.';
+    $actor_warning = '[entity_type_contracts:npc] asset_references[0] (actor-1): referenced NPC-like entity was not found in canonical character templates or registry.';
+    $district_warning = '[entity_type_contracts:district] asset_references[2] (new-district): referenced district is missing from canonical district storage.';
+    [$pending, $messages] = $method->invoke(NULL, [
+      'objects' => [
+        'actors' => ['generation_specs' => [['actor_id' => 'actor-1']]],
+        'dungeons' => ['generation_specs' => [['dungeon_id' => 'new-district']]],
+        'items' => ['generation_specs' => [['item_id' => 'new-item']]],
+        'rooms' => ['generation_specs' => []],
+      ],
+    ], [
+      'entity_type_contracts' => [
+        'errors' => [$actor_warning, $item_warning, $district_warning],
+      ],
+      'actor_character_sheets' => [
+        'errors' => ['Actor "actor-1" has no linked character sheet.'],
+      ],
+      'district_room_validation' => [
+        'errors' => ['District "new-district" is not validation-clean.'],
+      ],
+    ]);
+
+    $this->assertSame([[
+      'entity_type' => 'item',
+      'entity_id' => 'new-item',
+      'message' => 'New item (item) is authored and pending canonical publication.',
+    ]], $pending);
+    $this->assertSame([$item_warning => TRUE], $messages);
+  }
+
+  public function testSimpleTaskObjectiveBecomesOneKnownCompletionApproach(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'buildQuestlineFromTaskRows');
+    $service = (new \ReflectionClass(StorylineAuthoringDraftService::class))->newInstanceWithoutConstructor();
+    $questline = $method->invoke(
+      $service,
+      [[
+        'task_id' => 'available',
+        'chapter_id' => 'chapter',
+        'scene_id' => 'scene',
+        'status' => 'available',
+        'goal_text' => 'Collect all seven rocks',
+      ]],
+      [],
+      [[
+        'task_id' => 'available',
+        'objective_id' => 'collect-rocks',
+      ]],
+    );
+
+    $choice = $questline['quest_nodes'][0]['choices'][0];
+    $this->assertTrue($choice['terminal']);
+    $this->assertSame(['collect-rocks'], $choice['approach']['objective_ids']);
+    $this->assertSame('known', $choice['approach']['visibility']);
+    $this->assertSame('Collect all seven rocks', $choice['approach']['outcome_label']);
+    $this->assertSame('', $choice['target_quest_id']);
+  }
+
+  public function testPrimaryDistrictIsTheOnlyRequiredStorylineDistrict(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'primaryDistrictId');
+    $payload = [
+      'entry_location_id' => 'side',
+      'objects' => ['dungeons' => ['generation_specs' => [
+        ['dungeon_id' => 'main'],
+        ['dungeon_id' => 'side'],
+      ]]],
+    ];
+    $this->assertSame('side', $method->invoke(NULL, $payload));
+    unset($payload['entry_location_id']);
+    $this->assertSame('main', $method->invoke(NULL, $payload));
+  }
+
+  public function testDraftDistrictAndRoomPlacementsProjectAsDistrictAssets(): void {
+    [$service, $draft] = $this->fixture();
+    $payload = $draft['payload'];
+    $payload['objects']['dungeons']['generation_specs'] = [[
+      'dungeon_id' => 'ashwick',
+      'chapter_id' => 'storyline-chapter',
+      'purpose' => 'City district',
+    ]];
+    $payload['objects']['rooms']['generation_specs'] = [[
+      'room_id' => 'market',
+      'dungeon_id' => 'ashwick',
+      'chapter_id' => 'storyline-chapter',
+      'scene_id' => 'scene-opening',
+    ]];
+    $payload['entry_location_id'] = 'market';
+    $definition = (new \ReflectionMethod($service, 'buildTemplateDefinitionFromDraftPayload'))
+      ->invoke($service, $payload);
+    $district = array_values(array_filter(
+      $definition['asset_references'],
+      static fn(array $reference): bool => ($reference['asset_type'] ?? '') === 'district',
+    ))[0];
+    $room = array_values(array_filter(
+      $definition['asset_references'],
+      static fn(array $reference): bool => ($reference['asset_type'] ?? '') === 'room',
+    ))[0];
+    $this->assertSame('ashwick', $district['asset_id']);
+    $this->assertSame('ashwick', $room['link_data']['district_id']);
+    $this->assertSame(
+      'ashwick',
+      $definition['metadata']['generated_outline']['entry_point']['primary_district_id'],
+    );
   }
 
   public function testGeneratedStorylineContactsShareRuntimeMaterializationInvariant(): void {
@@ -1648,22 +1814,22 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $validation = $service->validateDraft('storyline-draft');
     $stage = array_values(array_filter(
       $validation['stages'],
-      static fn(array $candidate): bool => ($candidate['stage'] ?? '') === 'dungeon_room_validation',
+      static fn(array $candidate): bool => ($candidate['stage'] ?? '') === 'district_room_validation',
     ))[0];
     $findings = $stage['findings'];
     $this->assertSame([
       $owner_finding + [
         'source_owner' => 'DungeonEditorService',
-        'storyline_dungeon_id' => 'district-central',
+        'storyline_district_id' => 'district-central',
         'guidance_route' => 'dungeon_editor',
       ],
       [
         'severity' => 'error',
-        'code' => 'storyline_dungeon_invalid',
-        'entity_type' => 'dungeon',
+        'code' => 'storyline_district_invalid',
+        'entity_type' => 'district',
         'entity_id' => 'district-central',
         'completion_percent' => 25,
-        'message' => 'Dungeon "district-central" is not validation-clean and is 25% complete.',
+        'message' => 'District "district-central" is not validation-clean and is 25% complete.',
         'route' => 'dungeon_editor',
       ],
     ], $findings);
@@ -1677,7 +1843,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     );
     $this->assertSame('storyline-draft-status-v1', $state['schema_version']);
     $this->assertSame($findings[0], $state['hierarchy']['findings'][0]);
-    $this->assertSame('storyline_dungeon_invalid', $state['hierarchy']['findings'][1]['code']);
+    $this->assertSame('storyline_district_invalid', $state['hierarchy']['findings'][1]['code']);
   }
 
   /**
@@ -1988,7 +2154,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('draft_operation', $routes['questline_progression']);
     $this->assertSame('draft_operation', $routes['objective_control_chain']);
     $this->assertSame('draft_operation', $routes['task_contracts']);
-    $this->assertSame('dungeon_editor', $routes['authored_room_dungeon_bindings']);
+    $this->assertSame('dungeon_editor', $routes['authored_room_district_bindings']);
     $this->assertSame('draft_operation', $routes['authored_questline_edges']);
   }
 

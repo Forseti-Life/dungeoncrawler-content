@@ -36,7 +36,7 @@ class StorylineHandoffSchemaDefinitionTest extends UnitTestCase {
     $this->assertIsArray($schema);
     $this->assertContains('schema_version', $schema['required'] ?? []);
     $this->assertContains('request', $schema['required'] ?? []);
-    $this->assertContains('entry_dungeon_id', $schema['properties']['request']['required'] ?? []);
+    $this->assertContains('entry_district_id', $schema['properties']['request']['required'] ?? []);
     $this->assertContains('first_quest_id', $schema['properties']['request']['required'] ?? []);
   }
 

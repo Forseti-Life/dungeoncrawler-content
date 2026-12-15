@@ -19,7 +19,6 @@ final class SummonedCreatureService {
     private readonly Connection $database,
     private readonly CanonicalDefinitionService $definitions,
     private readonly CombatEncounterStore $encounters,
-    private readonly ActorRuntimeStateStore $actorRuntime,
     private readonly RelationshipManagerService $relationships,
     private readonly ActorCommandProcessor $actorCommands,
     private readonly AccountInterface $principal,
@@ -393,10 +392,6 @@ final class SummonedCreatureService {
           ],
         ],
       ];
-      $this->actorRuntime->syncFromEntities(
-        $campaign_id,
-        [$runtime_entity]
-      );
       $participant_id = $this->encounters->upsertParticipant(
         $encounter_id,
         [
@@ -525,15 +520,6 @@ final class SummonedCreatureService {
       if ($participant_ids !== []) {
         $this->database->delete('combat_participants')
           ->condition('id', $participant_ids, 'IN')
-          ->execute();
-      }
-      if ($instance_ids !== []
-        && $this->database->schema()->tableExists(
-          'dc_campaign_actor_runtime_state'
-        )) {
-        $this->database->delete('dc_campaign_actor_runtime_state')
-          ->condition('campaign_id', $campaign_id)
-          ->condition('actor_instance_id', $instance_ids, 'IN')
           ->execute();
       }
       if ($instance_ids !== []) {

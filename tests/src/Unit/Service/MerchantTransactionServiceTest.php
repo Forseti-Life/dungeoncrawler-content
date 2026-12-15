@@ -6,6 +6,8 @@ use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
 use Drupal\dungeoncrawler_content\Service\MerchantBotService;
 use Drupal\dungeoncrawler_content\Service\MerchantTransactionService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -15,6 +17,37 @@ use Drupal\Tests\UnitTestCase;
  * @group merchant
  */
 class MerchantTransactionServiceTest extends UnitTestCase {
+
+  public function testMerchantLocationUsesCharacterPositionNotStaleActorPayload(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, type TEXT, character_id INTEGER, instance_id TEXT, name TEXT, position_h3 TEXT, character_data TEXT, state_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_actor_runtime_state} (campaign_id INTEGER, actor_instance_id TEXT, entity_payload TEXT)');
+    $old_cell = '8e754e64992d6df';
+    $new_cell = '8e0326233ab03a7';
+    $old_district = H3SpatialHelper::h3CellParent($old_cell, 10);
+    $new_district = H3SpatialHelper::h3CellParent($new_cell, 10);
+    $this->assertNotSame($old_district, $new_district);
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 1, 'campaign_id' => 22, 'type' => 'npc', 'character_id' => 1,
+      'instance_id' => 'npc_tavern_keeper', 'name' => 'Keeper', 'position_h3' => $new_cell,
+      'character_data' => '{}', 'state_data' => '{"content_id":"tavern_keeper"}',
+    ])->execute();
+    $database->insert('dc_campaign_actor_runtime_state')->fields([
+      'campaign_id' => 22, 'actor_instance_id' => 'npc_tavern_keeper',
+      'entity_payload' => json_encode(['placement' => ['h3_index_res14' => $old_cell]], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $service = new MerchantTransactionServiceTestDouble(
+      $database,
+      $this->createMock(MerchantBotService::class),
+      $this->createMock(InventoryManagementService::class),
+    );
+
+    $this->assertSame('npc_tavern_keeper', $service->exposeLoadMerchantNpc(22, $new_district, 'npc_tavern_keeper')['instance_id']);
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('Merchant is not in the active district.');
+    $service->exposeLoadMerchantNpc(22, $old_district, 'npc_tavern_keeper');
+  }
 
   /**
    * Verifies tavern-keeper runtime metadata is recognized as merchant-capable.
@@ -514,6 +547,10 @@ class MerchantTransactionServiceTestDouble extends MerchantTransactionService {
   public ?array $merchantOverride = NULL;
 
   public ?array $contextOverride = NULL;
+
+  public function exposeLoadMerchantNpc(int $campaign_id, string $district_id, string $merchant_ref): array {
+    return $this->loadMerchantNpc($campaign_id, $district_id, $merchant_ref);
+  }
 
   /**
    * Exposes npcLooksLikeMerchant for unit coverage.

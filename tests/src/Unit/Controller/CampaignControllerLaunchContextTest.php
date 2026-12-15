@@ -9,11 +9,20 @@ use Drupal\Core\Routing\UrlGeneratorInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Controller\CampaignController;
 use Drupal\dungeoncrawler_content\Exception\StorylineSyncContractException;
+use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
+use Drupal\dungeoncrawler_content\Service\CampaignLifecycleService;
 use Drupal\dungeoncrawler_content\Service\CampaignMembershipService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterBuilder;
+use Drupal\dungeoncrawler_content\Service\CharacterCreationService;
+use Drupal\dungeoncrawler_content\Service\CharacterQuickPlayBuilder;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
+use Drupal\dungeoncrawler_content\Service\GameCoordinatorService;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
+use Drupal\dungeoncrawler_content\Service\NavigationService;
 use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
+use Drupal\dungeoncrawler_content\Service\RuntimeBootstrapService;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -36,7 +45,7 @@ class CampaignControllerLaunchContextTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaigns} (id INTEGER, uid INTEGER, name TEXT, status TEXT, changed INTEGER)');
-    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, state_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, uuid TEXT, uid INTEGER, campaign_id INTEGER, character_id INTEGER, instance_id TEXT, role TEXT, type TEXT, status INTEGER, state_data TEXT)');
     $db->insert('dc_campaigns')->fields([
       'id' => 1,
       'uid' => 1,
@@ -65,6 +74,12 @@ class CampaignControllerLaunchContextTest extends UnitTestCase {
        */
       public function __construct(Connection $database, private AccountInterface $account) {
         $this->database = $database;
+        $this->time = new class implements \Drupal\Component\Datetime\TimeInterface {
+          public function getCurrentTime(): int { return 100; }
+          public function getRequestTime(): int { return 100; }
+          public function getRequestMicroTime(): int|float { return 100; }
+          public function getCurrentMicroTime(): int|float { return 100; }
+        };
       }
 
       /**
@@ -83,6 +98,11 @@ class CampaignControllerLaunchContextTest extends UnitTestCase {
     $generator = $this->createMock(UrlGeneratorInterface::class);
     $generator->method('generateFromRoute')->willReturn('/archived');
     $container->set('url_generator', $generator);
+    $container->set('cache_tags.invalidator', $this->createMock(\Drupal\Core\Cache\CacheTagsInvalidatorInterface::class));
+    $logger_factory = $this->createMock(\Drupal\Core\Logger\LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(\Drupal\Core\Logger\LoggerChannelInterface::class));
+    $container->set('logger.factory', $logger_factory);
+    $container->set('messenger', $this->createMock(\Drupal\Core\Messenger\MessengerInterface::class));
     \Drupal::setContainer($container);
     try {
       try {
@@ -330,14 +350,30 @@ class CampaignControllerLaunchContextTest extends UnitTestCase {
    * Builds a controller with mocked dependencies.
    */
   private function buildController(): CampaignController {
+    $database = $this->createMock(Connection::class);
+    $current_user = $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class);
+    $repository = $this->createMock(CharacterRepository::class);
     return new CampaignController(
-      $this->createMock(Connection::class),
-      $this->createMock(CharacterManager::class),
+      $database,
+      new CharacterCreationService(
+        $database,
+        $current_user,
+        new CharacterBuilder(),
+        new CharacterQuickPlayBuilder(),
+        $repository,
+        $this->createMock(ActorCommandProcessor::class),
+      ),
+      $repository,
       $this->createMock(FormBuilderInterface::class),
-      $this->createMock(QuestTrackerService::class),
       $this->createMock(GeneratedImageRepository::class),
       $this->createMock(InstitutionMembershipService::class),
+      $this->createMock(CampaignCharacterRuntimeResolverService::class),
+      $this->createMock(GameCoordinatorService::class),
+      $this->createMock(NavigationService::class),
+      $this->createMock(RuntimeBootstrapService::class),
       $this->createMock(TimeInterface::class),
+      $this->createMock(CampaignLifecycleService::class),
+      $this->createMock(CampaignMembershipService::class),
     );
   }
 

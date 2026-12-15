@@ -4,7 +4,7 @@ namespace Drupal\dungeoncrawler_content\Form;
 
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -16,7 +16,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 class CharacterPortraitUploadForm extends FormBase {
 
   public function __construct(
-    protected CharacterManager $characterManager,
+    protected CharacterRepository $characterRepository,
     protected GeneratedImageRepository $imageRepository,
   ) {}
 
@@ -25,7 +25,7 @@ class CharacterPortraitUploadForm extends FormBase {
    */
   public static function create(ContainerInterface $container) {
     return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
       $container->get('dungeoncrawler_content.generated_image_repository'),
     );
   }
@@ -41,12 +41,12 @@ class CharacterPortraitUploadForm extends FormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state, int $character_id = 0, int $campaign_id = 0): array {
-    $record = $this->characterManager->loadCharacter($character_id);
+    $record = $this->characterRepository->loadCharacter($character_id);
     if (!$record) {
       throw new NotFoundHttpException();
     }
 
-    if (!$this->characterManager->isOwner($record) && !$this->currentUser()->hasPermission('administer site configuration')) {
+    if (!$this->characterRepository->isOwner($record) && !$this->currentUser()->hasPermission('administer site configuration')) {
       throw new AccessDeniedHttpException();
     }
 

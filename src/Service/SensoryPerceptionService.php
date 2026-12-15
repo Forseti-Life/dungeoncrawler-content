@@ -7,6 +7,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\dungeoncrawler_content\Geometry\DistrictSurfaceLocator;
 use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * Canonical actor speaking, sensing, and perception-range authority.
@@ -759,7 +760,13 @@ final class SensoryPerceptionService {
 
     $addAudience($speaker_ref, $speaker);
     $addVisible($speaker_ref, $speaker);
-    $room_id = trim((string) ($room['room_id'] ?? $room['id'] ?? ''));
+    $location_scope_id = trim((string) (
+      $room['location_scope_id']
+      ?? $room['district_id']
+      ?? $room['room_id']
+      ?? $room['id']
+      ?? ''
+    ));
     $direct_refs = array_fill_keys(
       array_values(array_filter(array_map('strval', (array) (
         $parameters['direct_actor_refs'] ?? []
@@ -792,16 +799,19 @@ final class SensoryPerceptionService {
       if ($ref === '') {
         throw new \UnexpectedValueException('Room chat entity has no runtime identity.');
       }
-      $entity_room = trim((string) (
-        $entity['placement']['room_id']
-        ?? $entity['room_id']
-        ?? $room_id
-      ));
-      if ($room_id !== ''
-        && $entity_room !== $room_id
-        && $delivery !== 'direct') {
-        continue;
-      }
+      $speaker_h3 = (string) (
+        $speaker['placement']['h3_index_res14'] ?? $speaker['position_h3'] ?? ''
+      );
+      $entity_h3 = (string) (
+        $entity['placement']['h3_index_res14'] ?? $entity['position_h3'] ?? ''
+      );
+      $same_level = (string) ($speaker['placement']['world_id'] ?? $speaker['position_world_id'] ?? '')
+        === (string) ($entity['placement']['world_id'] ?? $entity['position_world_id'] ?? '')
+        && (int) ($speaker['placement']['level_id'] ?? $speaker['position_level_id'] ?? 0)
+        === (int) ($entity['placement']['level_id'] ?? $entity['position_level_id'] ?? 0);
+      $native_distance_ft = $same_level && $speaker_h3 !== '' && $entity_h3 !== ''
+        ? H3SpatialHelper::h3GridDistance($speaker_h3, $entity_h3) * self::HEX_FEET
+        : NULL;
       $hex = $this->entityHex($entity);
       if ($hex === NULL) {
         if ($this->isRuntimeActor($entity)) {
@@ -820,8 +830,8 @@ final class SensoryPerceptionService {
       $detected = !empty($entity['detected'])
         || !empty($entity['state']['detected'])
         || !empty($entity['state']['metadata']['detected']);
-      if ($entity_room === $room_id
-        && isset($visual_hexes[$hex_key])
+      if ((isset($visual_hexes[$hex_key])
+        || ($native_distance_ft !== NULL && $native_distance_ft >= 0))
         && (!$hidden || $detected)) {
         $vision = $this->resolveCheckContext(
           $speaker,
@@ -829,6 +839,7 @@ final class SensoryPerceptionService {
           [
             'sense' => 'vision',
             'light_level' => $parameters['light_level'] ?? 'bright',
+            'distance_ft' => $native_distance_ft,
           ]
         );
         if (!empty($vision['available'])) {
@@ -841,7 +852,8 @@ final class SensoryPerceptionService {
       }
       $audible = FALSE;
       if ($delivery === 'physical') {
-        if (isset($speech_hexes[$hex_key])) {
+        if (isset($speech_hexes[$hex_key])
+          || ($native_distance_ft !== NULL && $native_distance_ft <= (int) $speech['effective_range_ft'])) {
           $hearing = $this->resolveCheckContext(
             $entity,
             $speaker,
@@ -854,6 +866,7 @@ final class SensoryPerceptionService {
                 $parameters['perception_totals'][$ref] ?? 0
               ),
               'uses_bullhorn' => !empty($parameters['uses_bullhorn']),
+              'distance_ft' => $native_distance_ft,
             ]
           );
           $audible = !empty($hearing['available']);
@@ -922,7 +935,7 @@ final class SensoryPerceptionService {
       'speech_volume' => (string) $speech['volume'],
       'speech_range_ft' => (int) $speech['effective_range_ft'],
       'origin_hex' => $this->entityHex($speaker),
-      'room_id' => $room_id,
+      'location_scope_id' => $location_scope_id,
       'audience_actor_ids' => array_keys($audience_refs),
       'audience_character_ids' => array_values(array_map(
         'intval',

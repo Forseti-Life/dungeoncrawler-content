@@ -28,7 +28,7 @@
   back_label: (back_label|default('Back to Dungeon Manager'))|t,
   stages_title: 'District process stages'|t,
   thing: 'district or dungeon'|t,
-  contains_title: 'Rooms in this site'|t,
+  contains_title: 'Room groupings in this district'|t,
   panel_meta: 'Ask the Game Master Agent, or edit on the map below'|t,
   quick_links: [
     { label: 'Dungeon Manager'|t, url: path('dungeoncrawler_content.dungeon_management') },
@@ -37,6 +37,15 @@
     { label: 'Storyline Manager'|t, url: path('dungeoncrawler_content.storyline_management') }
   ],
 } %}
+  {% block sidebar_links %}
+    {{ parent() }}
+    <div class="character-setup-page__sidebar-card dungeon-editor__sidebar-tools"
+         data-dungeon-editor-author-drawer
+         aria-label="{{ 'Authoring tools'|t }}">
+      <h2 class="character-setup-page__sidebar-title">{{ 'Authoring tools'|t }}</h2>
+      {% include '@dungeoncrawler_content/dungeon-editor-author-tools.html.twig' %}
+    </div>
+  {% endblock %}
   {% block gm %}
     {% include '@dungeoncrawler_content/editor-gm-agent.html.twig' with {
       surface: 'dungeon-editor',
@@ -103,7 +112,7 @@
             <a class="room-editor__button" data-dungeon-editor-selection-room-link href="#" target="_blank" rel="noopener" style="visibility: hidden" title="{{ 'Room contents are edited in the Room Editor'|t }}">{{ 'Edit room contents'|t }}</a>
           </div>
           <p class="room-editor__hint dungeon-editor__howto">
-            {{ 'Pan: right-drag anywhere on the map. Zoom: scroll on the map. Move: left-drag a room; district ground stays fixed. Place: drag from Room Library. Rotate: select a room, then Rotate left or right. Connect: drag a port dot onto another room.'|t }}
+            {{ 'Left-drag rooms to move. Left-drag ground to edit hexes. Right-drag to pan. Right-click a hex to edit it.'|t }}
           </p>
 
           <div class="room-editor__status" data-dungeon-editor-status role="status" aria-live="polite">
@@ -112,11 +121,8 @@
         </header>
 
         <section class="room-editor__metadata-panel dungeon-editor__metadata-panel" data-dungeon-editor-metadata aria-label="{{ 'District metadata'|t }}">
-          <div class="room-editor__drawer-section">
-            <div class="dungeon-editor__metadata-heading">
-              <p class="room-editor__eyebrow">{{ 'District metadata'|t }}</p>
-              <p class="room-editor__hint">{{ 'Saved to the current draft when a field changes.'|t }}</p>
-            </div>
+          <details class="room-editor__drawer-section">
+            <summary class="room-editor__eyebrow dungeon-editor__metadata-summary">{{ 'District metadata'|t }}</summary>
             <form class="dungeon-editor__metadata" data-dungeon-editor-metadata-form>
               <div class="room-editor__metadata-grid dungeon-editor__metadata-grid">
                 <label class="room-editor__field">{{ 'Name'|t }}<input type="text" name="name" maxlength="200" required data-dungeon-editor-meta="name"></label>
@@ -129,7 +135,7 @@
                 <label class="room-editor__field">{{ 'Ceiling height (ft)'|t }}<input type="number" name="ceiling_height_ft" min="2" step="1" required data-dungeon-editor-meta="ceiling_height_ft" data-dungeon-editor-district-identity></label>
               </div>
             </form>
-          </div>
+          </details>
         </section>
 
         <section class="room-editor__place-preview" data-dungeon-editor-place-preview aria-label="{{ 'Site image'|t }}">
@@ -154,88 +160,6 @@
         </section>
 
         <div class="game-shell__workspace room-editor__workspace room-editor__workspace--stacked" data-dungeon-editor-workspace>
-
-          <aside id="dungeon-editor-author-drawer"
-                 class="room-editor__author-drawer"
-                 data-dungeon-editor-author-drawer
-                 aria-label="{{ 'Manual authoring tools'|t }}"
-                 hidden>
-
-            <section class="room-editor__drawer-section" data-dungeon-editor-room-library aria-label="{{ 'Room library'|t }}">
-              <p class="room-editor__eyebrow">{{ 'Room Library'|t }}</p>
-              <p class="room-editor__hint">{{ 'Drag a published room onto the level to place it.'|t }}</p>
-              <ul class="dungeon-editor__room-list" data-dungeon-editor-room-list role="list"></ul>
-              <p class="room-editor__catalog-empty" data-dungeon-editor-room-list-empty hidden>{{ 'No published rooms.'|t }}</p>
-            </section>
-
-            <section class="room-editor__drawer-section dungeon-editor__generation" data-dungeon-editor-generation aria-label="{{ 'Generate dungeon layout'|t }}">
-              <p class="room-editor__eyebrow">{{ 'Generate…'|t }}</p>
-              <label class="room-editor__field" for="dungeon-editor-generation-prompt">{{ 'Prompt'|t }}
-                <textarea id="dungeon-editor-generation-prompt" data-dungeon-editor-generation-prompt rows="3" maxlength="2000" placeholder="{{ '3 connected rooms, sewer theme'|t }}"></textarea>
-              </label>
-              <label class="room-editor__field">{{ 'Theme'|t }}<input type="text" data-dungeon-editor-generation-theme maxlength="100" placeholder="{{ 'sewer, ruin, crypt...'|t }}"></label>
-              <label class="room-editor__field">{{ 'Room count'|t }}<input type="number" data-dungeon-editor-generation-room-count min="3" max="20" step="1" value="3"></label>
-              <label class="room-editor__field">{{ 'Seed (optional)'|t }}<input type="number" data-dungeon-editor-generation-seed min="0" max="2147483647" step="1"></label>
-              <button type="button" class="room-editor__button room-editor__button--primary" data-dungeon-editor-action="generate-dungeon-layout">{{ 'Generate dungeon plan'|t }}</button>
-            </section>
-
-            <section class="room-editor__drawer-section" data-dungeon-editor-placements aria-label="{{ 'Placements'|t }}">
-              <p class="room-editor__eyebrow">{{ 'Placements'|t }}</p>
-              <p class="room-editor__hint">{{ 'Drag a room on the canvas to move it. With one selected: Rotate left and Rotate right above the map (or [ and ]) turn it 60°, Delete removes.'|t }}</p>
-              <ul class="dungeon-editor__placement-list" data-dungeon-editor-placement-list role="list"></ul>
-              <p class="room-editor__hint" data-dungeon-editor-placement-empty hidden>{{ 'This level has no placements.'|t }}</p>
-            </section>
-
-            <section class="room-editor__drawer-section" data-dungeon-editor-contents aria-label="{{ 'Room contents'|t }}" tabindex="-1">
-              <p class="room-editor__eyebrow">{{ 'Contents and encounters'|t }}</p>
-              <p class="room-editor__hint">{{ 'These are the contents of the pinned room versions. Open a room in the Room Editor to edit its contents.'|t }}</p>
-              <div data-dungeon-editor-contents-list></div>
-            </section>
-
-            <section class="room-editor__drawer-section" data-dungeon-editor-links aria-label="{{ 'Port links'|t }}">
-              <p class="room-editor__eyebrow">{{ 'Links'|t }}</p>
-              <p class="room-editor__hint">{{ 'Drag from a port dot on one room onto another room, or click the two ports in turn. A link joins an exit to an entry; the rooms do not need to touch. Esc cancels.'|t }}</p>
-              <ul class="dungeon-editor__link-list" data-dungeon-editor-link-list role="list"></ul>
-              <p class="room-editor__hint" data-dungeon-editor-link-empty hidden>{{ 'No links yet.'|t }}</p>
-            </section>
-
-            <section class="room-editor__drawer-section" data-dungeon-editor-regions aria-label="{{ 'Regions'|t }}">
-              <p class="room-editor__eyebrow">{{ 'Regions'|t }}</p>
-              <ul class="dungeon-editor__region-list" data-dungeon-editor-region-list role="list"></ul>
-              <p class="room-editor__hint" data-dungeon-editor-region-empty hidden>{{ 'No regions yet.'|t }}</p>
-              <form class="dungeon-editor__region-form" data-dungeon-editor-region-form>
-                <label class="room-editor__field">{{ 'Region id (auto if blank)'|t }}<input type="text" name="region_id" maxlength="100" pattern="[a-z0-9][a-z0-9_\-]{0,99}" placeholder="north-wing"></label>
-                <label class="room-editor__field">{{ 'Name'|t }}<input type="text" name="name" maxlength="200" required></label>
-                <button type="submit" class="room-editor__button">{{ 'Add region'|t }}</button>
-              </form>
-            </section>
-
-            <section class="room-editor__drawer-section room-editor__inspector" data-dungeon-editor-inspector aria-label="{{ 'Inspector'|t }}">
-              <p class="room-editor__eyebrow">{{ 'Inspector'|t }}</p>
-              <div data-dungeon-editor-inspector-body>
-                <p class="room-editor__hint">{{ 'Select a placement, link or region to inspect it.'|t }}</p>
-              </div>
-            </section>
-
-            <section class="room-editor__drawer-section room-editor__validation" data-dungeon-editor-validation aria-label="{{ 'Validation results'|t }}">
-              <p class="room-editor__eyebrow">{{ 'Validation'|t }}</p>
-              <ul class="room-editor__validation-list" data-dungeon-editor-validation-list></ul>
-            </section>
-
-            <section class="room-editor__drawer-section room-editor__validation" data-dungeon-editor-publication aria-label="{{ 'Publication'|t }}">
-              <p class="room-editor__eyebrow">{{ 'Publish'|t }}</p>
-              <ul class="room-editor__validation-list" data-dungeon-editor-publish-readiness>
-                <li class="room-editor__validation-item">{{ 'Load a draft before publishing.'|t }}</li>
-              </ul>
-              <form class="dungeon-editor__publish-form" data-dungeon-editor-publish-form>
-                <label class="room-editor__field">{{ 'Version'|t }}<input type="text" name="version" maxlength="32" required placeholder="1.0.0" data-dungeon-editor-publish-version></label>
-                <label class="room-editor__field">{{ 'Publication note'|t }}<textarea name="publication_note" rows="2" maxlength="4000" data-dungeon-editor-publish-note></textarea></label>
-                <button type="submit" class="room-editor__button room-editor__button--primary" data-dungeon-editor-action="publish" disabled>{{ 'Publish'|t }}</button>
-                <p class="room-editor__hint" data-dungeon-editor-published-version hidden></p>
-              </form>
-            </section>
-
-          </aside>
 
           <div class="game-shell__content room-editor__center dungeon-editor__map-view" data-dungeon-editor-map-view>
             <div class="hexmap-stage room-editor__stage">
@@ -283,7 +207,6 @@
                 ] }
               ],
             } only %}
-            <p class="room-editor__hint">{{ 'Entry and exit name the two endpoints of a room connection, not one-way movement. New connections default to bidirectional travel, so characters can return through the linked room. Choose one way only for a deliberately restricted connection. Water and lava keep their own shade inside a room. The compass at the bottom right shows which way is north.'|t }}</p>
           </div>
 
         </div>

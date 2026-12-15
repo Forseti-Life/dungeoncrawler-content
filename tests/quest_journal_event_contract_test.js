@@ -25,7 +25,6 @@ function assert(condition, message) {
 const questSystemSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/systems/QuestSystem.js'), 'utf8');
 const actionRailPanelSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/panels/ActionRailPanel.js'), 'utf8');
 const questPanelSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/panels/QuestPanel.js'), 'utf8');
-const hexmapSource = fs.readFileSync(path.resolve(__dirname, '../js/hexmap.js'), 'utf8');
 const gameShellSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/GameShell.js'), 'utf8');
 
 console.log('\n=== Quest journal and action-bar contracts ===');
@@ -43,9 +42,8 @@ assert(
 );
 
 assert(
-  actionRailPanelSource.includes('this.actionRailDescriptionsCollapsed = true;')
-    && hexmapSource.includes('this.actionRailDescriptionsCollapsed = true;'),
-  'Action-bar descriptions default to hidden in v2 and monolith UI paths'
+  actionRailPanelSource.includes('this.actionRailDescriptionsCollapsed = true;'),
+  'Action-bar descriptions default to hidden in the v2 UI'
 );
 
 assert(

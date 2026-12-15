@@ -186,7 +186,7 @@ final class StorylineValidationTroubleshootingGuide {
     if (($entry['resolver'] ?? 'generic') === 'editor_route') {
       $route_finding = $finding;
       $prerequisite = [];
-      if (($finding['code'] ?? '') === 'DCV_AUTHORED_ROOM_NOT_IN_DUNGEON') {
+      if (($finding['code'] ?? '') === 'DCV_AUTHORED_ROOM_NOT_IN_DISTRICT') {
         $missing_room = self::findRelatedFinding(
           $validation,
           'DCV_CANONICAL_ROOM_MISSING',
@@ -196,7 +196,7 @@ final class StorylineValidationTroubleshootingGuide {
           $route_finding = $missing_room;
           $prerequisite = [
             'selected_error' => $finding['message'],
-            'reason' => 'The room must exist canonically before the Dungeon Editor can place it.',
+            'reason' => 'The reusable room must exist canonically before the District Editor can place it.',
           ];
         }
       }

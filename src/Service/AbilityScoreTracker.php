@@ -62,17 +62,7 @@ class AbilityScoreTracker {
     'cha' => 'charisma',
   ];
 
-  /**
-   * The character manager service.
-   */
-  protected CharacterManager $characterManager;
-
-  /**
-   * Constructs an AbilityScoreTracker.
-   */
-  public function __construct(CharacterManager $character_manager) {
-    $this->characterManager = $character_manager;
-  }
+  public function __construct() {}
 
   /**
    * Calculates complete ability score breakdown from character data.
@@ -222,7 +212,7 @@ class AbilityScoreTracker {
     }
 
     $ancestry_name = $ancestry['name'];
-    $boost_config = CharacterManager::getAncestryBoostConfig($ancestry_id, (string) ($character_data['heritage'] ?? ''));
+    $boost_config = CharacterRulesCatalog::getAncestryBoostConfig($ancestry_id, (string) ($character_data['heritage'] ?? ''));
     $fixed_boosts = [];
 
     foreach (($boost_config['fixed_boosts'] ?? []) as $boost) {

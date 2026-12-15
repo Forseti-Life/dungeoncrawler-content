@@ -1347,9 +1347,9 @@ ENTRY_NARRATION_RULES;
 
     // Persist changes
     if ($changed) {
-      $char_data = CharacterManager::normalizePersistentCharacterPayload($char_data);
+      $char_data = CharacterDocumentNormalizer::normalizePersistentCharacterPayload($char_data);
       $runtime_state = $this->syncRuntimeStateFromCharacterData($char_data, $runtime_state);
-      $runtime_state = CharacterManager::normalizePersistentCharacterPayload($runtime_state);
+      $runtime_state = CharacterDocumentNormalizer::normalizePersistentCharacterPayload($runtime_state);
 
       $this->database->update('dc_campaign_characters')
         ->fields([

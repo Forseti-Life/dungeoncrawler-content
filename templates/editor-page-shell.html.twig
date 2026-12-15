@@ -54,6 +54,7 @@
       </div>
     {% endif %}
     <a class="btn btn-secondary character-setup-page__back" href="{{ back_url }}">{{ back_label }}</a>
+    {% block header_actions %}{% endblock %}
   </div>
 
   <div class="character-setup-page__layout">
@@ -97,7 +98,17 @@
           </ul>
           {% endblock %}
           {% block links %}
+          {% if surface == 'dungeon-editor' %}
+          <h3 class="character-setup-page__sidebar-title">{{ 'Adjoining districts'|t }}</h3>
+          <p class="editor-page__hint">{{ 'Border cells and the same cell one level above or below.'|t }}</p>
+          <ul class="character-setup-page__quick-links" data-editor-status-adjoining>
+            <li>{{ 'Load a district to see adjoining locations.'|t }}</li>
+          </ul>
+          {% endif %}
           <h3 class="character-setup-page__sidebar-title">{{ contains_title }}</h3>
+          {% if surface == 'dungeon-editor' %}
+          <p class="editor-page__hint">{{ 'Rooms are reusable editing groups of hexes and objects placed on the district, not separate canonical storage.'|t }}</p>
+          {% endif %}
           <ul class="character-setup-page__quick-links" data-editor-status-links>
             <li>{{ 'Load a @thing to see what it links to.'|t({'@thing': thing}) }}</li>
           </ul>

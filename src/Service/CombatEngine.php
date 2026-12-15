@@ -858,7 +858,10 @@ class CombatEngine {
         continue;
       }
       $actor = $this->database->select('dc_campaign_characters', 'c')
-        ->fields('c', ['id', 'type', 'state_data'])
+        ->fields('c', [
+          'id', 'type', 'state_data',
+          'position_h3', 'position_world_id', 'position_level_id',
+        ])
         ->condition('campaign_id', $campaign_id)
         ->condition('instance_id', $instance_id)
         ->range(0, 1)
@@ -878,13 +881,17 @@ class CombatEngine {
         continue;
       }
       else {
-        $room = (string) $this->database->select('dc_campaign_actor_runtime_state', 'r')
-          ->fields('r', ['room_id'])
-          ->condition('campaign_id', $campaign_id)
-          ->condition('actor_instance_id', $instance_id)
-          ->range(0, 1)
-          ->execute()
-          ->fetchField();
+        $h3 = trim((string) ($actor['position_h3'] ?? ''));
+        $world_id = trim((string) ($actor['position_world_id'] ?? ''));
+        $position = $h3 !== '' && $world_id !== ''
+          ? (new NativeRoomPositionResolver($this->database))->findTuple(
+            $campaign_id,
+            $world_id,
+            (int) ($actor['position_level_id'] ?? 0),
+            $h3,
+          )
+          : NULL;
+        $room = is_array($position) ? (string) $position['room_id'] : '';
         $fate = $encounter_room !== '' && $room !== '' && $room !== $encounter_room ? 'fled' : '';
       }
       if ($fate === $before) {

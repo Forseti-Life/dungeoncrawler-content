@@ -3,7 +3,6 @@
 namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Drupal\dungeoncrawler_content\Service\FeatLibraryService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -67,7 +66,7 @@ class AncestryController extends ControllerBase {
   }
 
   /**
-   * Build a normalized ancestry array from raw CharacterManager data.
+   * Build a normalized ancestry array from canonical character rules.
    */
   protected function buildAncestryItem(string $name, array $data): array {
     $item = [

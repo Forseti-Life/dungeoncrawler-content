@@ -32,10 +32,10 @@ class StorylineRoomSiteBindingsTest extends UnitTestCase {
     );
     $template = [
       'asset_references' => [
-        ['asset_type' => 'dungeon', 'asset_id' => 'watch-site'],
-        ['asset_type' => 'dungeon', 'asset_id' => 'lodge-site'],
+        ['asset_type' => 'district', 'asset_id' => 'watch-site'],
+        ['asset_type' => 'district', 'asset_id' => 'lodge-site'],
         ['asset_type' => 'room', 'asset_id' => 'watch-entry', 'chapter_id' => 'homecoming'],
-        ['asset_type' => 'room', 'asset_id' => 'lodge-parlor', 'link_data' => ['dungeon_id' => 'lodge-site']],
+        ['asset_type' => 'room', 'asset_id' => 'lodge-parlor', 'link_data' => ['district_id' => 'lodge-site']],
         ['asset_type' => 'room', 'asset_id' => 'lodge-parlor', 'chapter_id' => 'initial-briefing'],
       ],
     ];
@@ -105,8 +105,8 @@ class StorylineRoomSiteBindingsTest extends UnitTestCase {
       ['room_id' => 'missing-room', 'dungeon_id' => 'watch-site'],
     ]);
     $this->assertCount(1, $errors);
-    $this->assertStringContainsString("room 'missing-room' is not placed in declared dungeon 'watch-site'", $errors[0]);
-    $this->assertStringContainsString('Publish that dungeon with the room placed, or correct its site binding.', $errors[0]);
+    $this->assertStringContainsString("room 'missing-room' is not placed in district 'watch-site'", $errors[0]);
+    $this->assertStringContainsString('Publish the district with the room placement, or correct the district binding.', $errors[0]);
     $this->assertStringNotContainsString('travel hub', $errors[0]);
   }
 
@@ -123,7 +123,7 @@ class StorylineRoomSiteBindingsTest extends UnitTestCase {
     ]);
     $this->assertCount(1, $errors);
     $this->assertStringContainsString(
-      "room 'watch-entry' is not placed in declared dungeon 'lodge-site'",
+      "room 'watch-entry' is not placed in district 'lodge-site'",
       $errors[0],
     );
   }
@@ -178,13 +178,14 @@ class StorylineRoomSiteBindingsTest extends UnitTestCase {
       protected function loadCanonicalDungeonEntity(string $dungeon_id): ?array {
         $data = match ($dungeon_id) {
           'watch-site' => [
+            'kind' => 'district',
             'room_placements' => [
             ['room_id' => 'watch-entry', 'is_level_entrance' => TRUE],
             ['room_id' => 'shared-room'],
             ['room_id' => 'lodge-parlor'],
             ],
           ],
-          'lodge-site' => ['rooms' => ['lodge-parlor', 'shared-room'], 'entry_room' => 'lodge-parlor'],
+          'lodge-site' => ['kind' => 'district', 'rooms' => ['lodge-parlor', 'shared-room'], 'entry_room' => 'lodge-parlor'],
           default => NULL,
         };
         return $data === NULL ? NULL : [

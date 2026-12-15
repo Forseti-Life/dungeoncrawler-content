@@ -98,6 +98,34 @@ const { _buildRenderableEntityBlueprints } = factory();
 console.log('\n=== Hexmap V2 map artifact bootstrap ===');
 
 {
+  const mapVisualState = {
+    topology: {
+      district: {
+        district_id: 'district-visible',
+        hexes: [
+          {
+            q: 0, r: 0, h3_index_res14: 'visible', is_visible: true,
+            objects: [{ instance_id: 'visible-npc', definition_ref: { family: 'actor' }, state: { entity_type: 'npc' } }],
+          },
+          {
+            q: 1, r: 0, h3_index_res14: 'hidden', is_visible: false,
+            objects: [{ instance_id: 'hidden-npc', definition_ref: { family: 'actor' }, state: { entity_type: 'npc' } }],
+          },
+        ],
+      },
+    },
+  };
+  const blueprints = _buildRenderableEntityBlueprints(
+    { district: { district_id: 'district-visible', hexes: mapVisualState.topology.district.hexes } },
+    'district-visible',
+    {},
+    mapVisualState,
+  );
+  assert(blueprints.some((entry) => entry.instanceId === 'visible-npc'), 'renders visible district actors');
+  assert(!blueprints.some((entry) => entry.instanceId === 'hidden-npc'), 'does not render actors on hidden district hexes');
+}
+
+{
   const dungeonData = {
     entities: [
       {
@@ -547,6 +575,30 @@ console.log('\n=== Hexmap V2 map artifact bootstrap ===');
   assert(blueprints.length === 2, 'dedupes duplicate logical actors from payload entities before map render');
   assert(blueprints[0]?.instanceId === 'pc-816-992', 'keeps the first logical PC instance when duplicates share one source character');
   assert(blueprints[1]?.instanceId === 'familiar-4773', 'keeps the first logical follower instance when duplicates share one follower identity');
+}
+
+{
+  const dungeonData = {
+    district: {
+      district_id: 'district-a',
+      hexes: [{
+        q: 1, r: 2, h3_index_res14: '8e754e64b8ae8df',
+        objects: [
+          { instance_id: 'keeper', family: 'actor', state: { entity_type: 'npc', hidden: true } },
+          { instance_id: 'wall', definition_ref: { family: 'obstacle', definition_id: 'wall' } },
+        ],
+      }],
+    },
+    entities: [{
+      instance_id: 'legacy-keeper', entity_type: 'npc',
+      placement: { room_id: 'district-a', hex: { q: 1, r: 2 } },
+    }],
+  };
+  const blueprints = _buildRenderableEntityBlueprints(dungeonData, 'district-a');
+  assert(blueprints.length === 2, 'district objects do not mix with legacy room entities');
+  assert(blueprints.some((blueprint) => blueprint.instanceId === 'keeper' && blueprint.entityType === 'npc'), 'district actor stays an actor');
+  assert(blueprints.find((blueprint) => blueprint.instanceId === 'keeper')?.hidden === true, 'district actor keeps authoritative hidden state');
+  assert(blueprints.some((blueprint) => blueprint.instanceId === 'wall' && blueprint.entityType === 'obstacle'), 'district obstacle stays an obstacle');
 }
 
 console.log(`\nPassed: ${passed}`);

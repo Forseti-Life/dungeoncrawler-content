@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Service\Generation;
 
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\EncounterBalancer;
 
 /**
  * Pure PF2e encounter-generation budget, level-band, and naming helpers.
@@ -20,9 +20,9 @@ final class EncounterGenerationRules {
    * @return array{target_xp:int,min_xp:int,max_xp:int,difficulty:string,threat_level:string}
    */
   public static function xpBudget(int $party_level, int $party_size, string $difficulty): array {
-    $base_xp = CharacterManager::ENCOUNTER_THREAT_TIERS[$difficulty]
-      ?? CharacterManager::ENCOUNTER_THREAT_TIERS['moderate'];
-    $target_xp = CharacterManager::adjustBudgetForPartySize($base_xp, $party_size);
+    $base_xp = EncounterBalancer::XP_BUDGETS[$difficulty]
+      ?? EncounterBalancer::XP_BUDGETS['moderate'];
+    $target_xp = EncounterBalancer::adjustXpBudgetForPartySize($base_xp, $party_size);
 
     return [
       'target_xp' => $target_xp,

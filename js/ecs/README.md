@@ -353,7 +353,7 @@ Potential enhancements identified in DCC-0238 review:
 - **Schema**: `config/schemas/entity_instance.schema.json`
 - **Database**: `dungeoncrawler_content.install` (table definitions)
 - **Tests**: `tests/src/Functional/EntityLifecycleTest.php`
-- **Usage**: `js/hexmap.js` (primary consumer)
+- **Usage**: `js/hexmap.deprecated.js` (legacy consumer; v2 uses `js/v2/`)
 
 ## References
 

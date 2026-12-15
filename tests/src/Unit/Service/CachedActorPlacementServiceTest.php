@@ -3,7 +3,6 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
-use Drupal\dungeoncrawler_content\Service\ActorRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\CachedActorPlacementService;
 use Drupal\dungeoncrawler_content\Service\CombatEncounterStore;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
@@ -64,8 +63,7 @@ final class CachedActorPlacementServiceTest extends TestCase {
     ])->execute();
     $service = new CachedActorPlacementService(
       $database,
-      new CombatEncounterStore($database),
-      new ActorRuntimeStateStore($database)
+      new CombatEncounterStore($database)
     );
 
     $service->cache(
@@ -96,52 +94,6 @@ final class CachedActorPlacementServiceTest extends TestCase {
       ->execute()->fetchAssoc();
     $this->assertSame('hex', $restored['position_h3']);
     $this->assertSame(1, (int) $restored['is_active']);
-  }
-
-  public function testActorRuntimeStoreUpdatesPlacementAfterMovement(): void {
-    $database = $this->database();
-    $this->schema($database);
-    $database->insert('dc_campaign_actor_runtime_state')->fields([
-      'campaign_id' => 7,
-      'actor_instance_id' => 'player-1',
-      'entity_type' => 'player_character',
-      'entity_payload' => json_encode([
-        'instance_id' => 'player-1',
-        'entity_type' => 'player_character',
-        'placement' => [
-          'room_id' => 'room-a',
-          'hex' => ['q' => 1, 'r' => 2],
-          'h3_index_res14' => 'old-h3',
-        ],
-      ], JSON_THROW_ON_ERROR),
-      'created' => 1,
-      'updated' => 1,
-    ])->execute();
-
-    (new ActorRuntimeStateStore($database))->updateActorPlacement(7, 'player-1', [
-      'room_id' => 'room-b',
-      'h3_index_res14' => 'new-h3',
-      'q' => 3,
-      'r' => 4,
-    ]);
-
-    $row = $database->select('dc_campaign_actor_runtime_state', 'a')
-      ->fields('a', ['room_id', 'entity_payload'])
-      ->condition('campaign_id', 7)
-      ->condition('actor_instance_id', 'player-1')
-      ->execute()
-      ->fetchAssoc();
-    $payload = json_decode((string) $row['entity_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
-    $this->assertSame('room-b', $row['room_id']);
-    $this->assertSame('new-h3', $payload['placement']['h3_index_res14']);
-    $this->assertSame(
-      ['q' => 3, 'r' => 4, 'h3_index_res14' => 'new-h3'],
-      $payload['placement']['hex'],
-    );
-    $this->assertSame(
-      $payload['placement'],
-      $payload['state']['placement'],
-    );
   }
 
   private function database(): SqliteConnection {

@@ -1,6 +1,6 @@
 /**
  * @file
- * Guards campaign-clock fallback wiring for both Action Rail implementations.
+ * Guards campaign-clock fallback wiring for the v2 Action Rail implementation.
  *
  * Run with:
  *   node tests/action_rail_campaign_clock_fallback_contract_test.js
@@ -23,7 +23,6 @@ function assert(condition, message) {
 }
 
 const contextServiceSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/services/action-rail-context-service.js'), 'utf8');
-const legacyHexmapSource = fs.readFileSync(path.resolve(__dirname, '../js/hexmap.js'), 'utf8');
 
 console.log('\n=== Action rail campaign clock fallback contract ===');
 
@@ -35,17 +34,6 @@ assert(
     && contextServiceSource.includes('const timedActivities = Array.isArray(phaseSnapshot?.timedActivities)')
     && contextServiceSource.includes('Array.isArray(runtimeGameState?.timed_activities) ? runtimeGameState.timed_activities : []'),
   'v2 Action Rail context falls back from phase snapshot to canonical runtime game-state clock data'
-);
-
-assert(
-  legacyHexmapSource.includes('const runtimeGameState = hexmap?.dungeonData?.game_state || {};')
-    && legacyHexmapSource.includes('const campaignClock = phaseSnapshot?.campaignClock')
-    && legacyHexmapSource.includes('|| phaseSnapshot?.gameTime')
-    && legacyHexmapSource.includes('|| runtimeGameState?.campaign_clock')
-    && legacyHexmapSource.includes('|| runtimeGameState?.game_time')
-    && legacyHexmapSource.includes('const timedActivities = Array.isArray(phaseSnapshot?.timedActivities)')
-    && legacyHexmapSource.includes('Array.isArray(runtimeGameState?.timed_activities) ? runtimeGameState.timed_activities : []'),
-  'legacy Action Rail header also falls back to canonical runtime game-state clock data'
 );
 
 console.log('\n===================================================');

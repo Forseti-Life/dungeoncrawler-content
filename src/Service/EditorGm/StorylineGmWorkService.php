@@ -16,7 +16,8 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineD
 class StorylineGmWorkService {
 
   public const MAX_OPERATIONS = 10;
-  public const MAX_PATCH_BYTES = 12000;
+  public const MAX_STEPS = 64;
+  public const MAX_PATCH_BYTES = 32000;
   public const MAX_PLAN_BYTES = 6000;
   public const MAX_STEP_FAILURES = 3;
   public const MAX_LABEL_LENGTH = 80;
@@ -59,7 +60,7 @@ class StorylineGmWorkService {
     if ($draft['status'] !== 'editing') {
       throw new \DomainException('storyline_draft_not_editable');
     }
-    if (!array_is_list($steps) || $steps === [] || count($steps) > 64
+    if (!array_is_list($steps) || $steps === [] || count($steps) > self::MAX_STEPS
       || strlen(json_encode($steps, JSON_THROW_ON_ERROR)) > self::MAX_PLAN_BYTES) {
       throw new \InvalidArgumentException('storyline_work_steps_invalid');
     }
@@ -139,7 +140,7 @@ class StorylineGmWorkService {
         $units[] = $unit;
       }
     }
-    if (count($units) > 64 || strlen(json_encode($units, JSON_THROW_ON_ERROR)) > self::MAX_PLAN_BYTES) {
+    if (count($units) > self::MAX_STEPS || strlen(json_encode($units, JSON_THROW_ON_ERROR)) > self::MAX_PLAN_BYTES) {
       throw new \InvalidArgumentException('storyline_work_expanded_plan_too_large');
     }
     return $units;
@@ -601,8 +602,16 @@ class StorylineGmWorkService {
     if ($scene_id !== NULL && !isset($scenes[$scene_id])) {
       throw new \DomainException('storyline_work_scene_scope_missing:' . $scene_id);
     }
+    $instruction = (string) ($job['steps'][$job['cursor']]['instruction'] ?? '');
+    $previous_error = (string) ($job['last_failure']['error'] ?? '');
+    if (str_starts_with($previous_error, 'storyline_draft_operation_collection_required:')) {
+      $instruction .= ' Retry correction: the rejected target is an associative object, not a collection. Use type "set" with the exact object path and replace the full target object; do not use type "patch" with a match field.';
+    }
+    elseif (str_starts_with($previous_error, 'storyline_work_step_patch_too_large:')) {
+      $instruction .= ' Retry correction: reduce operation count and payload bytes while preserving the complete requested content; use one set for a nested object instead of many match-based patches.';
+    }
     $intent = $this->parser->parse(
-      $job['steps'][$job['cursor']]['instruction'],
+      $instruction,
       [
         'draft' => ['draft_id' => $draft['draft_id'], 'revision' => $draft['revision'], 'status' => $draft['status']],
         'storyline' => $payload,
@@ -638,7 +647,14 @@ class StorylineGmWorkService {
     $operations = $intent['arguments']['operations'] ?? NULL;
     if (!is_array($operations) || !array_is_list($operations) || $operations === []
       || count($operations) > self::MAX_OPERATIONS || strlen(json_encode($operations, JSON_THROW_ON_ERROR)) > self::MAX_PATCH_BYTES) {
-      throw new \DomainException('storyline_work_step_patch_too_large:' . $job['cursor']);
+      $count = is_array($operations) ? count($operations) : 0;
+      $bytes = strlen(is_array($operations) ? json_encode($operations, JSON_THROW_ON_ERROR) : '');
+      throw new \DomainException(sprintf(
+        'storyline_work_step_patch_too_large:%d:%d:%d',
+        $job['cursor'],
+        $count,
+        $bytes,
+      ));
     }
     return $operations;
   }

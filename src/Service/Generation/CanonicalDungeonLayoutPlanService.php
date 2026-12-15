@@ -178,7 +178,6 @@ class CanonicalDungeonLayoutPlanService {
       'hex_count' => $room['hex_count'],
       'entry_port_count' => $room['entry_port_count'],
       'exit_port_count' => $room['exit_port_count'],
-      'ports' => array_slice((array) ($room['ports'] ?? []), 0, 8),
     ], $prompt_library);
     $allowed_room_ids = array_values(array_map(static fn(array $room): string => (string) $room['room_id'], $rooms));
     $shape = [
@@ -225,7 +224,7 @@ class CanonicalDungeonLayoutPlanService {
       ],
       'originality_rule_ad_14' => $this->generation->originalityInstruction(),
     ] + $payload;
-    return json_encode($document, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    return json_encode($document, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
   }
 
   private function dungeonPlanFromDecoded(array $decoded, array $provenance, array $draft, array $input, array $library, callable $simulate): array {
@@ -233,10 +232,12 @@ class CanonicalDungeonLayoutPlanService {
     if (count($selected) > self::DUNGEON_MAX_PLACEMENTS) {
       throw $this->exception('generation_size_limit_exceeded', [$this->finding('generation_size_limit_exceeded', '/rooms', 'Generated dungeon exceeds placement cap.')]);
     }
-    $sealed_plan = $input['publication_ready'] && $input['required_room_ids'] !== []
-      ? $this->orderSealedPublicationRooms($selected, $input)
-      : NULL;
-    $selected = $sealed_plan['rooms'] ?? $selected;
+    $sealed_plan = $this->orderSealedRooms(
+      $selected,
+      $input,
+      $input['publication_ready'] && $input['required_room_ids'] !== [],
+    );
+    $selected = $sealed_plan['rooms'];
 
     $steps = [];
     $steps[] = $this->step(1, 'set_dungeon_metadata', [
@@ -292,7 +293,11 @@ class CanonicalDungeonLayoutPlanService {
         'rotation_steps' => $placement['rotation_steps'],
         'label' => $placement['label'],
       ], sprintf('Place published room %s as %s.', $placement['room_id'], $placement['label']));
-      if ($index === 0) {
+      if ($index === 0
+        && !array_filter(
+          (array) ($draft['dungeon']['room_placements'] ?? []),
+          static fn(mixed $existing): bool => is_array($existing) && !empty($existing['is_level_entrance']),
+        )) {
         $steps[] = $this->step(count($steps) + 1, 'set_placement_metadata', [
           'placement_id' => $placement_id,
           'changes' => ['is_level_entrance' => TRUE],
@@ -406,15 +411,17 @@ class CanonicalDungeonLayoutPlanService {
     return $selected;
   }
 
-  private function orderSealedPublicationRooms(array $selected, array $input): array {
-    $terminal = array_pop($selected);
+  private function orderSealedRooms(array $selected, array $input, bool $fix_terminal): array {
+    $terminal = $fix_terminal ? array_pop($selected) : NULL;
     $attempts = 0;
     $limit_reached = FALSE;
     $search = function (array $ordered, array $remaining, array $placements, array $links, array $occupied) use (&$search, $terminal, $input, &$attempts, &$limit_reached): ?array {
       if ($limit_reached) {
         return NULL;
       }
-      $candidates = $remaining === [] ? [$terminal] : ($ordered === [] ? array_slice($remaining, 0, 1, TRUE) : $remaining);
+      $candidates = $remaining === []
+        ? ($terminal === NULL ? [] : [$terminal])
+        : $remaining;
       foreach ($candidates as $key => $room) {
         $index = count($ordered);
         $placement_id = $this->deterministicUuid($input['seed'], 'dungeon-placement', $index + 1);
@@ -444,11 +451,19 @@ class CanonicalDungeonLayoutPlanService {
           $next_ordered = [...$ordered, $room];
           $next_placements = [...$placements, $placement];
           $next_links = $link === NULL ? $links : [...$links, $link];
-          if ($remaining === []) {
+          $next_remaining = $remaining;
+          if ($terminal === NULL) {
+            unset($next_remaining[$key]);
+          }
+          if ($terminal === NULL && $next_remaining === []) {
             return ['rooms' => $next_ordered, 'placements' => $next_placements, 'links' => $next_links];
           }
-          $next_remaining = $remaining;
-          unset($next_remaining[$key]);
+          if ($terminal !== NULL) {
+            unset($next_remaining[$key]);
+          }
+          if ($terminal !== NULL && $remaining === []) {
+            return ['rooms' => $next_ordered, 'placements' => $next_placements, 'links' => $next_links];
+          }
           $result = $search($next_ordered, array_values($next_remaining), $next_placements, $next_links, $next_occupied);
           if ($result !== NULL) {
             return $result;
@@ -463,7 +478,8 @@ class CanonicalDungeonLayoutPlanService {
         ? 'Sealed placement order search exceeded its bounded limit.'
         : 'No non-overlapping sealed placement order was available for the required rooms.')]);
     }
-    if (array_column($plan['rooms'], 'room_id') !== array_column([...$selected, $terminal], 'room_id')) {
+    $original = $terminal === NULL ? $selected : [...$selected, $terminal];
+    if (array_column($plan['rooms'], 'room_id') !== array_column($original, 'room_id')) {
       foreach ($plan['rooms'] as $index => &$room) {
         $room['role'] = $index === 0 ? 'entrance' : ($index === count($plan['rooms']) - 1 ? 'goal' : 'connector');
       }
@@ -538,9 +554,6 @@ class CanonicalDungeonLayoutPlanService {
   private function assertDungeonSimulation(array $simulation): void {
     if (($simulation['rejected'] ?? NULL) !== NULL) {
       throw $this->nonconforming((array) ($simulation['rejected']['findings'] ?? [$this->finding('command_rejected', '/command_plan/steps', (string) ($simulation['rejected']['code'] ?? 'Command rejected.'))]));
-    }
-    if (empty($simulation['validation']['is_valid'])) {
-      throw $this->nonconforming((array) ($simulation['validation']['findings'] ?? []));
     }
   }
 

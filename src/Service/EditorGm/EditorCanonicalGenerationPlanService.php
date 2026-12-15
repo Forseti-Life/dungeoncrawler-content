@@ -274,7 +274,7 @@ class EditorCanonicalGenerationPlanService {
       ],
       'originality_rule_ad_14' => $this->generation->originalityInstruction(),
     ] + $payload;
-    return json_encode($document, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    return json_encode($document, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
   }
 
   private function roomPlanFromDecoded(array $decoded, array $provenance, RoomEditorGmToolContext $context, array $input, array $catalog): array {
@@ -387,7 +387,7 @@ class EditorCanonicalGenerationPlanService {
         'q' => $hex['q'],
         'r' => $hex['r'],
         'terrain_type' => $this->valueIn($hex['terrain_type'] ?? ($decoded['terrain_type'] ?? 'stone_floor'), GenerationVocabulary::CANONICAL_TERRAIN_TYPES, '/hexes/' . $index . '/terrain_type'),
-        'elevation_ft' => isset($hex['elevation_ft']) && is_int($hex['elevation_ft']) ? max(-50, min(200, $hex['elevation_ft'])) : 0,
+        'elevation_ft' => $this->elevationValue($hex['elevation_ft'] ?? 0, '/hexes/' . $index . '/elevation_ft'),
         'lighting' => $this->valueIn($hex['lighting'] ?? ($decoded['lighting'] ?? 'bright_light'), GenerationVocabulary::LIGHTING_LEVELS, '/hexes/' . $index . '/lighting'),
       ];
       $key = RoomPortEdgePolicy::hexKey($record);
@@ -499,7 +499,7 @@ class EditorCanonicalGenerationPlanService {
         'definition_ref' => ['family' => $family, 'definition_id' => $definition_id, 'version' => $version],
         'anchor_hex' => $anchor,
         'facing' => isset($placement['facing']) && is_int($placement['facing']) ? max(0, min(5, $placement['facing'])) : 0,
-        'elevation_ft' => isset($placement['elevation_ft']) && is_int($placement['elevation_ft']) ? max(-50, min(200, $placement['elevation_ft'])) : 0,
+        'elevation_ft' => $this->elevationValue($placement['elevation_ft'] ?? 0, '/placements/' . $index . '/elevation_ft'),
         'overrides' => is_array($placement['overrides'] ?? NULL) ? $placement['overrides'] : [],
       ];
     }
@@ -533,6 +533,15 @@ class EditorCanonicalGenerationPlanService {
   private function valueIn(mixed $value, array $allowed, string $pointer): string {
     if (!is_string($value) || !in_array($value, $allowed, TRUE)) {
       throw $this->nonconforming([$this->finding('enum_violation', $pointer, 'Value is not in the allowed set.')]);
+    }
+    return $value;
+  }
+
+  private function elevationValue(mixed $value, string $pointer): int {
+    if (!is_int($value) || $value < -20 || $value > 20) {
+      throw $this->nonconforming([
+        $this->finding('elevation_out_of_range', $pointer, 'Elevation must be an integer from -20 to 20.'),
+      ]);
     }
     return $value;
   }

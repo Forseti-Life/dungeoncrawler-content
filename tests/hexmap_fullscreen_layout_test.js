@@ -81,7 +81,7 @@ function createStyleStore() {
   };
 }
 
-const sourcePath = path.resolve(__dirname, '../js/hexmap.js');
+const sourcePath = path.resolve(__dirname, '../js/v2/GameShell.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
 const updateFullscreenViewportMetricsSource = extractMethodSource(source, 'updateFullscreenViewportMetrics(container = null) {');
 const clearFullscreenViewportMetricsSource = extractMethodSource(source, 'clearFullscreenViewportMetrics(container = null) {');

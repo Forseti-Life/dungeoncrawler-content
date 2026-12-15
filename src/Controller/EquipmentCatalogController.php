@@ -3,7 +3,6 @@
 namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Drupal\dungeoncrawler_content\Service\EquipmentCatalogService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -80,7 +79,7 @@ class EquipmentCatalogController extends ControllerBase {
       return new JsonResponse(['error' => 'Class not found: ' . $id], 404);
     }
 
-    $package = CharacterManager::STARTING_EQUIPMENT[$id] ?? NULL;
+    $package = EquipmentCatalogService::STARTING_EQUIPMENT[$id] ?? NULL;
     if ($package === NULL) {
       return new JsonResponse(['error' => 'No starting equipment defined for class: ' . $id], 404);
     }

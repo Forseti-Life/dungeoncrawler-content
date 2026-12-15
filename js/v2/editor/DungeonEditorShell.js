@@ -29,9 +29,9 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261211-move-contract-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261215-hex-elevation-25d-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261215-hex-elevation-25d-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -46,7 +46,12 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261208-validation-report-gm-2';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261215-room-finding-links-1';
+import {
+  TERRAIN_TYPES,
+  LIGHTING_LEVELS,
+  formatTerrainLabel,
+} from './terrainTypes.js?v=20261215-hex-properties-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -174,12 +179,20 @@ export class DungeonEditorShell {
     this._dom = {};
     this._resizeObserver = null;
     this._busy = false;
+    this._submittingGm = false;
+    this._gmPendingMessage = null;
     this._draftLoadPromise = null;
     this._warningQueue = [];
     this._warningQueueActive = false;
     this._warningNeedsRefresh = false;
     this._pendingWarningIds = new Set();
     this._waitingOnGenerator = false;
+    /** @type {HTMLElement|null} */
+    this._hexMenu = null;
+    this._hexSaveQueue = [];
+    this._hexSaveRunning = false;
+    this._hexSaveTraceTargets = new Map();
+    this._lastGmError = null;
 
     /**
      * Active drag, or null. kind is 'place' (from the library) or 'move'
@@ -196,9 +209,11 @@ export class DungeonEditorShell {
     this._keydown = (event) => this._onKeydown(event);
     this._linkMove = (event) => this._onLinkPointerMove(event);
     this._pan = null;
+    this._suppressContextMenuUntil = 0;
     this._panMove = (event) => this._onMapPanMove(event);
     this._panEnd = (event) => this._onMapPanEnd(event);
     this._panStart = (event) => this._onMapPanStart(event);
+    this._contextMenu = (event) => this._onMapContextMenu(event);
     this._fullscreenChange = () => this._syncFullscreen();
     /** Kind, direction and state for the next link; only kind stays explicit. */
     this._lastLinkChoice = {
@@ -250,7 +265,10 @@ export class DungeonEditorShell {
     window.removeEventListener('pointerup', this._panEnd, true);
     window.removeEventListener('pointercancel', this._panEnd, true);
     this._dom.canvasContainer?.removeEventListener('pointerdown', this._panStart, true);
+    this._dom.canvasContainer?.removeEventListener('contextmenu', this._contextMenu);
     document.removeEventListener('fullscreenchange', this._fullscreenChange);
+    document.removeEventListener('pointerdown', this._closeHexMenuOutside);
+    this._closeHexMenu();
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
@@ -301,11 +319,31 @@ export class DungeonEditorShell {
       return;
     }
     const url = this._draftUrl('describe');
+    this._hexSaveTrace('refresh-start', {
+      url,
+      beforeRevision: this.model?.revision ?? this.draft?.revision ?? null,
+      pendingTraceTargets: this._hexSaveTraceTargets.size,
+    });
     const response = await this._getJson(url, loadToken);
     if (loadToken) {
       this._stopLoadProgress();
       await this._showRenderingProgress(response.data);
     }
+    this._hexSaveTrace('refresh-received', {
+      revision: response?.data?.revision ?? null,
+      placements: (response?.data?.placements || []).length,
+    });
+    const incomingRevision = Number(response?.data?.revision ?? 0);
+    const localRevision = Number(this.model?.revision ?? 0);
+    if (incomingRevision < localRevision) {
+      this._hexSaveTrace('refresh-stale-ignored', {
+        incomingRevision,
+        localRevision,
+      });
+      return;
+    }
+    this._logHexReadModel(response.data);
+    this._overlayPendingHexEdits(response.data);
     this._setModel(response.data);
     if (this._gmRefreshPromise) {
       await this._gmRefreshPromise;
@@ -412,16 +450,37 @@ export class DungeonEditorShell {
     if (!this.model || this._busy) {
       return null;
     }
+    if (this._hexSaveRunning || this._hexSaveQueue.length > 0) {
+      this._setStatus('Saving local hex edits before publishing…', 'info');
+      try {
+        await this._waitForHexSaveQueue();
+        await this.refreshPublicationReadiness();
+      }
+      catch (error) {
+        this._setStatus(error?.message || 'Could not finish saving hex edits before publishing.', 'error');
+        this._setPublishFeedback(
+          error?.message || 'Could not finish saving hex edits before publishing.',
+          'error',
+        );
+        return null;
+      }
+    }
     if (!this.publicationReadiness?.ready) {
+      this._setPublishFeedback('Resolve publication blockers before publishing.', 'warning');
       this._setStatus('Resolve publication blockers before publishing.', 'warning');
       return null;
     }
     const version = String(this._dom.publishVersion?.value || '').trim();
     if (!version) {
+      this._setPublishFeedback('The automatic version is not ready yet.', 'error');
       this._setStatus('Version is required before publishing.', 'error');
       return null;
     }
+    this._setPublishFeedback(`Publishing ${version}… Saving the draft and compiling the district.`, 'info');
     this._setBusy(true);
+    if (this._dom.publishButton) {
+      this._dom.publishButton.textContent = 'Publishing…';
+    }
     try {
       const response = await this._postJson(this._draftUrl('publish'), {
         expected_revision: this.model.revision,
@@ -441,15 +500,35 @@ export class DungeonEditorShell {
         this._dom.publishedVersion.hidden = false;
       }
       this._setStatus(`Published dungeon version ${result.version} (${result.published_version_id}).`, 'info');
+      this._setPublishFeedback(
+        `Published ${result.version}. Canonical version ${result.published_version_id} is live.`,
+        'success',
+      );
       await this._loadDungeonHistory(result.dungeon_id);
       return result;
     } catch (err) {
+      this._setPublishFeedback(
+        `Publish failed: ${err?.message || 'Unknown error'}${err?.code ? ` (${err.code})` : ''}`,
+        'error',
+      );
       this._showError(err, 'Publish rejected');
       await this.refreshPublicationReadiness();
       return null;
     } finally {
       this._setBusy(false);
+      if (this._dom.publishButton) {
+        this._dom.publishButton.textContent = 'Publish';
+      }
     }
+  }
+
+  _setPublishFeedback(message, level = 'info') {
+    if (!this._dom.publishStatus) {
+      return;
+    }
+    this._dom.publishStatus.textContent = String(message || '');
+    this._dom.publishStatus.dataset.statusLevel = level;
+    this._dom.publishStatus.hidden = !message;
   }
 
   _draftUrl(key) {
@@ -501,6 +580,8 @@ export class DungeonEditorShell {
       generateRoomCount: q('[data-dungeon-editor-generation-room-count]'),
       generateSeed: q('[data-dungeon-editor-generation-seed]'),
       generateBtn: q('[data-dungeon-editor-action="generate-dungeon-layout"]'),
+      generateStatus: q('[data-dungeon-editor-generation-status]'),
+      reviewGeneratedPlanBtn: q('[data-dungeon-editor-action="review-generated-plan"]'),
       placementList: q('[data-dungeon-editor-placement-list]'),
       placementEmpty: q('[data-dungeon-editor-placement-empty]'),
       contentsList: q('[data-dungeon-editor-contents-list]'),
@@ -513,10 +594,12 @@ export class DungeonEditorShell {
       validationList: q('[data-dungeon-editor-validation-list]'),
       publishForm: q('[data-dungeon-editor-publish-form]'),
       publishVersion: q('[data-dungeon-editor-publish-version]'),
+      publishVersionLabel: q('[data-dungeon-editor-publish-version-label]'),
       publishNote: q('[data-dungeon-editor-publish-note]'),
       publishButton: q('[data-dungeon-editor-action="publish"]'),
       publishShortcutButton: q('[data-dungeon-editor-action="open-publication"]'),
       publishReadiness: q('[data-dungeon-editor-publish-readiness]'),
+      publishStatus: q('[data-dungeon-editor-publish-status]'),
       publishedVersion: q('[data-dungeon-editor-published-version]'),
       gmPanel: q('[data-dungeon-editor-gm-panel]'),
       gmState: q('[data-dungeon-editor-gm-state]'),
@@ -543,24 +626,63 @@ export class DungeonEditorShell {
       button.addEventListener('click', () => this._runViewportAction(button.dataset.dungeonEditorViewport));
     });
     this._dom.canvasContainer?.addEventListener('pointerdown', this._panStart, true);
+    this._dom.canvasContainer?.addEventListener('contextmenu', this._contextMenu);
     document.addEventListener('fullscreenchange', this._fullscreenChange);
     this._syncFullscreen();
   }
 
   _onMapPanStart(event) {
-    if (event.button !== 2 || !this.hexCanvas) return;
+    if (!this.hexCanvas || ![0, 2].includes(event.button)) return;
+    const axial = this._pointerToAxial(event.clientX, event.clientY);
+    if (!axial) return;
+    if (event.button === 0 && this._movablePlacementAt(axial)) {
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
-    this._pan = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    const mode = event.button === 0 ? 'select' : 'pan';
+    this._pan = {
+      pointerId: event.pointerId,
+      button: event.button,
+      mode,
+      x: event.clientX,
+      y: event.clientY,
+      start: axial,
+      moved: false,
+      selected: new Map(),
+    };
+    if (mode === 'select') {
+      this._pan.selected.set(transform.hexKey(axial), axial);
+      this.hexCanvas.renderMovementBandOverlay({ step: [axial] });
+    }
     this._dom.canvasContainer.setAttribute('data-panning', 'true');
     window.addEventListener('pointermove', this._panMove);
     window.addEventListener('pointerup', this._panEnd, true);
     window.addEventListener('pointercancel', this._panEnd, true);
   }
 
+  _onMapContextMenu(event) {
+    event.preventDefault();
+    if (Date.now() < this._suppressContextMenuUntil) return;
+    const axial = this._pointerToAxial(event.clientX, event.clientY);
+    if (!axial) return;
+    this._openHexProperties(axial.q, axial.r, event.clientX, event.clientY);
+  }
+
   _onMapPanMove(event) {
     if (!this._pan || event.pointerId !== this._pan.pointerId) return;
-    this.hexCanvas.panBy(event.clientX - this._pan.x, event.clientY - this._pan.y);
+    if (Math.hypot(event.clientX - this._pan.x, event.clientY - this._pan.y) > 2) {
+      this._pan.moved = true;
+    }
+    if (this._pan.mode === 'pan') {
+      this.hexCanvas.panBy(event.clientX - this._pan.x, event.clientY - this._pan.y);
+    } else {
+      const axial = this._pointerToAxial(event.clientX, event.clientY);
+      if (axial) {
+        this._pan.selected.set(transform.hexKey(axial), axial);
+        this.hexCanvas.renderMovementBandOverlay({ step: Array.from(this._pan.selected.values()) });
+      }
+    }
     this._pan.x = event.clientX;
     this._pan.y = event.clientY;
   }
@@ -569,11 +691,36 @@ export class DungeonEditorShell {
     if (!this._pan || event.pointerId !== this._pan.pointerId) return;
     event.preventDefault();
     event.stopPropagation();
+    const gesture = this._pan;
     this._pan = null;
     this._dom.canvasContainer.removeAttribute('data-panning');
     window.removeEventListener('pointermove', this._panMove);
     window.removeEventListener('pointerup', this._panEnd, true);
     window.removeEventListener('pointercancel', this._panEnd, true);
+    if (gesture.mode === 'select') {
+      this._openHexSelectionProperties(Array.from(gesture.selected.values()), event.clientX, event.clientY);
+    } else if (gesture.button === 2 && !gesture.moved) {
+      this._suppressContextMenuUntil = Date.now() + 250;
+      this._openHexSelectionProperties([gesture.start], event.clientX, event.clientY);
+    } else {
+      this.hexCanvas?.clearMovementBandOverlay();
+    }
+  }
+
+  _movablePlacementAt(axial) {
+    const claimants = this.model?.occupancy?.[transform.hexKey(axial)];
+    if (!Array.isArray(claimants) || claimants.length === 0) {
+      return null;
+    }
+    const nested = claimants.filter((id) => !this._isDistrictGround(id));
+    const pickable = (nested.length ? nested : claimants)
+      .slice()
+      .sort((a, b) => this._placementHexes(a).size - this._placementHexes(b).size);
+    const placement = (this.model?.placements || [])
+      .find((candidate) => candidate.placement_id === pickable[0]);
+    return placement?.resolved && !this._isDistrictGround(placement.placement_id)
+      ? placement
+      : null;
   }
 
   async _toggleFullscreen() {
@@ -647,7 +794,7 @@ export class DungeonEditorShell {
     this._dom.publishShortcutButton?.addEventListener('click', () => {
       this._setAuthorDrawerOpen(true);
       this._dom.publishForm?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      this._dom.publishVersion?.focus({ preventScroll: true });
+      this._dom.publishNote?.focus({ preventScroll: true });
     });
     this._dom.recenterBtn?.addEventListener('click', () => {
       if (!this.model) {
@@ -689,24 +836,13 @@ export class DungeonEditorShell {
         return;
       }
       const form = this._dom.regionForm;
-      const name = String(form.elements.name.value).trim();
-      if (!name) {
-        this._setStatus('Region name is required.', 'error');
-        return;
-      }
-      const explicitRegionId = String(form.elements.region_id.value).trim();
-      const regionId = explicitRegionId || nextAvailableIdentifier(
-        name,
+      const requestedName = String(form.elements.name.value).trim();
+      const regionId = nextAvailableIdentifier(
+        requestedName,
         (this.model.regions || []).map((region) => region.region_id),
         'region'
       );
-      if (!/^[a-z0-9][a-z0-9_-]{0,99}$/.test(regionId)) {
-        this._setStatus('Region id must start with a letter or number and use only lowercase letters, numbers, underscores, or hyphens.', 'error');
-        return;
-      }
-      if (!explicitRegionId) {
-        form.elements.region_id.value = regionId;
-      }
+      const name = requestedName || `Region ${(this.model.regions || []).length + 1}`;
       this.applyCommand('add_region', { region_id: regionId, name, placement_ids: [] }).then((result) => {
         if (result) {
           form.reset();
@@ -795,6 +931,7 @@ export class DungeonEditorShell {
     });
 
     document.addEventListener('keydown', this._keydown);
+    document.addEventListener('pointerdown', this._closeHexMenuOutside);
   }
 
   _onKeydown(event) {
@@ -943,7 +1080,13 @@ export class DungeonEditorShell {
     if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
       return null;
     }
-    const axial = this.hexCanvas.globalToAxial(clientX - rect.left, clientY - rect.top);
+    const screen = this.hexCanvas?.app?.renderer?.screen;
+    const scaleX = Number(screen?.width) > 0 ? Number(screen.width) / rect.width : 1;
+    const scaleY = Number(screen?.height) > 0 ? Number(screen.height) / rect.height : 1;
+    const axial = this.hexCanvas.globalToAxial(
+      (clientX - rect.left) * scaleX,
+      (clientY - rect.top) * scaleY,
+    );
     if (!axial || !Number.isFinite(axial.q) || !Number.isFinite(axial.r)) {
       return null;
     }
@@ -1066,7 +1209,7 @@ export class DungeonEditorShell {
 
   _setAuthorDrawerOpen(open) {
     if (this._dom.authorDrawer) {
-      this._dom.authorDrawer.hidden = !open;
+      this._dom.authorDrawer.hidden = Boolean(this._dom.authorDrawerToggle) && !open;
     }
     this._dom.authorDrawerToggle?.setAttribute('aria-expanded', open ? 'true' : 'false');
     this._dom.workspace?.setAttribute('data-author-drawer-open', open ? 'true' : 'false');
@@ -1087,6 +1230,10 @@ export class DungeonEditorShell {
       event.preventDefault();
       this._submitGmMessage();
     });
+    this._dom.gmSend?.addEventListener('click', (event) => {
+      event.preventDefault();
+      this._submitGmMessage();
+    });
     this._dom.gmInput?.addEventListener('keydown', (event) => {
       if (shouldSubmitEditorGmKey(event)) {
         event.preventDefault();
@@ -1100,6 +1247,10 @@ export class DungeonEditorShell {
     this._dom.gmPreviewPlanBtn?.addEventListener('click', () => this._previewGmPlan());
     this._dom.gmApplyPlanBtn?.addEventListener('click', () => this._applyGmPlan());
     this._dom.generateBtn?.addEventListener('click', () => this._generateDungeonLayout());
+    this._dom.reviewGeneratedPlanBtn?.addEventListener('click', () => {
+      this._dom.gmPlan?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      this._dom.gmPlan?.querySelector('button')?.focus?.({ preventScroll: true });
+    });
 
     this._setGmState('Load or create a dungeon to ground the assistant.');
   }
@@ -1144,6 +1295,13 @@ export class DungeonEditorShell {
         this._linkToHex(Number(q), Number(r));
       }
     });
+    this.bus.on('canvas:grid-rendered', ({ mapSerial } = {}) => {
+      this._hexSaveTrace('canvas-grid-rendered', {
+        mapSerial,
+        pendingTraceTargets: this._hexSaveTraceTargets.size,
+        modelRevision: this.model?.revision ?? null,
+      });
+    });
     window.addEventListener('pointermove', this._linkMove);
 
     if (typeof ResizeObserver !== 'undefined') {
@@ -1158,6 +1316,10 @@ export class DungeonEditorShell {
   }
 
   _handleHexClick(q, r, button = 0, clientX = null, clientY = null) {
+    if (button === 2) {
+      this._openHexProperties(Number(q), Number(r), clientX, clientY);
+      return;
+    }
     if (button !== 0 || this._pan) return;
     if (this._linking) {
       if (this._linking.to || !this._linkToHex(Number(q), Number(r))) {
@@ -1199,6 +1361,395 @@ export class DungeonEditorShell {
     });
   }
 
+  _closeHexMenuOutside = (event) => {
+    if (this._hexMenu && !this._hexMenu.contains(event.target)) {
+      this._closeHexMenu();
+    }
+  };
+
+  _closeHexMenu() {
+    this._hexMenu?.remove();
+    this._hexMenu = null;
+    this.hexCanvas?.clearMovementBandOverlay();
+  }
+
+  _openHexProperties(q, r, clientX, clientY) {
+    this._openHexSelectionProperties([{ q: Number(q), r: Number(r) }], clientX, clientY);
+  }
+
+  _hexEditTarget(axial) {
+    const claimants = this.model?.occupancy?.[transform.hexKey(axial)];
+    if (!Array.isArray(claimants) || claimants.length === 0) return null;
+    const nested = claimants.filter((id) => !this._isDistrictGround(id));
+    const placementId = (nested.length ? nested : claimants)
+      .slice()
+      .sort((a, b) => this._placementHexes(a).size - this._placementHexes(b).size)[0];
+    const placement = (this.model.placements || []).find((row) => row.placement_id === placementId);
+    if (!placement?.resolved) return null;
+    const local = transform.toRoomLocal(axial, {
+      origin: placement.origin,
+      rotation_steps: placement.rotation_steps,
+    });
+    const roomHex = (placement.room.hexes || [])
+      .find((hex) => transform.hexKey(hex) === transform.hexKey(local));
+    return roomHex ? { placement, local, roomHex, axial } : null;
+  }
+
+  _openHexSelectionProperties(selection, clientX, clientY) {
+    this._closeHexMenu();
+    if (!this.model) return;
+    const targets = Array.from(new Map(selection.map((hex) => [
+      transform.hexKey(hex),
+      this._hexEditTarget(hex),
+    ])).values()).filter(Boolean);
+    if (targets.length === 0) {
+      this._setStatus('No canonical room owns the selected hexes.', 'warning');
+      return;
+    }
+    this.hexCanvas.renderMovementBandOverlay({
+      step: targets.map((target) => target.axial),
+    });
+    const { placement, local, roomHex } = targets[0];
+
+    const menu = makeEl('div', 'dungeon-editor__hex-menu');
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-label', `Edit ${targets.length} hex${targets.length === 1 ? '' : 'es'}`);
+    const title = makeEl('strong', 'dungeon-editor__hex-menu-title',
+      targets.length === 1
+        ? `Hex (${targets[0].axial.q}, ${targets[0].axial.r})`
+        : `${targets.length} hexes selected`);
+    const roomLabel = makeEl('small', null, `${placement.room.name || placement.room_id} · room-local (${local.q}, ${local.r})`);
+    const form = document.createElement('form');
+    const terrainLabel = makeEl('label', 'dungeon-editor__hex-menu-field');
+    terrainLabel.appendChild(makeEl('span', null, 'Terrain'));
+    const terrain = document.createElement('select');
+    TERRAIN_TYPES.forEach((value) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = formatTerrainLabel(value);
+      option.selected = value === roomHex.terrain_type;
+      terrain.appendChild(option);
+    });
+    terrainLabel.appendChild(terrain);
+
+    const elevationLabel = makeEl('label', 'dungeon-editor__hex-menu-field');
+    elevationLabel.appendChild(makeEl('span', null, 'Elevation (ft)'));
+    const elevation = document.createElement('input');
+    elevation.type = 'number';
+    elevation.min = '-20';
+    elevation.max = '20';
+    elevation.step = '1';
+    elevation.value = String(Number(roomHex.elevation_ft || 0));
+    elevationLabel.appendChild(elevation);
+
+    const lightingLabel = makeEl('label', 'dungeon-editor__hex-menu-field');
+    lightingLabel.appendChild(makeEl('span', null, 'Lighting'));
+    const lighting = document.createElement('select');
+    LIGHTING_LEVELS.forEach((value) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value.replace(/_/g, ' ');
+      option.selected = value === (roomHex.lighting || 'bright_light');
+      lighting.appendChild(option);
+    });
+    lightingLabel.appendChild(lighting);
+
+    const note = makeEl('small', 'dungeon-editor__hex-menu-note',
+      'Edits stay in this district draft and are applied when the district is published.');
+    const actions = makeEl('div', 'dungeon-editor__hex-menu-actions');
+    const cancel = makeEl('button', 'btn btn-secondary btn-sm', 'Cancel');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => this._closeHexMenu());
+    const save = makeEl('button', 'btn btn-primary btn-sm', 'Save hex');
+    save.type = 'submit';
+    actions.append(cancel, save);
+    form.append(terrainLabel, elevationLabel, lightingLabel, note, actions);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const elevationValue = Number(elevation.value);
+      if (!Number.isInteger(elevationValue) || elevationValue < -20 || elevationValue > 20) {
+        this._setStatus('Elevation must be a whole number from -20 to 20.', 'error');
+        return;
+      }
+      const changes = {
+        terrain_type: terrain.value,
+        elevation_ft: elevationValue,
+        lighting: lighting.value,
+      };
+      const pending = targets.flatMap((target) => {
+        if (changes.terrain_type === target.roomHex.terrain_type
+          && changes.elevation_ft === Number(target.roomHex.elevation_ft || 0)
+          && changes.lighting === (target.roomHex.lighting || 'bright_light')) {
+          return [];
+        }
+        return [{
+          args: {
+            placement_id: target.placement.placement_id,
+            q: target.local.q,
+            r: target.local.r,
+            ...changes,
+          },
+          axial: target.axial,
+        }];
+      });
+      if (pending.length === 0) {
+        this._closeHexMenu();
+        this._setStatus('No hex properties changed.', 'info');
+        return;
+      }
+      this._hexSaveTrace('selection-submit', {
+        selectedCount: targets.length,
+        changedCount: pending.length,
+        changes,
+      });
+      this._closeHexMenu();
+      this._queueHexEdits(pending);
+    });
+    menu.append(title, roomLabel, form);
+    document.body.appendChild(menu);
+    this._hexMenu = menu;
+    const width = 320;
+    const x = Number.isFinite(clientX) ? clientX : window.innerWidth / 2;
+    const y = Number.isFinite(clientY) ? clientY : window.innerHeight / 2;
+    menu.style.left = `${Math.max(8, Math.min(window.innerWidth - width - 8, x + 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(window.innerHeight - menu.offsetHeight - 8, y + 8))}px`;
+    terrain.focus();
+  }
+
+  _queueHexEdits(items) {
+    if (!Array.isArray(items) || items.length === 0) {
+      return;
+    }
+    const queued = items.map(({ args, axial }) => {
+      const key = `${args.placement_id}:${Number(args.q)}:${Number(args.r)}`;
+      this._hexSaveTraceTargets.set(key, {
+        placementId: String(args.placement_id),
+        q: Number(args.q),
+        r: Number(args.r),
+        desired: {
+          terrain_type: args.terrain_type ?? null,
+          elevation_ft: args.elevation_ft ?? null,
+          lighting: args.lighting ?? null,
+        },
+        queuedAt: Date.now(),
+      });
+      return { args, axial, attempts: 0 };
+    });
+    this._hexSaveQueue.push(...queued);
+    this._hexSaveTrace('queue-add', {
+      count: queued.length,
+      queueLength: this._hexSaveQueue.length,
+      hexes: queued.map((item) => item.axial),
+    });
+    this._applyOptimisticHexEdits(queued);
+    this._setStatus(`Updated ${queued.length} hex${queued.length === 1 ? '' : 'es'} locally; saving the batch in the background…`, 'info');
+    this._drainHexSaveQueue();
+  }
+
+  _applyOptimisticHexEdits(items) {
+    if (!this.model) {
+      return;
+    }
+    let changed = 0;
+    items.forEach(({ args }) => {
+      const placement = (this.model.placements || [])
+        .find((candidate) => candidate?.placement_id === args.placement_id);
+      const hex = (placement?.room?.hexes || [])
+        .find((candidate) => Number(candidate.q) === Number(args.q)
+          && Number(candidate.r) === Number(args.r));
+      if (!hex) return;
+      ['terrain_type', 'elevation_ft', 'lighting'].forEach((field) => {
+        if (args[field] !== undefined && args[field] !== null) {
+          hex[field] = args[field];
+        }
+      });
+      changed += 1;
+    });
+    this._hexSaveTrace('optimistic-map-update', {
+      count: items.length,
+      matched: changed,
+      revision: this.model.revision ?? null,
+    });
+    if (changed > 0) {
+      this._emitMap();
+    }
+  }
+
+  async _drainHexSaveQueue() {
+    if (this._hexSaveRunning || this._hexSaveQueue.length === 0) return;
+    if (this._busy) {
+      window.setTimeout(() => this._drainHexSaveQueue(), 100);
+      return;
+    }
+    this._hexSaveRunning = true;
+    const batch = this._hexSaveQueue.splice(0);
+    const expectedRevision = Number(this.model?.revision ?? this.draft?.revision ?? 0);
+    this._hexSaveTrace('request-start', {
+      count: batch.length,
+      hexes: batch.map((item) => item.axial),
+      expectedRevision,
+      attempt: Math.max(...batch.map((item) => item.attempts)),
+      remainingQueue: 0,
+    });
+    try {
+      const result = await this._invokeGmTool('apply_dungeon_commands', {
+        expected_revision: expectedRevision,
+        commands: batch.map(({ args }) => ({
+          type: 'set_district_hex_properties',
+          payload: {
+            placement_id: args.placement_id,
+            q: Number(args.q),
+            r: Number(args.r),
+            changes: {
+              ...(args.terrain_type !== undefined ? { terrain_type: args.terrain_type } : {}),
+              ...(args.elevation_ft !== undefined ? { elevation_ft: Number(args.elevation_ft) } : {}),
+              ...(args.lighting !== undefined ? { lighting: args.lighting } : {}),
+            },
+          },
+        })),
+      }, false, true);
+      this._hexSaveTrace('request-result', {
+        count: batch.length,
+        succeeded: Boolean(result),
+        finalRevision: result?.tool_result?.final_revision ?? null,
+        currentModelRevision: this.model?.revision ?? null,
+        error: result ? null : (this._lastGmError?.code || null),
+      });
+      if (result) {
+        this._setStatus(`Saved ${batch.length} hex edit${batch.length === 1 ? '' : 's'}.`, 'success');
+      } else if (this._lastGmError?.code === 'district_draft_revision_conflict'
+        && batch.every((item) => item.attempts === 0)) {
+        batch.forEach((item) => {
+          item.attempts += 1;
+        });
+        this._hexSaveQueue.unshift(...batch);
+      } else {
+        this._clearTraceTargetsForBatch(batch);
+        await this.refresh().catch((refreshError) => {
+          this._hexSaveTrace('reconcile-refresh-failed', {
+            message: refreshError?.message || 'Unknown refresh error.',
+          });
+        });
+        this._setStatus('Hex batch save failed. The server state has been restored for review.', 'error');
+      }
+    } catch (error) {
+      this._clearTraceTargetsForBatch(batch);
+      const message = `Hex batch save failed: ${error?.message || 'unknown error'}`;
+      this._setStatus(message, 'error');
+      this._appendGmMessage('error', message);
+      await this.refresh().catch(() => {});
+    } finally {
+      this._hexSaveRunning = false;
+      this._hexSaveTrace('request-finished', {
+        count: batch.length,
+        queueLength: this._hexSaveQueue.length,
+        modelRevision: this.model?.revision ?? null,
+      });
+      if (this._hexSaveQueue.length > 0) {
+        this._setStatus(`${this._hexSaveQueue.length} newer hex edit(s) still queued.`, 'info');
+        window.setTimeout(() => this._drainHexSaveQueue(), 0);
+      }
+    }
+  }
+
+  async _waitForHexSaveQueue() {
+    const startedAt = Date.now();
+    while (this._hexSaveRunning || this._hexSaveQueue.length > 0) {
+      if (Date.now() - startedAt > 120000) {
+        throw new Error('Hex edits are still syncing. Wait for the background save to finish, then publish again.');
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+    }
+  }
+
+  _hexSaveTrace(stage, detail = {}) {
+    console.info('[DungeonEditorShell:hex-edit]', stage, {
+      at: new Date().toISOString(),
+      draftId: this.draft?.draft_id || null,
+      ...detail,
+    });
+  }
+
+  _logHexReadModel(model) {
+    if (this._hexSaveTraceTargets.size === 0 || !model) {
+      return;
+    }
+    const results = [];
+    for (const [key, target] of this._hexSaveTraceTargets) {
+      const placement = (model.placements || [])
+        .find((candidate) => candidate?.placement_id === target.placementId);
+      const hex = (placement?.room?.hexes || [])
+        .find((candidate) => Number(candidate.q) === target.q && Number(candidate.r) === target.r);
+      const actual = hex
+        ? {
+            terrain_type: hex.terrain_type ?? null,
+            elevation_ft: hex.elevation_ft ?? null,
+            lighting: hex.lighting ?? null,
+          }
+        : null;
+      const matched = actual && Object.entries(target.desired).every(([field, value]) => (
+        value === null || actual[field] === value
+      ));
+      results.push({
+        target: key,
+        desired: target.desired,
+        actual,
+        matched,
+      });
+      if (matched) {
+        this._hexSaveTraceTargets.delete(key);
+      }
+    }
+    this._hexSaveTrace('read-model-projected', {
+      revision: model.revision ?? null,
+      checked: results.length,
+      matched: results.filter((row) => row.matched).length,
+      pending: results.filter((row) => !row.matched).length,
+      samples: results.filter((row) => !row.matched).concat(
+        results.filter((row) => row.matched),
+      ).slice(0, 8),
+    });
+  }
+
+  _overlayPendingHexEdits(model) {
+    if (this._hexSaveTraceTargets.size === 0 || !model) {
+      return;
+    }
+    let overlaid = 0;
+    for (const target of this._hexSaveTraceTargets.values()) {
+      const placement = (model.placements || [])
+        .find((candidate) => candidate?.placement_id === target.placementId);
+      const hex = (placement?.room?.hexes || [])
+        .find((candidate) => Number(candidate.q) === target.q && Number(candidate.r) === target.r);
+      if (!hex) continue;
+      Object.entries(target.desired).forEach(([field, value]) => {
+        if (value !== null) {
+          hex[field] = value;
+        }
+      });
+      overlaid += 1;
+    }
+    this._hexSaveTrace('pending-local-overlay', {
+      overlaid,
+      pendingTraceTargets: this._hexSaveTraceTargets.size,
+      revision: model.revision ?? null,
+    });
+  }
+
+  _clearTraceTargetsForBatch(batch) {
+    batch.forEach(({ args }) => {
+      const key = `${args.placement_id}:${Number(args.q)}:${Number(args.r)}`;
+      const target = this._hexSaveTraceTargets.get(key);
+      if (!target) return;
+      const sameDesired = Object.entries(target.desired).every(([field, value]) => (
+        value === (args[field] ?? null)
+      ));
+      if (sameDesired) {
+        this._hexSaveTraceTargets.delete(key);
+      }
+    });
+  }
+
   /**
    * Projects the read model into the `map:changed` contract.
    *
@@ -1217,6 +1768,15 @@ export class DungeonEditorShell {
       tint: (index, count) => placementTint(index, count),
       occupancy: this._conflictOccupancy(),
       portHighlight: (key) => this._portHighlight(key),
+    });
+    this._hexSaveTrace('map-projected', {
+      revision: this.model.revision ?? null,
+      placements: projection.placements.length,
+      hexes: projection.placements.reduce(
+        (count, placement) => count + (placement?.hexes?.length || 0),
+        0,
+      ),
+      pendingTraceTargets: this._hexSaveTraceTargets.size,
     });
     this.bus.emit('map:changed', {
       mapId: this.model.draft_id,
@@ -1257,7 +1817,7 @@ export class DungeonEditorShell {
     }
     const bounds = keys.reduce((acc, key) => {
       const [q, r] = key.split(':').map(Number);
-      const p = this.hexCanvas.axialToPixel(q, r, hexSize);
+      const p = this.hexCanvas.hexVisualPosition(q, r, hexSize);
       return {
         minX: Math.min(acc.minX, p.x - hexSize),
         maxX: Math.max(acc.maxX, p.x + hexSize),
@@ -1679,6 +2239,10 @@ export class DungeonEditorShell {
       return;
     }
     if (stage !== 1) this._setAuthorDrawerOpen(true);
+    if (stage === 1) {
+      const details = section.querySelector('details');
+      if (details) details.open = true;
+    }
     section.scrollIntoView({ block: 'center', behavior: 'smooth' });
     const target = field ? section.querySelector(`[data-dungeon-editor-meta="${field}"]`) : section;
     if (target) {
@@ -2546,7 +3110,55 @@ export class DungeonEditorShell {
     report.disabled = this._busy;
     report.addEventListener('click', () => this._reportFinding(finding));
     item.appendChild(report);
+    this._roomLinksForFinding(finding).forEach((room) => {
+      const link = makeEl(
+        'a',
+        'btn btn-secondary btn-sm dungeon-editor__finding-room-link',
+        `Open ${room.label} in Room Editor`,
+      );
+      link.href = room.href;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      item.appendChild(link);
+    });
     return item;
+  }
+
+  _roomLinksForFinding(finding) {
+    const placements = Array.isArray(this.model?.placements) ? this.model.placements : [];
+    const byPlacementId = new Map(placements.map((placement) => [
+      String(placement?.placement_id || placement?.placementId || ''),
+      placement,
+    ]));
+    const byRoomId = new Map();
+    placements.forEach((placement) => {
+      const roomId = String(placement?.room_id || placement?.roomId || '').trim();
+      if (roomId) byRoomId.set(roomId, placement);
+    });
+    const subjects = Array.isArray(finding?.subjects) ? finding.subjects : [];
+    const rooms = [];
+    const seen = new Set();
+    subjects.forEach((subject) => {
+      const subjectRoomId = String(subject?.room_id || '').trim();
+      const placementId = String(subject?.placement_id || subject?.placementId || '').trim();
+      const placement = (subjectRoomId && byRoomId.get(subjectRoomId))
+        || (placementId && byPlacementId.get(placementId))
+        || null;
+      const roomId = String(
+        subjectRoomId
+        || placement?.room_id
+        || placement?.roomId
+        || '',
+      ).trim();
+      if (!roomId || seen.has(roomId)) return;
+      seen.add(roomId);
+      rooms.push({
+        room_id: roomId,
+        label: placement?.room?.name || placement?.label || roomId,
+        href: this._roomEditorHref(roomId),
+      });
+    });
+    return rooms;
   }
 
   _reportFinding(finding) {
@@ -2586,8 +3198,11 @@ export class DungeonEditorShell {
       list.appendChild(makeEl('li', 'room-editor__validation-item', 'Checking publication readiness...'));
     } else if (this.publicationReadiness.ready) {
       list.appendChild(makeEl('li', 'room-editor__validation-item room-editor__validation-item--ok', 'Ready to publish.'));
-      if (this._dom.publishVersion && !this._dom.publishVersion.value) {
+      if (this._dom.publishVersion) {
         this._dom.publishVersion.value = this.publicationReadiness.suggested_version || '1.0.0';
+      }
+      if (this._dom.publishVersionLabel) {
+        this._dom.publishVersionLabel.textContent = `Next: ${this._dom.publishVersion?.value || this.publicationReadiness.suggested_version || '1.0.0'}.`;
       }
     } else {
       (this.publicationReadiness.blockers || []).forEach((finding) => {
@@ -2666,6 +3281,8 @@ export class DungeonEditorShell {
     const status = context?.current_state ?? this.draft?.authoring_status ?? null;
     renderEditorDraftStatus(this._dom.gmStatus, status, {
       inlineWarnings: false,
+      storylineDraftId: String(this.settings.selectedStorylineDraftId || '').trim(),
+      worldEditorUrl: this.urls.worldEditor || '/dungeoncrawler/world-editor',
       findings: this._gm.context?.validation_summary?.findings || status?.findings || [],
       warningBusy: this._warningNeedsRefresh || (this._busy && !this._warningQueueActive),
       warningNotice: this._warningNeedsRefresh
@@ -2676,6 +3293,7 @@ export class DungeonEditorShell {
       pendingWarningIds: this._pendingWarningIds,
       onWarningDecision: (id, accepted, snapshot) => this._decideWarning(id, accepted, snapshot),
       onReportFinding: (finding) => this._reportFinding(finding),
+      roomLinksForFinding: (finding) => this._roomLinksForFinding(finding),
       onRevalidate: async (kind, id) => {
         if (kind !== 'room') {
           return null;
@@ -2755,13 +3373,54 @@ export class DungeonEditorShell {
   }
 
   async _submitGmMessage() {
-    const raw = this._dom.gmInput?.value || '';
+    const raw = String(this._dom.gmInput?.value || '').trim();
+    if (!raw) {
+      this._setGmState('Enter a message before sending.', 'warning');
+      this._dom.gmInput?.focus();
+      return;
+    }
+    if (this._submittingGm) {
+      this._setGmState('Already sending this request to the GM…', 'info');
+      return;
+    }
+    if (this._busy) {
+      this._setGmState('Waiting for the current district operation to finish…', 'warning');
+      return;
+    }
+    this._submittingGm = true;
+    if (this._dom.gmSend) {
+      this._dom.gmSend.disabled = true;
+      this._dom.gmSend.textContent = 'Sending to GM…';
+    }
+    this._dom.gmPanel?.setAttribute('aria-busy', 'true');
+    this._appendGmMessage('user', raw);
+    if (this._dom.gmInput) {
+      this._dom.gmInput.value = '';
+    }
+    this._setGmPendingMessage('Waiting on the Game Master Agent to respond…');
+    this._setGmState('Waiting on the Game Master Agent to respond…', 'info');
+    try {
+      return await this._submitGmMessageRequest(raw);
+    }
+    finally {
+      this._submittingGm = false;
+      this._clearGmPendingMessage();
+      this._dom.gmPanel?.setAttribute('aria-busy', 'false');
+      if (this._dom.gmSend) {
+        this._dom.gmSend.disabled = this._busy;
+        this._dom.gmSend.textContent = 'Send to GM';
+      }
+    }
+  }
+
+  async _submitGmMessageRequest(raw) {
     if (this._draftLoadPromise) {
       this._setGmState('Waiting on the district editor to finish loading…');
       await this._draftLoadPromise;
     }
-    if (!this.draft?.draft_id
-      && (this.draft?.status === 'published' || this.model?.dungeon_id)) {
+    if (this.draft?.status === 'published' || (!this.draft?.draft_id && this.model?.dungeon_id)) {
+      this._setGmPendingMessage('Starting an editable district draft…');
+      this._setGmState('Starting an editable district draft…', 'info');
       try {
         await this._trackDraftLoad(this._ensureMutableDraft());
       } catch (error) {
@@ -2783,9 +3442,11 @@ export class DungeonEditorShell {
       return;
     }
     if (this._gmRefreshPromise) {
+      this._setGmPendingMessage('Loading Game Master Agent tools…');
       await this._gmRefreshPromise;
     }
     if (!this._gm?.context) {
+      this._setGmPendingMessage('Loading Game Master Agent context…');
       await this._refreshGmContext();
     }
     let parsed = null;
@@ -2798,10 +3459,6 @@ export class DungeonEditorShell {
     if (parsed.kind === 'natural_language' && !this._gm.context?.assistant?.natural_language_available) {
       this._appendGmMessage('error', 'Natural-language requests are unavailable. Run a tool directly, e.g. "validate_dungeon".');
       return;
-    }
-    this._appendGmMessage('user', raw.trim());
-    if (this._dom.gmInput) {
-      this._dom.gmInput.value = '';
     }
     if (parsed.kind === 'natural_language') {
       await this._sendGmRequest({ type: 'natural_language', utterance: parsed.utterance }, false, 'assistant');
@@ -2819,14 +3476,39 @@ export class DungeonEditorShell {
     await this._sendGmRequest({ type: 'natural_language', utterance: prompt }, false, 'assistant');
   }
 
-  async _invokeGmTool(toolName, args, dryRun) {
-    return this._sendGmRequest({ type: 'tool_call', tool_name: toolName, arguments: args || {} }, !!dryRun, toolName);
+  async _invokeGmTool(toolName, args, dryRun, background = false) {
+    return this._sendGmRequest(
+      { type: 'tool_call', tool_name: toolName, arguments: args || {} },
+      !!dryRun,
+      toolName,
+      background,
+    );
+  }
+
+  _setGmPendingMessage(text) {
+    if (this._gmPendingMessage?.parentElement) {
+      this._gmPendingMessage.textContent = text;
+      this._dom.gmTranscript?.scrollTo?.({
+        top: this._dom.gmTranscript.scrollHeight,
+        behavior: 'smooth',
+      });
+      return this._gmPendingMessage;
+    }
+    this._gmPendingMessage = this._appendGmMessage('tool', text);
+    return this._gmPendingMessage;
+  }
+
+  _clearGmPendingMessage() {
+    this._gmPendingMessage?.remove();
+    this._gmPendingMessage = null;
   }
 
   async _generateDungeonLayout() {
     const prompt = String(this._dom.generatePrompt?.value || '').trim();
     if (!prompt) {
-      this._setStatus('Enter a generation prompt first.', 'error');
+      const message = 'Enter a generation prompt first.';
+      this._setStatus(message, 'error');
+      this._setGenerationFeedback(message, 'error');
       return null;
     }
     const args = {
@@ -2838,13 +3520,55 @@ export class DungeonEditorShell {
     if (seed !== '') {
       args.seed = Number.parseInt(seed, 10);
     }
+    const startedAt = Date.now();
+    if (this._dom.reviewGeneratedPlanBtn) {
+      this._dom.reviewGeneratedPlanBtn.hidden = true;
+    }
     this._waitingOnGenerator = true;
+    this._setGenerationFeedback('Selecting published rooms and checking connections…', 'info');
+    const progressTimer = window.setInterval(() => {
+      const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      this._setGenerationFeedback(`Generating the dungeon plan… ${elapsed}s elapsed.`, 'info');
+    }, 5000);
     try {
-      return await this._invokeGmTool('generate_dungeon_layout', args, false);
+      const envelope = await this._invokeGmTool('generate_dungeon_layout', args, false);
+      if (!envelope) {
+        const message = this._lastGmError?.message || 'Dungeon generation failed.';
+        this._setGenerationFeedback(message, 'error');
+        return null;
+      }
+      const steps = Array.isArray(envelope.command_plan) ? envelope.command_plan : [];
+      const rooms = Array.isArray(envelope.tool_result?.selected_rooms)
+        ? envelope.tool_result.selected_rooms.length
+        : 0;
+      const findings = Array.isArray(envelope.validation?.findings)
+        ? envelope.validation.findings.length
+        : 0;
+      const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      const findingText = findings > 0
+        ? ` ${findings} validation finding${findings === 1 ? '' : 's'} require review.`
+        : ' No validation findings were added.';
+      const message = `Plan ready in ${elapsed}s: ${steps.length} command${steps.length === 1 ? '' : 's'} for ${rooms || args.room_count} room${rooms === 1 ? '' : 's'}. Nothing was applied yet.${findingText}`;
+      this._setGenerationFeedback(message, 'success');
+      this._setStatus(message, 'success');
+      if (this._dom.reviewGeneratedPlanBtn) {
+        this._dom.reviewGeneratedPlanBtn.hidden = false;
+      }
+      return envelope;
     } finally {
+      window.clearInterval(progressTimer);
       this._waitingOnGenerator = false;
       this._setBusy(false);
     }
+  }
+
+  _setGenerationFeedback(message, level = 'info') {
+    if (!this._dom.generateStatus) {
+      return;
+    }
+    this._dom.generateStatus.textContent = String(message || '');
+    this._dom.generateStatus.dataset.statusLevel = level;
+    this._dom.generateStatus.hidden = !message;
   }
 
   /**
@@ -2854,7 +3578,7 @@ export class DungeonEditorShell {
    * manual editing, so after it reports a new revision the read model is
    * re-fetched exactly as it is after a manual command.
    */
-  async _sendGmRequest(intent, dryRun, label) {
+  async _sendGmRequest(intent, dryRun, label, background = false) {
     if (!this.draft?.draft_id) {
       this._appendGmMessage('error', 'Load or create a dungeon before using the assistant.');
       return null;
@@ -2863,7 +3587,7 @@ export class DungeonEditorShell {
       this._appendGmMessage('error', 'Editor GM harness endpoint is not configured.');
       return null;
     }
-    if (this._busy) {
+    if (this._busy && !background) {
       this._appendGmMessage('error', 'Another request is still running.');
       return null;
     }
@@ -2871,47 +3595,69 @@ export class DungeonEditorShell {
       toolId: 'dungeon_editor',
       draftId: this.draft.draft_id,
       validationProfile: this._gmProfile(),
+      scope: {
+        storyline_draft_id: String(this.settings.selectedStorylineDraftId || '').trim(),
+      },
       intent,
       dryRun,
     });
 
+    if (!background) {
+      this._dom.gmPanel?.setAttribute('aria-busy', 'true');
+      this._setGmPendingMessage('Game Master Agent response pending…');
+    }
     const requestText = String(intent?.utterance || intent?.author_message || '').trim();
     const roomDelegatePending = intent?.type === 'natural_language'
       && /\b(?:rooms?|option\s+\d+|continuation|create|build)\b/i.test(requestText);
-    const progressMessage = roomDelegatePending
+    const progressMessage = !background && roomDelegatePending
       ? this._appendGmMessage('tool', 'Room Agent is working on this request…')
       : null;
     const skipToolMessages = new Set();
-    if (intent?.type === 'tool_call' && intent.tool_name) {
+    if (!background && intent?.type === 'tool_call' && intent.tool_name) {
       const initialToolMessage = describeEditorGmToolCall(intent.tool_name, intent.arguments || {});
       this._appendGmMessage('tool', initialToolMessage);
       skipToolMessages.add(initialToolMessage);
     }
 
-    this._setBusy(true);
-    this._setGmState(label === 'generate_dungeon_layout' ? 'Waiting on generator (LLM)…' : `Running ${label}...`);
+    if (!background) {
+      this._setBusy(true);
+      this._setGmState(label === 'generate_dungeon_layout' ? 'Waiting on generator (LLM)…' : `Running ${label}...`);
+    }
     let envelope = null;
     try {
       const result = await this._postJson(this._draftUrl('gm'), body);
       envelope = result?.data || {};
     } catch (err) {
+      this._clearGmPendingMessage();
+      if (!background) this._dom.gmPanel?.setAttribute('aria-busy', 'false');
       progressMessage?.remove();
-      this._setBusy(false);
+      if (!background) this._setBusy(false);
+      this._lastGmError = err;
       if (progressMessage) {
         progressMessage.textContent = 'Room Agent finished processing this request.';
         progressMessage.classList.add('editor-gm-agent__message--complete');
       }
       this._appendGmMessage('error', `${label} failed: ${err?.message || 'unknown error'}${err?.code ? ` (${err.code})` : ''}`, err?.findings || undefined);
       this._setGmState('Last request failed.', 'error');
-      if (err?.status === 409) {
+      if (err?.status === 409 || err?.code === 'district_draft_revision_conflict') {
         await this.refresh().catch(() => {});
       }
       return null;
     }
-    this._setBusy(false);
+    this._clearGmPendingMessage();
+    if (!background) this._dom.gmPanel?.setAttribute('aria-busy', 'false');
+    this._lastGmError = null;
+    if (!background) this._setBusy(false);
 
     this._gm.context = envelope.context_snapshot || this._gm.context;
     this._gm.manifest = this._gm.context?.tools || this._gm.manifest;
+    if (background) {
+      const applied = envelope.tool_result?.final_revision;
+      if (Number.isInteger(applied) && !dryRun && applied !== this.model?.revision) {
+        await this.refresh();
+      }
+      return envelope;
+    }
     this._renderGmContext();
     this._renderGmToolset();
     renderEditorGmToolCalls(
@@ -3119,6 +3865,9 @@ export class DungeonEditorShell {
     );
     if (this._dom.generateBtn) {
       this._dom.generateBtn.textContent = busy && this._waitingOnGenerator ? 'Waiting on generator (LLM)…' : 'Generate dungeon plan';
+    }
+    if (this._dom.reviewGeneratedPlanBtn && busy) {
+      this._dom.reviewGeneratedPlanBtn.hidden = true;
     }
     this._updateHistoryButtons();
     this._renderSelectionBar();

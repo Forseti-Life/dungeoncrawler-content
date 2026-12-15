@@ -34,6 +34,35 @@ class SpellCatalogServiceTest extends UnitTestCase {
     $this->service = new SpellCatalogService();
   }
 
+  public function testLegacySpellCatalogsAreOwnedBySpellCatalogService(): void {
+    $this->assertNotEmpty(SpellCatalogService::SPELLS);
+    $this->assertNotEmpty(SpellCatalogService::RITUALS);
+    $this->assertNotEmpty(SpellCatalogService::APG_SPELLS);
+    $this->assertNotEmpty(SpellCatalogService::SOM_SPELLS);
+  }
+
+  public function testSpellSelectionAndResourceHelpersAreOwnedBySpellCatalogService(): void {
+    $this->assertSame(
+      'intelligence',
+      SpellCatalogService::getClassSpellcastingAbility('wizard')
+    );
+    $payload = SpellCatalogService::buildSpellSelectionPayload(
+      'wizard',
+      'arcane',
+      ['detect-magic'],
+      ['magic-missile']
+    );
+    $this->assertSame(['detect-magic'], $payload['cantrips']);
+    $this->assertSame(['magic-missile'], $payload['spells_first']);
+    $normalized = SpellCatalogService::normalizeSpellcastingResources(
+      ['slots' => ['first' => 2], 'slots_used' => ['first' => 1]],
+      [],
+      'wizard'
+    );
+    $this->assertSame(1, $normalized['resources']['spellSlots']['1']['current']);
+    $this->assertSame(1, $normalized['spells']['slots_used']['first']);
+  }
+
   /**
    * @covers ::getSpell
    * @covers ::getRegistryCatalog

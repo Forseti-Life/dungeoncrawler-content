@@ -8,7 +8,6 @@ import {
   shouldSubmitEditorGmKey,
 } from './v2/editor/EditorGmChatClient.js?v=20261118-format-5';
 import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117-review-2';
-import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/editor/EditorDraftStatusCard.js?v=20261208-validation-report-gm-2';
 
 (function (Drupal, once, drupalSettings) {
   'use strict';
@@ -27,12 +26,16 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
       2: ['questline_progression', 'narrative_analysis', 'navigation_progression', 'objective_control_chain', 'task_contracts', 'objective_playability', 'authored_questline_edges'],
       3: ['actor_character_sheets'],
       4: ['actor_character_sheets'],
-      5: ['dungeon_room_contracts', 'authored_room_dungeon_bindings', 'dungeon_room_validation'],
+      5: ['district_contracts', 'authored_room_district_bindings', 'district_room_validation'],
       6: ['world_placement'],
       7: ['cross_references', 'entity_type_contracts', 'entity_linkage'],
-      8: stages.map((stage) => String(stage?.stage || '')),
-      9: stages.map((stage) => String(stage?.stage || '')),
+      8: [],
+      9: [],
     };
+    const ownedStages = new Set(Object.values(mapping).flat());
+    mapping[8] = stages
+      .map((stage) => String(stage?.stage || ''))
+      .filter((stage) => stage && !ownedStages.has(stage));
     const messages = [];
     stages.filter((stage) => (mapping[step] || []).includes(String(stage?.stage || ''))).forEach((stage) => {
       (stage.errors || []).forEach((message) => messages.push({ severity: 'error', message }));
@@ -59,12 +62,10 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
       focus: storylineStatusFocus,
       counts: storylineStatusCounts,
       tabs: storylineStatusTabs,
+      pending: storylineStatusPending,
       missing: storylineStatusMissing,
     } = elements;
-    renderInlineWarningReview(elements.warningReview, current, {
-      ...elements.warningOptions(current),
-      onWarningDecision: elements.onWarningDecision,
-    });
+    elements.setWarningStatus?.(current);
     const percent = Number(current.completion_percent || 0);
     if (storylineStatusPercent) {
       storylineStatusPercent.textContent = `${percent}%`;
@@ -121,60 +122,71 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
               ? (current.canonical_valid ? 'Ready to review' : 'Review pending')
               : 'Not started';
         }
-        let findingsList = copy?.querySelector('[data-step-tab-findings]');
-        const findings = validationFindingsForStep(current, step);
-        if (copy && findings.length && !findingsList) {
-          findingsList = document.createElement('ul');
-          findingsList.dataset.stepTabFindings = '';
-          findingsList.className = 'character-setup-page__tab-findings';
-          copy.appendChild(findingsList);
-        }
-        if (findingsList) {
-          findingsList.replaceChildren(...findings.map(({ severity, message }) => {
-            const item = document.createElement('li');
-            item.className = `character-setup-page__tab-finding character-setup-page__tab-finding--${severity}`;
-            const copy = document.createElement('span');
-            copy.textContent = `${severity === 'error' ? 'Error' : 'Warning'}: ${message}`;
-            item.appendChild(copy);
-            const action = document.createElement('button');
-            action.type = 'button';
-            action.className = 'btn btn-secondary btn-sm character-setup-page__tab-finding-action';
-            let hasAction = true;
-            if (severity === 'error') {
-              action.textContent = 'Report to GM';
-              action.addEventListener('click', () => elements.onReportFinding?.(message));
-            }
-            else {
-              const warning = Object.entries(current.reviewable_warnings || {})
-                .find(([, row]) => String(row?.message || '').trim() === String(message).trim());
-              if (warning) {
-                const [warningId, row] = warning;
-                action.textContent = row.accepted ? 'Reopen warning' : 'Accept warning';
-                action.addEventListener('click', () => elements.onWarningDecision?.(warningId, row.accepted, current));
-              }
-              else {
-                hasAction = false;
-              }
-            }
-            if (hasAction) {
-              item.appendChild(action);
-            }
-            return item;
-          }));
-          findingsList.hidden = findings.length === 0;
-        }
       });
     }
     if (storylineStatusMissing) {
       storylineStatusMissing.replaceChildren();
-      const missing = Array.isArray(current.missing_content) ? current.missing_content : [];
+      const missing = (Array.isArray(current.checklist) ? current.checklist : [])
+        .filter((check) => check?.deferrable === true
+          && check.complete !== true
+          && check.deferred !== true);
       const values = current.draft_id
-        ? (missing.length > 0 ? missing : ['All minimum content is present.'])
+        ? (missing.length > 0 ? missing : [{ label: 'All recommended content is authored or deferred.' }])
         : ['Create or load a draft.'];
-      values.slice(0, 6).forEach((label) => {
+      values.forEach((check) => {
         const item = document.createElement('li');
-        item.textContent = label;
+        if (typeof check === 'string') {
+          item.textContent = check;
+          storylineStatusMissing.appendChild(item);
+          return;
+        }
+        const row = document.createElement('span');
+        row.className = 'gm-storyline-status__recommendation';
+        const label = document.createElement('span');
+        label.textContent = String(check.label || '');
+        row.appendChild(label);
+        if (check.id && elements.onDeferRecommended) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn btn-sm gm-storyline-status__defer';
+          button.textContent = elements.recommendedBusy ? 'Deferring…' : 'Defer';
+          button.dataset.deferContentId = check.id;
+          button.disabled = elements.recommendedBusy === true
+            || elements.isRecommendedDeferredDisabled?.(current) === true;
+          const disabledReason = elements.recommendedDisabledReason?.(current) || '';
+          if (button.disabled && disabledReason) {
+            button.title = disabledReason;
+          }
+          button.addEventListener('click', () => elements.onDeferRecommended(check, current));
+          row.appendChild(button);
+          if (button.disabled && disabledReason) {
+            const notice = document.createElement('small');
+            notice.className = 'gm-storyline-status__recommendation-wait';
+            notice.textContent = disabledReason;
+            row.appendChild(notice);
+          }
+        }
+        item.appendChild(row);
         storylineStatusMissing.appendChild(item);
+      });
+    }
+    if (storylineStatusPending) {
+      const pending = Array.isArray(current.pending_publication) ? current.pending_publication : [];
+      storylineStatusPending.replaceChildren();
+      if (pending.length === 0) {
+        const item = document.createElement('li');
+        item.textContent = current.draft_id
+          ? 'No draft objects are pending publication.'
+          : 'Create or load a draft.';
+        storylineStatusPending.appendChild(item);
+      }
+      pending.forEach((entry) => {
+        const item = document.createElement('li');
+        item.textContent = String(
+          entry?.message
+          || `${entry?.entity_type || 'Object'} ${entry?.entity_id || ''} is pending publication.`,
+        ).trim();
+        storylineStatusPending.appendChild(item);
       });
     }
     elements.refreshSiteProgress?.();
@@ -346,21 +358,34 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
         const storylineStatusAttestation = document.querySelector('[data-storyline-status-attestation]');
         const storylineStatusFocus = document.querySelector('[data-storyline-status-focus]');
         const storylineStatusCounts = document.querySelector('[data-storyline-status-counts]');
+        const storylineStatusPending = document.querySelector('[data-storyline-status-pending]');
         const storylineStatusMissing = document.querySelector('[data-storyline-status-missing]');
         const storylineStatusElements = {
-          warningReview: document.querySelector('[data-storyline-status] [data-editor-warning-review]'),
-          warningOptions: (status) => {
-            storylineWarningStatus = status;
-            return warningAvailability();
+          setWarningStatus: (status) => { storylineWarningStatus = status; },
+          onDeferRecommended: (check, status) => deferRecommendedContent(check, status),
+          recommendedBusy: false,
+          isRecommendedDeferredDisabled: (status) => (
+            storylineLoading
+            || assistantBusy
+            || draftDirty
+            || !draftCanEdit
+            || Number(status?.revision) !== draftRevision
+          ),
+          recommendedDisabledReason: (status) => {
+            if (storylineLoading) return 'Waiting on the storyline editor to finish loading.';
+            if (assistantBusy) return 'Waiting on the Game Master Agent or server operation.';
+            if (draftDirty) return 'Save the storyline changes before deferring content.';
+            if (!draftCanEdit) return 'Open the current editable storyline draft.';
+            if (Number(status?.revision) !== draftRevision) return 'Waiting on the server to refresh the current draft revision.';
+            return '';
           },
-          onWarningDecision: (id, accepted, status) => decideWarning(id, accepted, status),
-          onReportFinding: (message) => askAssistant(`Fix this storyline validation error: ${message}`),
           percent: storylineStatusPercent,
           progress: storylineStatusProgress,
           validity: storylineStatusValidity,
           attestation: storylineStatusAttestation,
           focus: storylineStatusFocus,
           counts: storylineStatusCounts,
+          pending: storylineStatusPending,
           tabs: stepTabs,
           missing: storylineStatusMissing,
           refreshObjectLists: () => refreshCompactObjectRows(),
@@ -424,6 +449,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
         let warningGeneration = 0;
         const warningQueue = [];
         const pendingWarningIds = new Set();
+        let recommendedContentBusy = false;
         const dungeonEditorHref = (template, id) => {
           const href = String(template || '').replace('{object_id}', encodeURIComponent(String(id || '')));
           if (!href || !draftId) {
@@ -475,7 +501,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
           2: 'Journal/Task Objective Flow',
           3: 'Institutions',
           4: 'Actors Framework',
-          5: 'Dungeons & Rooms Framework',
+          5: 'Districts & Room Placements',
           6: 'World Placement',
           7: 'Items Framework',
           8: 'Composition & Validation',
@@ -807,7 +833,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
           objective_entries: { label: 'Objective', name: ['description', 'objective_id'], category: 'type' },
           institution_entries: { label: 'Institution', name: ['name', 'institution_id'], category: 'domain' },
           actor_entries: { label: 'Actor', name: ['display_name', 'actor_id', 'contact_id'], category: 'role' },
-          dungeon_entries: { label: 'Dungeon', name: ['dungeon_id'] },
+          dungeon_entries: { label: 'District', name: ['dungeon_id'] },
           room_entries: { label: 'Room', name: ['room_id'] },
           item_entries: { label: 'Item', name: ['item_id'], category: 'purpose' },
         };
@@ -1071,7 +1097,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
               : (kind === 'institution'
                 ? 'Generate image'
                 : (kind === 'dungeon'
-                  ? 'Generate / Regenerate in Dungeon Editor'
+                  ? 'Generate / Regenerate in District Editor'
                   : 'Generate / Regenerate in Room Editor'));
             if (kind === 'institution') {
               const versionSelect = document.createElement('select');
@@ -1120,7 +1146,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
               ? `Institution image history failed: ${imageState.error}`
               : kind === 'actor'
               ? `Portrait not generated · ${fallbackLabel}`
-              : `${kind === 'institution' ? 'Institution' : (kind === 'dungeon' ? 'Dungeon' : 'Room')} preview · ${fallbackLabel}`;
+              : `${kind === 'institution' ? 'Institution' : (kind === 'dungeon' ? 'District' : 'Room')} preview · ${fallbackLabel}`;
           }
           if (kind === 'institution') {
             const versionSelect = media.querySelector('[data-institution-image-version]');
@@ -1232,6 +1258,31 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
               const label = document.createElement('strong');
               label.textContent = severity === 'error' ? 'Error: ' : 'Warning: ';
               item.append(label, document.createTextNode(String(message)));
+              if (severity === 'warning') {
+                const warning = Object.entries(status?.reviewable_warnings || {})
+                  .find(([, row]) => String(row?.message || '').trim() === String(message).trim());
+                if (warning) {
+                  const [warningId, row] = warning;
+                  const action = document.createElement('button');
+                  action.type = 'button';
+                  action.className = 'btn btn-secondary btn-sm';
+                  action.dataset.sectionWarningAction = '';
+                  action.dataset.editorWarningId = warningId;
+                  action.textContent = row.accepted ? 'Reopen warning' : 'Accept warning';
+                  const availability = warningAvailability();
+                  action.disabled = availability.disabled;
+                  if (availability.disabled) action.title = availability.notice;
+                  action.addEventListener('click', () => decideWarning(warningId, row.accepted, status));
+                  item.append(document.createTextNode(' '), action);
+                }
+              } else {
+                const action = document.createElement('button');
+                action.type = 'button';
+                action.className = 'btn btn-secondary btn-sm';
+                action.textContent = 'Report to GM';
+                action.addEventListener('click', () => askAssistant(`Fix this storyline validation error: ${message}`));
+                item.append(document.createTextNode(' '), action);
+              }
               list.appendChild(item);
             });
             section.append(heading, list);
@@ -1808,10 +1859,17 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
           // Storylines link to the site editor; room work stays inside the
           // Dungeon GM's delegated Room Editor workflow.
           const labelFor = (kind, id) => Object.hasOwn(objectLabels[kind] || {}, id) ? objectLabels[kind][id] : id;
+          const primaryDistrictId = String(storylineWarningStatus?.primary_district_id || '')
+            || String(blueprint.objects?.dungeons?.generation_specs?.find((row) => !row?.optional)?.dungeon_id || '').trim();
           const objects = [
             ...(blueprint.objects?.dungeons?.generation_specs || []).map((dungeon) => {
               const id = String(dungeon.dungeon_id || '').trim();
-              return { kind: 'dungeon', id, label: labelFor('dungeon', id) };
+              return {
+                kind: 'dungeon',
+                id,
+                label: labelFor('dungeon', id),
+                primary: id === primaryDistrictId,
+              };
             }),
             ...(blueprint.objects?.items?.generation_specs || []).map((item) => {
               const id = String(item.item_id || '').trim();
@@ -1832,7 +1890,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
               const item = document.createElement('li');
               const link = document.createElement('a');
               link.href = dungeonEditorHref(objectEditorTemplates.dungeon, object.id);
-              link.textContent = object.label;
+              link.textContent = `${object.primary ? 'Primary district' : 'Optional district'}: ${object.label}`;
               item.appendChild(link);
               districtLinks.appendChild(item);
             });
@@ -1893,9 +1951,13 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
             link.href = href;
             link.target = '_blank';
             link.rel = 'noopener';
-            link.textContent = `${object.kind === 'dungeon' ? 'Site' : 'Item'}: ${object.label}`;
+            link.textContent = object.kind === 'dungeon'
+              ? `${object.primary ? 'Primary district' : 'Optional district'}: ${object.label}`
+              : `Item: ${object.label}`;
             link.title = object.kind === 'dungeon'
-              ? `Open ${object.id} in the Dungeon Editor; its GM owns room creation and placement from this story's brief`
+              ? object.primary
+                ? `Open the required primary district, ${object.id}, in the District Editor.`
+                : `Open optional district ${object.id}; adjacent district links are not required by the storyline.`
               : `Edit ${object.id} in the Item Editor`;
             link.dataset.editorShortcut = `${object.kind}:${object.id}`;
             item.appendChild(link);
@@ -1928,7 +1990,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
             ['Choices', blueprint.process_flow.branch_choices],
             ['Institutions', blueprint.objects.institutions],
             ['Actors', blueprint.objects.actors.generation_specs],
-            ['Dungeons', blueprint.objects.dungeons.generation_specs],
+            ['Districts', blueprint.objects.dungeons.generation_specs],
           ]) {
             const card = document.createElement('div');
             const term = document.createElement('dt');
@@ -2376,10 +2438,9 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
               const updater = `Updated by ${draft.updated_by_name || 'unknown editor'}`;
               const source = draftLibrary.get(String(draft.source_draft_id || ''));
               const lineage = source
-                ? ` · from ${source.title || 'Untitled'} rev ${Number(draft.source_revision || source.revision || 0)}`
+                ? ` · derived from ${source.title || 'Untitled'}`
                 : '';
-              const versions = ` · ${Number(draft.revision_count || 0)} saved ${Number(draft.revision_count || 0) === 1 ? 'version' : 'versions'}`;
-              const option = new Option(`${draft.title || 'Untitled'} · Draft · ${updater} · rev ${Number(draft.revision || 0)}${versions}${lineage}`, `draft:${String(draft.draft_id || '')}`);
+              const option = new Option(`${draft.title || 'Untitled'} · Active draft · ${updater}${lineage}`, `draft:${String(draft.draft_id || '')}`);
               option.selected = String(draft.draft_id || '') === draftId;
               draftPicker.appendChild(option);
             });
@@ -2389,8 +2450,8 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
             if (!draftRevisionPicker) {
               return;
             }
-            draftRevisionPicker.replaceChildren(new Option('Current revision', ''));
-            draftRevisionPicker.disabled = !draftId;
+            draftRevisionPicker.replaceChildren(new Option('Current draft', ''));
+            draftRevisionPicker.disabled = true;
             if (!draftId || !draftsSettings.revisionsUrlTemplate) {
               return;
             }
@@ -2402,14 +2463,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
             }
             const revisions = Array.isArray(payload?.data) ? payload.data : [];
             const current = revisions.find((revision) => revision.is_current);
-            draftRevisionPicker.options[0].textContent = `Current — revision ${Number(current?.revision || draftRevision || 0)} · ${current?.updated_by_name || 'unknown editor'}`;
-            revisions.filter((revision) => !revision.is_current).forEach((revision) => {
-              const date = new Date(Number(revision.created_at || 0) * 1000);
-              const label = Number.isNaN(date.getTime())
-                ? `Revision ${Number(revision.revision || 0)}`
-                : `Revision ${Number(revision.revision || 0)} — ${date.toLocaleString()}`;
-              draftRevisionPicker.appendChild(new Option(`${label} · ${revision.updated_by_name || 'unknown editor'}`, String(revision.revision || '')));
-            });
+            draftRevisionPicker.options[0].textContent = `Active draft · save ${Number(current?.revision || draftRevision || 0)} · ${current?.updated_by_name || 'unknown editor'}`;
             draftRevisionPicker.value = viewedRevision === null ? '' : String(viewedRevision);
         }
 
@@ -2417,7 +2471,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
           if (!draftId || !draftIsOwner || !draftsSettings.deleteUrlTemplate) {
             return;
           }
-          if (!window.confirm('Permanently delete this draft and all of its saved versions? Published canonical storylines are not deleted.')) {
+          if (!window.confirm('Permanently delete this active draft? Published canonical storylines are not deleted.')) {
             return;
           }
           if (!csrfToken) {
@@ -2566,10 +2620,12 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
         // author the shortcut into the editor whose GM does.
         function pushAssistantEditorShortcut(result) {
           const route = String(result?.route || '').trim();
-          if (!assistantLog || !route || !['dungeon', 'room'].includes(result?.kind)) {
+          if (!assistantLog || !route || !['dungeon', 'room', 'world'].includes(result?.kind)) {
             return;
           }
-          const editorName = result.kind === 'dungeon' ? 'Dungeon Editor' : 'Room Editor';
+          const editorName = result.kind === 'world'
+            ? 'World Editor'
+            : (result.kind === 'dungeon' ? 'District Editor' : 'Room Editor');
           const item = document.createElement('li');
           item.className = editorGmMessageClass('assistant');
           const link = document.createElement('a');
@@ -2577,9 +2633,13 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
           link.target = '_blank';
           link.rel = 'noopener';
           link.className = 'btn btn-secondary btn-sm';
-          link.textContent = result.id ? `Open ${result.id} in the ${editorName}` : `Open the ${editorName}`;
+          link.textContent = result.kind === 'world'
+            ? 'Open the World Editor to select a district'
+            : (result.id ? `Open ${result.id} in the ${editorName}` : `Open the ${editorName}`);
           const note = document.createElement('span');
-          note.textContent = ` Its GM does this work. Site shortcuts are under Dungeons & Rooms Framework in the process steps.`;
+          note.textContent = result.kind === 'world'
+            ? ' Select an unused R10 cell; creating it will bind the new district to this storyline and open the District Editor.'
+            : ` Its GM does this work. Site shortcuts are under Districts & Room Placements in the process steps.`;
           item.append(link, note);
           assistantLog.appendChild(item);
           assistantLog.scrollTop = assistantLog.scrollHeight;
@@ -2610,6 +2670,105 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
           return String(finding.message || finding.code || finding.path || '').trim();
         }
 
+        function collectValidationMessages(validation, severity) {
+          const messages = [];
+          const stages = Array.isArray(validation?.stages) ? validation.stages : [];
+          const plural = `${severity}s`;
+          (Array.isArray(validation?.[plural]) ? validation[plural] : []).forEach((finding) => {
+            messages.push(formatAssistantFinding(finding));
+          });
+          stages.forEach((stage) => {
+            (Array.isArray(stage?.findings) ? stage.findings : [])
+              .filter((finding) => String(finding?.severity || '') === severity)
+              .forEach((finding) => messages.push(formatAssistantFinding(finding)));
+            (Array.isArray(stage?.[plural]) ? stage[plural] : [])
+              .forEach((finding) => messages.push(formatAssistantFinding(finding)));
+          });
+          return messages.filter((message, index, all) => message && all.indexOf(message) === index);
+        }
+
+        function renderAssistantQuestionWorklist(contextSnapshot) {
+          if (!assistantLog || !contextSnapshot) {
+            return;
+          }
+          assistantLog.querySelectorAll('[data-gm-question-worklist]').forEach((node) => node.remove());
+          const state = contextSnapshot?.current_state || {};
+          const validation = contextSnapshot?.validation_summary || {};
+          const missing = Array.isArray(state?.missing_content)
+            ? state.missing_content.filter((item) => typeof item === 'string' && item.trim() !== '')
+            : [];
+          const errors = collectValidationMessages(validation, 'error');
+          const warnings = collectValidationMessages(validation, 'warning');
+          if (missing.length === 0 && errors.length === 0 && warnings.length === 0) {
+            return;
+          }
+          const item = document.createElement('li');
+          item.className = 'gm-storyline-wizard__assistant-item gm-storyline-wizard__assistant-item--assistant gm-storyline-wizard__assistant-question-worklist';
+          item.dataset.gmQuestionWorklist = 'true';
+
+          const current = Array.isArray(state?.next_steps)
+            ? String(state.next_steps.find((step) => typeof step === 'string' && step.trim() !== '') || '').trim()
+            : '';
+          if (current) {
+            const question = document.createElement('p');
+            const label = document.createElement('strong');
+            label.textContent = Drupal.t('Current question');
+            question.append(label, document.createElement('br'), document.createTextNode(current));
+            item.appendChild(question);
+          }
+          if (missing[0] === 'At least one district binding') {
+            const source = wizard.querySelector('[data-storyline-world-link] a');
+            if (source?.href) {
+              const url = new URL(source.href, window.location.href);
+              if (draftId) {
+                url.searchParams.set('storyline_draft_id', draftId);
+              }
+              const link = document.createElement('a');
+              link.href = url.toString();
+              link.className = 'btn btn-primary btn-sm';
+              link.textContent = Drupal.t('Open World Editor to select a district');
+              item.appendChild(link);
+            }
+          }
+
+          const remaining = document.createElement('details');
+          remaining.className = 'gm-storyline-wizard__assistant-question-remaining';
+          const summary = document.createElement('summary');
+          summary.textContent = Drupal.t(
+            'Remaining work: @content minimum-content items, @errors errors, @warnings warnings',
+            {
+              '@content': missing.length,
+              '@errors': errors.length,
+              '@warnings': warnings.length,
+            },
+          );
+          remaining.appendChild(summary);
+
+          const addSection = (title, values) => {
+            if (values.length === 0) {
+              return;
+            }
+            const section = document.createElement('div');
+            const heading = document.createElement('strong');
+            heading.textContent = Drupal.t(title);
+            const list = document.createElement('ol');
+            values.forEach((value) => {
+              const line = document.createElement('li');
+              line.textContent = value;
+              list.appendChild(line);
+            });
+            section.append(heading, list);
+            remaining.appendChild(section);
+          };
+
+          addSection(`Minimum content still needed (${missing.length})`, missing);
+          addSection(`Errors to resolve (${errors.length})`, errors);
+          addSection(`Warnings to review (${warnings.length})`, warnings);
+          item.appendChild(remaining);
+          assistantLog.appendChild(item);
+          assistantLog.scrollTop = assistantLog.scrollHeight;
+        }
+
         function summarizeAssistantResult(result) {
           if (!result || typeof result !== 'object') {
             return 'The GM tool returned no result.';
@@ -2624,7 +2783,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
               result.canonical_valid
                 ? `Canonical validation passes with ${Number(result.warning_count || 0)} warnings.`
                 : `Canonical validation has ${Number(result.error_count || 0)} errors and ${Number(result.warning_count || 0)} warnings.`,
-              `Content: ${Number(counts.scenes || 0)} scenes, ${Number(counts.tasks || 0)} tasks, ${Number(counts.objectives || 0)} objectives, ${Number(counts.conflicts || 0)} conflicts, ${Number(counts.institutions || 0)} institutions, ${Number(counts.actors || 0)} actors, ${Number(counts.dungeons || 0)} dungeons, ${Number(counts.rooms || 0)} rooms, and ${Number(counts.items || 0)} items.`,
+              `Content: ${Number(counts.scenes || 0)} scenes, ${Number(counts.tasks || 0)} tasks, ${Number(counts.objectives || 0)} objectives, ${Number(counts.conflicts || 0)} conflicts, ${Number(counts.institutions || 0)} institutions, ${Number(counts.actors || 0)} actors, ${Number(counts.dungeons || 0)} districts, ${Number(counts.rooms || 0)} placed rooms, and ${Number(counts.items || 0)} items.`,
               Number(result.current_stage || 1) <= 7
                 ? `Current focus: Stage ${Number(result.current_stage || 1)}.`
                 : 'All seven authoring stages are complete; final review is next.',
@@ -2689,7 +2848,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
             lines.push(
               '',
               'Current structure',
-              `${Number(counts.scenes || 0)} scenes, ${Number(counts.tasks || 0)} tasks, ${Number(counts.conflicts || 0)} conflicts, ${Number(counts.actors || 0)} actors, ${Number(counts.dungeons || 0)} dungeons, ${Number(counts.rooms || 0)} rooms, and ${Number(counts.items || 0)} items.`,
+              `${Number(counts.scenes || 0)} scenes, ${Number(counts.tasks || 0)} tasks, ${Number(counts.conflicts || 0)} conflicts, ${Number(counts.actors || 0)} actors, ${Number(counts.dungeons || 0)} districts, ${Number(counts.rooms || 0)} placed rooms, and ${Number(counts.items || 0)} items.`,
             );
             const missing = Array.isArray(overview.missing_content) ? overview.missing_content : [];
             if (missing.length > 0) {
@@ -2860,9 +3019,17 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
             renderValidationResult(payload?.data?.context_snapshot?.validation_summary);
             await renderNarrativeAnalysis(payload?.data?.context_snapshot?.narrative_analysis);
             restoreConversation(payload?.data?.conversation);
+            renderAssistantQuestionWorklist(payload?.data?.context_snapshot);
             if (announce) {
-              const toolCount = Number(payload?.data?.context_snapshot?.tools?.tool_count || 0);
-              pushAssistantLog('system', `Assistant connected to storyline builder GM tools (${toolCount}).`);
+              const manifest = payload?.data?.context_snapshot?.tools;
+              const familyCount = Object.values(manifest?.families || {})
+                .reduce((count, tools) => count + (Array.isArray(tools) ? tools.length : 0), 0);
+              const toolCount = Number(manifest?.tool_count ?? familyCount);
+              if (toolCount > 0) {
+                pushAssistantLog('system', `Assistant connected to storyline builder GM tools (${toolCount}).`);
+              } else {
+                pushAssistantLog('error', 'Assistant context loaded, but the Game Master Agent tool manifest is unavailable. Reload before sending a request.');
+              }
             }
           } catch (error) {
             setAssistantStatus('');
@@ -2929,10 +3096,10 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
 
         function updateWarningAvailability() {
           const state = warningAvailability();
-          setInlineWarningAvailability(storylineStatusElements.warningReview, state.disabled, state.notice);
-          const section = storylineStatusElements.warningReview?.parentElement?.nextElementSibling;
-          section?.querySelectorAll('[data-editor-warning-action]').forEach((button) => {
-            if (pendingWarningIds.has(button.dataset.editorWarningId)) button.disabled = true;
+          wizard.querySelectorAll('[data-section-warning-action]').forEach((button) => {
+            button.disabled = state.disabled
+              || pendingWarningIds.has(button.dataset.editorWarningId);
+            button.title = state.notice || '';
           });
         }
 
@@ -2987,9 +3154,67 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
             warningQueueActive = false;
             setAssistantBusy(false);
           }
-          const notice = storylineStatusElements.warningReview?.parentElement?.nextElementSibling
-            ?.querySelector('[data-editor-warning-notice]');
-          if (notice) notice.textContent = message;
+          if (message) setAssistantStatus(message);
+        }
+
+        async function deferRecommendedContent(check, snapshot) {
+          if (recommendedContentBusy
+            || !draftId
+            || draftDirty
+            || !draftCanEdit
+            || Number(snapshot?.revision) !== draftRevision
+            || !check?.id) {
+            return;
+          }
+          recommendedContentBusy = true;
+          storylineStatusElements.recommendedBusy = true;
+          let recommendationState = snapshot;
+          setAssistantBusy(true);
+          renderCurrentState(recommendationState, storylineStatusElements);
+          setAssistantStatus(`Deferring “${check.label}”…`);
+          try {
+            const deferred = (Array.isArray(snapshot.checklist) ? snapshot.checklist : [])
+              .filter((row) => row?.deferrable === true && row.deferred === true)
+              .map((row) => String(row.id));
+            if (!deferred.includes(check.id)) {
+              deferred.push(check.id);
+            }
+            const payload = await sendAssistantIntent({
+              type: 'tool_call',
+              tool_name: 'apply_storyline_draft_operations',
+              arguments: {
+                expected_revision: draftRevision,
+                operation_id: `storyline-defer-${draftRevision}-${Date.now()}`,
+                operations: [{
+                  type: 'set',
+                  path: '/process_flow/narrative_architecture/deferred_checks',
+                  value: deferred,
+                }],
+              },
+            });
+            const result = payload?.data?.tool_result;
+            const saved = result?.saved;
+            const state = payload?.data?.context_snapshot?.current_state;
+            if (!saved?.payload || !state
+              || Number(result?.result_revision ?? saved?.revision) <= draftRevision) {
+              throw new Error('The server did not confirm the deferred content update.');
+            }
+            draftRevision = Number(result.result_revision ?? saved.revision);
+            draftDirty = false;
+            hydrateFromPayload(saved.payload);
+            recommendationState = state;
+            renderCurrentState(recommendationState, storylineStatusElements);
+            setDraftStatus(`Deferred “${check.label}” (rev ${draftRevision})`);
+            setAssistantStatus('');
+          } catch (error) {
+            setAssistantStatus(`Could not defer “${check.label}”: ${error.message}`);
+            pushAssistantLog('error', `Recommended content was not deferred: ${error.message}`);
+          } finally {
+            recommendedContentBusy = false;
+            storylineStatusElements.recommendedBusy = false;
+            setAssistantBusy(false);
+            renderCurrentState(recommendationState, storylineStatusElements);
+          }
         }
 
         async function refreshSceneReview() {
@@ -3131,6 +3356,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
                 }
               });
             }
+            renderAssistantQuestionWorklist(payload?.data?.context_snapshot);
             succeeded = true;
           } catch (error) {
             await initAssistant(false);

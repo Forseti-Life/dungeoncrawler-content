@@ -338,10 +338,38 @@ class DungeonEditorStatusTest extends TestCase {
     $service->districtRelocationPreview('north', '8a0326233ab7fff', 'world', '8a032623314ffff');
   }
 
+  public function testDistrictHexOverridesProjectBackIntoSingleAndBatchSelections(): void {
+    $service = $this->service([]);
+    $method = new \ReflectionMethod(DungeonEditorService::class, 'applyDistrictHexOverrides');
+    $room = [
+      'hexes' => [
+        ['q' => 0, 'r' => 0, 'terrain_type' => 'wall', 'elevation_ft' => 0, 'lighting' => 'bright_light'],
+        ['q' => 1, 'r' => 0, 'terrain_type' => 'wall', 'elevation_ft' => 0, 'lighting' => 'dim_light'],
+      ],
+    ];
+    $dungeon = [
+      'metadata' => [
+        'district_hex_overrides' => [
+          'placement-1' => [
+            '0:0' => ['terrain_type' => 'stone_floor'],
+            '1:0' => ['terrain_type' => 'dirt', 'elevation_ft' => -3, 'lighting' => 'bright_light'],
+          ],
+        ],
+      ],
+    ];
+
+    $projected = $method->invoke($service, $dungeon, 'placement-1', $room);
+    $this->assertSame('stone_floor', $projected['hexes'][0]['terrain_type']);
+    $this->assertSame('dirt', $projected['hexes'][1]['terrain_type']);
+    $this->assertSame(-3, $projected['hexes'][1]['elevation_ft']);
+    $this->assertSame('bright_light', $projected['hexes'][1]['lighting']);
+    $this->assertSame('wall', $room['hexes'][0]['terrain_type']);
+  }
+
   /**
    * A service whose room-version lookups are served from memory.
    */
-  private function service(array $rooms): DungeonEditorService {
+  private function service(array $rooms, array $districts = []): DungeonEditorService {
     return new class(
       $this->createMock(Connection::class),
       $this->createMock(AccountProxyInterface::class),
@@ -350,6 +378,7 @@ class DungeonEditorStatusTest extends TestCase {
       $this->createMock(CanonicalDefinitionService::class),
       dirname(__DIR__, 4) . '/config/schemas',
       $rooms,
+      $districts,
     ) extends DungeonEditorService {
 
       public function __construct(
@@ -360,12 +389,17 @@ class DungeonEditorStatusTest extends TestCase {
         CanonicalDefinitionService $definitions,
         string $schema_directory,
         private readonly array $rooms,
+        private readonly array $districts,
       ) {
         parent::__construct($database, $current_user, $uuid, $validator, $definitions, $schema_directory);
       }
 
       public function roomVersion(string $version_id): ?array {
         return $this->rooms[$version_id] ?? NULL;
+      }
+
+      public function districtLocationCatalog(bool $include_all_drafts = FALSE): array {
+        return $this->districts;
       }
 
       protected function roomPublicationStatus(string $version_id): ?array {
@@ -615,6 +649,17 @@ class DungeonEditorStatusTest extends TestCase {
     $service->createLocatedDistrictDraft($cell, 'world', 'District');
   }
 
+  public function testDistrictStarterUsesWallAtEveryLevel(): void {
+    $this->assertSame([
+      'terrain_type' => 'wall',
+      'description' => 'A new district starter with every tactical hex set as wall. The footprint is intentionally empty and contains no occupants or structures, ready for authored placement.',
+    ], DungeonEditorService::districtStarterProfile(0));
+    $this->assertSame([
+      'terrain_type' => 'wall',
+      'description' => 'A new district starter with every tactical hex set as wall. The footprint is intentionally empty and contains no occupants or structures, ready for authored placement.',
+    ], DungeonEditorService::districtStarterProfile(-1));
+  }
+
   public function testLocatedDistrictEndpointPassesCanonicalLayerIdentity(): void {
     $cell = H3SpatialHelper::h3CellParent(H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14), 10);
     $editor = $this->createMock(DungeonEditorService::class);
@@ -758,6 +803,22 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertNotContains('placement_overlap', array_column($service->validateAggregate([
       'draft_id' => $draft['draft_id'], 'revision' => 5, 'dungeon' => $result['dungeon'],
     ])['findings'], 'code'));
+  }
+
+  public function testDistrictFootprintRoomIsAnUnderlayNotACompetingPlacement(): void {
+    $method = new \ReflectionMethod(DungeonEditorService::class, 'isDistrictGroundRoom');
+    $this->assertTrue($method->invoke(NULL, [
+      'room_type' => 'street',
+      'metadata' => [],
+    ]));
+    $this->assertTrue($method->invoke(NULL, [
+      'room_type' => 'entrance',
+      'metadata' => ['district_footprint_anchor' => '8e2a134892c8007'],
+    ]));
+    $this->assertFalse($method->invoke(NULL, [
+      'room_type' => 'chamber',
+      'metadata' => [],
+    ]));
   }
 
   public function testBulkMoveRejectsDuplicatePlacementIds(): void {
@@ -1052,6 +1113,76 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(0, $status['completion_percent']);
     $this->assertSame(0, $status['room_completion_percent']);
     $this->assertSame(['Choose a name for this dungeon.'], $status['next_steps']);
+  }
+
+  public function testDistrictStatusListsBorderAndVerticalNeighbors(): void {
+    $origin = ['latitude' => 0.0, 'longitude' => 0.0];
+    $anchor = H3SpatialHelper::latLngToH3Index(
+      $origin['latitude'],
+      $origin['longitude'],
+      H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    $cell = H3SpatialHelper::h3CellParent($anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
+    $neighbors = array_values(array_filter(
+      H3SpatialHelper::h3GridDisk($cell, 1),
+      static fn(string $neighbor): bool => $neighbor !== $cell,
+    ));
+    $service = $this->service([], [
+      [
+        'dungeon_id' => 'east',
+        'name' => 'East District',
+        'status' => 'draft',
+        'map_context_id' => 'absalom',
+        'world_id' => 'Forseti',
+        'level_id' => 0,
+        'h3_cell' => $neighbors[0],
+      ],
+      [
+        'dungeon_id' => 'below',
+        'name' => 'Below District',
+        'status' => 'published',
+        'map_context_id' => 'absalom',
+        'world_id' => 'Forseti',
+        'level_id' => -1,
+        'h3_cell' => $cell,
+      ],
+    ]);
+    $draft = $this->draft([
+      'name' => 'Center',
+      'description' => 'The center district.',
+      'theme' => 'city',
+      'kind' => 'district',
+    ], []);
+    $draft['dungeon']['metadata']['h3_origin'] = $origin;
+    $draft['dungeon']['metadata']['map_context_id'] = 'absalom';
+
+    $status = $service->summarizeDraftState($draft, [
+      'profile' => 'editing',
+      'is_valid' => TRUE,
+      'findings' => [],
+      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ]);
+
+    $this->assertCount(count($neighbors) + 2, $status['adjoining_districts']);
+    $border = array_values(array_filter(
+      $status['adjoining_districts'],
+      static fn(array $row): bool => $row['h3_cell'] === $neighbors[0] && $row['level_id'] === 0,
+    ))[0];
+    $below = array_values(array_filter(
+      $status['adjoining_districts'],
+      static fn(array $row): bool => $row['h3_cell'] === $cell && $row['level_id'] === -1,
+    ))[0];
+    $above = array_values(array_filter(
+      $status['adjoining_districts'],
+      static fn(array $row): bool => $row['h3_cell'] === $cell && $row['level_id'] === 1,
+    ))[0];
+    $this->assertSame('east', $border['dungeon_id']);
+    $this->assertTrue($border['exists']);
+    $this->assertSame('below', $below['dungeon_id']);
+    $this->assertTrue($below['exists']);
+    $this->assertNull($above['dungeon_id']);
+    $this->assertFalse($above['exists']);
+    $this->assertSame('missing', $above['status']);
   }
 
   public function testStatusOfABuiltLevelReachesPublication(): void {

@@ -17,10 +17,14 @@ use Drupal\dungeoncrawler_content\Service\AbilityScoreTracker;
 use Drupal\dungeoncrawler_content\Service\CampaignSubjectRegistryService;
 use Drupal\dungeoncrawler_content\Service\CampaignItemDefinitionStorage;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
+use Drupal\dungeoncrawler_content\Service\DowntimeEconomyRules;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
+use Drupal\dungeoncrawler_content\Service\MulticlassArchetypeService;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesUtility;
 use Drupal\dungeoncrawler_content\Service\ChampionRuntimeService;
 use Drupal\dungeoncrawler_content\Service\MonkRuntimeService;
@@ -50,7 +54,10 @@ class CharacterCreationStepForm extends FormBase {
    * Constructs a CharacterCreationStepForm object.
    */
   public function __construct(
-    protected CharacterManager $characterManager,
+    protected CharacterRepository $characterRepository,
+    protected CharacterCanonicalizer $characterCanonicalizer,
+    protected SpellCatalogService $spellCatalog,
+    protected ActorCommandProcessor $actorCommands,
     protected SchemaLoader $schemaLoader,
     protected Connection $database,
     protected UuidInterface $uuid,
@@ -76,7 +83,10 @@ class CharacterCreationStepForm extends FormBase {
    */
   public static function create(ContainerInterface $container) {
     return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
+      $container->get('dungeoncrawler_content.character_canonicalizer'),
+      $container->get('dungeoncrawler_content.spell_catalog'),
+      $container->get('dungeoncrawler_content.actor_command_processor'),
       $container->get('dungeoncrawler_content.schema_loader'),
       $container->get('database'),
       $container->get('uuid'),
@@ -151,7 +161,7 @@ class CharacterCreationStepForm extends FormBase {
       $data = $this->projectStepValues($data, $step, $state)['character_data'];
     }
     $data = $this->recalculateDraft($data);
-    return $this->characterManager->canonicalizeCharacterData($this->wizardHardening->syncWizardDraftFromCharacterData($data));
+    return $this->characterCanonicalizer->canonicalizeCharacterData($this->wizardHardening->syncWizardDraftFromCharacterData($data));
   }
 
   /**
@@ -175,7 +185,7 @@ class CharacterCreationStepForm extends FormBase {
     $embedded = (bool) $this->getRequest()->query->get('embedded');
     $setup_shell = $this->getRequest()->getPathInfo() === '/charactersetup';
     $compact_layout = $embedded || $setup_shell;
-    $character_record = $character_id ? $this->characterManager->loadCharacter((int) $character_id) : NULL;
+    $character_record = $character_id ? $this->characterRepository->loadCharacter((int) $character_id) : NULL;
     $effective_campaign_id = $this->resolveEffectiveCampaignId($character_record, $campaign_id);
     $character_data = $this->loadCharacterData($character_id);
 
@@ -707,7 +717,7 @@ class CharacterCreationStepForm extends FormBase {
   public function validateForm(array &$form, FormStateInterface $form_state): void {
     $character_id = (int) $form_state->get('character_id');
     if ($character_id) {
-      $record = $this->characterManager->loadCharacter($character_id);
+      $record = $this->characterRepository->loadCharacter($character_id);
       if (!$record || ((int) $record->uid !== (int) $this->currentUser->id()
         && !$this->currentUser->hasPermission('administer dungeoncrawler content'))) {
         $form_state->setErrorByName('character_version', $this->t('Character draft access denied.'));
@@ -749,7 +759,7 @@ class CharacterCreationStepForm extends FormBase {
     $campaign_id = $form_state->get('campaign_id');
     $setup_shell = $this->getRequest()->getPathInfo() === '/charactersetup';
     $character_data = $this->loadCharacterData($character_id);
-    $existing_record = $character_id ? $this->characterManager->loadCharacter((int) $character_id) : NULL;
+    $existing_record = $character_id ? $this->characterRepository->loadCharacter((int) $character_id) : NULL;
     $existing_payload = [];
     if ($existing_record) {
       $existing_payload = json_decode((string) ($existing_record->character_data ?? '{}'), TRUE);
@@ -772,7 +782,7 @@ class CharacterCreationStepForm extends FormBase {
     // Library drafts retain their authoring revision check.
     $submitted_version = (int) $form_state->getValue('character_version', 0);
     if ($character_id) {
-      $current_record = $this->characterManager->loadCharacter((int) $character_id);
+      $current_record = $this->characterRepository->loadCharacter((int) $character_id);
       if ($current_record && (int) $current_record->campaign_id === 0 && (int) $current_record->version !== $submitted_version) {
         $this->messenger()->addError($this->t('This character is being edited in another browser session. Please reload and try again.'));
         $query = ['character_id' => $character_id];
@@ -1062,7 +1072,7 @@ class CharacterCreationStepForm extends FormBase {
       if ($selected_class !== '' && isset(CharacterRulesCatalog::CLASSES[$selected_class]['proficiencies'])) {
         $character_data['class_proficiencies'] = CharacterRulesCatalog::CLASSES[$selected_class]['proficiencies'];
       }
-      $tradition = $this->characterManager->resolveClassTradition($selected_class, $character_data);
+      $tradition = SpellCatalogService::resolveClassTradition($selected_class, $character_data);
 
       if ($tradition) {
         // Clean cantrips checkbox array into a flat list of selected IDs.
@@ -1077,7 +1087,7 @@ class CharacterCreationStepForm extends FormBase {
           ? array_values(array_filter($raw_spells, static fn($v) => $v !== 0 && $v !== '' && $v !== NULL))
           : [];
 
-        $spell_payload = CharacterManager::buildSpellSelectionPayload($selected_class, $tradition, $cantrip_ids, $spell_ids, strtolower(trim((string) ($character_data['subclass'] ?? ''))));
+        $spell_payload = SpellCatalogService::buildSpellSelectionPayload($selected_class, $tradition, $cantrip_ids, $spell_ids, strtolower(trim((string) ($character_data['subclass'] ?? ''))));
         $character_data['spells'] = $spell_payload['spells'];
       }
       else {
@@ -1494,8 +1504,8 @@ class CharacterCreationStepForm extends FormBase {
       $character_data['gm_equipment_ids'] = array_values($selected_ids);
 
       $remaining_gp = max(0, round(15 - $total_cost, 2));
-      $starting_currency = CharacterManager::normalizeCurrencyDenominations(['gp' => $remaining_gp]);
-      $character_data['gold'] = CharacterManager::currencyDenominationsToGoldValue($starting_currency);
+      $starting_currency = DowntimeEconomyRules::normalizeCurrencyDenominations(['gp' => $remaining_gp]);
+      $character_data['gold'] = DowntimeEconomyRules::currencyDenominationsToGoldValue($starting_currency);
 
       // Build proper inventory structure matching CharacterStateService format.
       $carried = [];
@@ -1560,7 +1570,7 @@ class CharacterCreationStepForm extends FormBase {
     int|string|null $character_id, int|string|null $campaign_id,
     int $next_version, bool $setup_shell, array $selected_items,
   ): void {
-    $character_data = $this->characterManager->canonicalizeCharacterData($this->wizardHardening->syncWizardDraftFromCharacterData($character_data));
+    $character_data = $this->characterCanonicalizer->canonicalizeCharacterData($this->wizardHardening->syncWizardDraftFromCharacterData($character_data));
     if (CharacterCreationValidationService::isCreatureCharacter($character_data)) {
       $character_data['ancestry'] = 'creature';
       $next_step = 8;
@@ -1576,7 +1586,7 @@ class CharacterCreationStepForm extends FormBase {
     $character_id = $this->saveCharacter($character_id, $character_data, $next_version, $campaign_id, $form_state, (int) $step);
     $form_state->set('saved_character_id', (int) $character_id);
 
-    $persisted_record = $character_id ? $this->characterManager->loadCharacter((int) $character_id) : NULL;
+    $persisted_record = $character_id ? $this->characterRepository->loadCharacter((int) $character_id) : NULL;
     $persisted_campaign_id = $persisted_record ? (int) ($persisted_record->campaign_id ?? 0) : 0;
     $this->getLogger('dungeoncrawler_content')->notice('Character setup save complete: current_step=@step next_step=@next_step campaign_id=@campaign_id character_id=@character_id persisted_status=@status persisted_campaign_id=@persisted_campaign_id setup_shell=@setup_shell', [
       '@step' => (int) $step,
@@ -1775,7 +1785,7 @@ class CharacterCreationStepForm extends FormBase {
    */
   private function loadCharacterData(int|string|null $character_id): array {
     if ($character_id) {
-      $character = $this->characterManager->loadCharacter($character_id);
+      $character = $this->characterRepository->loadCharacter($character_id);
       $can_edit = $character && (
         (int) $character->uid === (int) $this->currentUser->id()
         || $this->currentUser->hasPermission('administer dungeoncrawler content')
@@ -1788,7 +1798,7 @@ class CharacterCreationStepForm extends FormBase {
         $form_data = $has_canonical_payload
           ? $data
           : (is_array($data['wizard'] ?? NULL) ? $data['wizard'] : $data);
-        $form_data = $this->characterManager->canonicalizeCharacterData(is_array($form_data) ? $form_data : []);
+        $form_data = $this->characterCanonicalizer->canonicalizeCharacterData(is_array($form_data) ? $form_data : []);
         if (!empty($form_data['abilities'])) {
           $form_data['strength'] = $form_data['abilities']['strength'] ?? $form_data['abilities']['str'] ?? 10;
           $form_data['dexterity'] = $form_data['abilities']['dexterity'] ?? $form_data['abilities']['dex'] ?? 10;
@@ -1910,7 +1920,7 @@ class CharacterCreationStepForm extends FormBase {
 
       $character_data = $this->syncWizardDraftFromCharacterData($character_data);
 
-      $schema_data = $this->characterManager->canonicalizeCharacterData($character_data);
+      $schema_data = $this->characterCanonicalizer->canonicalizeCharacterData($character_data);
       if ($existing_record && isset($schema_data['canonical_actor_version']) && $existing_record->lifecycle_state === 'canonical_template') {
         $schema_data['canonical_actor_version'] = \Drupal::service('dungeoncrawler_content.canonical_definitions')->incrementPatch($schema_data['canonical_actor_version']);
       }
@@ -1918,14 +1928,14 @@ class CharacterCreationStepForm extends FormBase {
         $schema_data['created_at'] = date('c', $now);
       }
       $schema_data['updated_at'] = date('c', $now);
-      $hot = $this->characterManager->extractHotColumnsFromData($schema_data);
+      $hot = $this->characterRepository->extractHotColumnsFromData($schema_data);
 
       if ($character_id) {
         if (!$existing_record) {
           throw new \RuntimeException('revision_conflict', 409);
         }
         // The creation rules prepare values; the actor authority commits them.
-        $this->characterManager->commitPreparedActorWrite(
+        $this->actorCommands->commitPrepared(
           (string) $existing_record->uuid,
           $next_version - 1,
           'actor.creation.save',
@@ -1942,13 +1952,14 @@ class CharacterCreationStepForm extends FormBase {
             'character_data' => json_encode($schema_data, JSON_PRETTY_PRINT),
             ...$this->wizardHardening->getCompletionFields($schema_data, $resolved_campaign_id),
           ],
+          $this->currentUser,
         );
 
       }
       else {
         // The actor authority allocates identity, owner and revision and
         // validates the new actor before it exists.
-        $receipt = $this->characterManager->createPreparedActor('actor.draft.create', [
+        $receipt = $this->actorCommands->createPrepared('actor.draft.create', [
           'campaign_id' => $resolved_campaign_id,
           'name' => $schema_data['name'] ?: 'Unnamed Character',
           'level' => $schema_data['level'],
@@ -1966,7 +1977,7 @@ class CharacterCreationStepForm extends FormBase {
             ? (string) $schema_data['portrait']
             : NULL,
           ...$this->wizardHardening->getCompletionFields($schema_data, $resolved_campaign_id),
-        ]);
+        ], $this->currentUser);
         $character_id = $receipt['actor_row_id'];
         $instance_id = $receipt['target']['actor_uuid'];
       }
@@ -2004,7 +2015,7 @@ class CharacterCreationStepForm extends FormBase {
     $instance_id = '';
 
     if ($character_id) {
-      $existing_record = $this->characterManager->loadCharacter((int) $character_id);
+      $existing_record = $this->characterRepository->loadCharacter((int) $character_id);
       $resolved_campaign_id = $this->resolveEffectiveCampaignId($existing_record, $campaign_id);
       $instance_id = $existing_record ? trim((string) ($existing_record->instance_id ?? '')) : '';
     }
@@ -2070,7 +2081,7 @@ class CharacterCreationStepForm extends FormBase {
     $level = max(1, (int) ($character_data['level'] ?? 1));
     $canonical_ancestry = CharacterRulesUtility::resolveAncestryCanonicalName((string) ($character_data['ancestry'] ?? ''));
     $ancestry_data = $canonical_ancestry !== '' ? (CharacterRulesCatalog::ANCESTRIES[$canonical_ancestry] ?? []) : [];
-    $class_hp = $this->characterManager->getClassHP((string) ($character_data['class'] ?? ''));
+    $class_hp = CharacterRulesCatalog::getClassHP((string) ($character_data['class'] ?? ''));
     $con_mod = (int) ($ability_scores['constitution']['modifier'] ?? 0);
     $dex_mod = (int) ($ability_scores['dexterity']['modifier'] ?? 0);
     $max_hp = (int) (($ancestry_data['hp'] ?? 0) + $class_hp + $con_mod + (($level - 1) * ($class_hp + $con_mod)));
@@ -3239,7 +3250,7 @@ class CharacterCreationStepForm extends FormBase {
     $bonus_class_feat = trim((string) ($character_data['feat_selections']['natural-ambition']['bonus_class_feat'] ?? ''));
     if (($character_data['class_feat'] ?? '') === 'eldritch-trickster-racket' || $bonus_class_feat === 'eldritch-trickster-racket') {
       $selected_dedication = trim((string) ($character_data['feat_selections']['eldritch-trickster-racket']['selected_dedication'] ?? ''));
-      foreach (CharacterManager::MULTICLASS_ARCHETYPES as $archetype) {
+      foreach (MulticlassArchetypeService::MULTICLASS_ARCHETYPES as $archetype) {
         $dedication = $archetype['dedication'] ?? [];
         if (($dedication['id'] ?? '') === $selected_dedication) {
           $already_listed = in_array($selected_dedication, array_column($feats, 'id'), TRUE);

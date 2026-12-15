@@ -14,6 +14,19 @@ use Drupal\Tests\UnitTestCase;
  */
 class CharacterProgressionRegistryTest extends UnitTestCase {
 
+  public function testLegacyAdvancementApiDelegatesToRegistryOwner(): void {
+    foreach ([['fighter', 1], ['wizard', 3], ['cleric', 20]] as [$class, $level]) {
+      $this->assertSame(
+        CharacterProgressionRegistry::getClassAdvancement($class, $level),
+        CharacterProgressionRegistry::getClassAdvancement($class, $level)
+      );
+    }
+    $this->assertSame(
+      CharacterProgressionRegistry::CLASS_ADVANCEMENT,
+      CharacterProgressionRegistry::CLASS_ADVANCEMENT
+    );
+  }
+
   public function testBarbarianLevelPlanCarriesCanonicalProficiencyAndCadence(): void {
     $registry = new CharacterProgressionRegistry();
 

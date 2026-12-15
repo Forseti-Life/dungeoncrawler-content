@@ -51,7 +51,7 @@ class ActorDocumentConverter {
   /**
    * Stored labels that were written as fabricated defaults, not chosen.
    *
-   * CharacterManager::canonicalizeCharacterData() filled an empty background
+   * Historical character canonicalization filled an empty background
    * with these names. They state no selection, so the field converts as unset.
    */
   private const FABRICATED_DEFAULTS = [

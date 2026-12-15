@@ -129,6 +129,104 @@ final class StorylineGenerationServiceTest extends UnitTestCase {
     $this->assertSame('quest-a,quest-b', $summary['quest_template_ids']);
   }
 
+  public function testGeneratedOutlineUsesDistrictAssetsWithoutRoomTopology(): void {
+    $method = new \ReflectionMethod(StorylineGenerationService::class, 'validateGeneratedOutlineContracts');
+    $service = $this->service();
+    $storyline = [
+      'asset_references' => [
+        ['asset_type' => 'district', 'asset_id' => 'district-a'],
+        ['asset_type' => 'npc', 'asset_id' => 'keeper'],
+      ],
+      'metadata' => ['generated_outline' => [
+        'generation_phase' => 'bootstrap',
+        'entry_dungeon' => ['district_id' => 'district-a'],
+      ]],
+    ];
+    $this->assertSame([], $method->invoke($service, $storyline));
+    $storyline['metadata']['generated_outline'] = [
+      'generation_phase' => 'expanded',
+      'dungeons' => [[
+        'district_id' => 'district-a',
+        'location_targets' => [['npc_ids' => ['keeper']]],
+      ]],
+    ];
+    $this->assertSame([], $method->invoke($service, $storyline));
+    unset($storyline['asset_references'][0]);
+    $this->assertContains(
+      "generated district 'district-a' must be declared in asset_references as asset_type=district.",
+      $method->invoke($service, $storyline),
+    );
+    $storyline['metadata']['generated_outline']['dungeons'][0]['rooms'] = [];
+    $this->assertContains(
+      "outline.dungeons[0] 'district-a' must not contain room topology.",
+      $method->invoke($service, $storyline),
+    );
+  }
+
+  public function testBootstrapExpansionReceivesGeneratedDistrictIdentity(): void {
+    $database = $this->createMock(Connection::class);
+    $database->method('startTransaction')->willReturn(new \stdClass());
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('createCampaignStoryline')->willReturn(['storyline_id' => 'story']);
+    $service = new class(
+      $database, $this->loggerFactory(), NULL, $manager,
+      $this->createMock(CampaignStateService::class), new TreasureByLevelService(),
+      $this->createMock(UuidInterface::class), $this->createMock(StorylineQuestLifecycleService::class)
+    ) extends StorylineGenerationService {
+      public array $queuedRequest = [];
+
+      public function generateStorylineBootstrapPackage(int $campaign_id, array $request): array {
+        return [
+          'storyline_definition' => ['metadata' => ['goal' => 'Explore'], 'questline' => ['primary_quest_id' => 'quest']],
+          'campaign_outline' => ['entry_dungeon' => ['district_id' => 'district-a']],
+          'quest_templates' => [],
+        ];
+      }
+
+      protected function assertValidGenerationBundle(array $bundle): void {}
+
+      public function persistGeneratedCampaignQuests(int $campaign_id, array $storyline, array $quest_templates, array $request = []): array {
+        return [];
+      }
+
+      public function enqueueStorylineExpansion(int $campaign_id, string $storyline_id, array $request, bool $auto_start = TRUE): bool {
+        $this->queuedRequest = $request;
+        return TRUE;
+      }
+    };
+
+    $service->bootstrapCampaignStoryline(65, ['prompt' => 'Explore', 'activate' => FALSE]);
+    $this->assertSame('district-a', $service->queuedRequest['entry_district_id']);
+    $this->assertArrayNotHasKey('entry_room_id', $service->queuedRequest);
+    $this->assertArrayNotHasKey('entry_dungeon_id', $service->queuedRequest);
+  }
+
+  public function testStoredExpansionRejectsLegacyRoomContract(): void {
+    $method = new \ReflectionMethod(StorylineGenerationService::class, 'normalizeExpansionJobPayload');
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('district-based request contract');
+    $method->invoke($this->service(), ['request' => [
+      'prompt' => 'Explore',
+      'entry_dungeon_id' => 'old-dungeon',
+      'entry_room_id' => 'old-room',
+    ]]);
+  }
+
+  public function testExpansionRejectsMissingDistrictBeforeQueueing(): void {
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('Storyline expansion requires an entry_district_id.');
+    $this->service()->enqueueStorylineExpansion(65, 'story', ['prompt' => 'Explore'], FALSE);
+  }
+
+  public function testGenerationRejectsLegacyRoomEntryRequest(): void {
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('requires entry_district_id');
+    $this->service()->generateStorylinePackage(65, [
+      'prompt' => 'Explore',
+      'entry_room_id' => 'old-room',
+    ]);
+  }
+
   private function service(): StorylineGenerationService {
     return new StorylineGenerationService(
       $this->createMock(Connection::class),

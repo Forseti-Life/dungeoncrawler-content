@@ -1,4 +1,4 @@
-import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261207-underworld-slope-1';
+import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261215-hex-elevation-25d-1';
 
 (function (Drupal, once, drupalSettings) {
   Drupal.behaviors.dungeoncrawlerWorldManagement = {
@@ -30,6 +30,24 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
         let storylineRequest = 0;
         let fitSelection = false;
         const showStatus = (text) => { status.textContent = text; };
+        const setCreateWorking = (working, label = 'Working…') => {
+          const button = find('create');
+          if (!button) return;
+          if (working) {
+            button.dataset.idleLabel ||= button.textContent;
+            button.textContent = label;
+            button.dataset.working = 'true';
+            button.setAttribute('aria-busy', 'true');
+            root.setAttribute('aria-busy', 'true');
+            button.disabled = true;
+          } else {
+            button.dataset.working = 'false';
+            button.removeAttribute('aria-busy');
+            root.removeAttribute('aria-busy');
+            button.textContent = button.dataset.idleLabel || button.textContent;
+            refresh();
+          }
+        };
         const selectedDistrict = () => districtSelect.value === '' ? null : districts[Number(districtSelect.value)];
         const storylineSettings = settings.storyline;
         const storylineSelect = find('storyline');
@@ -197,30 +215,6 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
             const label = document.createElement('span');
             label.textContent = `${district.name} · ${district.map_context_id || 'no context'} · ${district.world_id || 'unknown world'} / ${district.level_id ?? 'unknown level'} · ${district.h3_cell} (${district.status})${storylineDistrictIds.includes(district.dungeon_id) ? ' · linked' : ''}`;
             row.append(label);
-            if (resolution !== 10 || district.map_context_id !== contextInput.value.trim()) {
-              const button = document.createElement('button');
-              button.type = 'button';
-              button.className = 'room-editor__button';
-              button.textContent = 'Show district on map';
-              button.addEventListener('click', () => run(() => {
-                contextInput.value = district.map_context_id;
-                find('id').value = district.world_id;
-                find('level').value = String(district.level_id);
-                return load({ cell: district.h3_cell, resolution: 10 });
-              }));
-              row.append(button);
-            }
-            if (storylineSettings && district.map_context_id === contextInput.value.trim()) {
-              const button = document.createElement('button');
-              button.type = 'button';
-              button.className = 'room-editor__button';
-              button.textContent = 'Add to storyline';
-              button.disabled = storylineBusy || !storylineSelect.value;
-              button.addEventListener('click', () => addToStoryline(district).catch((error) => {
-                storylineStatus.textContent = `Could not add ${district.name}: ${error.message}`;
-              }));
-              row.append(button);
-            }
             container.append(row);
           });
           if (!seen.size) container.textContent = 'No visible districts in the selected cell.';
@@ -266,6 +260,35 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
             option.selector_type === 'template' ? option.template_id : option.draft_id);
           return url.toString();
         };
+        const storylineEditorUrl = (option = selectedStoryline()) => {
+          if (!option || option.selector_type !== 'draft') {
+            return '';
+          }
+          const url = new URL(storylineSettings.editorUrl, window.location.href);
+          url.searchParams.set('draft_id', option.draft_id);
+          return url.toString();
+        };
+        const attachExistingDistrictAndNavigate = async (district, destination = 'storyline') => {
+          if (!storylineSettings || !storylineSelect.value) {
+            throw new Error('Select a storyline first.');
+          }
+          setCreateWorking(true, 'Attaching…');
+          showStatus(destination === 'district'
+            ? `Attaching ${district.name} to the storyline and opening its District Editor…`
+            : `Attaching ${district.name} to the storyline and returning to the storyline editor…`);
+          try {
+            await addToStoryline(district);
+            const url = destination === 'district'
+              ? districtEditorUrl(district)
+              : storylineEditorUrl();
+            if (!url) {
+              throw new Error('The selected storyline did not resolve to an editable draft.');
+            }
+            window.location.assign(url);
+          } finally {
+            setCreateWorking(false);
+          }
+        };
         const updateDistrictLink = () => {
           const district = selectedDistrict();
           open.hidden = !district;
@@ -289,12 +312,26 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           renderStorylineDistricts();
           renderAllDistricts();
           renderCellDistricts();
-          const occupants = districtGroups.filter((district) => district.h3_cell === selected);
+          const occupiedDistrict = districts.find((district) => (
+            district.h3_cell === selected
+            && district.world_id === find('id').value.trim()
+            && district.level_id === Number(find('level').value)
+          )) || null;
+          const createButton = find('create');
+          createButton.disabled = !selected || createButton.dataset.working === 'true';
+          if (createButton.dataset.working !== 'true') {
+            createButton.title = !selected
+              ? 'Select an R10 district cell or existing district on the map first.'
+              : '';
+          }
+          if (createButton.dataset.working !== 'true') {
+            createButton.textContent = 'Add district to storyline';
+          }
           find('selection').textContent = selected
             ? (resolution <= 10
-              ? `R${resolution} · ${selected} — ${occupants.length ? (resolution === 10 ? [...new Set(occupants.map((district) => `${district.name} (${district.map_context_id || 'no context'})`))].join(', ') : 'includes district') : 'no visible district; availability checked on creation'}`
+              ? `R${resolution} · ${selected} — ${occupiedDistrict ? `In use: ${occupiedDistrict.name}` : 'Available'}`
               : `R${resolution} · ${selected}`)
-            : 'Select a district or find a location to view the map.';
+            : 'Select an R10 district cell. Available cells can be created; in-use cells are attached.';
           renderDistrictMap(find('map'), {
             geometry,
             exploreGeometry,
@@ -491,18 +528,70 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
         }));
         find('create').addEventListener('click', () => run(async () => {
           if (loading) throw new Error('Waiting for the server to finish loading the selected location.');
-          const name = find('name').value.trim();
+          const requestedName = find('name')?.value.trim()
+            || String(new URLSearchParams(window.location.search).get('name') || '').trim();
           const mapContext = contextInput.value.trim();
           const worldId = find('id').value.trim();
           const levelInput = find('level').value.trim();
           const levelId = Number(levelInput);
           if (resolution !== 10) throw new Error('Select an R10 district cell before creating a district.');
-          if (!selected || !mapContext || !name || !worldId || !levelInput || !Number.isInteger(levelId)) {
-            throw new Error('Select a cell and enter a map context, world ID, integer level ID, and district name.');
+          if (!selected || !mapContext || !worldId || !levelInput || !Number.isInteger(levelId)) {
+            throw new Error('Select an R10 district cell in Absalom first.');
           }
           const cell = selected;
-          const button = find('create');
-          button.disabled = true;
+          const name = requestedName || `District ${cell.slice(-6).toUpperCase()}`;
+          const existingDistrict = districts.find((district) => (
+            district.h3_cell === cell
+            && district.world_id === worldId
+            && district.level_id === levelId
+          )) || null;
+          if (existingDistrict) {
+            await attachExistingDistrictAndNavigate(existingDistrict);
+            return;
+          }
+          const selectedOption = storylineSettings ? selectedStoryline() : null;
+          if (selectedOption) {
+            showStatus('Preparing the storyline binding; working…');
+          }
+          let navigationOption = selectedOption;
+          const storylineBinding = {};
+          if (selectedOption) {
+            const draft = selectedOption.selector_type === 'template'
+              ? await readJson(await fetch(storylineSettings.createUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': settings.csrfToken },
+                body: JSON.stringify({ template_id: selectedOption.template_id }),
+              }), 'storyline_create')
+              : await readJson(await fetch(storylineUrl(storylineSettings.loadUrl, selectedOption.draft_id), {
+                credentials: 'same-origin',
+                cache: 'no-store',
+              }), 'storyline_load');
+            if (!draft.can_edit || !draft.draft_id || !draft.payload) {
+              throw new Error('The selected storyline draft is no longer editable.');
+            }
+            if (selectedOption.selector_type === 'template') {
+              navigationOption = {
+                selector_type: 'draft',
+                draft_id: draft.draft_id,
+                can_edit: true,
+                title: selectedOption.title,
+                storyline_id: draft.payload.storyline_id,
+              };
+              storylineOptions.push(navigationOption);
+              storylineSelect.add(new Option(`${navigationOption.title} · working draft`, `draft:${navigationOption.draft_id}`));
+              storylineSelect.value = `draft:${navigationOption.draft_id}`;
+              updateStorylineLink();
+            }
+            Object.assign(storylineBinding, {
+              storyline_draft_id: draft.draft_id,
+              expected_storyline_revision: Number(draft.revision),
+              chapter_id: draft.payload.process_flow?.journal_entries?.find((entry) => entry.chapter_id)?.chapter_id
+                || `${draft.payload.storyline_id || 'storyline'}-chapter`,
+              purpose: String(draft.payload.description || draft.payload.premise || `District for ${name}`),
+            });
+          }
+          setCreateWorking(true, 'Creating district…');
           showStatus('Creating district ground; waiting for the server…');
           try {
             const response = await fetch(settings.createUrl, {
@@ -516,14 +605,17 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
                 world_id: worldId,
                 level_id: levelId,
                 name,
+                ...storylineBinding,
               }),
             });
             const payload = await response.json();
             if (!response.ok) throw new Error(payload?.error?.message || `district_create_${response.status}`);
-            const draft = payload.data.dungeon;
+            const draft = payload.data.district?.dungeon || payload.data.dungeon;
+            const createdId = payload.data.district?.dungeon_id || draft?.dungeon_id;
+            let createdDistrict;
             try {
               await load({ cell });
-              const index = districts.findIndex((district) => district.dungeon_id === draft.dungeon_id
+              const index = districts.findIndex((district) => district.dungeon_id === createdId
                 && district.h3_cell === cell
                 && district.map_context_id === mapContext
                 && district.world_id === worldId
@@ -532,24 +624,35 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
               districtSelect.value = String(index);
               contextInput.value = mapContext;
               selected = cell;
+              createdDistrict = districts[index];
               updateDistrictLink();
               refresh();
             } catch (error) {
               throw new Error(`${draft.name} was created, but refreshing the catalog failed: ${error.message}`);
             }
-            showStatus(`${draft.name} created as a draft. Open it in the District Editor to publish.`);
+            window.location.assign(districtEditorUrl(createdDistrict, navigationOption).toString());
           } finally {
-            button.disabled = false;
+            setCreateWorking(false);
           }
         }));
         const parameters = new URLSearchParams(window.location.search);
         const initialCell = parameters.get('cell') || parameters.get('world_cell') || '';
         const initialContext = parameters.get('context') || parameters.get('world_context') || '';
-        contextInput.value = initialContext;
+        const adjoiningAction = parameters.get('adjoining_action') === '1';
+        contextInput.value = initialContext || 'absalom';
         if (parameters.has('world_id')) find('id').value = parameters.get('world_id');
         if (parameters.has('level_id')) find('level').value = parameters.get('level_id');
         const centerAtPole = async () => {
-          await load({ latitude: 90, longitude: 0, resolution: 10 });
+          const defaultDistrict = districts.find((district) => (
+            String(district.map_context_id || '').toLowerCase() === 'absalom'
+            && district.world_id === find('id').value.trim()
+            && district.level_id === Number(find('level').value)
+          ));
+          if (defaultDistrict) {
+            await load({ cell: defaultDistrict.h3_cell, resolution: 10 });
+          } else {
+            await load({ latitude: 90, longitude: 0, resolution: 10 });
+          }
           if (!contextInput.value.trim()) {
             const poleDistrict = districts.find((district) => district.h3_cell === selected
               && district.map_context_id
@@ -624,7 +727,6 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           }
         };
         if (storylineSettings) {
-          find('storyline-controls').hidden = false;
           storylineSelect.addEventListener('change', () => {
             selectStoryline().catch((error) => { storylineStatus.textContent = `Could not load storyline: ${error.message}`; });
           });
@@ -654,6 +756,17 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
                 if (!initialCell) await centerAtPole();
               } else {
                 await selectStoryline(Boolean(initialCell));
+                if (adjoiningAction) {
+                  if (!selectedStoryline()) {
+                    throw new Error('The requested storyline draft is not available for district attachment.');
+                  }
+                  const existingDistrict = selectedDistrict();
+                  if (existingDistrict) {
+                    await attachExistingDistrictAndNavigate(existingDistrict, 'district');
+                  } else {
+                    find('create').click();
+                  }
+                }
               }
             } catch (error) {
               storylineStatus.textContent = `Could not load storylines: ${error.message}`;

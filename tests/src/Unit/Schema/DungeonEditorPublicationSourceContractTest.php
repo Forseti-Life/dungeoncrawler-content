@@ -140,7 +140,6 @@ class DungeonEditorPublicationSourceContractTest extends TestCase {
       'src/Service/DungeonStateService.php',
       'src/Service/InstitutionReviewApplicationService.php',
       'src/Service/CharacterManager.php',
-      'src/Service/ActorRuntimeStateStore.php',
       'src/Service/QuestTrackerService.php',
       'src/Service/DowntimePhaseHandler.php',
       'src/Service/NpcService.php',

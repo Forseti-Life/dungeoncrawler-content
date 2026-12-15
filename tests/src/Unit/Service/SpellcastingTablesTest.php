@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Drupal\dungeoncrawler_content\Service\SpellcastingTables;
 use PHPUnit\Framework\TestCase;
 
@@ -14,11 +14,11 @@ use PHPUnit\Framework\TestCase;
 final class SpellcastingTablesTest extends TestCase {
 
   public function testEveryTraditionClassHasATableAndNoOtherClassDoes(): void {
-    $this->assertSame(array_keys(CharacterManager::CLASS_TRADITIONS), array_keys(array_replace(CharacterManager::CLASS_TRADITIONS, SpellcastingTables::CLASSES)));
-    $this->assertCount(count(CharacterManager::CLASS_TRADITIONS), SpellcastingTables::CLASSES);
+    $this->assertSame(array_keys(CharacterRulesCatalog::CLASS_TRADITIONS), array_keys(array_replace(CharacterRulesCatalog::CLASS_TRADITIONS, SpellcastingTables::CLASSES)));
+    $this->assertCount(count(CharacterRulesCatalog::CLASS_TRADITIONS), SpellcastingTables::CLASSES);
     foreach (SpellcastingTables::CLASSES as $class_id => $class) {
       $this->assertSame(range(1, 20), array_keys(SpellcastingTables::SLOTS[$class['slot_table']]), $class_id);
-      $this->assertSame(CharacterManager::CLASS_TRADITIONS[$class_id], $class['tradition'], $class_id);
+      $this->assertSame(CharacterRulesCatalog::CLASS_TRADITIONS[$class_id], $class['tradition'], $class_id);
     }
   }
 

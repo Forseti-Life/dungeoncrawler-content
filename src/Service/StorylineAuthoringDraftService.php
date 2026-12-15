@@ -26,9 +26,9 @@ class StorylineAuthoringDraftService {
     'questline_progression',
     'objective_control_chain',
     'task_contracts',
-    'authored_room_dungeon_bindings',
+    'authored_room_district_bindings',
     'actor_character_sheets',
-    'dungeon_room_validation',
+    'district_room_validation',
     'world_placement',
     'storyline_dependencies',
   ];
@@ -45,11 +45,11 @@ class StorylineAuthoringDraftService {
     'navigation_progression' => 'draft_operation',
     'entity_type_contracts' => 'canonical_definition',
     'entity_linkage' => 'draft_operation',
-    'dungeon_room_contracts' => 'dungeon_editor',
-    'authored_room_dungeon_bindings' => 'dungeon_editor',
+    'district_contracts' => 'dungeon_editor',
+    'authored_room_district_bindings' => 'dungeon_editor',
     'authored_questline_edges' => 'draft_operation',
     'actor_character_sheets' => 'actor_sheet_build',
-    'dungeon_room_validation' => 'dungeon_editor',
+    'district_room_validation' => 'dungeon_editor',
     'storyline_image' => 'image_editor',
     'storyline_dependencies' => 'draft_operation',
     'world_placement' => 'world_editor',
@@ -58,14 +58,14 @@ class StorylineAuthoringDraftService {
    * Findings whose fix differs from the rest of their stage.
    */
   private const FINDING_FIX_ROUTES = [
-    'storyline_dungeon_invalid' => 'dungeon_editor',
+    'storyline_district_invalid' => 'dungeon_editor',
     'storyline_room_invalid' => 'room_editor',
     'generated_image_missing' => 'image_editor',
     'actor_sheet_missing' => 'actor_sheet_build',
     'actor_placement_missing' => 'draft_operation',
     'actor_placement_unknown' => 'draft_operation',
     'room_scene_unknown' => 'draft_operation',
-    'scene_room_missing' => 'draft_operation',
+    'scene_location_missing' => 'draft_operation',
     'institution_leader_unknown' => 'draft_operation',
     'institution_leader_not_member' => 'draft_operation',
     'institution_seat_unknown' => 'draft_operation',
@@ -456,7 +456,7 @@ class StorylineAuthoringDraftService {
         'Reuse grounded IDs for existing objects; look up named canonical objects before rebinding.',
         'To add a character the author names, use bind_library_characters; it looks the character up and saves the cast row. Before inventing a character, search the character library with find_library_characters. When a library character fits, bind it by its actor_id instead of inventing one, and offer the matches to the author when the choice is theirs. A quest giver or hook is a library character whenever one fits.',
         'Use additional_attributes on a cast row for scalar facts or nonempty lists of scalar facts this storyline adds to an actor. Existing actor values are preserved.',
-        'A character new to the story is placed: its location_id names a room or site of this storyline.',
+        'A character new to the story is placed: its location_id names a district or a reusable room placed in that district.',
         'Optional paths have three forms; pick by what differs. Different ways to reach the same goal are approaches of one task: give the task a goal_text and one choice per way, each with an approach naming the objectives it uses; finishing any one finishes the task. Different directions for the story are choices that lead to different tasks; routes may rejoin, and a task several routes lead to opens when any one of them succeeds. Something that can happen at any time is one storyline-wide choice. There is no optional objective: every objective row is a required step of its task, so never mark one required false; make it an approach or its own task. A task without choices leads to the next task in the list, so list order is story order. Only success opens what follows: a failed or superseded task opens nothing, so a story that must continue after a failure needs a choice that says where it goes (a storyline-wide choice with when {subject_type: task, measure: failed}).',
         'An outcome that can happen at any point in the story (the clan is destroyed or scattered, a patron dies, the escort fails) is one storyline-wide choice: a branch choice with no source_task_id, authored once, never a copy on each task. When the state can be measured, give its trigger a when: {subject_type: institution, subject_id: <institution_id>, measure: members_lost, at_least: <share from above 0 to 1; 1 is all, 0.5 is half>} for a group whose members are dead or have fled the room; {subject_type: actor, subject_id: <actor_id>, measure: dead, fled or lost}; {subject_type: task, subject_id: <task_id>, measure: completed, failed or superseded}. The engine then resolves the choice on its own when the state comes true; without when the narrator decides from the condition text. Its target_task_id and target_scene_id name the follow-up (report back to the quest giver); the quests of that scene are offered when it fires. To close the quests the story has moved past, give the choice a storyline effect with target_type storyline, target_id storyline and operation redirect (every other open quest closes as superseded: no reward, no penalty), or lock or resolve on single tasks.',
         'Institutions come before the cast. A group the story is about is a row in /objects/institutions with its domain, name, description, purpose in this story, seat (a room or site of this storyline), leader (a cast member), parent and stances toward the other institutions. There are five domains: state (a nation or realm, with its law and military), place (a settlement, district or region), kin (a culture, tribe, clan, house or family), organization (a faction, guild, order, school, company or covert group) and faith. Finer grain is nesting, not more domains: give an institution the parent_institution_id of the one it is part of, to any depth (household in clan in tribe in culture; team in department in company; squad in company in army in nation). The order is fixed: a state may sit only inside a state; a place inside a place or state; kin inside kin, a place or a state; an organization or faith inside anything. Institutions with the same parent are peers. Before defining one, look for it with find_existing_institutions and reuse its exact domain and name when it exists: the same domain and name is the same institution everywhere. Its institution_id is derived from the domain and name; never write one by hand, reference a new row with $draft_ref.',
@@ -1057,7 +1057,7 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Lists immutable snapshots available for one shared draft.
+   * Lists the current saved snapshot for one active draft.
    */
   public function listDraftRevisions(string $draft_id): array {
     $draft = $this->getDraft($draft_id);
@@ -1081,10 +1081,13 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Loads one immutable shared draft snapshot without mutation authority.
+   * Loads the current shared draft snapshot without mutation authority.
    */
   public function getDraftRevisionForViewing(string $draft_id, int $revision): array {
     $draft = $this->getDraft($draft_id);
+    if ($revision !== (int) $draft['revision']) {
+      throw new \OutOfBoundsException('storyline_draft_revision_not_found');
+    }
     $query = $this->database->select(self::REVISION_TABLE, 'r');
     $query->leftJoin('users_field_data', 'editor', 'editor.uid = r.owner_uid AND editor.default_langcode = 1');
     $query->addField('editor', 'name', 'updated_by_name');
@@ -1105,7 +1108,7 @@ class StorylineAuthoringDraftService {
     $draft['updated_at'] = (int) $row['created_at'];
     $draft['updated_by_uid'] = (int) $row['owner_uid'];
     $draft['updated_by_name'] = (string) $row['updated_by_name'];
-    $draft['is_historical'] = (int) $row['revision'] !== (int) $draft['current_revision'];
+    $draft['is_historical'] = FALSE;
     $draft['can_edit'] = FALSE;
     $draft['can_copy'] = TRUE;
     return $draft;
@@ -1391,20 +1394,20 @@ class StorylineAuthoringDraftService {
     $scene_findings = self::roomSceneFindings($draft['payload'] ?? [], $definition);
     $binding_findings = [];
     foreach ($binding_errors as $binding_error) {
-      if (preg_match("/room '([^']+)' is not placed in declared dungeon '([^']+)'/", $binding_error, $match) !== 1) {
+      if (preg_match("/room '([^']+)' is not placed in district '([^']+)'/", $binding_error, $match) !== 1) {
         continue;
       }
       $binding_findings[] = [
         'severity' => 'error',
-        'code' => 'DCV_AUTHORED_ROOM_NOT_IN_DUNGEON',
+        'code' => 'DCV_AUTHORED_ROOM_NOT_IN_DISTRICT',
         'message' => $binding_error,
-        'entity_type' => 'dungeon',
+        'entity_type' => 'district',
         'entity_id' => $match[2],
         'room_id' => $match[1],
         'owner' => 'dungeon_editor',
       ];
     }
-    $validation['stages']['authored_room_dungeon_bindings'] = [
+    $validation['stages']['authored_room_district_bindings'] = [
       'valid' => $binding_errors === [] && $scene_findings === [],
       'errors' => array_merge(array_column($scene_findings, 'message'), $binding_errors),
       'findings' => array_merge($scene_findings, $binding_findings),
@@ -1438,10 +1441,37 @@ class StorylineAuthoringDraftService {
       'warnings' => array_merge($this->questGiverWarnings($draft), $this->actorTieWarnings($draft['payload'] ?? [])),
       'findings' => array_merge($sheet_findings, $home_findings),
     ];
+    $actor_specs = (array) ($draft['payload']['objects']['actors']['generation_specs'] ?? []);
+    $actor_free = $actor_specs === []
+      && in_array(
+        'content_actors',
+        (array) ($draft['payload']['process_flow']['narrative_architecture']['deferred_checks'] ?? []),
+        TRUE,
+      );
+    if ($actor_free) {
+      $validation['warnings'] = array_values(array_filter(
+        (array) ($validation['warnings'] ?? []),
+        static fn(mixed $message): bool => !is_string($message)
+          || !str_contains($message, 'The storyline has no primary quest giver.'),
+      ));
+      foreach ($stages as &$stage) {
+        $stage['warnings'] = array_values(array_filter(
+          (array) ($stage['warnings'] ?? []),
+          static fn(mixed $message): bool => !is_string($message)
+            || !str_contains($message, 'The storyline has no primary quest giver.'),
+        ));
+        $stage['findings'] = array_values(array_filter(
+          (array) ($stage['findings'] ?? []),
+          static fn(mixed $finding): bool => !is_array($finding)
+            || ($finding['code'] ?? '') !== 'storyline_entry_quest_giver_missing',
+        ));
+      }
+      unset($stage);
+    }
     $hierarchy = $this->draftHierarchyStatus($draft);
     $world = $this->worldPlacementStatus($draft);
     $hierarchy_findings = (array) ($hierarchy['findings'] ?? []);
-    $stages['dungeon_room_validation'] = [
+    $stages['district_room_validation'] = [
       'valid' => $hierarchy_findings === [],
       'errors' => array_column($hierarchy_findings, 'message'),
       'warnings' => [],
@@ -1474,9 +1504,25 @@ class StorylineAuthoringDraftService {
     $stage_summaries = [];
     $blocking_errors = [];
     $warnings = array_values(array_filter((array) ($validation['warnings'] ?? []), static fn($warning): bool => is_string($warning) && trim($warning) !== ''));
+    $pending_publication = [];
+    $pending_messages = [];
+    if (is_array($stages['entity_type_contracts'] ?? NULL)) {
+      [$pending_publication, $pending_messages] = self::draftPendingPublication(
+        $draft['payload'] ?? [],
+        $stages,
+      );
+    }
     foreach ($stages as $stage_key => $stage_result) {
       $errors = array_values(array_filter((array) ($stage_result['errors'] ?? []), static fn($error): bool => is_string($error) && trim($error) !== ''));
       $stage_warnings = array_values(array_filter((array) ($stage_result['warnings'] ?? []), static fn($warning): bool => is_string($warning) && trim($warning) !== ''));
+      $stage_pending = [];
+      if ((string) $stage_key === 'entity_type_contracts' && $pending_messages !== []) {
+        $errors = array_values(array_filter(
+          $errors,
+          static fn(string $message): bool => !isset($pending_messages[$message]),
+        ));
+        $stage_pending = $pending_publication;
+      }
       if (!in_array((string) $stage_key, self::BLOCKING_VALIDATION_STAGES, TRUE)
         && !($profile === 'publication' && array_key_exists($stage_key, $validation['stages']))) {
         $stage_warnings = array_values(array_unique(array_merge($stage_warnings, $errors)));
@@ -1494,6 +1540,7 @@ class StorylineAuthoringDraftService {
         'warning_count' => count($stage_warnings),
         'errors' => $errors,
         'warnings' => $stage_warnings,
+        'pending_publication' => $stage_pending,
         'findings' => array_map(
           static fn(array $finding): array => $finding + [
             'route' => self::FINDING_FIX_ROUTES[(string) ($finding['code'] ?? '')]
@@ -1514,6 +1561,7 @@ class StorylineAuthoringDraftService {
       'warnings' => $warnings,
       'error_count' => count($blocking_errors),
       'warning_count' => count($warnings),
+      'pending_publication' => $pending_publication,
       'stage_count' => count($stage_summaries),
       'stages' => $stage_summaries,
       'analysis' => is_array($validation['analysis'] ?? NULL) ? $validation['analysis'] : [],
@@ -1524,13 +1572,118 @@ class StorylineAuthoringDraftService {
     return $validation;
   }
 
+  /**
+   * Separates clean draft-owned references from real canonical failures.
+   *
+   * @return array{0: array<int, array{entity_type: string, entity_id: string, message: string}>, 1: array<string, true>}
+   */
+  private static function draftPendingPublication(array $payload, array $stages): array {
+    $owned = ['npc' => [], 'district' => [], 'item' => [], 'room' => []];
+    foreach ((array) ($payload['objects']['actors']['generation_specs'] ?? []) as $row) {
+      $id = trim((string) ($row['actor_id'] ?? ''));
+      if ($id !== '') {
+        $owned['npc'][$id] = trim((string) ($row['display_name'] ?? $row['role'] ?? 'New actor')) ?: 'New actor';
+      }
+    }
+    foreach ((array) ($payload['objects']['dungeons']['generation_specs'] ?? []) as $row) {
+      $id = trim((string) ($row['dungeon_id'] ?? ''));
+      if ($id !== '') {
+        $owned['district'][$id] = trim((string) ($row['purpose'] ?? 'New district')) ?: 'New district';
+      }
+    }
+    foreach ((array) ($payload['objects']['items']['generation_specs'] ?? []) as $row) {
+      $id = trim((string) ($row['item_id'] ?? ''));
+      if ($id !== '') {
+        $owned['item'][$id] = trim((string) ($row['purpose'] ?? 'New item')) ?: 'New item';
+      }
+    }
+    foreach ((array) ($payload['objects']['rooms']['generation_specs'] ?? []) as $row) {
+      $id = trim((string) ($row['room_id'] ?? ''));
+      if ($id !== '') {
+        $owned['room'][$id] = trim((string) ($row['narrative'] ?? 'New room grouping')) ?: 'New room grouping';
+      }
+    }
+    $other_messages = [];
+    foreach ($stages as $stage_key => $stage) {
+      if ((string) $stage_key === 'entity_type_contracts') {
+        continue;
+      }
+      foreach (['errors', 'warnings'] as $field) {
+        foreach ((array) ($stage[$field] ?? []) as $message) {
+          if (is_string($message) && trim($message) !== '') {
+            $other_messages[] = trim($message);
+          }
+        }
+      }
+      foreach ((array) ($stage['findings'] ?? []) as $finding) {
+        if (is_array($finding) && is_string($finding['message'] ?? NULL)) {
+          $other_messages[] = trim($finding['message']);
+        }
+      }
+    }
+    $pending = [];
+    $messages = [];
+    $seen = [];
+    foreach ((array) ($stages['entity_type_contracts']['errors'] ?? []) as $message) {
+      if (!is_string($message)
+        || preg_match('/^\[entity_type_contracts:([^\]]+)\][^(]*\(([^)]+)\):.*(?:not found|missing from canonical)/iu', $message, $match) !== 1) {
+        continue;
+      }
+      $entity_type = strtolower(trim($match[1]));
+      $entity_id = trim($match[2]);
+      if (!isset($owned[$entity_type][$entity_id])) {
+        continue;
+      }
+      $needs_work = array_filter(
+        $other_messages,
+        static fn(string $other): bool => str_contains($other, $entity_id),
+      );
+      if ($needs_work !== []) {
+        continue;
+      }
+      $key = $entity_type . ':' . $entity_id;
+      if (isset($seen[$key])) {
+        $messages[$message] = TRUE;
+        continue;
+      }
+      $seen[$key] = TRUE;
+      $messages[$message] = TRUE;
+      $pending[] = [
+        'entity_type' => $entity_type,
+        'entity_id' => $entity_id,
+        'message' => sprintf(
+          '%s (%s) is authored and pending canonical publication.',
+          rtrim((string) $owned[$entity_type][$entity_id], '.'),
+          $entity_type,
+        ),
+      ];
+    }
+    return [$pending, $messages];
+  }
+
   public function validateAndStoreDraft(string $draft_id, string $profile = 'publication'): array {
     $draft = $this->getDraft($draft_id);
     $validation = $this->validateDraft($draft_id, $profile);
+    $this->rememberDraftValidation($draft, $validation);
+    return $validation;
+  }
+
+  /**
+   * Stores an already-computed validation result with its matching draft.
+   *
+   * This is also used after a validation-invariant progress deferral so the
+   * next editor request can use saved state without rerunning child validation.
+   */
+  public function rememberDraftValidation(array $draft, array $validation): void {
+    $profile = trim((string) ($validation['profile'] ?? 'editing')) ?: 'editing';
     $status = $this->summarizeDraftState($draft, $validation);
     $this->storeValidationRun($draft, $profile, $validation, $status);
-    $this->storeLatestDraftStatus($draft_id, (int) $draft['revision'], $status, $validation);
-    return $validation;
+    $this->storeLatestDraftStatus(
+      (string) $draft['draft_id'],
+      (int) $draft['revision'],
+      $status,
+      $validation,
+    );
   }
 
   private function dependencyValidationStage(array $definition): ?array {
@@ -1646,7 +1799,10 @@ class StorylineAuthoringDraftService {
     if ($revision !== NULL && (int) ($snapshot['revision'] ?? -1) !== $revision) {
       return NULL;
     }
-    return $snapshot['status'];
+    $status = $snapshot['status'];
+    $status['missing_content'] = self::orderedMissingContent((array) ($status['missing_content'] ?? []));
+    $status['next_steps'] = self::recommendNextAuthoringAction($status);
+    return $status;
   }
 
   public function latestDraftValidation(string $draft_id, ?int $revision = NULL): ?array {
@@ -2165,7 +2321,7 @@ class StorylineAuthoringDraftService {
           'actor_id' => $actor_id,
           'display_name' => $name,
           'location_id' => $location,
-          'message' => sprintf("Actor '%s' is placed at '%s', which is not a room or site of this storyline. Set its location to one that is.", $name, $location),
+          'message' => sprintf("Actor '%s' is placed at '%s', which is not a district or placed room of this storyline. Set its location to one that is.", $name, $location),
         ];
       }
     }
@@ -2343,7 +2499,7 @@ class StorylineAuthoringDraftService {
       }
       $seat = trim((string) ($institution['seat_id'] ?? ''));
       if ($seat !== '' && !isset($places[$seat])) {
-        $findings[] = $finding('institution_seat_unknown', sprintf("Institution '%s' is based at '%s', which is not a room or site of this storyline. Set its seat to one that is, or clear it.", $name, $seat));
+        $findings[] = $finding('institution_seat_unknown', sprintf("Institution '%s' is based at '%s', which is not a district or placed room of this storyline. Set its seat to one that is, or clear it.", $name, $seat));
       }
     }
     return $findings;
@@ -2551,6 +2707,7 @@ class StorylineAuthoringDraftService {
     $findings = [];
     $groups = [];
     $dungeons = [];
+    $primary_district_id = self::primaryDistrictId($payload);
     foreach (array_filter((array) ($objects['dungeons']['generation_specs'] ?? []), 'is_array') as $spec) {
       if (!empty($spec['optional'])) {
         continue;
@@ -2560,19 +2717,26 @@ class StorylineAuthoringDraftService {
         continue;
       }
       $status = $this->dungeonHierarchyStatus($id);
+      $required = $id === $primary_district_id;
+      $status['primary'] = $required;
+      $status['required'] = $required;
+      $status['optional'] = !$required;
       $dungeons[] = $status;
-      $groups['dungeons'][] = (int) $status['completion_percent'];
-      if (($status['valid'] ?? FALSE) !== TRUE) {
-        $this->appendDungeonOwnerFindings($findings, $status, $id);
+      if ($required) {
+        $groups['dungeons'][] = (int) $status['completion_percent'];
+      }
+      if ($required && ($status['valid'] ?? FALSE) !== TRUE) {
+        $this->appendDistrictOwnerFindings($findings, $status, $id);
+        $district_name = trim((string) ($status['name'] ?? '')) ?: $id;
         $findings[] = [
           'severity' => 'error',
-          'code' => 'storyline_dungeon_invalid',
-          'entity_type' => 'dungeon',
+          'code' => 'storyline_district_invalid',
+          'entity_type' => 'district',
           'entity_id' => $id,
           'completion_percent' => (int) $status['completion_percent'],
           'message' => sprintf(
-            'Dungeon "%s" is not validation-clean and is %d%% complete.',
-            $id,
+            'Primary district "%s" is the required storyline site, but it is only %d%% complete. Open it in the District Editor and finish its required authoring. Adjacent districts are optional links.',
+            $district_name,
             (int) $status['completion_percent'],
           ),
         ];
@@ -2697,7 +2861,7 @@ class StorylineAuthoringDraftService {
     ];
   }
 
-  private function appendDungeonOwnerFindings(array &$findings, array $status, string $dungeon_id): void {
+  private function appendDistrictOwnerFindings(array &$findings, array $status, string $district_id): void {
     if (!is_array($status['findings'] ?? NULL)) {
       throw new \UnexpectedValueException('storyline_dungeon_validation_findings_missing');
     }
@@ -2713,7 +2877,7 @@ class StorylineAuthoringDraftService {
       }
       $findings[] = $finding + [
         'source_owner' => 'DungeonEditorService',
-        'storyline_dungeon_id' => $dungeon_id,
+        'storyline_district_id' => $district_id,
         'guidance_route' => 'dungeon_editor',
       ];
     }
@@ -2771,6 +2935,7 @@ class StorylineAuthoringDraftService {
     $rows = [];
     $findings = [];
     $district_ids = [];
+    $primary_district_id = self::primaryDistrictId((array) ($draft['payload'] ?? []));
     foreach ($dungeon_editor->listDungeons() as $dungeon) {
       if (($dungeon['kind'] ?? NULL) === 'district') {
         $district_ids[(string) ($dungeon['dungeon_id'] ?? '')] = TRUE;
@@ -2795,7 +2960,8 @@ class StorylineAuthoringDraftService {
       $placement = $dungeon_editor->districtWorldPlacement($id);
       $placed = (bool) $placement['placed'];
       $canonical = (bool) $placement['canonical_mapping'];
-      if (!$placed) {
+      $required = $id === $primary_district_id;
+      if ($required && !$placed) {
         $findings[] = [
           'severity' => 'error',
           'code' => 'world_district_not_placed',
@@ -2803,7 +2969,7 @@ class StorylineAuthoringDraftService {
           'dungeon_id' => $id,
         ];
       }
-      elseif (!$canonical) {
+      elseif ($required && !$canonical) {
         $findings[] = [
           'severity' => 'error',
           'code' => 'world_district_mapping_conflict',
@@ -2817,6 +2983,8 @@ class StorylineAuthoringDraftService {
       }
       $rows[] = [
         'dungeon_id' => $id,
+        'primary' => $required,
+        'required' => $required,
         'placed' => $placed,
         'canonical_mapping' => $canonical,
         'completion_percent' => ($placed ? 50 : 0) + ($canonical ? 50 : 0),
@@ -2827,18 +2995,32 @@ class StorylineAuthoringDraftService {
         'conflicts' => $placement['conflicts'],
       ];
     }
-    $placed = $rows !== [] && count(array_filter($rows, static fn(array $row): bool => $row['placed'])) === count($rows);
-    $canonical = $rows !== [] && count(array_filter($rows, static fn(array $row): bool => $row['canonical_mapping'])) === count($rows);
+    $required_rows = array_values(array_filter($rows, static fn(array $row): bool => $row['required']));
+    $placed = $required_rows !== [] && count(array_filter($required_rows, static fn(array $row): bool => $row['placed'])) === count($required_rows);
+    $canonical = $required_rows !== [] && count(array_filter($required_rows, static fn(array $row): bool => $row['canonical_mapping'])) === count($required_rows);
     return [
-      'completion_percent' => $rows === []
+      'completion_percent' => $required_rows === []
         ? 0
-        : EditorDraftStatusProjection::averageCompletionPercent(array_column($rows, 'completion_percent')),
+        : EditorDraftStatusProjection::averageCompletionPercent(array_column($required_rows, 'completion_percent')),
       'placed' => $placed,
       'canonical_mapping' => $canonical,
       'valid' => $placed && $canonical,
       'districts' => $rows,
       'findings' => $findings,
     ];
+  }
+
+  private static function primaryDistrictId(array $payload): string {
+    $specs = array_values(array_filter(
+      (array) ($payload['objects']['dungeons']['generation_specs'] ?? []),
+      static fn(mixed $spec): bool => is_array($spec) && empty($spec['optional']),
+    ));
+    $ids = array_values(array_filter(array_map(
+      static fn(array $spec): string => trim((string) ($spec['dungeon_id'] ?? '')),
+      $specs,
+    )));
+    $entry = trim((string) ($payload['entry_location_id'] ?? ''));
+    return $entry !== '' && in_array($entry, $ids, TRUE) ? $entry : ($ids[0] ?? '');
   }
 
   private function actorHierarchyStatus(array $spec): array {
@@ -2927,15 +3109,19 @@ class StorylineAuthoringDraftService {
         return TRUE;
       };
       $checklist = [];
-      $add = static function (string $id, string $label, bool $complete, string $group, string $detail = '') use (&$checklist, $deferred): void {
+      $deferrable_progress = array_fill_keys(self::deferrableProgressChecks(), TRUE);
+      $add = static function (string $id, string $label, bool $complete, string $group, string $detail = '') use (&$checklist, $deferred, $deferrable_progress): void {
         $is_deferred = isset($deferred[$id]);
-        $checklist[] = compact('id', 'label', 'complete', 'group', 'detail') + ['deferred' => $is_deferred];
+        $checklist[] = compact('id', 'label', 'complete', 'group', 'detail') + [
+          'deferred' => $is_deferred,
+          'deferrable' => isset($deferrable_progress[$id]),
+        ];
       };
       foreach ([
         'storyline_id' => 'Storyline ID',
         'title' => 'Title',
-        'description' => 'Description',
         'premise' => 'Premise',
+        'description' => 'Description',
         'player_hook' => 'Player hook',
         'ending' => 'Intended ending',
       ] as $field => $label) {
@@ -2987,8 +3173,7 @@ class StorylineAuthoringDraftService {
         sprintf('%d/%d', $ties['new_cast'] - $ties['new_cast_untied'], $ties['new_cast']),
       );
       $content([
-        'dungeons' => 'At least one dungeon binding',
-        'rooms' => 'At least one room binding',
+        'dungeons' => 'At least one district binding',
       ]);
       foreach ($narrative['beat_checks'] as $key => $complete) {
         $add("narrative_beat_{$key}", self::NARRATIVE_BEATS[$key]['label'], $complete, 'minimum_content');
@@ -2996,15 +3181,23 @@ class StorylineAuthoringDraftService {
       foreach ($narrative['requirement_checks'] as $key => $complete) {
         $add("adventure_requirement_{$key}", self::ADVENTURE_REQUIREMENTS[$key], $complete, 'minimum_content');
       }
+      $room_rows = $rows($objects['rooms']['generation_specs'] ?? []);
+      $room_bindings_complete = $room_rows === [] || $all_have(
+        $room_rows,
+        ['room_id', 'dungeon_id', 'scene_id'],
+      );
       $add(
         'content_room_bindings',
-        'Every room has dungeon and scene bindings',
-        $all_have($rows($objects['rooms']['generation_specs'] ?? []), ['room_id', 'dungeon_id', 'scene_id']),
+        'Every placed room has district and scene bindings',
+        $room_bindings_complete,
         'minimum_content',
       );
       $actor_rows = $rows($objects['actors']['generation_specs'] ?? []);
       $actors_without_sheet = count(self::actorSheetFindings($payload));
-      $sheets_complete = $actor_rows !== [] && $actors_without_sheet === 0;
+      $actors_deferred = $actor_rows === [] && isset($deferred['content_actors']);
+      $sheets_complete = $actor_rows === []
+        ? $actors_deferred
+        : $actors_without_sheet === 0;
       $add(
         'content_actor_sheets',
         'Every actor has a current character sheet',
@@ -3061,14 +3254,18 @@ class StorylineAuthoringDraftService {
           $new_cast_tied,
         ],
         4 => [
-          $counts['actors'] > 0,
-          $all_have($rows($objects['actors']['generation_specs'] ?? []), ['contact_id', 'actor_id', 'role', 'display_name']),
+          $counts['actors'] > 0 || $actors_deferred,
+          $actor_rows === []
+            ? $actors_deferred
+            : $all_have($actor_rows, ['contact_id', 'actor_id', 'role', 'display_name']),
           $sheets_complete,
-          ((int) ($hierarchy['group_completion_percent']['actors'] ?? 0)) / 100,
+          $actors_deferred
+            ? 1
+            : ((int) ($hierarchy['group_completion_percent']['actors'] ?? 0)) / 100,
         ],
         5 => [
-          $counts['dungeons'] > 0 && $counts['rooms'] > 0,
-          $all_have($rows($objects['rooms']['generation_specs'] ?? []), ['room_id', 'dungeon_id', 'scene_id']),
+          $counts['dungeons'] > 0,
+          $room_bindings_complete,
           ($hierarchy['valid'] ?? FALSE) === TRUE,
           ((int) ($hierarchy['completion_percent'] ?? 0)) / 100,
         ],
@@ -3091,7 +3288,7 @@ class StorylineAuthoringDraftService {
         2 => 'Progression and conflict',
         3 => 'Institutions',
         4 => 'Actors and relationships',
-        5 => 'Dungeons and rooms',
+        5 => 'Districts and optional room groupings',
         6 => 'World placement',
         7 => 'Items and prerequisites',
         8 => 'Composition and validation',
@@ -3146,10 +3343,10 @@ class StorylineAuthoringDraftService {
         $completion_percent,
         (int) ($hierarchy['completion_percent'] ?? 0),
       );
-      $missing_content = array_values(array_map(
+      $missing_content = self::orderedMissingContent(array_values(array_map(
         static fn(array $item): string => $item['label'],
         array_filter($checklist, static fn(array $item): bool => $item['group'] === 'minimum_content' && !$item['complete'] && !$item['deferred']),
-      ));
+      )));
       $current_stage = 9;
       foreach ($stage_rows as $stage => $checks) {
         if ($stage <= 8 && EditorDraftStatusProjection::completeChecks($checks) !== count($checks)) {
@@ -3173,6 +3370,8 @@ class StorylineAuthoringDraftService {
         'canonical_valid' => ($validation['valid'] ?? FALSE) === TRUE,
         'error_count' => (int) ($validation['error_count'] ?? 0),
         'warning_count' => (int) ($validation['warning_count'] ?? 0),
+        'pending_publication' => array_values((array) ($validation['pending_publication'] ?? [])),
+        'primary_district_id' => self::primaryDistrictId($draft['payload'] ?? []),
         'current_stage' => $current_stage,
         'counts' => $counts,
         'stages' => $stages,
@@ -3194,54 +3393,78 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Keeps the existing minimum-content list in its authoring question order.
+   *
+   * @param array<int, mixed> $missing
+   *
+   * @return string[]
+   */
+  private static function orderedMissingContent(array $missing): array {
+    $labels = array_values(array_filter($missing, 'is_string'));
+    foreach (['Storyline ID', 'Title', 'Premise', 'Description'] as $priority) {
+      if (in_array($priority, $labels, TRUE)) {
+        return array_values(array_unique(array_merge([$priority], $labels)));
+      }
+    }
+    return $labels;
+  }
+
+  /**
    * Owns the single next author action shared by status and GM summaries.
    */
   public static function recommendNextAuthoringAction(array $state): array {
     if (($state['status'] ?? '') === 'published') {
       return ['Open the published storyline.'];
     }
-    $missing = array_values(array_filter((array) ($state['missing_content'] ?? []), 'is_string'));
+    $missing = self::orderedMissingContent((array) ($state['missing_content'] ?? []));
     if ($missing !== []) {
       foreach ((array) ($state['checklist'] ?? []) as $check) {
         if (is_array($check) && ($check['label'] ?? NULL) === $missing[0]
           && in_array($check['id'] ?? '', self::deferrableProgressChecks(), TRUE)) {
-          return ['Add the missing story element or defer optional elements that do not fit this story.'];
+          $question_label = match ($missing[0]) {
+            'At least one conflict' => 'a conflict',
+            'At least one branching decision' => 'a branching decision',
+            default => strtolower((string) $missing[0]),
+          };
+          return [sprintf(
+            'Would you like to add %s, or defer that check because it does not fit this story?',
+            $question_label,
+          )];
         }
       }
       return [match ($missing[0]) {
-        'Storyline ID' => 'Have the GM prepare this draft for review.',
-        'Title' => 'Choose a title for this storyline.',
-        'Description' => 'Describe the adventure in one short paragraph.',
-        'Premise' => 'Choose the central problem the heroes must solve.',
-        'Player hook' => 'Choose how the heroes first become involved.',
-        'Intended ending' => 'Choose one possible ending.',
-        'At least one scene' => 'Have the GM develop the next scene.',
-        'At least one task' => 'Have the GM develop one quest for the next scene.',
-        'At least one objective' => 'Have the GM add one goal to the current quest.',
-        'At least one conflict' => 'Choose the central opposition.',
-        'At least one branching decision' => 'Have the GM add a meaningful choice to the next scene.',
-        'At least one institution' => 'Have the GM define the story\'s institutions.',
-        'At least one actor binding' => 'Have the GM develop the first story character.',
-        'Every institution has a cast member' => 'Have the GM tie a cast member to each institution.',
-        'Every new cast member is tied to an institution' => 'Have the GM tie the cast to the story\'s institutions.',
-        'Every actor has a current character sheet' => 'Have the GM build the character sheets for the roster.',
-        'At least one dungeon binding' => 'Have the GM develop the first adventure location.',
-        'At least one room binding' => 'Have the GM develop one room for that location.',
-        'Every room has dungeon and scene bindings' => 'Have the GM connect the next unbound room to its location.',
-        default => 'Develop the next missing story element: ' . trim($missing[0]) . '.',
+        'Storyline ID' => 'How should the draft be prepared for review?',
+        'Title' => 'What is the title of this storyline?',
+        'Premise' => 'What is the central problem the heroes must solve?',
+        'Description' => 'What happens in this adventure? Answer in one short paragraph.',
+        'Player hook' => 'How do the heroes first become involved?',
+        'Intended ending' => 'What is one possible ending for this storyline?',
+        'At least one scene' => 'What should happen in the first scene?',
+        'At least one task' => 'What quest or task should belong to that scene?',
+        'At least one objective' => 'What goal must be achieved to complete the current quest?',
+        'At least one conflict' => 'What central opposition challenges the heroes?',
+        'At least one branching decision' => 'What meaningful choice should the heroes face?',
+        'At least one institution' => 'Which institution shapes this story?',
+        'At least one actor binding' => 'Who is the first story character?',
+        'Every institution has a cast member' => 'Which cast member belongs to the next institution?',
+        'Every new cast member is tied to an institution' => 'Which institution should this cast member belong to?',
+        'Every actor has a current character sheet' => 'Which missing actor character sheet should I build next?',
+        'At least one district binding' => 'Which district contains this adventure?',
+        'Every placed room has district and scene bindings' => 'Which district and scene should the next unbound room placement use?',
+        default => 'What should be added for "' . trim($missing[0]) . '"?',
       }];
     }
     if (($state['error_count'] ?? 0) > 0) {
-      return ['Have the GM address the next validation finding.'];
+      return ['How should I address the next validation error shown in the worklist?'];
     }
     if (($state['open_warning_count'] ?? $state['warning_count'] ?? 0) > 0) {
-      return ['Have the GM address the next validation warning.'];
+      return ['How should I handle the next validation warning shown in the worklist?'];
     }
-    return ['Review the updated storyline.'];
+    return ['Is the updated storyline ready for canonical review?'];
   }
 
   /**
-   * Persist one draft revision atomically by expected revision.
+   * Persist the single active draft atomically by expected revision.
    */
   public function saveDraft(string $draft_id, int $expected_revision, array $payload): array {
     $draft = $this->getDraft($draft_id);
@@ -3299,7 +3522,7 @@ class StorylineAuthoringDraftService {
       $transaction->rollBack();
       throw $exception;
     }
-    $this->insertRevisionSnapshot(
+    $this->replaceActiveRevisionSnapshot(
       $draft_id,
       $next_revision,
       (int) $this->currentUser->id(),
@@ -3311,6 +3534,30 @@ class StorylineAuthoringDraftService {
     $saved = $this->getDraft($draft_id);
     $saved['current_state'] = $this->persistedDraftStatus($draft_id);
     return $saved;
+  }
+
+  /**
+   * Keeps one mutable draft snapshot while publication owns permanent history.
+   */
+  private function replaceActiveRevisionSnapshot(
+    string $draft_id,
+    int $revision,
+    int $editor_uid,
+    string $payload_json,
+    string $payload_hash,
+    int $created_at,
+  ): void {
+    $this->database->delete(self::REVISION_TABLE)
+      ->condition('draft_id', $draft_id)
+      ->execute();
+    $this->insertRevisionSnapshot(
+      $draft_id,
+      $revision,
+      $editor_uid,
+      $payload_json,
+      $payload_hash,
+      $created_at,
+    );
   }
 
   /**
@@ -3551,7 +3798,7 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Check room-to-scene bindings and each materialized scene's room.
+   * Check room bindings and that each materialized scene has a district or room.
    *
    * @return array<int, array<string, mixed>>
    */
@@ -3567,26 +3814,61 @@ class StorylineAuthoringDraftService {
           'code' => 'room_scene_unknown',
           'room_id' => $room_id,
           'scene_id' => $scene_id,
-          'message' => sprintf("Room '%s' is bound to a scene that is not in this storyline. Bind it to the scene it appears in.", $room_id),
+          'message' => sprintf("Room placement '%s' is bound to a scene that is not in this storyline. Bind it to the scene it appears in.", $room_id),
         ];
       }
     }
     foreach ((array) ($definition['chapters'] ?? []) as $chapter) {
+      $chapter_id = trim((string) ($chapter['chapter_id'] ?? ''));
+      $chapter_has_district = FALSE;
+      $chapter_references = array_merge(
+        array_values(array_filter((array) ($chapter['asset_references'] ?? []), 'is_array')),
+        array_values(array_filter(
+          (array) ($definition['asset_references'] ?? []),
+          static fn(mixed $reference): bool => is_array($reference)
+            && trim((string) ($reference['chapter_id'] ?? '')) === $chapter_id
+            && trim((string) ($reference['scene_id'] ?? '')) === '',
+        )),
+      );
+      foreach ($chapter_references as $reference) {
+        if (is_array($reference)
+          && strtolower(trim((string) ($reference['asset_type'] ?? ''))) === 'district'
+          && trim((string) ($reference['asset_id'] ?? '')) !== '') {
+          $chapter_has_district = TRUE;
+          break;
+        }
+      }
       foreach ((array) ($chapter['scenes'] ?? []) as $scene) {
         $scene_id = trim((string) ($scene['scene_id'] ?? ''));
         if ($scene_id === '') {
           continue;
         }
-        foreach ((array) ($scene['asset_references'] ?? []) as $reference) {
-          if (is_array($reference) && strtolower(trim((string) ($reference['asset_type'] ?? ''))) === 'room' && trim((string) ($reference['asset_id'] ?? '')) !== '') {
-            continue 2;
+        $has_location = $chapter_has_district;
+        $scene_references = array_merge(
+          array_values(array_filter((array) ($scene['asset_references'] ?? []), 'is_array')),
+          array_values(array_filter(
+            (array) ($definition['asset_references'] ?? []),
+            static fn(mixed $reference): bool => is_array($reference)
+              && trim((string) ($reference['scene_id'] ?? '')) === $scene_id,
+          )),
+        );
+        foreach ($scene_references as $reference) {
+          if (!is_array($reference) || trim((string) ($reference['asset_id'] ?? '')) === '') {
+            continue;
           }
+          if (in_array(strtolower(trim((string) ($reference['asset_type'] ?? ''))), ['room', 'district'], TRUE)) {
+            $has_location = TRUE;
+            break;
+          }
+        }
+        if ($has_location) {
+          continue;
         }
         $findings[] = [
           'severity' => 'error',
-          'code' => 'scene_room_missing',
+          'code' => 'scene_location_missing',
           'scene_id' => $scene_id,
-          'message' => sprintf("Scene '%s' has no room assigned. Assign a room to this scene.", $scene_id),
+          'message' => sprintf("Scene '%s' has no district or room location. Bind the scene or its chapter to a district; a reusable room grouping is optional.", $scene_id),
         ];
       }
     }
@@ -4183,9 +4465,24 @@ class StorylineAuthoringDraftService {
     $transaction = $this->database->startTransaction();
     try {
       $plan = $this->planDraftOperations($draft_id, $expected_revision, $operations);
+      $carried_validation = NULL;
+      if ($plan['has_changes'] && self::isProgressDeferralOnly($operations)) {
+        $before = $this->getDraft($draft_id);
+        $run = json_decode((string) ($before['last_validation_run'] ?? ''), TRUE);
+        if (is_array($run)
+          && (int) ($run['revision'] ?? -1) === (int) $before['revision']
+          && (string) ($run['payload_hash'] ?? '') === (string) $before['payload_hash']
+          && is_array($run['validation'] ?? NULL)) {
+          $carried_validation = $run['validation'];
+        }
+      }
       if ($plan['has_changes']) {
         $saved = $this->saveDraft($draft_id, $expected_revision, $plan['payload']);
         $result_revision = (int) $saved['revision'];
+        if ($carried_validation !== NULL) {
+          $this->rememberDraftValidation($saved, $carried_validation);
+          $saved['current_state'] = $this->persistedDraftStatus($draft_id);
+        }
       }
       else {
         $saved = $this->getDraft($draft_id);
@@ -4225,6 +4522,28 @@ class StorylineAuthoringDraftService {
       }
       return $this->replayOperationReceipt($receipt, $request_hash);
     }
+  }
+
+  private static function isProgressDeferralOnly(array $operations): bool {
+    if ($operations === []) {
+      return FALSE;
+    }
+    $allowed = self::deferrableProgressChecks();
+    foreach ($operations as $operation) {
+      if (!is_array($operation)
+        || ($operation['type'] ?? NULL) !== 'set'
+        || ($operation['path'] ?? NULL) !== '/process_flow/narrative_architecture/deferred_checks'
+        || !is_array($operation['value'] ?? NULL)
+        || !array_is_list($operation['value'])) {
+        return FALSE;
+      }
+      foreach ($operation['value'] as $check) {
+        if (!is_string($check) || !in_array($check, $allowed, TRUE)) {
+          return FALSE;
+        }
+      }
+    }
+    return TRUE;
   }
 
   /**
@@ -5005,7 +5324,7 @@ class StorylineAuthoringDraftService {
           'chapter_id' => trim((string) ($room['chapter_id'] ?? '')),
           'scene_id' => trim((string) ($room['scene_id'] ?? '')),
           'link_data' => [
-            'dungeon_id' => trim((string) ($room['dungeon_id'] ?? '')),
+            'district_id' => trim((string) ($room['dungeon_id'] ?? '')),
             'narrative' => $narrative,
           ],
           'source_scope' => 'asset_reference',
@@ -5017,9 +5336,9 @@ class StorylineAuthoringDraftService {
       if ($dungeon_id !== '') {
         $purpose = trim((string) ($dungeon['purpose'] ?? ''));
         $asset_references[] = [
-          'asset_type' => 'dungeon',
+          'asset_type' => 'district',
           'asset_id' => $dungeon_id,
-          'asset_role' => $this->normalizeAssetRole($purpose, 'story-dungeon'),
+          'asset_role' => $this->normalizeAssetRole($purpose, 'story-district'),
           'chapter_id' => trim((string) ($dungeon['chapter_id'] ?? '')),
           'source_scope' => 'asset_reference',
           'link_data' => [
@@ -5052,6 +5371,20 @@ class StorylineAuthoringDraftService {
       }
     }
 
+    $entry_location_id = trim((string) ($payload['entry_location_id'] ?? ''));
+    $entry_district_id = '';
+    if ($entry_location_id !== '') {
+      foreach ($rooms as $room) {
+        if (trim((string) ($room['room_id'] ?? '')) === $entry_location_id) {
+          $entry_district_id = trim((string) ($room['dungeon_id'] ?? ''));
+          break;
+        }
+      }
+    }
+    if ($entry_district_id === '' && count($dungeons) === 1) {
+      $entry_district_id = trim((string) ($dungeons[0]['dungeon_id'] ?? ''));
+    }
+
     return [
       'template_id' => $template_id,
       'name' => $title,
@@ -5069,7 +5402,8 @@ class StorylineAuthoringDraftService {
         'generated_outline' => [
           'entry_point' => [
             'primary_quest_giver_id' => trim((string) ($payload['entry_actor_id'] ?? '')),
-            'primary_location_id' => trim((string) ($payload['entry_location_id'] ?? '')),
+            'primary_district_id' => $entry_district_id,
+            'primary_location_id' => $entry_location_id,
           ],
         ],
         'storyline_builder' => [
@@ -5092,6 +5426,7 @@ class StorylineAuthoringDraftService {
       'questline' => $this->buildQuestlineFromTaskRows(
         $tasks,
         array_values(array_filter((array) ($process_flow['branch_choices'] ?? []), 'is_array')),
+        array_values(array_filter((array) ($process_flow['objective_completion_criteria'] ?? []), 'is_array')),
       ),
       'contacts' => $contacts,
       'asset_references' => $asset_references,
@@ -5217,7 +5552,7 @@ class StorylineAuthoringDraftService {
     $rooms = [];
     foreach (array_values(array_filter((array) ($template_data['asset_references'] ?? []), 'is_array')) as $reference) {
       $asset_type = strtolower(trim((string) ($reference['asset_type'] ?? '')));
-      if ($asset_type === 'dungeon') {
+      if ($asset_type === 'district') {
         $dungeons[] = [
           'dungeon_id' => (string) ($reference['asset_id'] ?? ''),
           'chapter_id' => (string) ($reference['chapter_id'] ?? ''),
@@ -5227,7 +5562,7 @@ class StorylineAuthoringDraftService {
       }
       elseif ($asset_type === 'room') {
         $rooms[] = [
-          'dungeon_id' => (string) ($reference['link_data']['dungeon_id'] ?? ''),
+          'dungeon_id' => (string) ($reference['link_data']['district_id'] ?? ''),
           'chapter_id' => (string) ($reference['chapter_id'] ?? ''),
           'scene_id' => (string) ($reference['scene_id'] ?? ''),
           'room_id' => (string) ($reference['asset_id'] ?? ''),
@@ -5530,6 +5865,7 @@ class StorylineAuthoringDraftService {
     $template['questline'] = $this->buildQuestlineFromTaskRows(
       $task_rows,
       array_values(array_filter((array) ($payload['process_flow']['branch_choices'] ?? []), 'is_array')),
+      array_values(array_filter((array) ($payload['process_flow']['objective_completion_criteria'] ?? []), 'is_array')),
     );
     $template['linked_quests'] = $this->synchronizeLinkedQuestsWithTasks(
       is_array($template['linked_quests'] ?? NULL) ? $template['linked_quests'] : [],
@@ -5551,7 +5887,7 @@ class StorylineAuthoringDraftService {
   /**
    * Build the explicit authored quest graph represented by task rows.
    */
-  private function buildQuestlineFromTaskRows(array $tasks, array $branch_choices = []): array {
+  private function buildQuestlineFromTaskRows(array $tasks, array $branch_choices = [], array $objectives = []): array {
     $nodes = [];
     $ordered_ids = [];
     foreach (array_values(array_filter($tasks, 'is_array')) as $task) {
@@ -5605,6 +5941,47 @@ class StorylineAuthoringDraftService {
         $nodes[$node_indexes[$source_quest_id]]['choices'][] = $projected_choice;
       }
     }
+    $objectives_by_task = [];
+    foreach (array_values(array_filter($objectives, 'is_array')) as $objective) {
+      $task_id = trim((string) ($objective['task_id'] ?? ''));
+      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+      if ($task_id !== '' && $objective_id !== '') {
+        $objectives_by_task[$task_id][] = $objective_id;
+      }
+    }
+    foreach ($nodes as $index => &$node) {
+      if ($node['choices'] !== [] || !is_array($node['goal'])) {
+        continue;
+      }
+      $quest_id = (string) $node['quest_id'];
+      $objective_ids = array_values(array_unique($objectives_by_task[$quest_id] ?? []));
+      if ($objective_ids === []) {
+        continue;
+      }
+      $goal_text = trim((string) $node['goal']['goal_text']);
+      $next_id = (string) ($nodes[$index + 1]['quest_id'] ?? '');
+      $node['choices'][] = [
+        'decision_id' => 'auto-complete-' . $quest_id,
+        'choice_id' => 'complete-' . $quest_id,
+        'label' => $goal_text,
+        'trigger' => [
+          'type' => 'objective_result',
+          'condition' => 'completed',
+          'interaction' => 'complete',
+          'source_id' => $objective_ids[0],
+        ],
+        'effects' => $this->normalizeBranchEffects(['summary' => $goal_text]),
+        'target_quest_id' => $next_id,
+        'target_scene_id' => $next_id === '' ? '' : (string) ($nodes[$index + 1]['scene_id'] ?? ''),
+        'terminal' => $next_id === '',
+        'approach' => [
+          'visibility' => 'known',
+          'outcome_label' => $goal_text,
+          'objective_ids' => $objective_ids,
+        ],
+      ];
+    }
+    unset($node);
     foreach ($nodes as &$node) {
       if ($node['choices'] === []) {
         continue;
@@ -6023,7 +6400,7 @@ class StorylineAuthoringDraftService {
     }
     $template['contacts'] = array_values($contacts);
 
-    $managed_types = ['npc', 'dungeon', 'room', 'item'];
+    $managed_types = ['npc', 'district', 'room', 'item'];
     $asset_refs = [];
     $existing_refs = [];
     $npc_references = [];
@@ -6086,14 +6463,14 @@ class StorylineAuthoringDraftService {
     foreach ($dungeon_rows as $row) {
       $dungeon_id = trim((string) ($row['dungeon_id'] ?? ''));
       if ($dungeon_id === '') {
-        throw new \InvalidArgumentException('storyline_draft_dungeon_id_required');
+        throw new \InvalidArgumentException('storyline_draft_district_id_required');
       }
       $purpose = trim((string) ($row['purpose'] ?? ''));
       $asset_refs[] = $this->buildAuthoredAssetReference(
-        is_array($existing_refs['dungeon'][$dungeon_id] ?? NULL) ? $existing_refs['dungeon'][$dungeon_id] : [],
-        'dungeon',
+        is_array($existing_refs['district'][$dungeon_id] ?? NULL) ? $existing_refs['district'][$dungeon_id] : [],
+        'district',
         $dungeon_id,
-        $this->normalizeAssetRole($purpose, 'story-dungeon')
+        $this->normalizeAssetRole($purpose, 'story-district')
       );
       $last_index = array_key_last($asset_refs);
       $asset_refs[$last_index]['chapter_id'] = trim((string) ($row['chapter_id'] ?? ''));
@@ -6119,7 +6496,7 @@ class StorylineAuthoringDraftService {
       );
       $reference['chapter_id'] = $chapter_id;
       $reference['scene_id'] = $scene_id;
-      $reference['link_data']['dungeon_id'] = $dungeon_id;
+      $reference['link_data']['district_id'] = $dungeon_id;
       $reference['link_data']['narrative'] = $narrative;
       $asset_refs[] = $reference;
     }
@@ -6295,7 +6672,7 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Persists one immutable draft payload snapshot.
+   * Persists one current draft payload snapshot.
    */
   private function insertRevisionSnapshot(
     string $draft_id,

@@ -18,8 +18,7 @@ use Drupal\dungeoncrawler_content\Service\StorylineAdditiveOverlayService;
 /**
  * Executes typed actor commands (DC-ACTOR-AUTHORITY-20261114 C1-C9).
  *
- * Internal collaborator of the CharacterManager facade; callers use
- * CharacterManager::executeActorCommand() and previewActorCommand().
+ * Canonical actor-authority service; callers invoke the processor directly.
  *
  * One command changes one actor in one transaction. Campaign instances are
  * locked and updated in place without authoring revisions or stored receipts.
@@ -1670,7 +1669,7 @@ class ActorCommandProcessor {
       'committed' => FALSE,
       'code' => $code,
       'message' => $message,
-      'boundary' => 'CharacterManager::executeActorCommand',
+      'boundary' => 'ActorCommandProcessor::execute',
       'command_id' => is_string($command['command_id'] ?? NULL) ? $command['command_id'] : NULL,
       'retryable' => $retryable,
       'findings' => $findings,

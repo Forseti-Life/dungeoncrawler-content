@@ -414,7 +414,7 @@ class AbilityScoreApiController extends ControllerBase {
    * Resolves the allowed ancestry free-boost selection count.
    */
   private function getAncestryMaxSelections(array $character_data): int {
-    $boost_config = \Drupal\dungeoncrawler_content\Service\CharacterManager::getAncestryBoostConfig(
+    $boost_config = \Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog::getAncestryBoostConfig(
       (string) ($character_data['ancestry'] ?? ''),
       (string) ($character_data['heritage'] ?? '')
     );
@@ -431,7 +431,7 @@ class AbilityScoreApiController extends ControllerBase {
    *   Normalized ability keys.
    */
   private function getAncestryBlockedBoosts(array $character_data): array {
-    $boost_config = \Drupal\dungeoncrawler_content\Service\CharacterManager::getAncestryBoostConfig(
+    $boost_config = \Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog::getAncestryBoostConfig(
       (string) ($character_data['ancestry'] ?? ''),
       (string) ($character_data['heritage'] ?? '')
     );

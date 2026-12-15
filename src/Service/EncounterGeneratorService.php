@@ -113,7 +113,7 @@ class EncounterGeneratorService {
   /**
    * PF2e XP budget thresholds per encounter (4-PC baseline).
    *
-   * @deprecated Use CharacterManager::ENCOUNTER_THREAT_TIERS for all new code.
+   * @deprecated Use EncounterBalancer::XP_BUDGETS for all new code.
    *
    * @var array
    */
@@ -301,7 +301,7 @@ class EncounterGeneratorService {
    *
    * Selects and scales creatures to fit within XP budget.
    * XP cost per creature is computed dynamically via
-   * CharacterManager::computeCreatureXp() — not stored on the creature stub.
+   * EncounterBalancer::computeCreatureXp() — not stored on the creature stub.
    *
    * Creatures with delta > +4 (computeCreatureXp returns NULL) are skipped
    * as too dangerous (no defined XP value).
@@ -332,7 +332,7 @@ class EncounterGeneratorService {
     // Pre-compute XP for each creature at this party level; drop undefined (delta > +4).
     $eligible = [];
     foreach ($creatures as $c) {
-      $xp = CharacterManager::computeCreatureXp($c['level'] ?? 1, $party_level);
+      $xp = EncounterBalancer::computeCreatureXp($c['level'] ?? 1, $party_level);
       if ($xp === NULL) {
         continue;
       }
@@ -406,7 +406,7 @@ class EncounterGeneratorService {
       'schema_version' => 'encounter_population_plan-v1',
       'xp_budget' => $budget,
       'actual_xp' => $current_xp,
-      'threat_tier' => CharacterManager::classifyEncounterTier($current_xp),
+      'threat_tier' => EncounterBalancer::classifyEncounterTier($current_xp),
       'combatants' => $combatants,
       'combatant_count' => count($combatants),
       'population_plan' => $population_plan,

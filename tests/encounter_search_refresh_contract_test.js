@@ -23,7 +23,6 @@ function assert(condition, message) {
 }
 
 const encounterSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/systems/EncounterSystem.js'), 'utf8');
-const legacySource = fs.readFileSync(path.resolve(__dirname, '../js/hexmap.js'), 'utf8');
 
 console.log('\n=== Encounter action system-log contract ===');
 
@@ -35,23 +34,6 @@ assert(
     && encounterSource.includes('this._refreshSystemLogView();')
     && encounterSource.includes('if (retryResult?.success) {'),
   'v2 shared coordinator helper refreshes system-log for successful encounter actions'
-);
-
-assert(
-  legacySource.includes('const searchDiscoveries = Array.isArray(data?.result?.discoveries)')
-    && legacySource.includes("this.invalidateChatCaches({ sessionViews: ['system-log'] });")
-    && legacySource.includes("this.prefetchSessionViews(['system-log']);")
-    && legacySource.includes('if (searchDiscoveries.length > 0) {')
-    && legacySource.includes('await hexmap.loadCharacterFromApi?.(context.characterId);')
-    && legacySource.includes('await hexmap.refreshQuestJournalFromApi?.();'),
-  'legacy encounter Search invalidates system-log and only refreshes character/journal when discoveries are returned'
-);
-
-assert(
-  legacySource.includes("performCombatAction: async function (payload = {}) {")
-    && legacySource.includes("this.invalidateChatCaches({ sessionViews: ['system-log'] });")
-    && legacySource.includes("this.prefetchSessionViews(['system-log']);"),
-  'legacy shared combat action helper refreshes system-log for successful encounter actions'
 );
 
 (async () => {

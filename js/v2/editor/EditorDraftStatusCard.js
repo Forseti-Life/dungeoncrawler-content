@@ -28,6 +28,29 @@ function link(href, text) {
   return anchor;
 }
 
+function adjoiningDistrictLink(row, options) {
+  const relationship = row.relationship === 'level'
+    ? `Level ${Number(row.level_id)}`
+    : `Border ${Number(row.position)}`;
+  const name = row.exists
+    ? (row.name || row.dungeon_id)
+    : `${relationship} district`;
+  const url = new URL(options.worldEditorUrl || '/dungeoncrawler/world-editor', window.location.href);
+  url.searchParams.set('cell', row.h3_cell);
+  url.searchParams.set('context', row.map_context_id || '');
+  url.searchParams.set('world_id', row.world_id);
+  url.searchParams.set('level_id', String(row.level_id));
+  url.searchParams.set('name', name);
+  if (options.storylineDraftId) {
+    url.searchParams.set('storyline_draft_id', options.storylineDraftId);
+    url.searchParams.set('adjoining_action', '1');
+  }
+  return [
+    link(url.toString(), row.exists ? `Open ${name}` : `Create district ${relationship}`),
+    ` · ${relationship}`,
+  ];
+}
+
 /**
  * The card shown when a placed definition's entry is hovered or focused.
  */
@@ -204,6 +227,21 @@ function renderStageFindings(page, status, options) {
         item.appendChild(document.createTextNode(' '));
         item.appendChild(report);
       }
+      const roomLinks = typeof options.roomLinksForFinding === 'function'
+        ? options.roomLinksForFinding(finding)
+        : [];
+      if (Array.isArray(roomLinks)) {
+        roomLinks.forEach((room) => {
+          if (!room?.href) return;
+          const link = document.createElement('a');
+          link.className = 'btn btn-secondary btn-sm dungeon-editor__finding-room-link';
+          link.href = room.href;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.textContent = `Open ${room.label || room.room_id || 'room'} in Room Editor`;
+          item.append(document.createTextNode(' '), link);
+        });
+      }
       list.appendChild(item);
     });
     tab.appendChild(list);
@@ -320,6 +358,7 @@ export function renderEditorDraftStatus(card, status, options = {}) {
         : ''),
       pendingWarningIds: options.pendingWarningIds,
       onReportFinding: options.onReportFinding,
+      roomLinksForFinding: options.roomLinksForFinding,
       findings: options.findings,
     });
   }
@@ -335,6 +374,7 @@ export function renderEditorDraftStatus(card, status, options = {}) {
     listItems(part('links'), [], `Load a ${thing} to see what it links to.`);
     listItems(part('contents'), districtRooms, 'Load a room to see what is placed in it.');
     listItems(part('storylines'), [], 'No storyline uses this yet.');
+    listItems(part('adjoining'), [], 'Load a district to see adjoining locations.');
     return;
   }
 
@@ -388,5 +428,10 @@ export function renderEditorDraftStatus(card, status, options = {}) {
       ` (${row.status})`,
     ]),
     'No storyline uses this yet.',
+  );
+  listItems(
+    part('adjoining'),
+    (status.adjoining_districts || []).map((row) => adjoiningDistrictLink(row, options)),
+    'This district has no adjoining R10 locations.',
   );
 }

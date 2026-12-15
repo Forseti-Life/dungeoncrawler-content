@@ -142,7 +142,7 @@ class StorylineRealizationService {
     $outlines = $authored_references ? [] : $this->extractStorylineDungeonOutlines($storyline_data);
 
     foreach ($outlines as $dungeon) {
-      $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
+      $dungeon_id = trim((string) ($dungeon['district_id'] ?? $dungeon['dungeon_id'] ?? ''));
       if ($dungeon_id === '') {
         throw new \RuntimeException('Storyline asset manifest contract violation: dungeon_id is required.');
       }
@@ -173,8 +173,8 @@ class StorylineRealizationService {
       $dungeons[$dungeon_id] = [
         'dungeon_id' => $dungeon_id,
         'name' => (string) ($dungeon['name'] ?? $dungeon_id),
-        'entrance_room_id' => trim((string) ($dungeon['entrance_room_id'] ?? '')),
-        'room_ids' => array_values(array_unique($room_ids)),
+        'district_id' => trim((string) ($dungeon['district_id'] ?? '')),
+        'room_ids' => [],
       ];
     }
 
@@ -184,20 +184,20 @@ class StorylineRealizationService {
       $asset_type = strtolower(trim((string) ($reference['asset_type'] ?? '')));
       $asset_id = trim((string) ($reference['asset_id'] ?? ''));
       $link_data = is_array($reference['link_data'] ?? NULL) ? $reference['link_data'] : [];
-      if ($asset_type === 'dungeon' && $asset_id !== '') {
+      if ($asset_type === 'district' && $asset_id !== '') {
         $dungeons[$asset_id] ??= [
           'dungeon_id' => $asset_id,
+          'district_id' => $asset_type === 'district' ? $asset_id : '',
           'name' => $asset_id,
-          'entrance_room_id' => trim((string) ($link_data['entrance_room_id'] ?? '')),
           'room_ids' => [],
         ];
       }
       if (in_array($asset_type, ['room', 'location'], TRUE) && $asset_id !== '') {
-        $dungeon_id = trim((string) ($link_data['dungeon_id'] ?? ''));
+        $dungeon_id = trim((string) ($link_data['district_id'] ?? ''));
         if ($dungeon_id !== '') {
           if (isset($explicit_room_dungeons[$asset_id]) && $explicit_room_dungeons[$asset_id] !== $dungeon_id) {
             throw new \RuntimeException(sprintf(
-              'Storyline asset manifest contract violation: room %s is assigned to multiple dungeons (%s and %s).',
+              'Storyline asset manifest contract violation: room %s is assigned to multiple districts (%s and %s).',
               $asset_id,
               $explicit_room_dungeons[$asset_id],
               $dungeon_id
@@ -214,7 +214,7 @@ class StorylineRealizationService {
         continue;
       }
       $link_data = is_array($reference['link_data'] ?? NULL) ? $reference['link_data'] : [];
-      if ($asset_type === 'dungeon') {
+      if ($asset_type === 'district') {
         continue;
       }
       if (in_array($asset_type, ['room', 'location'], TRUE)) {
@@ -227,7 +227,7 @@ class StorylineRealizationService {
         }
         if ($linked_dungeon_id !== '' && $outline_dungeon_ids !== [] && !in_array($linked_dungeon_id, $outline_dungeon_ids, TRUE)) {
           throw new \RuntimeException(sprintf(
-            'Storyline asset manifest contract violation: room %s is assigned to dungeon %s in asset references but to %s in generated_outline.',
+            'Storyline asset manifest contract violation: room %s is assigned to district %s in asset references but to %s in generated_outline.',
             $asset_id,
             $linked_dungeon_id,
             implode(', ', $outline_dungeon_ids)
@@ -246,7 +246,7 @@ class StorylineRealizationService {
         }
         if ($dungeon_id === '' || !isset($dungeons[$dungeon_id])) {
           throw new \RuntimeException(sprintf(
-            'Storyline asset manifest contract violation: room %s cannot be assigned to exactly one declared dungeon.',
+            'Storyline asset manifest contract violation: room %s cannot be assigned to exactly one declared district.',
             $asset_id
           ));
         }
@@ -259,7 +259,7 @@ class StorylineRealizationService {
         ];
         if ((string) $rooms[$asset_id]['dungeon_id'] !== $dungeon_id) {
           throw new \RuntimeException(sprintf(
-            'Storyline asset manifest contract violation: room %s is assigned to multiple dungeons (%s and %s).',
+            'Storyline asset manifest contract violation: room %s is assigned to multiple districts (%s and %s).',
             $asset_id,
             (string) $rooms[$asset_id]['dungeon_id'],
             $dungeon_id
@@ -384,7 +384,7 @@ class StorylineRealizationService {
       }, $items)),
       'quests' => array_values($quests),
       'entry_point' => [
-        'dungeon_id' => self::primaryEntryDungeonId($storyline_data),
+        'district_id' => self::primaryEntryDungeonId($storyline_data),
         'room_id' => trim((string) (
           $entry_point['primary_location_id']
           ?? $entry_point['primary_scene_id']
@@ -416,9 +416,9 @@ class StorylineRealizationService {
   public static function primaryEntryDungeonId(array $storyline_data): string {
     $outline = $storyline_data['metadata']['generated_outline'] ?? [];
     $entry = $outline['entry_point'] ?? [];
-    return trim((string) ($entry['primary_dungeon_id']
-      ?? $entry['dungeon_id']
-      ?? $outline['entry_dungeon']['dungeon_id']
+    return trim((string) ($entry['primary_district_id']
+      ?? $entry['district_id']
+      ?? $outline['entry_dungeon']['district_id']
       ?? ''));
   }
 
@@ -1104,6 +1104,9 @@ class StorylineRealizationService {
     $now = time();
 
     foreach ($dungeons as $dungeon) {
+      if (trim((string) ($dungeon['district_id'] ?? '')) !== '') {
+        continue;
+      }
       $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
       if ($dungeon_id === '') {
         continue;
@@ -1988,11 +1991,24 @@ class StorylineRealizationService {
     $outline = is_array($storyline_data['metadata']['generated_outline'] ?? NULL) ? $storyline_data['metadata']['generated_outline'] : [];
     $dungeons = array_values(array_filter(is_array($outline['dungeons'] ?? NULL) ? $outline['dungeons'] : [], 'is_array'));
     if ($dungeons !== []) {
-      return $dungeons;
+      return array_map(static function (array $dungeon): array {
+        if (trim((string) ($dungeon['district_id'] ?? '')) !== '') {
+          return $dungeon + ['dungeon_id' => $dungeon['district_id'], 'rooms' => []];
+        }
+        return $dungeon;
+      }, $dungeons);
     }
 
     if (is_array($outline['entry_dungeon'] ?? NULL)) {
-      throw new \RuntimeException('Storyline realization contract violation: generated_outline.dungeons is required; entry_dungeon fallback outlines are not allowed.');
+      $district_id = trim((string) ($outline['entry_dungeon']['district_id'] ?? ''));
+      if ($district_id === '') {
+        throw new \RuntimeException('Storyline realization contract violation: entry district is required.');
+      }
+      return [array_replace($outline['entry_dungeon'], [
+        'district_id' => $district_id,
+        'dungeon_id' => $district_id,
+        'rooms' => [],
+      ])];
     }
     if ($outline === []) {
       return [];

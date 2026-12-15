@@ -479,8 +479,11 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
           'anchor_hex' => $hex,
           'facing' => $facing,
         ];
-        if (isset($spec['elevation_ft']) && is_int($spec['elevation_ft'])) {
-          $payload['elevation_ft'] = max(-50, min(200, $spec['elevation_ft']));
+        if (array_key_exists('elevation_ft', $spec)) {
+          if (!is_int($spec['elevation_ft']) || $spec['elevation_ft'] < -20 || $spec['elevation_ft'] > 20) {
+            throw new \InvalidArgumentException('placement_elevation_invalid');
+          }
+          $payload['elevation_ft'] = $spec['elevation_ft'];
         }
         if (isset($spec['overrides']) && is_array($spec['overrides'])) {
           $payload['overrides'] = $spec['overrides'];

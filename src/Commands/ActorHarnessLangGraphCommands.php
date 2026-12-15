@@ -8,7 +8,7 @@ use Drupal\dungeoncrawler_content\Service\ActorProcessFlowPlanner;
 use Drupal\dungeoncrawler_content\Service\ActorContextProjectionService;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
 use Drupal\dungeoncrawler_content\Service\CampaignInitializationService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
 use Drupal\dungeoncrawler_content\Service\PlayerAgentRuntimeAdapterInterface;
 use Drupal\dungeoncrawler_content\Service\ProcessFlowEventStoreService;
@@ -24,7 +24,7 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
 
   public function __construct(
     protected CampaignInitializationService $campaignInitialization,
-    protected CharacterManager $characterManager,
+    protected CharacterRepository $characterRepository,
     protected CampaignCharacterRuntimeResolverService $runtimeResolver,
     protected QuestTrackerService $questTracker,
     protected NavigationService $navigationService,
@@ -504,7 +504,7 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
     }
 
     $matches = [];
-    foreach ($this->characterManager->getUserCharacters($uid) as $record) {
+    foreach ($this->characterRepository->getUserCharacters($uid) as $record) {
       $candidate_name = strtolower(trim((string) ($record->name ?? '')));
       if ($candidate_name !== $normalized_name) {
         continue;

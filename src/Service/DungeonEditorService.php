@@ -52,6 +52,7 @@ class DungeonEditorService {
    */
   public const SUPPORTED_COMMANDS = [
     'set_dungeon_metadata',
+    'set_district_hex_properties',
     'place_room',
     'move_room_placement',
     'move_room_placements',
@@ -729,6 +730,7 @@ class DungeonEditorService {
     int $level_id = 0,
   ): array {
     $origin ??= ['latitude' => 0.0, 'longitude' => 0.0];
+    $starter = self::districtStarterProfile($level_id);
     if ($world_id === '' || trim($world_id) !== $world_id) {
       throw new \InvalidArgumentException('district_world_id_invalid');
     }
@@ -775,11 +777,14 @@ class DungeonEditorService {
       };
       $room_command('set_room_metadata', [
         'changes' => [
-          'description' => 'An empty district ground with a plain dirt surface and no occupants or structures.',
+          'description' => $starter['description'],
           'room_type' => 'entrance',
         ],
       ]);
-      $room_command('set_district_footprint', ['h3_origin' => $origin, 'terrain_type' => 'dirt']);
+      $room_command('set_district_footprint', [
+        'h3_origin' => $origin,
+        'terrain_type' => $starter['terrain_type'],
+      ]);
       $published = $room_editor->publish($room_draft_id, [
         'version' => '1.0.0',
         'expected_revision' => $room_revision,
@@ -804,6 +809,18 @@ class DungeonEditorService {
     }
     unset($transaction);
     return $draft;
+  }
+
+  /**
+   * Returns the fixed-wall starter for a district's signed level.
+   *
+   * @return array{terrain_type: string, description: string}
+   */
+  public static function districtStarterProfile(int $level_id): array {
+    return [
+      'terrain_type' => 'wall',
+      'description' => 'A new district starter with every tactical hex set as wall. The footprint is intentionally empty and contains no occupants or structures, ready for authored placement.',
+    ];
   }
 
   /**
@@ -1487,6 +1504,7 @@ class DungeonEditorService {
         'level_bounds' => NULL,
       ];
       if ($room !== NULL) {
+        $room = $this->applyDistrictHexOverrides($dungeon, (string) $placement['placement_id'], $room);
         $claim = [$placement['placement_id']];
         $building_hexes = [];
         foreach ((array) ($room['placements'] ?? []) as $content) {
@@ -1664,7 +1682,7 @@ class DungeonEditorService {
       $outcome = $this->mutate($before, $command['type'], $command['payload'], $draft_id);
       $after = $outcome['dungeon'];
       $revision = ((int) $row['revision']) + 1;
-      $this->assertCommandResult($after, $draft_id, $revision);
+      $this->assertCommandResult($after, $draft_id, $revision, $command['type']);
 
       $encoded = $this->encodeDungeon($after);
       $hash = hash('sha256', $encoded);
@@ -1753,7 +1771,7 @@ class DungeonEditorService {
       }
       try {
         $outcome = $this->mutate($dungeon, $command['type'], $command['payload'], $draft_id);
-        $this->assertCommandResult($outcome['dungeon'], $draft_id, $revision + 1);
+        $this->assertCommandResult($outcome['dungeon'], $draft_id, $revision + 1, $command['type']);
       }
       catch (DungeonEditorFindingsInterface $exception) {
         $rejected = [
@@ -2091,8 +2109,81 @@ class DungeonEditorService {
       (int) $result['completion_percent'],
       $room_completion,
     );
+    $result['adjoining_districts'] = $this->adjoiningDistricts($dungeon);
     $result['next_steps'] = self::recommendNextAuthoringAction($result);
     return $result;
+  }
+
+  /**
+   * Lists the border and vertical district positions around a located district.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  public function adjoiningDistricts(array $dungeon): array {
+    if (($dungeon['kind'] ?? NULL) !== 'district') {
+      return [];
+    }
+    $origin = H3SpatialHelper::districtOrigin($dungeon);
+    $world_id = $dungeon['metadata']['world_id'] ?? NULL;
+    $level_id = $dungeon['metadata']['level_id'] ?? NULL;
+    if ($origin === NULL || !is_string($world_id) || $world_id === '' || !is_int($level_id)) {
+      return [];
+    }
+
+    $anchor = H3SpatialHelper::latLngToH3Index(
+      (float) $origin['latitude'],
+      (float) $origin['longitude'],
+      H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    $cell = H3SpatialHelper::h3CellParent($anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
+    $targets = [];
+    foreach (H3SpatialHelper::h3GridDisk($cell, 1) as $index => $neighbor) {
+      if ($neighbor !== $cell) {
+        $targets[] = [
+          'relationship' => 'border',
+          'position' => $index,
+          'h3_cell' => $neighbor,
+          'level_id' => $level_id,
+        ];
+      }
+    }
+    $targets[] = [
+      'relationship' => 'level',
+      'position' => -1,
+      'h3_cell' => $cell,
+      'level_id' => $level_id - 1,
+    ];
+    $targets[] = [
+      'relationship' => 'level',
+      'position' => 1,
+      'h3_cell' => $cell,
+      'level_id' => $level_id + 1,
+    ];
+
+    $locations = $this->districtLocationCatalog();
+    $context = trim((string) ($dungeon['metadata']['map_context_id'] ?? ''));
+    return array_map(
+      static function (array $target) use ($locations, $world_id, $context): array {
+        $existing = NULL;
+        foreach ($locations as $location) {
+          if (($location['world_id'] ?? NULL) === $world_id
+            && ($location['level_id'] ?? NULL) === $target['level_id']
+            && ($location['h3_cell'] ?? '') === $target['h3_cell']) {
+            $existing = $location;
+            break;
+          }
+        }
+        return $target + [
+          'world_id' => $world_id,
+          'map_context_id' => trim((string) ($existing['map_context_id'] ?? $context)),
+          'exists' => $existing !== NULL,
+          'dungeon_id' => $existing !== NULL ? (string) $existing['dungeon_id'] : NULL,
+          'name' => $existing !== NULL ? (string) $existing['name'] : NULL,
+          'status' => $existing !== NULL ? (string) $existing['status'] : 'missing',
+        ];
+      },
+      $targets,
+    );
   }
 
   /**
@@ -2848,12 +2939,15 @@ class DungeonEditorService {
    * Validation errors mean a legal value produced an illegal level
    * (`placement_overlap`, ...): the first code is the rejection code.
    */
-  private function assertCommandResult(array $after, string $draft_id, int $revision): void {
+  private function assertCommandResult(array $after, string $draft_id, int $revision, ?string $command_type = NULL): void {
     try {
       $this->assertAggregateConforms($after, 'editing');
     }
     catch (DungeonAggregateException $exception) {
       throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', $exception->findings, $exception);
+    }
+    if ($command_type === 'set_district_hex_properties') {
+      return;
     }
     $result = $this->validateAggregate(['draft_id' => $draft_id, 'revision' => $revision, 'dungeon' => $after], 'editing', 'command');
     $errors = array_values(array_filter($result['findings'], static fn(array $f): bool => $f['severity'] === 'error'));
@@ -2901,6 +2995,78 @@ class DungeonEditorService {
             $dungeon[$key] = $value;
           }
         }
+        break;
+
+      case 'set_district_hex_properties':
+        $placement_id = trim((string) ($payload['placement_id'] ?? ''));
+        $q = $payload['q'] ?? NULL;
+        $r = $payload['r'] ?? NULL;
+        $changes = $payload['changes'] ?? NULL;
+        if ($placement_id === '' || !is_int($q) || !is_int($r)
+          || !is_array($changes) || $changes === [] || array_is_list($changes)) {
+          throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
+            $this->payloadFinding('/', 'District hex edits require placement_id, integer q/r and object changes.'),
+          ]);
+        }
+        $placement = NULL;
+        foreach ((array) ($dungeon['room_placements'] ?? []) as $candidate) {
+          if (($candidate['placement_id'] ?? NULL) === $placement_id) {
+            $placement = $candidate;
+            break;
+          }
+        }
+        $room = is_array($placement)
+          ? $this->resolvePlacementVersion((string) ($placement['version_id'] ?? ''), (string) ($placement['room_id'] ?? ''))
+          : NULL;
+        $hex_found = FALSE;
+        foreach ((array) ($room['hexes'] ?? []) as $hex) {
+          if ((int) ($hex['q'] ?? PHP_INT_MAX) === $q && (int) ($hex['r'] ?? PHP_INT_MAX) === $r) {
+            $hex_found = TRUE;
+            break;
+          }
+        }
+        if (!$hex_found) {
+          throw new DungeonCommandPayloadException('district_hex_not_found', [
+            $this->payloadFinding('/hex', 'The selected local hex does not exist in the placement room.'),
+          ]);
+        }
+        $allowed = ['terrain_type', 'elevation_ft', 'lighting'];
+        $unknown = array_diff(array_keys($changes), $allowed);
+        if ($unknown !== []) {
+          throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
+            $this->payloadFinding('/changes/' . reset($unknown), 'Unsupported district hex property.'),
+          ]);
+        }
+        if (array_key_exists('terrain_type', $changes)
+          && (!is_string($changes['terrain_type']) || !in_array($changes['terrain_type'], RoomEditorService::TERRAIN_TYPES, TRUE))) {
+          throw new DungeonCommandPayloadException('district_hex_terrain_invalid', [
+            $this->payloadFinding('/changes/terrain_type', 'Terrain type is not canonical.'),
+          ]);
+        }
+        if (array_key_exists('elevation_ft', $changes)
+          && (!is_int($changes['elevation_ft']) || $changes['elevation_ft'] < -20 || $changes['elevation_ft'] > 20)) {
+          throw new DungeonCommandPayloadException('district_hex_elevation_invalid', [
+            $this->payloadFinding('/changes/elevation_ft', 'Elevation must be an integer from -20 to 20.'),
+          ]);
+        }
+        if (array_key_exists('lighting', $changes)
+          && (!is_string($changes['lighting']) || !in_array($changes['lighting'], RoomEditorService::LIGHTING_LEVELS, TRUE))) {
+          throw new DungeonCommandPayloadException('district_hex_lighting_invalid', [
+            $this->payloadFinding('/changes/lighting', 'Lighting level is not canonical.'),
+          ]);
+        }
+        $key = $q . ':' . $r;
+        $overrides = $dungeon['metadata']['district_hex_overrides'] ?? [];
+        if (!is_array($overrides)) {
+          throw new DungeonCommandPayloadException('district_hex_overrides_invalid', [
+            $this->payloadFinding('/metadata/district_hex_overrides', 'District hex overrides must be an object.'),
+          ]);
+        }
+        $overrides[$placement_id][$key] = array_replace(
+          is_array($overrides[$placement_id][$key] ?? NULL) ? $overrides[$placement_id][$key] : [],
+          $changes,
+        );
+        $dungeon['metadata']['district_hex_overrides'] = $overrides;
         break;
 
       case 'place_room':
@@ -3194,7 +3360,10 @@ class DungeonEditorService {
   private function competingClaims(array $ids, bool $district, array $placement_rooms, array $placement_hexes = []): array {
     $ids = array_values(array_unique($ids));
     if ($district) {
-      $ids = array_values(array_filter($ids, static fn(string $id): bool => ($placement_rooms[$id]['room_type'] ?? NULL) !== 'street'));
+      $ids = array_values(array_filter(
+        $ids,
+        static fn(string $id): bool => !self::isDistrictGroundRoom($placement_rooms[$id] ?? []),
+      ));
     }
     if ($placement_hexes === []) {
       return $ids;
@@ -3205,6 +3374,11 @@ class DungeonEditorService {
       $competing[$pair[1]] = TRUE;
     }
     return array_values(array_keys($competing));
+  }
+
+  private static function isDistrictGroundRoom(array $room): bool {
+    return ($room['room_type'] ?? NULL) === 'street'
+      || is_string($room['metadata']['district_footprint_anchor'] ?? NULL);
   }
 
   /**
@@ -3422,6 +3596,7 @@ class DungeonEditorService {
         ), [['placement_id' => $placement_id]]);
         continue;
       }
+      $room = $this->applyDistrictHexOverrides($dungeon, $placement_id, $room);
       $resolved[$placement_id] = TRUE;
       $placement_rooms[$placement_id] = $room;
       $placement_hexes[$placement_id] = RoomPlacementContainment::hexes($room, $placement);
@@ -3477,7 +3652,7 @@ class DungeonEditorService {
     foreach ($dungeon['room_placements'] as $placement) {
       $labels[$placement['placement_id']] = $placement['label'];
     }
-    $streets = array_keys(array_filter($geometry['placement_rooms'], static fn(array $room): bool => ($room['room_type'] ?? NULL) === 'street'));
+    $streets = array_keys(array_filter($geometry['placement_rooms'], self::isDistrictGroundRoom(...)));
 
     $overlaps = [];
     foreach ($geometry['occupancy'] as $key => $ids) {
@@ -3680,7 +3855,7 @@ class DungeonEditorService {
     foreach ($occupancy as $key => $ids) {
       $pairs = RoomPlacementContainment::invalidPairs(
         $district
-          ? array_values(array_filter($ids, static fn(string $id): bool => ($placement_rooms[$id]['room_type'] ?? NULL) !== 'street'))
+          ? array_values(array_filter($ids, static fn(string $id): bool => !self::isDistrictGroundRoom($placement_rooms[$id] ?? [])))
           : $ids,
         $geometry['placement_hexes'],
       );
@@ -3703,10 +3878,11 @@ class DungeonEditorService {
     }
 
     if ($district) {
-      $streets = array_keys(array_filter($placement_rooms, static fn(array $room): bool => ($room['room_type'] ?? NULL) === 'street'));
+      $streets = array_keys(array_filter($placement_rooms, self::isDistrictGroundRoom(...)));
       if (count($streets) > 1) {
         $findings[] = $this->finding('error', 'district_street_ambiguous', 'A district can have at most one street room; several are placed.', array_map(static fn(string $id): array => ['placement_id' => $id], $streets));
       }
+
       foreach ($streets as $street_id) {
         if (empty($placement_rooms[$street_id]['metadata']['background']['url'])) {
           $findings[] = $this->finding('warning', 'district_street_background_missing', 'The street room has no background art, so the district has nothing to draw.', [['placement_id' => $street_id]]);
@@ -4205,7 +4381,11 @@ class DungeonEditorService {
         throw new \RuntimeException('district_surface_room_version_missing:' . $placement_id . ':' . $version_id);
       }
 
-      $rooms[$placement_id] = RoomEditorService::decodePublishedRoomSource($version_id, $row);
+      $rooms[$placement_id] = $this->applyDistrictHexOverrides(
+        $dungeon,
+        $placement_id,
+        RoomEditorService::decodePublishedRoomSource($version_id, $row),
+      );
     }
     $surface_id = $this->districtSurfaceId($dungeon);
     return DistrictSurfaceCompiler::compile($dungeon, $rooms, $surface_id);
@@ -4216,6 +4396,28 @@ class DungeonEditorService {
       throw new \LogicException('Published district copy service is required.');
     }
     return $this->publishedDistrictCopy;
+  }
+
+  private function applyDistrictHexOverrides(array $dungeon, string $placement_id, array $room): array {
+    $overrides = $dungeon['metadata']['district_hex_overrides'][$placement_id] ?? [];
+    if (!is_array($overrides) || $overrides === []) {
+      return $room;
+    }
+    if (!is_array($room['hexes'] ?? NULL)) {
+      return $room;
+    }
+    foreach (array_keys($room['hexes']) as $index) {
+      $key = RoomPlacementTransformer::hexKey($room['hexes'][$index]);
+      if (!is_array($overrides[$key] ?? NULL)) {
+        continue;
+      }
+      $room['hexes'][$index] = array_replace($room['hexes'][$index], array_intersect_key($overrides[$key], array_flip([
+        'terrain_type',
+        'elevation_ft',
+        'lighting',
+      ])));
+    }
+    return $room;
   }
 
   private function districtSurfaceId(array $dungeon): string {

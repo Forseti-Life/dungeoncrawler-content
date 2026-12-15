@@ -10,6 +10,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
 use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
+use Drupal\Component\Uuid\UuidInterface;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -20,6 +21,7 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
   public function __construct(
     private readonly CanonicalRoomBuildService $rooms,
     private readonly ConnectorDefinitionService $connectors,
+    private readonly UuidInterface $uuid,
   ) {}
 
   public function definition(): EditorGmToolDefinition {
@@ -91,33 +93,42 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
 
     $upper_profile = $this->profile($upper['local_hexes'], 0, -5);
     $lower_profile = $this->profile($lower['local_hexes'], 20, -5);
-    $this->assertProfileChanges($upper['room'], $upper_profile, $upper['dungeon_id']);
-    $this->assertProfileChanges($lower['room'], $lower_profile, $lower['dungeon_id']);
-
-    $built = $this->rooms->createPairedSlopeSets(
-      $upper['room_id'],
-      $upper_profile,
-      $lower['room_id'],
-      $lower_profile,
-      'Paired five-foot stairs between adjacent world levels.',
-    );
-    $upper_result = $this->repinPlan($upper_context, $upper, $built['upper']);
-    $lower_result = $this->repinPlan($lower_context, $lower, $built['lower']);
+    $upper_changed = $this->profileNeedsChanges($upper['room'], $upper_profile, $upper['dungeon_id']);
+    $lower_changed = $this->profileNeedsChanges($lower['room'], $lower_profile, $lower['dungeon_id']);
+    if ($upper_changed || $lower_changed) {
+      $built = $this->rooms->createPairedSlopeSets(
+        $upper['room_id'],
+        $upper_profile,
+        $lower['room_id'],
+        $lower_profile,
+        'Paired five-foot stairs between adjacent world levels.',
+      );
+      $upper_result = $this->repinPlan($upper_context, $upper, $built['upper']);
+      $lower_result = $this->repinPlan($lower_context, $lower, $built['lower']);
+      $upper_result['applied_command_plan'] = $this->applyRepinPlan($upper_context, $upper_result);
+      $lower_result['applied_command_plan'] = $this->applyRepinPlan($lower_context, $lower_result);
+    }
+    else {
+      $upper_result = $this->unchangedProfileResult($upper);
+      $lower_result = $this->unchangedProfileResult($lower);
+    }
+    $upper_context->invalidate();
+    $lower_context->invalidate();
     $world_id = (string) ($upper_context->dungeon()['metadata']['world_id'] ?? '');
     $connector_ids = $this->connectors->saveCanonicalConnectors([
       $this->transitionConnector(
         $world_id,
         $upper,
-        3,
+        2,
         $lower,
-        3,
+        2,
       ),
       $this->transitionConnector(
         $world_id,
         $lower,
-        1,
+        2,
         $upper,
-        1,
+        2,
       ),
     ]);
 
@@ -129,7 +140,36 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
       'upper' => $upper_result,
       'lower' => $lower_result,
       'connector_ids' => $connector_ids,
-      'next_step' => 'Apply both returned repin plans, then validate both district drafts.',
+      'next_step' => 'Validate both district drafts and their paired level transition.',
+    ];
+  }
+
+  private function applyRepinPlan(DungeonEditorGmToolContext $context, array $result): array {
+    $plan = is_array($result['command_plan'] ?? NULL) ? $result['command_plan'] : [];
+    $steps = is_array($plan['steps'] ?? NULL) ? $plan['steps'] : [];
+    if ($steps === []) {
+      throw new \LogicException('paired_stair_repin_plan_empty');
+    }
+    $revision = (int) ($plan['base_revision'] ?? 0);
+    $receipts = [];
+    foreach ($steps as $step) {
+      $receipt = $context->dungeonEditor->applyCommand($context->draftId, [
+        'command_id' => $this->uuid->generate(),
+        'expected_revision' => $revision,
+        'type' => (string) ($step['command_type'] ?? ''),
+        'payload' => is_array($step['payload'] ?? NULL) ? $step['payload'] : [],
+        'issued_at' => gmdate(DATE_RFC3339),
+      ]);
+      $revision = (int) $receipt['result_revision'];
+      $receipts[] = [
+        'command_type' => $step['command_type'],
+        'result_revision' => $revision,
+      ];
+    }
+    return [
+      'applied_count' => count($receipts),
+      'final_revision' => $revision,
+      'receipts' => $receipts,
     ];
   }
 
@@ -302,7 +342,7 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
     return $profile;
   }
 
-  private function assertProfileChanges(array $room, array $profile, string $dungeon_id): void {
+  private function profileNeedsChanges(array $room, array $profile, string $dungeon_id): bool {
     $hexes = [];
     foreach ((array) ($room['hexes'] ?? []) as $hex) {
       if (is_array($hex)) {
@@ -316,10 +356,24 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
       }
       if (($hex['terrain_type'] ?? NULL) !== 'stairs'
         || ($hex['elevation_ft'] ?? 0) !== $point['elevation_ft']) {
-        return;
+        return TRUE;
       }
     }
-    throw new \DomainException(sprintf('paired_stair_profile_unchanged:%s', $dungeon_id));
+    return FALSE;
+  }
+
+  private function unchangedProfileResult(array $layer): array {
+    return [
+      'dungeon_id' => $layer['dungeon_id'],
+      'level_id' => $layer['level_id'],
+      'room_id' => $layer['room_id'],
+      'version_id' => (string) ($layer['placement']['version_id'] ?? ''),
+      'applied_command_plan' => [
+        'applied_count' => 0,
+        'final_revision' => (int) ($layer['placement']['draft_revision'] ?? 0),
+        'receipts' => [],
+      ],
+    ];
   }
 
   private function repinPlan(

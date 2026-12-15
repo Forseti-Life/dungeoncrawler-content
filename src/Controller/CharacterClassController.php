@@ -3,7 +3,6 @@
 namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Symfony\Component\HttpFoundation\JsonResponse;
 
@@ -48,7 +47,7 @@ class CharacterClassController extends ControllerBase {
   }
 
   /**
-   * Build a normalized class array from raw CharacterManager data.
+   * Build a normalized class array from canonical character rules.
    */
   protected function buildItem(string $id, array $data): array {
     return [

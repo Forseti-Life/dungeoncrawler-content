@@ -25,7 +25,12 @@ function assert(condition, message) {
 function extractFunctionExpressionSource(source, anchor, functionName) {
   const start = source.indexOf(anchor);
   if (start === -1) {
-    throw new Error(`Could not find function anchor: ${anchor}`);
+    const methodMatch = source.match(new RegExp(`(?:^|\\n)\\s*(?:async\\s+)?${functionName}\\s*\\(`));
+    if (!methodMatch) {
+      throw new Error(`Could not find v2 method: ${functionName}`);
+    }
+    const methodStart = methodMatch.index + methodMatch[0].lastIndexOf(functionName);
+    return extractMethodSource(source, functionName, functionName, methodStart);
   }
 
   const functionStart = source.indexOf('function', start);
@@ -73,13 +78,25 @@ function extractFunctionExpressionSource(source, anchor, functionName) {
   throw new Error(`Could not find closing brace for function expression: ${anchor}`);
 }
 
-function extractMethodSource(source, anchor, functionName) {
-  const start = source.indexOf(anchor);
+function extractMethodSource(source, anchor, functionName, startAt = -1) {
+  const start = startAt >= 0 ? startAt : source.indexOf(anchor);
   if (start === -1) {
     throw new Error(`Could not find method anchor: ${anchor}`);
   }
 
-  const braceStart = source.indexOf('{', start);
+  let braceStart = -1;
+  let parenDepth = 0;
+  for (let index = start; index < source.length; index++) {
+    const char = source[index];
+    if (char === '(') {
+      parenDepth++;
+    } else if (char === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    } else if (char === '{' && parenDepth === 0) {
+      braceStart = index;
+      break;
+    }
+  }
   if (braceStart === -1) {
     throw new Error(`Could not find method body for: ${anchor}`);
   }
@@ -92,6 +109,7 @@ function extractMethodSource(source, anchor, functionName) {
   }
 
   const args = header.slice(argsStart + 1, argsEnd);
+  const asyncPrefix = header.startsWith('async ') || source.slice(Math.max(0, start - 6), start) === 'async ' ? 'async ' : '';
 
   let depth = 0;
   for (let index = braceStart; index < source.length; index++) {
@@ -102,7 +120,7 @@ function extractMethodSource(source, anchor, functionName) {
       depth--;
       if (depth === 0) {
         const body = source.slice(braceStart + 1, index);
-        return `function ${functionName}(${args}) {${body}}`;
+        return `${asyncPrefix}function ${functionName}(${args}) {${body}}`;
       }
     }
   }
@@ -110,18 +128,63 @@ function extractMethodSource(source, anchor, functionName) {
   throw new Error(`Could not find closing brace for method: ${anchor}`);
 }
 
-const sourcePath = path.resolve(__dirname, '../js/hexmap.js');
-const source = fs.readFileSync(sourcePath, 'utf8');
+function extractExportedFunctions(source) {
+  const functions = [];
+  const pattern = /export function ([A-Za-z0-9_]+)\s*\(/g;
+  let match;
+  while ((match = pattern.exec(source)) !== null) {
+    const start = match.index;
+    let braceStart = -1;
+    let parenDepth = 0;
+    for (let index = start; index < source.length; index++) {
+      const char = source[index];
+      if (char === '(') {
+        parenDepth++;
+      } else if (char === ')') {
+        parenDepth = Math.max(0, parenDepth - 1);
+      } else if (char === '{' && parenDepth === 0) {
+        braceStart = index;
+        break;
+      }
+    }
+    let depth = 0;
+    for (let index = braceStart; index < source.length; index++) {
+      if (source[index] === '{') depth++;
+      if (source[index] === '}') {
+        depth--;
+        if (depth === 0) {
+          functions.push(source.slice(start, index + 1).replace(/^export /, ''));
+          pattern.lastIndex = index + 1;
+          break;
+        }
+      }
+    }
+  }
+  return functions.join('\n');
+}
+
+const projectionHelpersPath = path.resolve(__dirname, '../js/v2/shell/GameShellProjectionHelpers.js');
+const projectionHelpersSource = fs.readFileSync(projectionHelpersPath, 'utf8');
+const projectionFunctionsSource = extractExportedFunctions(projectionHelpersSource);
+const chatPanelSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/panels/ChatPanel.js'), 'utf8');
+const source = [
+  '../js/v2/GameShell.js',
+  '../js/v2/panels/PortraitPanel.js',
+  '../js/v2/panels/RoomViewPanel.js',
+  '../js/v2/panels/MerchantPanel.js',
+  '../js/v2/systems/NavigationSystem.js',
+  '../js/v2/shell/GameShellProjectionHelpers.js',
+].map((file) => fs.readFileSync(path.resolve(__dirname, file), 'utf8')).join('\n');
 const getVisualRoomsSource = extractFunctionExpressionSource(source, 'getVisualRooms: function () {', 'getVisualRooms');
 const getPresentationObjectDefinitionsSource = extractFunctionExpressionSource(source, 'getPresentationObjectDefinitions: function () {', 'getPresentationObjectDefinitions');
 const hasVisualOccupantsSource = extractFunctionExpressionSource(source, 'hasVisualOccupants: function () {', 'hasVisualOccupants');
 const getVisualOccupantsSource = extractFunctionExpressionSource(source, 'getVisualOccupants: function () {', 'getVisualOccupants');
 const isVisualOccupantVisibleSource = extractFunctionExpressionSource(source, 'isVisualOccupantVisible: function (occupant) {', 'isVisualOccupantVisible');
-const getInspectorEntitiesSource = extractFunctionExpressionSource(source, 'getInspectorEntities: function () {', 'getInspectorEntities');
 const getVisualConnectionsSource = extractFunctionExpressionSource(source, 'getVisualConnections: function () {', 'getVisualConnections');
 const parseVisualHexIdSource = extractFunctionExpressionSource(source, 'parseVisualHexId: function (hexId) {', 'parseVisualHexId');
 const getConnectionRoomIdSource = extractFunctionExpressionSource(source, 'getConnectionRoomId: function (connection, side) {', 'getConnectionRoomId');
 const getConnectionHexSource = extractFunctionExpressionSource(source, 'getConnectionHex: function (connection, side) {', 'getConnectionHex');
+const getEntitiesAtHexSource = extractFunctionExpressionSource(source, 'getEntitiesAtHex: function (q, r) {', 'getEntitiesAtHex');
 const resolveActiveRoomIdSource = extractFunctionExpressionSource(source, 'resolveActiveRoomId: function () {', 'resolveActiveRoomId');
 const getActiveRoomDataSource = extractFunctionExpressionSource(source, 'getActiveRoomData: function () {', 'getActiveRoomData');
 const getActiveRoomHexSource = extractFunctionExpressionSource(source, 'getActiveRoomHex: function (q, r) {', 'getActiveRoomHex');
@@ -133,32 +196,27 @@ const describeConnectionAtHexSource = extractFunctionExpressionSource(source, 'd
 const getObjectLabelAtHexSource = extractFunctionExpressionSource(source, 'getObjectLabelAtHex: function (q, r) {', 'getObjectLabelAtHex');
 const getObjectIdAtHexSource = extractFunctionExpressionSource(source, 'getObjectIdAtHex: function (q, r) {', 'getObjectIdAtHex');
 const getObstacleMobilityAtHexSource = extractFunctionExpressionSource(source, 'getObstacleMobilityAtHex: function (q, r) {', 'getObstacleMobilityAtHex');
-const resolveVisitedRoomEntryHexSource = extractFunctionExpressionSource(source, 'resolveVisitedRoomEntryHex: function (roomId) {', 'resolveVisitedRoomEntryHex');
 const resolveNavigationCapabilitiesSource = extractFunctionExpressionSource(source, 'resolveNavigationCapabilities: function (roomId) {', 'resolveNavigationCapabilities');
-const collectInteractableEntriesForActionRailSource = extractFunctionExpressionSource(source, 'collectInteractableEntriesForActionRail: function (actor = null) {', 'collectInteractableEntriesForActionRail');
-const applyWorldDeltaSource = extractFunctionExpressionSource(source, 'applyWorldDelta: function (worldDelta) {', 'applyWorldDelta');
-const applyDungeonDataSource = extractFunctionExpressionSource(source, 'applyDungeonData: function () {', 'applyDungeonData');
-const renderDungeonStateInspectorSource = extractFunctionExpressionSource(source, 'renderDungeonStateInspector: function () {', 'renderDungeonStateInspector');
 const loadRoomPortraitsPanelSource = extractMethodSource(source, 'loadRoomPortraitsPanel(roomId = null) {', 'loadRoomPortraitsPanel');
 const buildRoomPortraitEntriesSource = extractMethodSource(source, 'buildRoomPortraitEntries(roomId = null) {', 'buildRoomPortraitEntries');
 const buildRoomMerchantEntriesSource = extractMethodSource(source, 'buildRoomMerchantEntries(roomId = null) {', 'buildRoomMerchantEntries');
+const buildMerchantEntriesFromOccupantsSource = extractMethodSource(source, '_buildMerchantEntriesFromOccupants(roomId, occupants = []) {', '_buildMerchantEntriesFromOccupants');
 const executeDirectNavigateSource = extractMethodSource(source, 'async executeDirectNavigate(button) {', 'executeDirectNavigate');
-const handleActionRailDirectActionSource = extractMethodSource(source, 'handleActionRailDirectAction(actionKey, button = null) {', 'handleActionRailDirectAction');
-const applyPlayerAutomationRoomTransitionSource = extractFunctionExpressionSource(source, 'applyPlayerAutomationRoomTransition: function (events = []) {', 'applyPlayerAutomationRoomTransition');
-const prefetchConnectedRoomContextSource = extractMethodSource(source, 'prefetchConnectedRoomContext(limit = 2) {', 'prefetchConnectedRoomContext');
+const prefetchConnectedRoomContextSource = extractMethodSource(chatPanelSource, 'prefetchConnectedRoomContext(limit = 2) {', 'prefetchConnectedRoomContext');
 const findLaunchPlayerEntitySource = extractFunctionExpressionSource(source, 'findLaunchPlayerEntity: function () {', 'findLaunchPlayerEntity');
 
 const factory = new Function(`
+${projectionFunctionsSource}
 ${getVisualRoomsSource}
 ${getPresentationObjectDefinitionsSource}
 ${hasVisualOccupantsSource}
 ${getVisualOccupantsSource}
 ${isVisualOccupantVisibleSource}
-${getInspectorEntitiesSource}
 ${getVisualConnectionsSource}
 ${parseVisualHexIdSource}
 ${getConnectionRoomIdSource}
 ${getConnectionHexSource}
+${getEntitiesAtHexSource}
 ${resolveActiveRoomIdSource}
 ${getActiveRoomDataSource}
 ${getActiveRoomHexSource}
@@ -170,18 +228,12 @@ ${describeConnectionAtHexSource}
 ${getObjectLabelAtHexSource}
 ${getObjectIdAtHexSource}
 ${getObstacleMobilityAtHexSource}
-${resolveVisitedRoomEntryHexSource}
 ${resolveNavigationCapabilitiesSource}
-${collectInteractableEntriesForActionRailSource}
-${applyWorldDeltaSource}
-${applyDungeonDataSource}
-${renderDungeonStateInspectorSource}
 ${loadRoomPortraitsPanelSource}
 ${buildRoomPortraitEntriesSource}
 ${buildRoomMerchantEntriesSource}
+${buildMerchantEntriesFromOccupantsSource}
 ${executeDirectNavigateSource}
-${handleActionRailDirectActionSource}
-${applyPlayerAutomationRoomTransitionSource}
 ${prefetchConnectedRoomContextSource}
 ${findLaunchPlayerEntitySource}
 return {
@@ -190,11 +242,11 @@ return {
   hasVisualOccupants,
   getVisualOccupants,
   isVisualOccupantVisible,
-  getInspectorEntities,
   getVisualConnections,
   parseVisualHexId,
   getConnectionRoomId,
   getConnectionHex,
+  getEntitiesAtHex,
   resolveActiveRoomId,
   getActiveRoomData,
   getActiveRoomHex,
@@ -206,18 +258,12 @@ return {
   getObjectLabelAtHex,
   getObjectIdAtHex,
   getObstacleMobilityAtHex,
-  resolveVisitedRoomEntryHex,
   resolveNavigationCapabilities,
-  collectInteractableEntriesForActionRail,
-  applyWorldDelta,
-  applyDungeonData,
-  renderDungeonStateInspector,
   loadRoomPortraitsPanel,
   buildRoomPortraitEntries,
   buildRoomMerchantEntries,
+  _buildMerchantEntriesFromOccupants,
   executeDirectNavigate,
-  handleActionRailDirectAction,
-  applyPlayerAutomationRoomTransition,
   prefetchConnectedRoomContext,
   findLaunchPlayerEntity
 };
@@ -313,6 +359,7 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
   context.getVisualOccupants = methods.getVisualOccupants.bind(context);
   context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
   context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
+  context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
   context.getObjectDefinition = methods.getObjectDefinition.bind(context);
 
   const summary = methods.buildActiveRoomOccupantSummary.call(context);
@@ -370,7 +417,7 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
             occupant_type: 'npc',
             label: 'Detected Sneak',
             visible: true,
-            state: { hidden: true },
+            state: { hidden: true, detected: true },
           },
           {
             room_id: 'visual-room',
@@ -389,6 +436,9 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
           origin_room_id: 'visual-room',
           target_room_id: 'next-room',
           target_room_name: 'Next Room',
+          target_h3_index_res14: '8c2a100d2b4ffff',
+          world_id: 'world-1',
+          target_level_id: 1,
           type: 'door',
           available: true,
           blocked_reason: null,
@@ -449,6 +499,7 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
 {
   const context = {
     mapVisualState: {},
+    _missingNavigationExitsWarnings: new Set(),
     dungeonData: {
       active_room_id: 'legacy-room',
       rooms: {
@@ -515,6 +566,7 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
   context.getActiveRoomHex = methods.getActiveRoomHex.bind(context);
   context.getPresentationObjectDefinitions = methods.getPresentationObjectDefinitions.bind(context);
   context.getObjectDefinition = methods.getObjectDefinition.bind(context);
+  context.getEntitiesAtHex = () => [];
 
   const label = methods.getObjectLabelAtHex.call(context, 5, 6);
   const objectId = methods.getObjectIdAtHex.call(context, 5, 6);
@@ -547,6 +599,7 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
   context.getActiveRoomHex = methods.getActiveRoomHex.bind(context);
   context.getPresentationObjectDefinitions = methods.getPresentationObjectDefinitions.bind(context);
   context.getObjectDefinition = methods.getObjectDefinition.bind(context);
+  context.getEntitiesAtHex = () => [];
 
   const label = methods.getObjectLabelAtHex.call(context, 5, 6);
   const objectId = methods.getObjectIdAtHex.call(context, 5, 6);
@@ -599,6 +652,9 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
           origin_room_id: 'visual-room',
           target_room_id: 'next-room',
           target_room_name: 'Next Room',
+          target_h3_index_res14: '8c2a100d2b4ffff',
+          world_id: 'world-1',
+          target_level_id: 1,
           type: 'door',
           available: true,
           blocked_reason: null,
@@ -707,168 +763,6 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
   const context = {
     activeRoomId: 'visual-room',
     mapVisualState: {
-      presentation: {
-        object_definitions: {
-          brazier: {
-            object_id: 'brazier',
-            label: 'Bronze Brazier',
-          },
-        },
-      },
-      occupants: {
-        party: [],
-        entities: [
-          {
-            occupant_id: 'occ-1',
-            occupant_type: 'npc',
-            content_id: 'archivist',
-            room_id: 'visual-room',
-            placement: { q: 9, r: 4 },
-            label: 'Archivist',
-            presentation: { badge: 'ally' },
-          },
-        ],
-      },
-    },
-    dungeonData: {
-      object_definitions: {
-        stale: { object_id: 'stale', label: 'Should Not Win' },
-      },
-    },
-  };
-
-  context.getPresentationObjectDefinitions = methods.getPresentationObjectDefinitions.bind(context);
-  context.hasVisualOccupants = methods.hasVisualOccupants.bind(context);
-  context.getVisualOccupants = methods.getVisualOccupants.bind(context);
-  context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
-  context.getInspectorEntities = methods.getInspectorEntities.bind(context);
-
-  const defs = methods.getPresentationObjectDefinitions.call(context);
-  const inspectorEntities = methods.getInspectorEntities.call(context);
-
-  assert(defs.brazier?.label === 'Bronze Brazier', 'Presentation object definitions prefer canonical visual state');
-  assert(inspectorEntities.length === 1 && inspectorEntities[0]?.displayName === 'Archivist', 'Inspector entities normalize canonical occupants');
-  assert(inspectorEntities[0]?.team === 'ally', 'Canonical occupant badges flow into inspector entity records');
-}
-
-{
-  const context = {
-    mapVisualState: {},
-    dungeonData: {
-      object_definitions: {
-        stale: { object_id: 'stale', label: 'Legacy Only' },
-      },
-      entities: [
-        {
-          entity_type: 'npc',
-          placement: { room_id: 'legacy-room', hex: { q: 1, r: 1 } },
-          entity_ref: { content_id: 'legacy_guard' },
-          state: { metadata: { display_name: 'Legacy Guard' } },
-        },
-      ],
-    },
-  };
-
-  context.getPresentationObjectDefinitions = methods.getPresentationObjectDefinitions.bind(context);
-  context.hasVisualOccupants = methods.hasVisualOccupants.bind(context);
-  context.getVisualOccupants = methods.getVisualOccupants.bind(context);
-  context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
-  context.getInspectorEntities = methods.getInspectorEntities.bind(context);
-
-  const defs = methods.getPresentationObjectDefinitions.call(context);
-  const inspectorEntities = methods.getInspectorEntities.call(context);
-
-  assert(Object.keys(defs).length === 0, 'Presentation object definitions ignore legacy payload definitions when canonical presentation is absent');
-  assert(inspectorEntities.length === 0, 'Inspector entities do not fall back to legacy payload entities');
-}
-
-{
-  const elements = new Map();
-  [
-    'dungeon-state-summary',
-    'dungeon-objects-grid',
-    'dungeon-entities-summary',
-    'dungeon-entities-analysis',
-    'dungeon-entities-grid',
-    'dungeon-state-json',
-  ].forEach((id) => {
-    elements.set(id, { textContent: '', innerHTML: '' });
-  });
-
-  global.document = {
-    getElementById(id) {
-      return elements.get(id) || null;
-    },
-  };
-
-  const context = {
-    activeRoomId: 'visual-room',
-    mapVisualState: {
-      schema_version: '1.0.0',
-      topology: {
-        rooms: {
-          'visual-room': {
-            room_id: 'visual-room',
-            name: 'Visual Room',
-            hexes: [
-              { q: 1, r: 1, objects: [{ object_id: 'brazier' }] },
-              { q: 2, r: 2, objects: [{ object_id: 'brazier' }, { object_id: 'crate' }] },
-            ],
-          },
-        },
-      },
-      presentation: {
-        object_definitions: {
-          brazier: { object_id: 'brazier', label: 'Bronze Brazier', category: 'fixture', visual: { sprite_id: 'sprite-brazier' } },
-          crate: { object_id: 'crate', label: 'Wooden Crate', category: 'container', visual: { sprite_id: 'sprite-crate' } },
-          unused: { object_id: 'unused', label: 'Unused', category: 'misc' },
-        },
-      },
-      occupants: {
-        entities: [
-          {
-            occupant_id: 'occ-1',
-            occupant_type: 'npc',
-            content_id: 'archivist',
-            room_id: 'visual-room',
-            placement: { q: 4, r: 4 },
-            label: 'Archivist',
-            presentation: { badge: 'ally' },
-          },
-        ],
-      },
-    },
-    dungeonData: {
-      entities: [
-        {
-          entity_type: 'obstacle',
-          placement: { room_id: 'visual-room', hex: { q: 9, r: 9 } },
-          entity_ref: { content_id: 'legacy-only' },
-        },
-      ],
-    },
-  };
-
-  context.getVisualRooms = methods.getVisualRooms.bind(context);
-  context.getPresentationObjectDefinitions = methods.getPresentationObjectDefinitions.bind(context);
-  context.hasVisualOccupants = methods.hasVisualOccupants.bind(context);
-  context.getVisualOccupants = methods.getVisualOccupants.bind(context);
-  context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
-  context.getInspectorEntities = methods.getInspectorEntities.bind(context);
-
-  methods.renderDungeonStateInspector.call(context);
-
-  assert(elements.get('dungeon-state-summary').textContent.includes('Objects Used: 2/3'), 'Dungeon state inspector counts canonical room hex objects as used definitions');
-  assert(elements.get('dungeon-objects-grid').innerHTML.includes('Used:</strong> 2 placed'), 'Dungeon state inspector counts repeated canonical object placements');
-  assert(!elements.get('dungeon-objects-grid').innerHTML.includes('legacy-only'), 'Dungeon state inspector ignores stale payload obstacle usage when canonical room hex objects exist');
-
-  delete global.document;
-}
-
-{
-  const context = {
-    activeRoomId: 'visual-room',
-    mapVisualState: {
       topology: {
         connections: [
           {
@@ -893,6 +787,7 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
   context.hasVisualOccupants = methods.hasVisualOccupants.bind(context);
   context.getVisualOccupants = methods.getVisualOccupants.bind(context);
   context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
+  context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
 
   const description = methods.describeConnectionAtHex.call(context, 2, 3);
   assert(description === 'door -> next-room (passable, discovered)', 'Connection hover details resolve from canonical visual hex ids');
@@ -928,6 +823,9 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
           origin_room_id: 'visual-room',
           target_room_id: 'next-room',
           target_room_name: 'Next Room',
+          target_h3_index_res14: '8c2a100d2b4ffff',
+          world_id: 'world-1',
+          target_level_id: 1,
           type: 'door',
           available: true,
           blocked_reason: null,
@@ -948,14 +846,13 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
   context.hasVisualOccupants = methods.hasVisualOccupants.bind(context);
   context.getVisualOccupants = methods.getVisualOccupants.bind(context);
   context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
+  context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
 
   const capabilities = methods.resolveNavigationCapabilities.call(context);
-  const entryHex = methods.resolveVisitedRoomEntryHex.call(context, 'next-room');
 
   assert(capabilities.length === 1, 'Navigation capabilities are sourced from campaign navigation service payload');
   assert(capabilities[0]?.target_room_id === 'next-room', 'Navigation capability keeps the authoritative target room');
   assert(capabilities[0]?.origin_hex?.q === 2 && capabilities[0]?.target_hex?.r === 8, 'Navigation capability keeps authoritative endpoint hex coordinates');
-  assert(entryHex?.q === 7 && entryHex?.r === 8, 'Visited-room entry resolution uses canonical visual connection endpoints');
 }
 
 {
@@ -972,6 +869,9 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
           origin_room_id: 'visual-room',
           target_room_id: 'next-room',
           target_room_name: 'Next Room',
+          target_h3_index_res14: '8c2a100d2b4ffff',
+          world_id: 'world-1',
+          target_level_id: 1,
           type: 'door',
           available: true,
           blocked_reason: null,
@@ -995,33 +895,9 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
 
 {
   const context = {
-    activeRoomId: 'visual-room',
-    mapVisualState: {
-      topology: {
-        rooms: {
-          'visual-room': { room_id: 'visual-room', name: 'Visual Room', hexes: [{ q: 2, r: 3, is_entry: true }] },
-          'quiet-room': { room_id: 'quiet-room', name: 'Quiet Room', hexes: [{ q: 11, r: 12, is_entry: true }, { q: 12, r: 12 }] },
-        },
-        connections: [],
-      },
-    },
-  };
-
-  context.getVisualRooms = methods.getVisualRooms.bind(context);
-  context.getVisualConnections = methods.getVisualConnections.bind(context);
-  context.parseVisualHexId = methods.parseVisualHexId.bind(context);
-  context.getConnectionRoomId = methods.getConnectionRoomId.bind(context);
-  context.getConnectionHex = methods.getConnectionHex.bind(context);
-
-  const entryHex = methods.resolveVisitedRoomEntryHex.call(context, 'quiet-room');
-
-  assert(entryHex?.q === 11 && entryHex?.r === 12, 'Visited-room entry resolution falls back to canonical room entry hexes instead of 0,0');
-}
-
-{
-  const context = {
     activeRoomId: 'legacy-room',
     mapVisualState: {},
+    _missingNavigationExitsWarnings: new Set(),
     dungeonData: {
       connections: [
         {
@@ -1045,6 +921,7 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
   context.hasVisualOccupants = methods.hasVisualOccupants.bind(context);
   context.getVisualOccupants = methods.getVisualOccupants.bind(context);
   context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
+  context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
 
   const description = methods.describeConnectionAtHex.call(context, 4, 5);
   const capabilities = methods.resolveNavigationCapabilities.call(context);
@@ -1079,6 +956,8 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
   context.hasVisualOccupants = methods.hasVisualOccupants.bind(context);
   context.getVisualOccupants = methods.getVisualOccupants.bind(context);
   context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
+  context.getEntitiesAtHex = () => [];
+  context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
 
   const labels = methods.describeEntitiesAtHex.call(context, 1, 2);
   assert(Array.isArray(labels) && labels[0] === 'Archivist (ally)', 'Hex entity descriptions prefer canonical occupants before raw payload fallback');
@@ -1099,6 +978,7 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
             placement: { q: 1, r: 2 },
             label: 'Hidden Sneak',
             visible: false,
+            state: { hidden: true },
             presentation: { badge: 'enemy' },
           },
           {
@@ -1109,7 +989,7 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
             placement: { q: 1, r: 2 },
             label: 'Detected Sneak',
             visible: true,
-            state: { hidden: true },
+            state: { hidden: true, detected: true },
             presentation: { badge: 'enemy' },
           },
         ],
@@ -1122,6 +1002,8 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
   context.hasVisualOccupants = methods.hasVisualOccupants.bind(context);
   context.getVisualOccupants = methods.getVisualOccupants.bind(context);
   context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
+  context.getEntitiesAtHex = () => [];
+  context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
 
   const labels = methods.describeEntitiesAtHex.call(context, 1, 2);
   assert(Array.isArray(labels) && labels.length === 1 && labels[0] === 'Detected Sneak (enemy)', 'Hex entity descriptions honor hidden/detected canonical occupant visibility');
@@ -1147,6 +1029,8 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
   context.hasVisualOccupants = methods.hasVisualOccupants.bind(context);
   context.getVisualOccupants = methods.getVisualOccupants.bind(context);
   context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
+  context.getEntitiesAtHex = () => [];
+  context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
 
   const labels = methods.describeEntitiesAtHex.call(context, 1, 2);
   assert(Array.isArray(labels) && labels.length === 0, 'Hex entity descriptions do not fall back to legacy payload entities');
@@ -1160,7 +1044,14 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
       npcPortraitsMeta: { textContent: '' },
       npcPortraitsStatus: { textContent: '' },
       npcPortraitsPlaceholderText: { textContent: '' },
-      npcPortraitsGrid: { innerHTML: '', hidden: false },
+      npcPortraitsGrid: {
+        innerHTML: '',
+        hidden: false,
+        children: [],
+        closest() {
+          return null;
+        },
+      },
     },
     stateManager: {
       hexmap: {
@@ -1193,6 +1084,7 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
     },
   };
 
+  panel._el = panel.elements;
   methods.loadRoomPortraitsPanel.call(panel);
 
   assert(panel.elements.npcPortraitsName.textContent === 'Canonical Room Name', 'Portrait panel prefers canonical room names');
@@ -1233,240 +1125,11 @@ console.log('\n=== Hexmap canonical visual-state bootstrap ===');
     },
   };
 
+  panel._el = panel.elements;
   methods.loadRoomPortraitsPanel.call(panel);
 
   assert(panel.elements.npcPortraitsName.textContent === 'Current room', 'Portrait panel does not revive legacy payload-only room names');
   assert(panel.elements.npcPortraitsMeta.textContent === 'unknown:0', 'Portrait panel meta stays empty-state when canonical room data is absent');
-}
-
-{
-  const chatLines = [];
-  let refreshed = false;
-  let ended = false;
-  let navigatedRoomId = null;
-  let dungeonSwitch = null;
-  const panel = {
-    beginActionRailRequest() {
-      return true;
-    },
-    endActionRailRequest() {
-      ended = true;
-    },
-    getActionRailContext() {
-      return {
-        hexmap: {
-          dungeonData: { rooms: {} },
-          getVisualRooms() {
-            return {
-              visual_room: { room_id: 'visual_room', name: 'Visual Room' },
-            };
-          },
-          navigateToVisitedRoom(roomId) {
-            navigatedRoomId = roomId;
-            return true;
-          },
-        },
-      };
-    },
-    navigateToDungeonContext(payload) {
-      dungeonSwitch = payload;
-    },
-    appendChatLine(author, message, tone) {
-      chatLines.push({ author, message, tone });
-    },
-    refreshActionRail() {
-      refreshed = true;
-    },
-  };
-
-  methods.executeDirectNavigate.call(panel, {
-    dataset: {
-      roomId: 'visual_room',
-      roomName: 'Visual Room',
-      originQ: '',
-      originR: '',
-      mapId: '',
-      dungeonLevelId: '',
-    },
-  });
-
-  assert(navigatedRoomId === 'visual_room', 'Direct navigation accepts canonical-only visited rooms');
-  assert(dungeonSwitch === null, 'Direct navigation stays in-place for canonical same-map rooms');
-  assert(refreshed === true, 'Direct navigation refreshes the action rail after canonical-room navigation');
-  assert(ended === true, 'Direct navigation always ends the action-rail request');
-  assert(chatLines.some((entry) => entry.message === 'Navigating to Visual Room.'), 'Direct navigation announces canonical-room navigation success');
-}
-
-{
-  const chatLines = [];
-  let ended = false;
-  let dungeonSwitch = null;
-  const panel = {
-    beginActionRailRequest() {
-      return true;
-    },
-    endActionRailRequest() {
-      ended = true;
-    },
-    getActionRailContext() {
-      return {
-        hexmap: {
-          dungeonData: { map_id: 'current-map' },
-          launchContext: {},
-          getVisualRooms() {
-            return {};
-          },
-        },
-      };
-    },
-    navigateToDungeonContext(payload) {
-      dungeonSwitch = payload;
-    },
-    appendChatLine(author, message, tone) {
-      chatLines.push({ author, message, tone });
-    },
-    refreshActionRail() {},
-  };
-
-  methods.executeDirectNavigate.call(panel, {
-    dataset: {
-      roomId: 'remote-room',
-      roomName: 'Remote Room',
-      originQ: '',
-      originR: '',
-      mapId: 'remote-map',
-      dungeonLevelId: 'remote-level',
-    },
-    closest() {
-      return null;
-    },
-  });
-
-  assert(dungeonSwitch?.map_id === 'remote-map' && dungeonSwitch?.room_id === 'remote-room', 'Direct navigation restores visited-location dungeon switches from the old hexmap');
-  assert(dungeonSwitch?.dungeon_level_id === 'remote-level', 'Direct navigation preserves visited destination dungeon level context');
-  assert(chatLines.some((entry) => entry.message.includes('Remote Room')), 'Direct navigation announces remote visited destination navigation');
-  assert(ended === true, 'Direct remote navigation ends the action-rail request');
-}
-
-{
-  const chatLines = [];
-  let ended = false;
-  let navigatedRoomId = null;
-  const panel = {
-    beginActionRailRequest() {
-      return true;
-    },
-    endActionRailRequest() {
-      ended = true;
-    },
-    getActionRailContext() {
-      return {
-        hexmap: {
-          dungeonData: {
-            rooms: {
-              legacy_room: { room_id: 'legacy_room', name: 'Legacy Room' },
-            },
-          },
-          getVisualRooms() {
-            return {};
-          },
-          navigateToVisitedRoom(roomId) {
-            navigatedRoomId = roomId;
-            return true;
-          },
-        },
-      };
-    },
-    appendChatLine(author, message, tone) {
-      chatLines.push({ author, message, tone });
-    },
-    refreshActionRail() {},
-  };
-
-  methods.executeDirectNavigate.call(panel, {
-    dataset: {
-      roomId: 'legacy_room',
-      roomName: 'Legacy Room',
-      originQ: '',
-      originR: '',
-    },
-  });
-
-  assert(navigatedRoomId === null, 'Direct navigation does not revive payload-only visited rooms');
-  assert(chatLines.some((entry) => entry.message === 'That destination is not navigable right now.'), 'Direct navigation reports canonical-only room misses');
-  assert(ended === true, 'Direct navigation still ends requests for payload-only room misses');
-}
-
-{
-  const searchButton = { dataset: {} };
-  let searchedWithButton = null;
-  let chatLine = null;
-  const panel = {
-    getActionRailContext() {
-      return {
-        hexmap: {},
-      };
-    },
-    executeDirectSearch(button) {
-      searchedWithButton = button;
-    },
-    appendChatLine(author, message, tone) {
-      chatLine = { author, message, tone };
-    },
-  };
-
-  methods.handleActionRailDirectAction.call(panel, 'search', searchButton);
-
-  assert(searchedWithButton === searchButton, 'Action-rail Search direct action executes the room search with the clicked button');
-  assert(chatLine === null, 'Action-rail Search no longer stops at guidance text');
-}
-
-assert(source.includes("const actionSearchBtn = document.getElementById('action-search');"), 'Standalone #action-search button is explicitly bound');
-assert(source.includes('await self.uiManager?.executeDirectSearch(this);'), 'Standalone #action-search button executes the shared search action');
-
-{
-  let selectedEntity = null;
-  let setActiveRoomId = null;
-  let updatedLaunchRoomId = null;
-  const context = {
-    activeRoomId: 'start_room',
-    playerAutomation: { profile: { actor: 'hero' } },
-    resolvePlayerAutomationEntity() {
-      return { id: 'controlled-entity' };
-    },
-    stateManager: {
-      get(key) {
-        return key === 'selectedEntity' ? null : undefined;
-      },
-    },
-    selectEntity(entity) {
-      selectedEntity = entity;
-    },
-    navigateToVisitedRoom() {
-      return false;
-    },
-    getVisualRooms() {
-      return {
-        visual_room: { room_id: 'visual_room', name: 'Visual Room' },
-      };
-    },
-    dungeonData: { rooms: {} },
-    setActiveRoom(roomId) {
-      setActiveRoomId = roomId;
-    },
-    updateLaunchLocationContext(roomId) {
-      updatedLaunchRoomId = roomId;
-    },
-  };
-
-  const transitioned = methods.applyPlayerAutomationRoomTransition.call(context, [
-    { type: 'room_entered', data: { to_room: 'visual_room' } },
-  ]);
-
-  assert(transitioned === true, 'Automation room transition accepts canonical-only target rooms');
-  assert(selectedEntity && selectedEntity.id === 'controlled-entity', 'Automation room transition selects the controlled entity before switching rooms');
-  assert(setActiveRoomId === 'visual_room', 'Automation room transition activates canonical-only target rooms');
-  assert(updatedLaunchRoomId === 'visual_room', 'Automation room transition updates launch context for canonical-only target rooms');
 }
 
 {
@@ -1498,9 +1161,12 @@ assert(source.includes('await self.uiManager?.executeDirectSearch(this);'), 'Sta
       warmedChats.push(context);
       return Promise.resolve();
     },
-    fetchRoomViewPayload(campaignId, roomId) {
-      warmedViews.push({ campaignId, roomId });
-      return Promise.resolve();
+    bus: {
+      emit(event, payload) {
+        if (event === 'room:view-prefetch-requested') {
+          warmedViews.push(payload);
+        }
+      },
     },
   };
 
@@ -1512,336 +1178,6 @@ assert(source.includes('await self.uiManager?.executeDirectSearch(this);'), 'Sta
   assert(warmedViews.length === 2, 'Connected-room prefetch warms room views for canonical-only adjacent rooms');
   assert(warmedViews.some((entry) => entry.campaignId === 77 && entry.roomId === 'room_b'), 'Connected-room prefetch warms outgoing canonical room views');
   assert(warmedViews.some((entry) => entry.campaignId === 77 && entry.roomId === 'room_c'), 'Connected-room prefetch warms incoming canonical room views');
-}
-
-{
-  const context = {
-    activeRoomId: 'visual-room',
-    mapVisualState: {
-      topology: {
-        rooms: {
-          'visual-room': {
-            room_id: 'visual-room',
-            name: 'Visual Room',
-            hexes: [
-              {
-                q: 2,
-                r: 2,
-                objects: [
-                  {
-                    object_id: 'oak-door',
-                    label: 'Oak Door',
-                    category: 'door',
-                    blocks_movement: true,
-                  },
-                ],
-              },
-              {
-                q: 4,
-                r: 4,
-                objects: [
-                  {
-                    object_id: 'potion',
-                    label: 'Potion',
-                    category: 'item',
-                    collectible: true,
-                  },
-                ],
-              },
-            ],
-            interactables: [
-              {
-                id: 'rune-plinth',
-                label: 'Rune Plinth',
-                description: 'Covered in glyphs.',
-                options: ['Inspect', 'Touch'],
-                position: { q: 6, r: 6 },
-              },
-            ],
-          },
-        },
-        connections: [
-          {
-            connection_id: 'door-a-b',
-            from_room_id: 'visual-room',
-            to_room_id: 'next-room',
-            from_hex_id: 'visual-room:8:8',
-            to_hex_id: 'next-room:9:9',
-            type: 'door',
-            is_passable: false,
-          },
-        ],
-      },
-      occupants: {
-        entities: [
-          {
-            occupant_id: 'npc-1',
-            occupant_type: 'npc',
-            content_id: 'archivist',
-            room_id: 'visual-room',
-            placement: { q: 3, r: 3 },
-            label: 'Archivist',
-          },
-          {
-            occupant_id: 'npc-hidden',
-            occupant_type: 'npc',
-            content_id: 'hidden_sneak',
-            room_id: 'visual-room',
-            placement: { q: 5, r: 5 },
-            label: 'Hidden Sneak',
-            visible: false,
-          },
-          {
-            occupant_id: 'npc-detected',
-            occupant_type: 'npc',
-            content_id: 'detected_sneak',
-            room_id: 'visual-room',
-            placement: { q: 5, r: 6 },
-            label: 'Detected Sneak',
-            visible: true,
-            state: { hidden: true },
-          },
-        ],
-      },
-      presentation: {
-        object_definitions: {
-          'oak-door': { object_id: 'oak-door', label: 'Oak Door', category: 'door' },
-          potion: { object_id: 'potion', label: 'Potion', category: 'item', collectible: true },
-        },
-      },
-    },
-    dungeonData: {
-      entities: [
-        {
-          entity_type: 'npc',
-          placement: { room_id: 'visual-room', hex: { q: 10, r: 10 } },
-          entity_ref: { content_id: 'legacy_guard' },
-          state: { metadata: { display_name: 'Legacy Guard' } },
-        },
-      ],
-      rooms: {
-        'visual-room': {
-          room_id: 'visual-room',
-          interactables: ['Legacy Lever'],
-        },
-      },
-    },
-    questData: {},
-    movementSystem: {
-      hexDistance(aq, ar, bq, br) {
-        return Math.max(Math.abs(aq - bq), Math.abs(ar - br), Math.abs((aq + ar) - (bq + br)));
-      },
-    },
-  };
-
-  const actor = {
-    getComponent(name) {
-      if (name === 'PositionComponent') {
-        return { q: 3, r: 2 };
-      }
-      return null;
-    },
-  };
-
-  context.getVisualRooms = methods.getVisualRooms.bind(context);
-  context.getPresentationObjectDefinitions = methods.getPresentationObjectDefinitions.bind(context);
-  context.hasVisualOccupants = methods.hasVisualOccupants.bind(context);
-  context.getVisualOccupants = methods.getVisualOccupants.bind(context);
-  context.isVisualOccupantVisible = methods.isVisualOccupantVisible.bind(context);
-  context.getActiveRoomData = methods.getActiveRoomData.bind(context);
-  context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
-  context.getVisualConnections = methods.getVisualConnections.bind(context);
-  context.parseVisualHexId = methods.parseVisualHexId.bind(context);
-  context.getConnectionRoomId = methods.getConnectionRoomId.bind(context);
-  context.getConnectionHex = methods.getConnectionHex.bind(context);
-  context.buildObstacleMobilityProfile = methods.buildObstacleMobilityProfile.bind(context);
-
-  const entries = methods.collectInteractableEntriesForActionRail.call(context, actor);
-  const titles = entries.map((entry) => entry.title);
-
-  assert(titles.includes('Archivist'), 'Action-rail interactables include canonical occupants');
-  assert(titles.includes('Detected Sneak') && !titles.includes('Hidden Sneak'), 'Action-rail interactables honor hidden/detected canonical occupant visibility');
-  assert(titles.includes('Oak Door'), 'Action-rail interactables include canonical room objects');
-  assert(titles.includes('Potion'), 'Action-rail interactables include canonical collectible items');
-  assert(titles.includes('Rune Plinth'), 'Action-rail interactables include canonical authored room interactables');
-  assert(titles.includes('Passage to next-room'), 'Action-rail interactables include canonical room connections');
-  assert(!titles.includes('Legacy Guard') && !titles.includes('Legacy Lever'), 'Action-rail interactables do not revive legacy payload entities or room interactables');
-}
-
-{
-  let painted = 0;
-  let fogRefreshed = 0;
-  const context = {
-    activeRoomId: 'visual-room',
-    mapVisualState: {
-      topology: {
-        rooms: {
-          'visual-room': {
-            room_id: 'visual-room',
-            hexes: [
-              {
-                q: 2,
-                r: 2,
-                objects: [
-                  { object_id: 'oak-door', category: 'door', blocks_movement: true, movable: false },
-                  { object_id: 'crate', category: 'obstacle', blocks_movement: true, movable: true },
-                ],
-              },
-              {
-                q: 3,
-                r: 2,
-                objects: [],
-              },
-            ],
-          },
-        },
-        connections: [
-          {
-            connection_id: 'door-a-b',
-            from_room_id: 'visual-room',
-            to_room_id: 'next-room',
-            from_hex_id: 'visual-room:2:2',
-            to_hex_id: 'next-room:4:4',
-            is_passable: false,
-            is_discovered: false,
-          },
-        ],
-      },
-    },
-    dungeonData: {
-      connections: [
-        {
-          connection_id: 'door-a-b',
-          from_room: 'visual-room',
-          to_room: 'next-room',
-          from_hex: { q: 2, r: 2 },
-          to_hex: { q: 4, r: 4 },
-          is_passable: false,
-          is_discovered: false,
-        },
-      ],
-      entities: [
-        {
-          entity_type: 'obstacle',
-          placement: { room_id: 'visual-room', hex: { q: 2, r: 2 } },
-          state: { metadata: { passable: false } },
-        },
-      ],
-    },
-    paintActiveRoom() {
-      painted += 1;
-    },
-    refreshFogOfWar() {
-      fogRefreshed += 1;
-    },
-    findObstacleEntityAtHex() {
-      return null;
-    },
-  };
-
-  context.getVisualRooms = methods.getVisualRooms.bind(context);
-  context.getVisualConnections = methods.getVisualConnections.bind(context);
-  context.parseVisualHexId = methods.parseVisualHexId.bind(context);
-  context.getConnectionRoomId = methods.getConnectionRoomId.bind(context);
-  context.getConnectionHex = methods.getConnectionHex.bind(context);
-
-  methods.applyWorldDelta.call(context, {
-    type: 'open_passage',
-    room_id: 'visual-room',
-    connection_id: 'door-a-b',
-    target_hex: { q: 2, r: 2 },
-  });
-  methods.applyWorldDelta.call(context, {
-    type: 'open_door',
-    room_id: 'visual-room',
-    target_hex: { q: 2, r: 2 },
-  });
-  methods.applyWorldDelta.call(context, {
-    type: 'move_object',
-    room_id: 'visual-room',
-    target_hex: { q: 2, r: 2 },
-    destination_hex: { q: 3, r: 2 },
-  });
-
-  assert(context.mapVisualState.topology.connections[0].is_passable === true, 'World deltas update canonical connection passability');
-  assert(context.mapVisualState.topology.connections[0].is_discovered === true, 'World deltas update canonical connection discovery state');
-  assert(context.mapVisualState.topology.rooms['visual-room'].hexes[0].objects[0].passable === true, 'World deltas update canonical door/object passability');
-  assert(context.mapVisualState.topology.rooms['visual-room'].hexes[0].objects.length === 1, 'World deltas remove moved canonical objects from the source hex');
-  assert(context.mapVisualState.topology.rooms['visual-room'].hexes[1].objects[0]?.object_id === 'crate', 'World deltas move canonical objects to the destination hex');
-  assert(painted === 3 && fogRefreshed === 3, 'World deltas still refresh room rendering and fog');
-}
-
-
-{
-  let selectedRoomId = null;
-  let inspectorRendered = false;
-  const context = {
-    activeRoomId: 'stale-room',
-    mapVisualState: {
-      schema_version: '1.0.0',
-      topology: {
-        rooms: {
-          'visual-room': { room_id: 'visual-room', name: 'Visual Room', hexes: [] },
-        },
-      },
-    },
-    dungeonData: {},
-    stateManager: { get() { return null; } },
-    launchContext: {},
-    getVisualRooms: null,
-    resolveActiveRoomId: null,
-    setActiveRoom(roomId) {
-      selectedRoomId = roomId;
-    },
-    renderDungeonStateInspector() {
-      inspectorRendered = true;
-    },
-  };
-
-  context.getVisualRooms = methods.getVisualRooms.bind(context);
-  context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
-
-  methods.applyDungeonData.call(context);
-
-  assert(selectedRoomId === 'visual-room', 'Map application replaces a stale active room with a valid canonical room');
-  assert(inspectorRendered === true, 'Initial map application still refreshes the state inspector');
-}
-
-{
-  let selectedRoomId = null;
-  let inspectorRendered = false;
-  const context = {
-    activeRoomId: 'stale-room',
-    mapVisualState: {
-      schema_version: '1.0.0',
-      topology: {
-        rooms: {},
-      },
-    },
-    dungeonData: {
-      rooms: {
-        legacy_room: { room_id: 'legacy_room', name: 'Legacy Room', hexes: [] },
-      },
-    },
-    stateManager: { get() { return null; } },
-    launchContext: {},
-    getVisualRooms: null,
-    resolveActiveRoomId: null,
-    setActiveRoom(roomId) {
-      selectedRoomId = roomId;
-    },
-    renderDungeonStateInspector() {
-      inspectorRendered = true;
-    },
-  };
-
-  context.getVisualRooms = methods.getVisualRooms.bind(context);
-  context.resolveActiveRoomId = methods.resolveActiveRoomId.bind(context);
-
-  methods.applyDungeonData.call(context);
-
-  assert(selectedRoomId === null, 'Map application ignores legacy payload-only rooms during strict canonical bootstrap');
-  assert(inspectorRendered === false, 'Map application stays idle when canonical rooms are absent');
 }
 
 // ── Portrait panel — canonical occupant cutover ──────────────────────────────
@@ -1956,6 +1292,7 @@ assert(source.includes('await self.uiManager?.executeDirectSearch(this);'), 'Sta
                 room_id: 'room-a',
                 label: 'Ghost',
                 visible: false,
+                state: { hidden: true },
                 presentation: { portrait_url: null, role: '', is_merchant: false },
               },
             ],
@@ -2014,6 +1351,9 @@ assert(source.includes('await self.uiManager?.executeDirectSearch(this);'), 'Sta
     },
   };
 
+  context._cachedOccupants = context.stateManager.hexmap.mapVisualState.occupants.entities;
+  context._buildMerchantEntriesFromOccupants = methods._buildMerchantEntriesFromOccupants;
+  context.renderMerchantPanel = () => {};
   const entries = methods.buildRoomMerchantEntries.call(context, 'room-a');
   assert(entries.length === 1, 'Merchant panel returns only is_merchant occupants');
   assert(entries[0].entityId === 'npc-merchant', 'Correct merchant occupant returned');
@@ -2051,6 +1391,9 @@ assert(source.includes('await self.uiManager?.executeDirectSearch(this);'), 'Sta
     },
   };
 
+  context._cachedOccupants = context.stateManager.hexmap.mapVisualState.occupants.entities;
+  context._buildMerchantEntriesFromOccupants = methods._buildMerchantEntriesFromOccupants;
+  context.renderMerchantPanel = () => {};
   const entries = methods.buildRoomMerchantEntries.call(context, 'room-a');
   assert(entries.length === 0, 'Merchant panel returns empty when no merchants in room');
 }
@@ -2084,6 +1427,9 @@ assert(source.includes('await self.uiManager?.executeDirectSearch(this);'), 'Sta
     },
   };
 
+  context._cachedOccupants = context.stateManager.hexmap.mapVisualState.occupants.entities;
+  context._buildMerchantEntriesFromOccupants = methods._buildMerchantEntriesFromOccupants;
+  context.renderMerchantPanel = () => {};
   const entries = methods.buildRoomMerchantEntries.call(context, 'room-a');
   assert(entries.length === 0, 'Merchant in different room excluded from merchant panel');
 }

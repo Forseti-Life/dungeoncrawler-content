@@ -24,12 +24,23 @@ final class DungeonEditorGmToolContext extends EditorGmToolContext {
     string $validationProfile,
     public readonly DungeonEditorService $dungeonEditor,
     CanonicalDefinitionService $definitions,
+    private readonly array $scope = [],
   ) {
     parent::__construct($draftId, $validationProfile, $definitions);
   }
 
   public function surfaceId(): string {
     return DungeonEditorGmSurface::ID;
+  }
+
+  public function selectedStorylineDraftId(): ?string {
+    $id = trim((string) ($this->scope['storyline_draft_id'] ?? ''));
+    if ($id !== '') {
+      return $id;
+    }
+    $dungeon_id = trim((string) ($this->draft()['dungeon_id'] ?? ''));
+    $parents = $dungeon_id !== '' ? $this->dungeonEditor->storylineParents($dungeon_id) : [];
+    return count($parents) === 1 ? (string) ($parents[0]['draft_id'] ?? '') : NULL;
   }
 
   public function draft(): array {

@@ -34,6 +34,39 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  */
 class StorylineManagerServiceTest extends UnitTestCase {
 
+  public function testNavigationValidationUsesDistrictContracts(): void {
+    $service = $this->getMockBuilder(StorylineManagerService::class)
+      ->disableOriginalConstructor()
+      ->getMock();
+    (new \ReflectionProperty(StorylineManagerService::class, 'canonicalLocationTemplateIndex'))->setValue($service, [
+      'district_ids' => ['district-a' => TRUE],
+      'dungeon_ids' => [],
+      'room_ids' => [],
+      'dungeon_room_ids' => [],
+      'errors' => [],
+    ]);
+    $method = new \ReflectionMethod(StorylineManagerService::class, 'validateNavigationProgressionFlow');
+    $storyline = [
+      'chapters' => [['chapter_id' => 'district-a']],
+      'asset_references' => [['asset_type' => 'npc', 'asset_id' => 'guide']],
+      'metadata' => ['generated_outline' => [
+        'entry_dungeon' => ['district_id' => 'district-a'],
+        'progression_connectors' => [[
+          'connector_id' => 'lead',
+          'source_type' => 'npc',
+          'source_id' => 'guide',
+          'target_district_id' => 'district-a',
+        ]],
+      ]],
+    ];
+    self::assertSame([], $method->invoke($service, $storyline, 'definition'));
+    $storyline['metadata']['generated_outline']['entry_dungeon']['entrance_room_id'] = 'old-room';
+    self::assertContains(
+      'Storyline entry_dungeon must not contain room or dungeon topology.',
+      $method->invoke($service, $storyline, 'definition'),
+    );
+  }
+
   public function testCampaignQuestActorReferencesAreTranslatedAtCreation(): void {
     $service = $this->buildService();
     $method = new \ReflectionMethod(StorylineManagerService::class, 'translateQuestReferences');
@@ -2345,7 +2378,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
     $this->assertTrue($validation['stages']['task_contracts']['valid']);
     $this->assertTrue($validation['stages']['objective_playability']['valid']);
     $this->assertTrue($validation['stages']['entity_linkage']['valid']);
-    $this->assertTrue($validation['stages']['dungeon_room_contracts']['valid']);
+    $this->assertTrue($validation['stages']['district_contracts']['valid']);
   }
 
   /**

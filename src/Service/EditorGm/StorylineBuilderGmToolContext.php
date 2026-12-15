@@ -41,8 +41,11 @@ final class StorylineBuilderGmToolContext extends EditorGmToolContext {
         $this->draftId,
         (int) ($this->draft()['revision'] ?? -1),
       );
-      $this->validationByProfile[$profile] = $snapshot
-        ?? $this->drafts->validateDraft($this->draftId, $profile);
+      if ($snapshot === NULL) {
+        $snapshot = $this->drafts->validateDraft($this->draftId, $profile);
+        $this->drafts->rememberDraftValidation($this->draft(), $snapshot);
+      }
+      $this->validationByProfile[$profile] = $snapshot;
     }
     return $this->validationByProfile[$profile];
   }

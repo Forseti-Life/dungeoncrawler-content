@@ -50,8 +50,9 @@ export class GameShellFetchBridge {
 
   handleRoomViewRefreshIntent(options = {}, eventName = 'room:view-refresh-intent') {
     const shell = this.shell;
-    const requestedRoomId = String(options?.roomId || shell.activeRoomId || '').trim();
-    const activeRoomId = String(shell.activeRoomId || '').trim();
+    const resolvedActiveRoomId = String(shell.resolveActiveRoomId?.() || shell.activeRoomId || '').trim();
+    const requestedRoomId = String(options?.roomId || resolvedActiveRoomId || '').trim();
+    const activeRoomId = resolvedActiveRoomId;
     if (!requestedRoomId || !activeRoomId || requestedRoomId !== activeRoomId) {
       return;
     }
@@ -68,7 +69,7 @@ export class GameShellFetchBridge {
   async loadChatHistory() {
     const shell = this.shell;
     const campaignId = shell.launchContext?.campaign_id;
-    const roomId = shell.activeRoomId;
+    const roomId = shell.resolveActiveRoomId?.() || shell.activeRoomId;
     const requestRoomId = String(roomId || '').trim();
     const charId = Number(
       shell.resolveLaunchCharacterRuntimeContext?.().characterId

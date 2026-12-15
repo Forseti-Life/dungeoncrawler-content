@@ -703,7 +703,17 @@ export function _buildRoomConnections(roomId, mapVisualState) {
 }
 
 export function _buildRenderableEntityBlueprints(dungeonData = {}, activeRoomId = '', launchCharacter = {}, mapVisualState = {}) {
-  const roomId = String(activeRoomId || '').trim();
+  const visualDistrict = mapVisualState?.topology?.district;
+  const district = visualDistrict && typeof visualDistrict === 'object'
+    ? visualDistrict
+    : (dungeonData?.district && typeof dungeonData.district === 'object'
+      ? dungeonData.district
+      : null);
+  const roomId = String(
+    district?.district_id
+    || activeRoomId
+    || ''
+  ).trim();
   if (!roomId) {
     return [];
   }
@@ -734,11 +744,102 @@ export function _buildRenderableEntityBlueprints(dungeonData = {}, activeRoomId 
     || '',
   ).trim();
 
+  if (district) {
+    const districtObjects = [];
+    (Array.isArray(district.hexes) ? district.hexes : []).forEach((hex) => {
+      if (hex?.is_visible === false) {
+        return;
+      }
+      const q = Number(hex?.q);
+      const r = Number(hex?.r);
+      if (!Number.isFinite(q) || !Number.isFinite(r)) {
+        return;
+      }
+      (Array.isArray(hex?.objects) ? hex.objects : []).forEach((object, objectIndex) => {
+        if (!object || typeof object !== 'object') {
+          return;
+        }
+        const instanceId = String(object?.instance_id || '').trim();
+        const definitionId = String(object?.definition_ref?.definition_id || '').trim();
+        const family = String(object?.family || object?.definition_ref?.family || '').trim().toLowerCase();
+        if (!instanceId && !definitionId) {
+          return;
+        }
+        const entityType = String(
+          object?.state?.entity_type
+          || (family === 'actor' ? 'npc' : family)
+          || '',
+        ).trim().toLowerCase();
+        const metadata = object?.state?.metadata && typeof object.state.metadata === 'object'
+          ? object.state.metadata
+          : {};
+        const key = _buildRenderableEntityKey(instanceId || definitionId, roomId, q, r);
+        if (seen.has(key)) {
+          return;
+        }
+        const isActor = family === 'actor' || entityType === 'player_character' || entityType === 'npc';
+        seen.add(key);
+        districtObjects.push({
+          key,
+          sourceKind: isActor ? 'district-actor' : 'district-object',
+          roomId,
+          q,
+          r,
+          h3Index: String(hex?.h3_index_res14 || hex?.h3_index || '').trim(),
+          instanceId: instanceId || definitionId,
+          entityRef: instanceId || definitionId,
+          entityType: isActor ? (entityType || 'npc') : family,
+          contentId: definitionId,
+          characterId: Number(metadata.character_id || 0) || null,
+          name: String(metadata.display_name || metadata.name || object?.name || definitionId || 'object').trim(),
+          description: String(metadata.description || object?.description || '').trim(),
+          hidden: object?.state?.hidden === true,
+          combatCapable: isActor,
+          isDefeated: false,
+          conditions: [],
+          team: String(metadata.team || 'neutral').trim(),
+          actionsPerTurn: Number(metadata.actions_per_turn || 3) || 0,
+          initiativeBonus: Number(metadata.initiative_bonus || 0) || 0,
+          attackBonus: Number(metadata.attack_bonus || 0) || 0,
+          stats: {
+            maxHp: Number(metadata?.stats?.maxHp ?? 10) || 10,
+            currentHp: Number(metadata?.stats?.currentHp ?? 10) || 10,
+            ac: Number(metadata?.stats?.ac ?? 10) || 10,
+            perception: Number(metadata?.stats?.perception ?? 0) || 0,
+            speed: Number(metadata?.stats?.speed ?? 30) || 30,
+          },
+          render: {
+            spriteKey: String(metadata.sprite_id || object?.visual?.sprite_id || '').trim() || null,
+            portraitUrl: String(metadata.portrait_url || '').trim() || null,
+            scale: Number(object?.scale || (family === 'item' ? 0.55 : 1)) || 1,
+            orientation: String(object?.orientation || metadata.orientation || 'n').trim().toLowerCase(),
+            objectCategory: String(object?.category || family || '').trim() || null,
+            objectColor: String(object?.visual?.color || '').trim() || null,
+          },
+          state: object?.state && typeof object.state === 'object' ? object.state : {},
+          source: object,
+        });
+      });
+    });
+    return districtObjects;
+  }
+
   const entities = Array.isArray(dungeonData?.entities) ? dungeonData.entities : [];
   entities.forEach((entity) => {
+    const placementFamily = String(entity?.definition_ref?.family || '').trim().toLowerCase();
+    const isLegacyPlacementEntity = String(entity?.schema_version || '').trim().toLowerCase() === 'room-placement-v1'
+      && placementFamily !== '';
+    // Structural room placements can be mirrored into dungeonData.entities by
+    // legacy payloads. Treat obstacle placements as room geometry (rendered
+    // from room hex objects) instead of runtime actors so they never appear as
+    // actor tokens.
+    if (isLegacyPlacementEntity && placementFamily === 'obstacle') {
+      return;
+    }
+
     const placement = _isPlainObject(entity?.placement) ? entity.placement : {};
     const hex = _isPlainObject(placement?.hex) ? placement.hex : {};
-    const entityRoomId = String(placement?.room_id || '').trim();
+    const entityRoomId = String(placement?.room_id || entity?.room_id || '').trim();
     const q = Number(hex?.q);
     const r = Number(hex?.r);
     if (entityRoomId !== roomId || !Number.isFinite(q) || !Number.isFinite(r)) {
@@ -746,9 +847,25 @@ export function _buildRenderableEntityBlueprints(dungeonData = {}, activeRoomId 
     }
 
     const metadata = _isPlainObject(entity?.state?.metadata) ? entity.state.metadata : {};
-    const rawType = String(entity?.entity_type || entity?.entityType || '').trim().toLowerCase();
-    const entityType = _normalizeRenderableEntityType(rawType, entity?.entity_ref?.content_type, metadata);
-    const contentId = String(entity?.entity_ref?.content_id || '').trim();
+    const rawType = String(
+      entity?.entity_type
+      || entity?.entityType
+      || (placementFamily === 'actor' ? 'npc' : '')
+    ).trim().toLowerCase();
+    const fallbackCategory = String(
+      entity?.entity_ref?.content_type
+      || placementFamily
+      || metadata?.category
+      || metadata?.type
+      || ''
+    ).trim().toLowerCase();
+    const entityType = _normalizeRenderableEntityType(rawType, fallbackCategory, metadata);
+    const contentId = String(
+      entity?.entity_ref?.content_id
+      || entity?.content_id
+      || entity?.definition_ref?.definition_id
+      || ''
+    ).trim();
     const definition = contentId ? (objectDefinitions[contentId] || {}) : {};
     const instanceId = String(entity?.entity_instance_id || entity?.instance_id || entity?.id || '').trim()
       || `payload-entity:${roomId}:${q}:${r}:${contentId || rawType || 'unknown'}`;

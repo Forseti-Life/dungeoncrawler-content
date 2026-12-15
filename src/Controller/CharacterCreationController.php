@@ -3,7 +3,6 @@
 namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -12,16 +11,10 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  */
 class CharacterCreationController extends ControllerBase {
 
-  protected CharacterManager $characterManager;
-
-  public function __construct(CharacterManager $character_manager) {
-    $this->characterManager = $character_manager;
-  }
+  public function __construct() {}
 
   public static function create(ContainerInterface $container) {
-    return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
-    );
+    return new static();
   }
 
   /**

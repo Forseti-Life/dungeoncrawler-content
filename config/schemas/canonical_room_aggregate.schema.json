@@ -78,8 +78,8 @@
         "q": {"type": "integer", "minimum": -1000, "maximum": 1000},
         "r": {"type": "integer", "minimum": -1000, "maximum": 1000},
         "terrain_type": {"$ref": "#/$defs/terrain"},
-        "elevation_ft": {"type": "integer", "minimum": -50, "maximum": 200},
-        "floor_bottom_elevation_ft": {"type": "integer", "minimum": -50, "maximum": 200, "description": "Bottom surface elevation of the floor; elevation_ft is its top surface."},
+        "elevation_ft": {"type": "integer", "minimum": -20, "maximum": 20},
+        "floor_bottom_elevation_ft": {"type": "integer", "minimum": -20, "maximum": 20, "description": "Bottom surface elevation of the floor; elevation_ft is its top surface."},
         "lighting": {"enum": ["bright_light", "dim_light", "darkness", "magical_darkness"]},
         "h3_index_res14": {"type": "string", "pattern": "^[a-f0-9]+$"},
         "metadata": {"type": "object"}

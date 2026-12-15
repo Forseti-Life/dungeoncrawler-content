@@ -396,7 +396,7 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
       $this->fail('Oversized work must not execute.');
     }
     catch (\DomainException $exception) {
-      $this->assertSame('storyline_work_step_patch_too_large:0', $exception->getMessage());
+      $this->assertStringStartsWith('storyline_work_step_patch_too_large:0:11:', $exception->getMessage());
     }
     $this->assertSame(0, $state->applied);
   }
@@ -556,6 +556,35 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
     $this->assertSame(1, $skipped['work_progress']['step']);
     $this->assertSame(['Arrival fork'], $skipped['work_progress']['skipped_labels']);
     $this->assertNull($store->get($args['job_id'])['last_failure'] ?? NULL);
+  }
+
+  public function testCollectionPatchRetryTellsProducerToUseSet(): void {
+    [$service, $state, $parser, , $drafts] = $this->fixture();
+    $attempt = 0;
+    $drafts->method('planDraftOperations')->willReturnCallback(static function () use (&$attempt) {
+      if (++$attempt === 1) {
+        throw new StorylineDraftValidationException('storyline_draft_operation_collection_required:0', []);
+      }
+      return [];
+    });
+    $parser->expects($this->exactly(2))->method('parse')->willReturnCallback(function ($instruction, $snapshot) use ($state) {
+      if ($snapshot['bounded_work_step']['previous_rejected_attempt'] !== NULL) {
+        $this->assertStringContainsString(
+          'Use type "set" with the exact object path',
+          $instruction,
+        );
+      }
+      return $this->intent($state->draft['revision']);
+    });
+    $args = $service->plan('draft-original', 3, $this->steps())['proposed_execution']['arguments'];
+    try {
+      $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+      $this->fail('Invalid collection patch must stop this request.');
+    }
+    catch (StorylineDraftValidationException) {
+    }
+    $result = $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+    $this->assertSame(1, $result['work_progress']['step']);
   }
 
   /**

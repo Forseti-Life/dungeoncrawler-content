@@ -11,7 +11,7 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Controller\CharacterCreationStepController;
 use Drupal\dungeoncrawler_content\Form\CharacterCreationStepForm;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -36,8 +36,8 @@ class CharacterCreationStepControllerTest extends TestCase {
         'lifecycle_state' => $lifecycle, 'status' => 0, 'character_data' => '{"step":3}',
       ])->execute();
     }
-    $manager = $this->createMock(CharacterManager::class);
-    $manager->method('loadCharacter')->willReturnCallback(static fn(int $id): object => $database
+    $repository = $this->createMock(CharacterRepository::class);
+    $repository->method('loadCharacter')->willReturnCallback(static fn(int $id): object => $database
       ->select('dc_campaign_characters', 'c')->fields('c')->condition('id', $id)->execute()->fetchObject());
     $account = $this->createMock(AccountInterface::class);
     $account->method('id')->willReturn(7);
@@ -49,7 +49,7 @@ class CharacterCreationStepControllerTest extends TestCase {
     $container->set('string_translation', $this->createMock(\Drupal\Core\StringTranslation\TranslationInterface::class));
     $container->set('url_generator', $urls);
     \Drupal::setContainer($container);
-    $controller = new CharacterCreationStepController($manager, $this->createMock(CsrfTokenGenerator::class), $database);
+    $controller = new CharacterCreationStepController($repository, $this->createMock(CsrfTokenGenerator::class), $database);
     foreach ([0 => 10, 4 => 20, 5 => 30] as $campaign => $expected) {
       $response = $controller->start(new Request($campaign > 0 ? ['campaign_id' => $campaign] : []));
       parse_str((string) parse_url($response->getTargetUrl(), PHP_URL_QUERY), $query);
@@ -59,9 +59,8 @@ class CharacterCreationStepControllerTest extends TestCase {
   }
 
   private function controller(bool $csrf_valid = TRUE, ?object $record = NULL): CharacterCreationStepController {
-    $manager = $this->createMock(CharacterManager::class);
-    $manager->method('loadCharacter')->willReturn($record);
-    $manager->expects($this->never())->method('updateCharacter');
+    $repository = $this->createMock(CharacterRepository::class);
+    $repository->method('loadCharacter')->willReturn($record);
     $csrf = $this->createMock(CsrfTokenGenerator::class);
     $csrf->method('validate')->willReturn($csrf_valid);
     $account = $this->createMock(AccountInterface::class);
@@ -69,7 +68,7 @@ class CharacterCreationStepControllerTest extends TestCase {
     $container = new ContainerBuilder();
     $container->set('current_user', $account);
     \Drupal::setContainer($container);
-    return new CharacterCreationStepController($manager, $csrf, $this->createMock(Connection::class));
+    return new CharacterCreationStepController($repository, $csrf, $this->createMock(Connection::class));
   }
 
   public function testMissingCsrfCannotReachFormSubmission(): void {

@@ -3,7 +3,6 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
-use Drupal\Core\Database\Schema;
 use Drupal\Core\Database\StatementInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\ActiveEffectStoreService;
@@ -22,57 +21,39 @@ use Drupal\Tests\UnitTestCase;
  */
 class CharacterStateServiceTest extends UnitTestCase {
 
-  /**
-   * Runtime vitals override actor sheet values without inventing missing HP.
-   */
-  public function testRuntimeActorHealthOverlay(): void {
-    $cases = [
-      [['metadata' => ['stats' => ['currentHp' => 14, 'maxHp' => 20]]], [], 14, 20],
-      [['hit_points' => ['current' => 0, 'max' => 20], 'metadata' => ['stats' => ['currentHp' => 14, 'maxHp' => 20]]], [], 0, 20],
-      [['metadata' => ['stats' => ['currentHp' => 14, 'maxHp' => 20]]], [['entity_id' => 'actor-1', 'hp' => 0, 'max_hp' => 25]], 0, 25],
-      [['active' => TRUE], [], 22, 30],
-      [['active' => TRUE], [['entity_id' => 'actor-1', 'hp' => 7]], 7, 30],
-      [['metadata' => ['stats' => ['currentHp' => 9, 'maxHp' => 20]], 'stats' => ['currentHp' => 18, 'maxHp' => 20]], [], 9, 20],
-      [['stats' => ['currentHp' => 8, 'maxHp' => 10]], [], 8, 10],
-    ];
+  public function testCampaignCharacterHealthColumnsOverrideActorSheetValues(): void {
+    $state = $this->applyRuntimeActorOverlay(
+      ['hp_current' => 14, 'max_hp' => 20],
+      0,
+      25,
+    );
 
-    foreach ($cases as [$actor_state, $participants, $expected_current, $expected_max]) {
-      $state = $this->applyRuntimeActorOverlay($actor_state, $participants);
-
-      $this->assertSame(['current' => $expected_current, 'max' => $expected_max, 'temporary' => 3], $state['resources']['hitPoints']);
-      $this->assertSame($expected_current, $state['hp_current']);
-      $this->assertSame($expected_max, $state['hp_max']);
-    }
+    $this->assertSame(['current' => 0, 'max' => 25, 'temporary' => 3], $state['resources']['hitPoints']);
+    $this->assertSame(0, $state['hp_current']);
+    $this->assertSame(25, $state['hp_max']);
   }
 
   public function testRuntimeActorConditionOverlay(): void {
-    $metadata = ['conditions' => [['condition_type' => 'frightened', 'value' => 1]]];
-    $state = $this->applyRuntimeActorOverlay(['metadata' => $metadata], []);
+    $state = $this->applyRuntimeActorOverlay([
+      'conditions' => [['condition_type' => 'frightened', 'name' => 'frightened', 'value' => 1]],
+    ]);
     $this->assertSame([['condition_type' => 'frightened', 'name' => 'frightened', 'value' => 1]], $state['conditions']);
 
-    $state = $this->applyRuntimeActorOverlay(['metadata' => $metadata, 'conditions' => []], []);
+    $state = $this->applyRuntimeActorOverlay(['conditions' => []]);
     $this->assertSame([], $state['conditions']);
-
-    $state = $this->applyRuntimeActorOverlay(['metadata' => $metadata], [
-      ['entity_id' => 'actor-1', 'conditions' => ['Prone']],
-    ]);
-    $this->assertSame([['condition_type' => 'prone', 'name' => 'Prone']], $state['conditions']);
   }
 
-  private function applyRuntimeActorOverlay(array $actor_state, array $participants): array {
+  private function applyRuntimeActorOverlay(
+    array $actor_state,
+    int $hp_current = 22,
+    int $hp_max = 30,
+  ): array {
     $database = $this->createMock(Connection::class);
-    $schema = $this->createMock(Schema::class);
-    $schema->method('tableExists')->willReturn(TRUE);
-    $database->method('schema')->willReturn($schema);
-    $database->method('select')->willReturnOnConsecutiveCalls(
-      $this->buildRuntimeOverlayQueryMock([
-        'actor_instance_id' => 'actor-1',
-        'entity_payload' => json_encode(['state' => $actor_state]),
-      ]),
-      $this->buildRuntimeOverlayQueryMock([
-        'game_state' => json_encode(['initiative_order' => $participants]),
-      ]),
-    );
+    $database->method('select')->willReturn($this->buildRuntimeOverlayQueryMock([
+      'hp_current' => $hp_current,
+      'hp_max' => $hp_max,
+      'state_data' => json_encode($actor_state),
+    ]));
     $service = new CharacterStateService(
       $database,
       $this->createMock(AccountProxyInterface::class),

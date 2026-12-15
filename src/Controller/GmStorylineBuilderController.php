@@ -671,10 +671,11 @@ TWIG,
             <div><dt>Validity</dt><dd data-storyline-status-validity>No draft</dd></div>
             <div><dt>Linked-object publication</dt><dd data-storyline-status-attestation>Not evaluated</dd></div>
             <div><dt>Current focus</dt><dd data-storyline-status-focus>Stage 1</dd></div>
-            <div><dt>Objects</dt><dd data-storyline-status-counts>0 scenes · 0 actors · 0 rooms</dd></div>
+            <div><dt>Objects</dt><dd data-storyline-status-counts>0 scenes · 0 actors · 0 placed rooms</dd></div>
           </dl>
-          <p><a data-editor-warning-review hidden>Review warnings</a></p>
-          <p class="gm-storyline-status__label"><strong>Minimum content still needed</strong></p>
+          <p class="gm-storyline-status__label"><strong>Pending publication</strong></p>
+          <ul data-storyline-status-pending><li>No draft objects are pending publication.</li></ul>
+          <p class="gm-storyline-status__label"><strong>Recommended Content</strong></p>
           <ul data-storyline-status-missing><li>Create or load a draft.</li></ul>
         </div>';
 
@@ -1088,7 +1089,7 @@ HTML;
     ]);
     $environment_target_type_options = $this->renderSelectOptions([
       StorylineManagerService::STORYLINE_BRANCH_ENVIRONMENT_TARGET_TYPES[0] => 'Room',
-      StorylineManagerService::STORYLINE_BRANCH_ENVIRONMENT_TARGET_TYPES[1] => 'Dungeon',
+      StorylineManagerService::STORYLINE_BRANCH_ENVIRONMENT_TARGET_TYPES[1] => 'District',
       StorylineManagerService::STORYLINE_BRANCH_ENVIRONMENT_TARGET_TYPES[2] => 'Location',
       StorylineManagerService::STORYLINE_BRANCH_ENVIRONMENT_TARGET_TYPES[3] => 'World',
     ]);
@@ -1490,21 +1491,21 @@ HTML;
           <h4>Linked districts and sites</h4>
           <ul data-storyline-district-links><li>No districts or sites linked to this storyline.</li></ul>
           <div class="gm-storyline-wizard__collection" data-collection="dungeon_entries">
-            <div class="gm-storyline-wizard__collection-header"><h4>Dungeons</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="dungeon_entries">Add dungeon</button></div>
+            <div class="gm-storyline-wizard__collection-header"><h4>Districts</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="dungeon_entries">Add district</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="dungeon_entries"></div>
             <template data-row-template="dungeon_entries"><div class="gm-storyline-wizard__row">
-              <input type="text" class="form-text" placeholder="Dungeon ID" data-col-field="dungeon_id">
-              <input type="text" class="form-text" placeholder="Chapter ID" aria-label="Dungeon chapter ID" data-col-field="chapter_id">
+              <input type="text" class="form-text" placeholder="District ID" data-col-field="dungeon_id">
+              <input type="text" class="form-text" placeholder="Chapter ID" aria-label="District chapter ID" data-col-field="chapter_id">
               <input type="text" class="form-text" placeholder="Purpose" data-col-field="purpose">
               <input type="text" class="form-text" placeholder="Entrance room" data-col-field="entrance_room">
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>
           <div class="gm-storyline-wizard__collection" data-collection="room_entries">
-            <div class="gm-storyline-wizard__collection-header"><h4>Rooms</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="room_entries">Add room</button></div>
+            <div class="gm-storyline-wizard__collection-header"><h4>Room placements</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="room_entries">Add room placement</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="room_entries"></div>
             <template data-row-template="room_entries"><div class="gm-storyline-wizard__row">
-              <input type="text" class="form-text" placeholder="Dungeon ID" data-col-field="dungeon_id">
+              <input type="text" class="form-text" placeholder="District ID" data-col-field="dungeon_id">
               <input type="text" class="form-text" placeholder="Chapter ID" aria-label="Room chapter ID" data-col-field="chapter_id">
               <input type="text" class="form-text" placeholder="Scene ID" aria-label="Room scene ID" data-col-field="scene_id">
               <input type="text" class="form-text" placeholder="Room ID" data-col-field="room_id">

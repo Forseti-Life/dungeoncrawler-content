@@ -675,7 +675,14 @@ final class StorylineCampaignAttachmentService {
         $campaign_id,
         $storyline,
         is_array($decisions['actors'] ?? NULL) ? $decisions['actors'] : [],
-        $this->collectRoomMappings((array) $plan['operations']),
+        array_column(array_values(array_filter(
+          (array) $plan['operations'],
+          static fn(array $operation): bool => in_array(
+            (string) ($operation['operation'] ?? ''),
+            ['instantiate_published_dungeon', 'reuse_published_dungeon'],
+            TRUE
+          )
+        )), 'runtime_dungeon_id', 'source_id'),
         $this->currentUser ?? \Drupal::currentUser(),
       );
       $attachment = [
@@ -700,7 +707,14 @@ final class StorylineCampaignAttachmentService {
             TRUE
           )
         ))),
-        'room_mappings' => $this->collectRoomMappings((array) $plan['operations']),
+        'district_mappings' => array_column(array_values(array_filter(
+          (array) $plan['operations'],
+          static fn(array $operation): bool => in_array(
+            (string) ($operation['operation'] ?? ''),
+            ['instantiate_published_dungeon', 'reuse_published_dungeon'],
+            TRUE
+          )
+        )), 'runtime_dungeon_id', 'source_id'),
         'actor_mappings' => is_array($decisions['actors'] ?? NULL) ? $decisions['actors'] : [],
         'attached_at' => time(),
       ];

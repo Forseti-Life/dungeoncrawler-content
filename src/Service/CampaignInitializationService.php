@@ -115,6 +115,7 @@ class CampaignInitializationService {
     ?StorylineRealizationService $storyline_realization = NULL,
     ?StorylineInstitutionRealizationService $storyline_institution_realization = NULL,
     ?PublishedDistrictCopyService $published_district_copy = NULL,
+    protected ?\Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue $forestCaveDistrictQueue = NULL,
   ) {
     $this->database = $database;
     $this->uuid = $uuid;
@@ -171,6 +172,9 @@ class CampaignInitializationService {
     $source = $this->normalizeCampaignSource($source, $theme);
     if ($source['kind'] === 'published_dungeon') {
       return $this->initializeCampaignFromPublishedDungeon($uid, $name, $difficulty, $source);
+    }
+    if ($source['kind'] === 'forest_cave') {
+      return $this->initializeForestCaveCampaign($uid, $name, $difficulty, $source);
     }
     $theme = (string) $source['theme'];
     $now = $this->time->getRequestTime();
@@ -373,6 +377,60 @@ class CampaignInitializationService {
   }
 
   /**
+   * Create a fresh opt-in campaign, failing closed until its district is ready.
+   */
+  private function initializeForestCaveCampaign(int $uid, string $name, string $difficulty, array $source): int {
+    if ($this->forestCaveDistrictQueue === NULL) {
+      throw new \RuntimeException('forest_cave_district_queue_unavailable');
+    }
+    $now = (int) $this->time->getRequestTime();
+    $campaign_name = trim($name) !== '' ? trim($name) : 'Forest Campaign';
+    $operation = $this->uuid->generate();
+    $profile = [
+      'content_profile_id' => 'forest-cave-generated-v1',
+      'starter_profile_id' => 'forest-cave-generated-v1',
+      'launch_policy' => ['default_active_dungeon_id' => '', 'default_active_room_id' => '', 'runtime_fallback_mode' => 'campaign_profile_only'],
+      'narrative_hub_policy' => ['primary_room_id' => '', 'primary_contact_actor_id' => NULL, 'quest_completion_room_id' => '', 'fallback_mode' => 'campaign_profile'],
+    ];
+    $transaction = $this->database->startTransaction('forest_cave_campaign_init');
+    try {
+      $campaign_id = $this->createCampaign($uid, $campaign_name, 'forest', $difficulty, $now, $profile);
+      if ($campaign_id <= 0) {
+        throw new \RuntimeException('forest_cave_campaign_creation_failed');
+      }
+      $this->claimInitializationStep($campaign_id, $operation, self::INIT_STEP_BOOTSTRAP, $now);
+      $status = $this->forestCaveDistrictQueue->provisionInitial(
+        $campaign_id, $source['world_id'], $source['district_h3'], $source['seed'],
+        $source['party_level'], $source['population_rule'],
+      );
+      $runtime = (string) $status['runtime_district_id'];
+      $profile['starter_runtime_room_id'] = $runtime;
+      $profile['launch_policy']['default_active_dungeon_id'] = $runtime;
+      $profile['launch_policy']['default_active_room_id'] = $runtime;
+      $profile['narrative_hub_policy']['primary_room_id'] = $runtime;
+      $profile['narrative_hub_policy']['quest_completion_room_id'] = $runtime;
+      $this->persistCampaignActiveState($campaign_id, $runtime, $runtime, $now, $profile);
+      $this->bootstrapChatSessions($campaign_id, $campaign_name, $runtime, $runtime, 'Forest district', 'A forest of old trees and mossy ground.');
+      $details = [
+        'source_kind' => 'forest_cave',
+        'runtime_dungeon_id' => $runtime,
+        'runtime_active_room_id' => $runtime,
+        'starter_room_id' => $runtime,
+        'operation_uuid' => $operation,
+        'launch_slice_room_ids' => [$runtime],
+      ];
+      $this->completeInitializationStep($campaign_id, self::INIT_STEP_BOOTSTRAP, $now, $details);
+      $this->persistCampaignInitPhase($campaign_id, self::INIT_PHASE_STRUCTURAL_READY, $details, $now);
+      unset($transaction);
+      return $campaign_id;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
+
+  /**
    * Initialize a campaign from a current published canonical dungeon version.
    *
    * @param array{kind:string,dungeon_id:string,version_id?:string,storyline_template_id?:string,module_release_id?:string,module_id?:string,module_version?:string,module_archive_sha256?:string} $source
@@ -453,12 +511,6 @@ class CampaignInitializationService {
         static fn(array $room): string => (string) $room['room_id'],
         $room_context['rooms']
       )));
-      $starting_room_mappings = [(string) $entrance_placement['room_id'] => $entrance_room_id];
-      if (($aggregate['kind'] ?? 'dungeon') === 'district') {
-        foreach ((array) $aggregate['room_placements'] as $placement) {
-          $starting_room_mappings[(string) $placement['room_id']] = $entrance_room_id;
-        }
-      }
       unset($room_context, $published, $aggregate, $connections);
 
       if ($module_quest !== NULL) {
@@ -535,9 +587,7 @@ class CampaignInitializationService {
           $storyline_template_id,
           (string) $source['dungeon_id'],
           $runtime_dungeon_id,
-          (string) $entrance_placement['room_id'],
-          $entrance_room_id,
-          $starting_room_mappings
+          [$source['dungeon_id'] => $runtime_dungeon_id],
         );
       }
 
@@ -623,17 +673,9 @@ class CampaignInitializationService {
         $campaign_id,
         (string) $package['source_dungeon_id'],
       );
-      $entrance_room_id = (string) $copy['active_room_id'];
+      $entrance_room_id = (string) $copy['district_id'];
       $this->logTrustedCopyStage($operation_uuid, $campaign_id, $phase, $stage_started_at);
       $stage_started_at = hrtime(TRUE);
-
-      $starting_room_mappings = [];
-      foreach ((array) ($aggregate['room_placements'] ?? []) as $placement) {
-        if (is_array($placement) && trim((string) ($placement['room_id'] ?? '')) !== '') {
-          $starting_room_mappings[(string) $placement['room_id']] = $entrance_room_id;
-        }
-      }
-      $source_room_id = (string) ($entrance_placement['room_id'] ?? '');
 
       $phase = 'seed_campaign_mutable_state';
       if ($module_quest !== NULL) {
@@ -683,9 +725,7 @@ class CampaignInitializationService {
           $storyline_template_id,
           (string) $package['source_dungeon_id'],
           $runtime_dungeon_id,
-          $source_room_id,
-          $entrance_room_id,
-          $starting_room_mappings,
+          [$package['source_dungeon_id'] => $runtime_dungeon_id],
         );
         $this->logTrustedCopyStage($operation_uuid, $campaign_id, $phase, $stage_started_at);
       }
@@ -719,8 +759,7 @@ class CampaignInitializationService {
           'starter_room_id' => $entrance_room_id,
           'operation_uuid' => $operation_uuid,
           'launch_slice_room_ids' => [$entrance_room_id],
-          'starter_canonical_graph_version' => (string) $package['source_version_id'],
-          'starter_campaign_graph_version' => (string) $copy['campaign_graph_version'],
+          'source_version_id' => (string) $package['source_version_id'],
           'trusted_copy' => TRUE,
         ],
         $now,
@@ -769,9 +808,7 @@ class CampaignInitializationService {
     string $template_id,
     string $source_dungeon_id,
     string $runtime_dungeon_id,
-    string $source_room_id,
-    string $runtime_room_id,
-    array $room_mappings,
+    array $district_mappings,
   ): void {
     if ($this->storylineManager === NULL) {
       throw new \RuntimeException('Starting a storyline requires the storyline manager.');
@@ -783,7 +820,7 @@ class CampaignInitializationService {
     $data = $template['template_data'] ?? NULL;
     if (!is_array($data)
       || StorylineRealizationService::primaryEntryDungeonId($data) !== $source_dungeon_id
-      || ($data['metadata']['generated_outline']['entry_point']['primary_location_id'] ?? NULL) !== $source_room_id) {
+      || ($data['metadata']['generated_outline']['entry_point']['primary_location_id'] ?? NULL) !== $source_dungeon_id) {
       throw new \RuntimeException('The starting storyline entry does not match the district entrance.');
     }
     $storyline = $this->storylineManager->instantiateStorylineTemplate($campaign_id, $template_id, [
@@ -797,18 +834,17 @@ class CampaignInitializationService {
     $storyline = $this->storylineManager->realizeCampaignStorylineActors(
       $campaign_id,
       $storyline,
-      $room_mappings
+      $district_mappings
     );
     $storyline = $this->storylineManager->recordCampaignAttachment($campaign_id, $storyline_id, [
       'schema_version' => 'storyline-campaign-attachment-v2',
-      'storyline_hook_source_room_id' => $source_room_id,
-      'storyline_hook_room_id' => $runtime_room_id,
-      'storyline_hook_dungeon_id' => $runtime_dungeon_id,
+      'storyline_hook_source_district_id' => $source_dungeon_id,
+      'storyline_hook_district_id' => $runtime_dungeon_id,
       'dungeons' => [[
         'source_dungeon_id' => $source_dungeon_id,
         'runtime_dungeon_id' => $runtime_dungeon_id,
       ]],
-      'room_mappings' => $room_mappings,
+      'district_mappings' => $district_mappings,
       'actor_mappings' => [],
       'attached_at' => time(),
     ]);
@@ -970,15 +1006,15 @@ class CampaignInitializationService {
         ->fetchField();
       $dungeon_data = json_decode((string) $row, TRUE, 512, JSON_THROW_ON_ERROR);
       $room_context = [
-        'rooms' => $copy['rooms'],
-        'rooms_by_placement_id' => $copy['rooms_by_placement_id'],
+        'district' => is_array($dungeon_data['district'] ?? NULL) ? $dungeon_data['district'] : [],
+        'district_id' => (string) $copy['district_id'],
       ];
       return [
         'published' => $published,
         'runtime_dungeon_id' => $runtime_dungeon_id,
         'dungeon_data' => $dungeon_data,
-        'rooms' => $copy['rooms'],
-        'rooms_by_placement_id' => $copy['rooms_by_placement_id'],
+        'district' => $room_context['district'],
+        'district_id' => $room_context['district_id'],
         'connections' => [],
         'room_context' => $room_context,
       ];
@@ -1214,6 +1250,24 @@ class CampaignInitializationService {
     }
 
     $kind = strtolower(trim((string) ($source['kind'] ?? '')));
+    if ($kind === 'forest_cave') {
+      foreach (['world_id', 'district_h3', 'seed', 'population_rule'] as $field) {
+        if (!is_string($source[$field] ?? NULL) || $source[$field] === '' || trim($source[$field]) !== $source[$field]) {
+          throw new \InvalidArgumentException('forest_cave_source_invalid:' . $field);
+        }
+      }
+      if (!is_int($source['party_level'] ?? NULL)) {
+        throw new \InvalidArgumentException('forest_cave_source_invalid:party_level');
+      }
+      return [
+        'kind' => 'forest_cave',
+        'world_id' => $source['world_id'],
+        'district_h3' => $source['district_h3'],
+        'seed' => $source['seed'],
+        'party_level' => $source['party_level'],
+        'population_rule' => $source['population_rule'],
+      ];
+    }
     if ($kind === 'theme') {
       $selected_theme = trim((string) ($source['theme'] ?? $theme));
       if ($selected_theme === '') {

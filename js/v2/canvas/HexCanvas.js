@@ -42,6 +42,10 @@
 
 /* global PIXI */
 
+const MIN_VISUAL_ELEVATION_FT = -20;
+const MAX_VISUAL_ELEVATION_FT = 20;
+const ELEVATION_SCREEN_PX_PER_FT = 0.75;
+
 export class HexCanvas {
   /**
    * @param {HTMLElement} container
@@ -127,6 +131,7 @@ export class HexCanvas {
     this._hoverHexTooltipText = null;
     this._movementBandOverlay = null;
     this._sourceMapSerial = 0;
+    this._hexVisualOffsets = new Map();
   }
 
   // ---------------------------------------------------------------------------
@@ -145,6 +150,20 @@ export class HexCanvas {
     this._setupPanZoom();
     this._contextMenuHandler = (event) => {
       event.preventDefault();
+      const rect = this.app?.view?.getBoundingClientRect?.();
+      const screen = this.app?.renderer?.screen;
+      if (!rect || !screen || rect.width <= 0 || rect.height <= 0) return;
+      const globalX = (event.clientX - rect.left) * (screen.width / rect.width);
+      const globalY = (event.clientY - rect.top) * (screen.height / rect.height);
+      const axial = this.globalToAxial(globalX, globalY);
+      if (axial) {
+        this.bus.emit('canvas:hex-contextmenu', {
+          q: axial.q,
+          r: axial.r,
+          clientX: event.clientX,
+          clientY: event.clientY,
+        });
+      }
     };
     this.app?.view?.addEventListener('contextmenu', this._contextMenuHandler);
     this.generateHexGrid();
@@ -354,7 +373,7 @@ export class HexCanvas {
     if (!worldPoint) {
       return null;
     }
-    return this.pixelToAxial(worldPoint.x, worldPoint.y);
+    return this.pixelToVisualAxial(worldPoint.x, worldPoint.y);
   }
 
   /**
@@ -420,6 +439,7 @@ export class HexCanvas {
   generateHexGrid() {
     if (!this.hexContainer) return;
 
+    this.hexContainer.sortableChildren = true;
     this._stairHexesByRoom = new Map();
     this._renderedRoomCellPositions = new Map();
     const roomHexes = _getRoomHexes(this.currentRoom);
@@ -434,6 +454,7 @@ export class HexCanvas {
     this._geographicHoverGraphic = null;
     this.backgroundContainer?.removeChildren().forEach((child) => child.destroy({ children: true }));
     const previousHexes = this.hexContainer.removeChildren();
+    this._hexVisualOffsets.clear();
     this.gridContainer.removeChildren().forEach((child) => child.destroy({ children: true }));
     this.propsContainer?.removeChildren().forEach((child) => child.destroy({ children: true }));
     this._hideHexHoverInfo();
@@ -442,6 +463,7 @@ export class HexCanvas {
       this._renderHexGrid(mapSerial);
     }
     finally {
+      this.hexContainer.sortChildren?.();
       this._crossFadeHexes(previousHexes);
     }
     this.bus?.emit('canvas:grid-rendered', { mapSerial });
@@ -477,7 +499,8 @@ export class HexCanvas {
 
     if (roomHexes.length) {
       if (Number(this.config.batchRoomHexesAt || 0) > 0
-        && roomHexes.length >= Number(this.config.batchRoomHexesAt)) {
+        && roomHexes.length >= Number(this.config.batchRoomHexesAt)
+        && roomHexes.every((hex) => Number(hex?.elevation_ft || 0) === 0)) {
         this._renderRoomHexBatches(roomHexes, hexSize);
         if (aligned) {
           this._renderSourceMap(sourceMap, roomHexes, mapSerial);
@@ -675,6 +698,7 @@ export class HexCanvas {
         layer.closePath();
       });
       layer.endFill();
+      layer.zIndex = Number.MAX_SAFE_INTEGER;
       layer.eventMode = 'static';
       this.hexContainer.addChild(layer);
     });
@@ -931,6 +955,8 @@ export class HexCanvas {
     lines.forEach(([fromCell, toCell, passable]) => {
       const from = this.axialToPixel(fromCell.q, fromCell.r, hexSize);
       const to = this.axialToPixel(toCell.q, toCell.r, hexSize);
+      from.y += this.elevationVisualOffset(fromCell.roomHex?.elevation_ft);
+      to.y += this.elevationVisualOffset(toCell.roomHex?.elevation_ft);
       if (passable) {
         overlay.lineStyle(3, 0x22c55e, 0.75);
         overlay.moveTo(from.x, from.y);
@@ -959,6 +985,7 @@ export class HexCanvas {
         midpointY - perpendicularY * halfEdge
       );
     });
+    overlay.zIndex = Number.MAX_SAFE_INTEGER;
     this.hexContainer.addChild(overlay);
   }
 
@@ -1013,6 +1040,8 @@ export class HexCanvas {
         }
         const from = this.axialToPixel(q, r, hexSize);
         const to = this.axialToPixel(q + dq, r + dr, hexSize);
+        from.y += this.elevationVisualOffset(fromElevation);
+        to.y += this.elevationVisualOffset(neighborElevation);
         const deltaX = to.x - from.x;
         const deltaY = to.y - from.y;
         const distance = Math.hypot(deltaX, deltaY);
@@ -1031,6 +1060,7 @@ export class HexCanvas {
         );
       });
     });
+    overlay.zIndex = Number.MAX_SAFE_INTEGER;
     this.hexContainer.addChild(overlay);
   }
 
@@ -1224,7 +1254,7 @@ export class HexCanvas {
     art.scale.set(Math.max((x1 - x0) / map.width_px, (y1 - y0) / map.height_px));
     const mask = new PIXI.Graphics();
     roomHexes.filter((hex) => hex.is_visible !== false && hex.is_discovered !== false).forEach((hex) => {
-      const center = this.axialToPixel(Number(hex.q), Number(hex.r));
+      const center = this.hexVisualPosition(Number(hex.q), Number(hex.r));
       mask.beginFill(0xffffff);
       mask.drawPolygon(this._createHexPolygonPoints(center.x, center.y, this.config.hexSize));
       mask.endFill();
@@ -1242,6 +1272,7 @@ export class HexCanvas {
     } catch (error) {
       if (serial !== this._sourceMapSerial) return;
       this.hexContainer.removeChildren().forEach((child) => child.destroy({ children: true }));
+      this._hexVisualOffsets.clear();
       roomHexes.forEach((hex) => this._createHex(
         Number(hex.q), Number(hex.r), this.config.hexSize,
         _resolveHexStyleForCanvas(_resolveRoomHexStyle(hex), this.config), hex,
@@ -1277,7 +1308,7 @@ export class HexCanvas {
 
     const mask = new PIXI.Graphics();
     roomHexes.filter((hex) => hex.is_visible !== false && hex.is_discovered !== false).forEach((hex) => {
-      const center = this.axialToPixel(Number(hex.q), Number(hex.r));
+      const center = this.hexVisualPosition(Number(hex.q), Number(hex.r));
       mask.beginFill(0xffffff);
       mask.drawPolygon(this._createHexPolygonPoints(center.x, center.y, this.config.hexSize));
       mask.endFill();
@@ -1298,6 +1329,7 @@ export class HexCanvas {
    * @param {number} hexSize
    */
   _renderMapAggregate(map, hexSize) {
+    this.hexContainer.sortableChildren = true;
     const occupancy = map.occupancy || {};
     const placementLabelAnchors = [];
     const orderedPlacements = [...map.placements].sort((a, b) =>
@@ -1316,7 +1348,7 @@ export class HexCanvas {
         }
         const center = this.axialToPixel(q, r, hexSize);
         sumX += center.x;
-        sumY += center.y;
+        sumY += center.y + this.elevationVisualOffset(hex?.elevation_ft);
         count += 1;
         const claimants = occupancy[`${q}:${r}`];
         const overlapping = Array.isArray(claimants) && claimants.length > 1;
@@ -1357,6 +1389,7 @@ export class HexCanvas {
         });
       }
     });
+    this.hexContainer.sortChildren?.();
 
     if (!this.propsContainer) {
       return;
@@ -1372,6 +1405,8 @@ export class HexCanvas {
       }
       const a = this.axialToPixel(Number(from.q), Number(from.r), hexSize);
       const b = this.axialToPixel(Number(to.q), Number(to.r), hexSize);
+      a.y += this.elevationVisualOffset(from?.elevation_ft);
+      b.y += this.elevationVisualOffset(to?.elevation_ft);
       overlay.lineStyle(3, link?.kind === 'secret_door' ? 0xa855f7 : 0xf8fafc, 0.9);
       overlay.moveTo(a.x, a.y);
       overlay.lineTo(b.x, b.y);
@@ -1424,7 +1459,8 @@ export class HexCanvas {
       // Edge e faces EDGE_DIRECTIONS[e]; marker sits on that edge's midpoint.
       const angle = (Math.PI / 3) * edge + Math.PI / 6;
       const x = center.x + Math.cos(angle) * hexSize * 0.8;
-      const y = center.y + Math.sin(angle) * hexSize * 0.8;
+      const elevationOffset = this.elevationVisualOffset(port?.elevation_ft);
+      const y = center.y + elevationOffset + Math.sin(angle) * hexSize * 0.8;
       const isEntry = port?.kind === 'entry';
       const color = isEntry ? 0x38bdf8 : (port?.linked ? 0x22c55e : 0xf59e0b);
       const marker = new PIXI.Graphics();
@@ -1571,6 +1607,7 @@ export class HexCanvas {
     if (this._movementBandOverlay?.parent) {
       this._movementBandOverlay.parent.removeChild(this._movementBandOverlay);
     }
+
     this._movementBandOverlay?.destroy?.({ children: true });
     this._movementBandOverlay = null;
   }
@@ -1599,6 +1636,8 @@ export class HexCanvas {
           return;
         }
         const pos = this.axialToPixel(q, r, this.config.hexSize);
+        const offsetY = this._hexVisualOffsets.get(`${q}:${r}`) || 0;
+        pos.y += offsetY;
         overlay.beginFill(fill, alpha);
         overlay.lineStyle(2, line, Math.min(1, alpha + 0.2));
         overlay.drawPolygon(this._createHexPolygonPoints(pos.x, pos.y, this.config.hexSize * 0.92));
@@ -1764,6 +1803,61 @@ export class HexCanvas {
     return this.roundAxial(q, r);
   }
 
+  pixelToVisualAxial(x, y, size = this.config.hexSize) {
+    const children = this.hexContainer?.children || [];
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const hex = children[index];
+      const q = Number(hex?.hexData?.q);
+      const r = Number(hex?.hexData?.r);
+      if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r)) {
+        continue;
+      }
+      const localX = Number(x) - Number(hex.x);
+      const absoluteX = Math.abs(localX);
+      if (absoluteX > size) {
+        continue;
+      }
+      const halfHeight = absoluteX <= size / 2
+        ? Math.sqrt(3) / 2 * size
+        : Math.sqrt(3) * (size - absoluteX);
+      const visualOffset = Number(hex.visualElevationOffset || 0);
+      const topY = Number(hex.y);
+      const baseY = topY - visualOffset;
+      const minimumY = Math.min(topY, baseY) - halfHeight;
+      const maximumY = Math.max(topY, baseY) + halfHeight;
+      if (Number(y) >= minimumY && Number(y) <= maximumY) {
+        return { q, r };
+      }
+    }
+    return this.pixelToAxial(x, y, size);
+  }
+
+  elevationVisualOffset(elevationFt) {
+    const elevation = Number(elevationFt);
+    const bounded = Number.isFinite(elevation)
+      ? Math.max(MIN_VISUAL_ELEVATION_FT, Math.min(MAX_VISUAL_ELEVATION_FT, elevation))
+      : 0;
+    return -bounded * ELEVATION_SCREEN_PX_PER_FT;
+  }
+
+  _shadeColor(color, factor) {
+    const numeric = Number(color) || 0;
+    const red = Math.min(255, Math.round(((numeric >> 16) & 0xff) * factor));
+    const green = Math.min(255, Math.round(((numeric >> 8) & 0xff) * factor));
+    const blue = Math.min(255, Math.round((numeric & 0xff) * factor));
+    return (red << 16) | (green << 8) | blue;
+  }
+
+  getHexVisualOffset(q, r) {
+    return Number(this._hexVisualOffsets.get(`${Number(q)}:${Number(r)}`) || 0);
+  }
+
+  hexVisualPosition(q, r, size = this.config.hexSize) {
+    const position = this.axialToPixel(Number(q), Number(r), size);
+    position.y += this.getHexVisualOffset(q, r);
+    return position;
+  }
+
   /**
    * Round fractional axial coordinates to the nearest integer hex.
    * @param {number} q
@@ -1921,6 +2015,33 @@ export class HexCanvas {
     const hex = new PIXI.Graphics();
     const pos = geometry?.position || this.axialToPixel(q, r, size);
     const resolvedStyle = style || DEFAULT_HEX_STYLE;
+    const elevation = Number(roomHex?.elevation_ft);
+    const boundedElevation = Number.isFinite(elevation)
+      ? Math.max(MIN_VISUAL_ELEVATION_FT, Math.min(MAX_VISUAL_ELEVATION_FT, elevation))
+      : 0;
+    const visualOffset = this.elevationVisualOffset(boundedElevation);
+    const flatPolygon = geometry ? null : this._createHexPolygonPoints(0, 0, size);
+    const polygon = geometry
+      ? geometry.vertices
+      : Array.from({ length: flatPolygon.length / 2 }, (_, index) => [
+          flatPolygon[index * 2],
+          flatPolygon[index * 2 + 1],
+        ]);
+    if (visualOffset !== 0) {
+      const depth = -visualOffset;
+      const steps = Math.max(1, Math.ceil(Math.abs(depth) / 2));
+      const baseColor = Number(resolvedStyle.fillColor ?? resolvedStyle.fill ?? 0x475569);
+      for (let step = steps; step >= 1; step--) {
+        const offsetY = depth * step / steps;
+        const sidePolygon = polygon.map((point) => [point[0], point[1] + offsetY]).flat();
+        hex.beginFill(
+          this._shadeColor(baseColor, boundedElevation >= 0 ? 0.58 : 0.72),
+          Math.min(1, resolvedStyle.fillAlpha ?? 1),
+        );
+        hex.drawPolygon(sidePolygon);
+        hex.endFill();
+      }
+    }
 
     this._beginHexFill(hex, resolvedStyle, size);
     hex.lineStyle(resolvedStyle.lineWidth, resolvedStyle.lineColor, resolvedStyle.lineAlpha);
@@ -1932,9 +2053,12 @@ export class HexCanvas {
     hex.endFill();
 
     hex.x = pos.x;
-    hex.y = pos.y;
+    hex.y = pos.y + visualOffset;
     hex.hexData = { q, r };
     hex.roomHexData = roomHex;
+    hex.visualElevationOffset = visualOffset;
+    this._hexVisualOffsets.set(`${Number(q)}:${Number(r)}`, visualOffset);
+    hex.zIndex = pos.y + visualOffset;
 
     // PIXI v7 pointer contract: use eventMode for hit testing.
     const passiveScopeHex = roomHex?.h3_scope_passive === true;
@@ -2028,7 +2152,7 @@ export class HexCanvas {
 
     this.hexContainer.addChild(hex);
     if (!roomHex?.geographic_h3_cell) {
-      this._renderHexAttributeIndicators(pos, size, roomHex);
+      this._renderHexAttributeIndicators(pos, size, roomHex, visualOffset);
     }
 
     if (resolvedStyle.showCoordinates) {
@@ -2040,7 +2164,7 @@ export class HexCanvas {
       });
       label.anchor.set(0.5);
       label.x = pos.x;
-      label.y = pos.y;
+      label.y = pos.y + visualOffset;
       this.gridContainer.addChild(label);
       hex.hexCoordText = label;
     }
@@ -2093,7 +2217,7 @@ export class HexCanvas {
     const q = Number(rendered?.q ?? higherHex.q);
     const r = Number(rendered?.r ?? higherHex.r);
     return Number.isSafeInteger(q) && Number.isSafeInteger(r)
-      ? this.axialToPixel(q, r, size)
+      ? this.hexVisualPosition(q, r, size)
       : null;
   }
 
@@ -2109,7 +2233,7 @@ export class HexCanvas {
     graphics.beginFill(style.fillColor, style.fillAlpha);
   }
 
-  _renderHexAttributeIndicators(pos, size, roomHex = null) {
+  _renderHexAttributeIndicators(pos, size, roomHex = null, visualOffset = 0) {
     if (!this.propsContainer || !window.PIXI || !roomHex) {
       return;
     }
@@ -2139,7 +2263,7 @@ export class HexCanvas {
 
     const root = new PIXI.Container();
     root.x = pos.x;
-    root.y = pos.y;
+    root.y = pos.y + visualOffset;
     root.eventMode = 'none';
 
     if (!isDiscovered) {
@@ -2318,7 +2442,7 @@ export class HexCanvas {
     }
 
     const hexSize = Number(this.config?.hexSize || 30);
-    const pos = this.axialToPixel(qNum, rNum, hexSize);
+    const pos = this.hexVisualPosition(qNum, rNum, hexSize);
 
     const outline = this._hoverHexOutline;
     outline.clear();

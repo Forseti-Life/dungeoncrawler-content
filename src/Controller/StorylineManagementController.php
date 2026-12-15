@@ -199,7 +199,7 @@ class StorylineManagementController extends ControllerBase {
     $metrics = [
       'canonical_total' => $canonical_total,
       'active_drafts' => count($draft_records),
-      'saved_versions' => array_sum(array_column($visible_drafts ?? [], 'revision_count')),
+      'saved_versions' => $canonical_total,
     ];
 
     foreach ($draft_records as $draft) {

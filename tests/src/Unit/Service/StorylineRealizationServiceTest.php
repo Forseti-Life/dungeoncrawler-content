@@ -600,7 +600,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
   private function followerClone(SqliteConnection $db): \Closure {
     $resolver = new class(
       $db,
-      $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterManager::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterRepository::class),
       $this->createMock(\Drupal\dungeoncrawler_content\Service\InstitutionMembershipService::class),
       $this->createMock(\Drupal\dungeoncrawler_content\Service\FollowerSubsystemService::class),
       $this->createMock(\Drupal\Component\Datetime\TimeInterface::class),
@@ -630,7 +630,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     ])->execute();
     $bound = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('campaign_id', 1)->execute()->fetchObject();
     $library = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 42)->execute()->fetchObject();
-    $manager = $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterManager::class);
+    $manager = $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterRepository::class);
     $manager->method('resolveHotColumnsForRecord')->willThrowException(new \RuntimeException('hot_columns_called'));
     $followers = $this->createMock(\Drupal\dungeoncrawler_content\Service\FollowerSubsystemService::class);
     $followers->method('backfillPersistedActorRecordsOnCharacterData')
@@ -903,7 +903,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $clock->method('getRequestTime')->willReturn(123);
     $resolver = new class(
       $db,
-      $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterManager::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterRepository::class),
       $this->createMock(\Drupal\dungeoncrawler_content\Service\InstitutionMembershipService::class),
       $followers,
       $clock,
@@ -959,7 +959,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $clock->method('getRequestTime')->willReturn(123);
     $resolver = new class(
       $db,
-      $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterManager::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterRepository::class),
       $this->createMock(\Drupal\dungeoncrawler_content\Service\InstitutionMembershipService::class),
       $followers,
       $clock,
@@ -997,7 +997,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     ])->condition('id', 42)->execute();
     $resolver = new \Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService(
       $db,
-      $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterManager::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterRepository::class),
       $this->createMock(\Drupal\dungeoncrawler_content\Service\InstitutionMembershipService::class),
       $this->createMock(\Drupal\dungeoncrawler_content\Service\FollowerSubsystemService::class),
       $this->createMock(\Drupal\Component\Datetime\TimeInterface::class),
@@ -1745,7 +1745,8 @@ class StorylineRealizationServiceTest extends UnitTestCase {
       campaign_id INTEGER, character_id INTEGER, source_character_id INTEGER,
       instance_id TEXT' . ($case_insensitive ? ' COLLATE NOCASE' : '') . ', type TEXT, status INTEGER, lifecycle_state TEXT, name TEXT, role TEXT,
       level INTEGER, ancestry TEXT, class TEXT, hp_current INTEGER, hp_max INTEGER, armor_class INTEGER,
-      experience_points INTEGER, position_q INTEGER, position_r INTEGER, position_h3 TEXT, last_room_id TEXT,
+      experience_points INTEGER, position_q INTEGER, position_r INTEGER, position_h3 TEXT,
+      position_world_id TEXT, position_level_id INTEGER, last_room_id TEXT,
       character_data TEXT, state_data TEXT, uid INTEGER, location_type TEXT, location_ref TEXT, is_active INTEGER,
       joined INTEGER, updated INTEGER, changed INTEGER, created INTEGER, version INTEGER,
       default_character_data TEXT, default_locations TEXT, portrait TEXT
@@ -1785,9 +1786,9 @@ class StorylineRealizationServiceTest extends UnitTestCase {
       'asset_references' => [
         ['asset_type' => 'location', 'asset_id' => 'narrative-location'],
         ['asset_type' => 'room', 'asset_id' => 'room'],
-        ['asset_type' => 'dungeon', 'asset_id' => 'first'],
-        ['asset_type' => 'dungeon', 'asset_id' => 'second'],
-        ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'scene-room', 'link_data' => ['dungeon_id' => 'second']],
+        ['asset_type' => 'district', 'asset_id' => 'first'],
+        ['asset_type' => 'district', 'asset_id' => 'second'],
+        ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'scene-room', 'link_data' => ['district_id' => 'second']],
         ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'scene-room'],
       ],
     ]]);
@@ -1799,58 +1800,58 @@ class StorylineRealizationServiceTest extends UnitTestCase {
 
   public function testDistrictReferencesAndPrimaryEntryUsePublishedStorylineScopes(): void {
     $definition = [
-      'metadata' => ['generated_outline' => ['entry_point' => ['primary_dungeon_id' => 'primary']]],
-      'asset_references' => [['asset_type' => 'dungeon', 'asset_id' => 'primary']],
+      'metadata' => ['generated_outline' => ['entry_point' => ['primary_district_id' => 'primary']]],
+      'asset_references' => [['asset_type' => 'district', 'asset_id' => 'primary']],
       'chapters' => [[
         'chapter_id' => 'chapter',
-        'asset_references' => [['asset_type' => 'dungeon', 'asset_id' => 'chapter-district']],
-        'scenes' => [['scene_id' => 'scene', 'asset_references' => [['asset_type' => 'dungeon', 'asset_id' => 'scene-district']]]],
+        'asset_references' => [['asset_type' => 'district', 'asset_id' => 'chapter-district']],
+        'scenes' => [['scene_id' => 'scene', 'asset_references' => [['asset_type' => 'district', 'asset_id' => 'scene-district']]]],
       ]],
     ];
     $this->assertSame('primary', StorylineRealizationService::primaryEntryDungeonId($definition));
     $this->assertSame(
       ['primary', 'chapter-district', 'scene-district'],
-      array_column(StorylineRealizationService::collectStorylineAssetReferences($definition, ['dungeon']), 'asset_id')
+      array_column(StorylineRealizationService::collectStorylineAssetReferences($definition, ['district']), 'asset_id')
     );
     $manager = $this->getMockBuilder(\Drupal\dungeoncrawler_content\Service\StorylineManagerService::class)
       ->disableOriginalConstructor()->onlyMethods([])->getMock();
-    $this->assertSame(['chapter-district', 'primary', 'scene-district'], $manager->extractReferencedDungeonIds($definition));
+    $this->assertSame(['chapter-district', 'primary', 'scene-district'], $manager->extractReferencedDistrictIds($definition));
   }
 
   public function testAuthoredAssetManifestRejectsConflictingRoomBindings(): void {
     $service = new StorylineRealizationService($this->createMock(Connection::class));
-    $this->expectExceptionMessage('room room is assigned to multiple dungeons (first and second)');
+    $this->expectExceptionMessage('room room is assigned to multiple districts (first and second)');
     $service->describeStorylineAssets(['template_data' => [
       'metadata' => ['storyline_builder' => []],
       'asset_references' => [
-        ['asset_type' => 'dungeon', 'asset_id' => 'first'],
-        ['asset_type' => 'dungeon', 'asset_id' => 'second'],
-        ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'one', 'link_data' => ['dungeon_id' => 'first']],
-        ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'two', 'link_data' => ['dungeon_id' => 'second']],
+        ['asset_type' => 'district', 'asset_id' => 'first'],
+        ['asset_type' => 'district', 'asset_id' => 'second'],
+        ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'one', 'link_data' => ['district_id' => 'first']],
+        ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'two', 'link_data' => ['district_id' => 'second']],
       ],
     ]]);
   }
 
   public function testDuplicateReferenceRejectsConflictingSiteIdentity(): void {
     $service = new StorylineRealizationService($this->createMock(Connection::class));
-    $this->expectExceptionMessage('conflicting dungeon_id on reference room room');
+    $this->expectExceptionMessage('cannot be assigned to exactly one declared district');
     $service->describeStorylineAssets(['template_data' => [
       'metadata' => ['storyline_builder' => []],
       'asset_references' => [
-        ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'entry', 'link_data' => ['dungeon_id' => 'first']],
-        ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'entry', 'link_data' => ['dungeon_id' => 'second']],
+        ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'entry', 'link_data' => ['district_id' => 'first']],
+        ['asset_type' => 'room', 'asset_id' => 'room', 'asset_role' => 'entry', 'link_data' => ['district_id' => 'second']],
       ],
     ]]);
   }
 
   public function testAuthoredRoomWithMultipleSitesRequiresAnExplicitBinding(): void {
     $service = new StorylineRealizationService($this->createMock(Connection::class));
-    $this->expectExceptionMessage('room room cannot be assigned to exactly one declared dungeon');
+    $this->expectExceptionMessage('room room cannot be assigned to exactly one declared district');
     $service->describeStorylineAssets(['template_data' => [
       'metadata' => ['storyline_builder' => []],
       'asset_references' => [
-        ['asset_type' => 'dungeon', 'asset_id' => 'first'],
-        ['asset_type' => 'dungeon', 'asset_id' => 'second'],
+        ['asset_type' => 'district', 'asset_id' => 'first'],
+        ['asset_type' => 'district', 'asset_id' => 'second'],
         ['asset_type' => 'room', 'asset_id' => 'room'],
       ],
     ]]);

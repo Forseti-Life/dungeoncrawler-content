@@ -38,8 +38,8 @@
     "task_contracts": {"route": "draft_operation", "resolver": "generic"},
     "objective_playability": {"route": "draft_operation", "resolver": "generic"},
     "entity_linkage": {"route": "draft_operation", "resolver": "generic"},
-    "dungeon_room_contracts": {"route": "dungeon_editor", "resolver": "generic"},
-    "authored_room_dungeon_bindings": {"route": "dungeon_editor", "resolver": "generic"},
+    "district_contracts": {"route": "dungeon_editor", "resolver": "generic"},
+    "authored_room_district_bindings": {"route": "dungeon_editor", "resolver": "generic"},
     "actor_character_sheets": {"route": "actor_sheet_build", "resolver": "generic"},
     "authored_questline_edges": {"route": "draft_operation", "resolver": "generic"}
   },
@@ -152,7 +152,7 @@
       "fields": [],
       "verification": "selected_code"
     },
-    "DCV_AUTHORED_ROOM_NOT_IN_DUNGEON": {
+    "DCV_AUTHORED_ROOM_NOT_IN_DISTRICT": {
       "resolver": "editor_route",
       "route": "dungeon_editor",
       "fields": [],

@@ -13,7 +13,6 @@ use Drupal\Core\Session\AccountProxyInterface;
 class CharacterWizardHardeningService {
 
   public function __construct(
-    private CharacterManager $characterManager,
     private Connection $database,
     private CampaignCharacterRuntimeResolverService $runtimeResolver,
     private TimeInterface $time,

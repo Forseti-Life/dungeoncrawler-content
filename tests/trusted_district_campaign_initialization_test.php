@@ -192,8 +192,8 @@ try {
     throw new \RuntimeException('Campaign copy created actor rows before character selection.');
   }
 
-  $character_manager = \Drupal::service('dungeoncrawler_content.character_manager');
-  $selected_character = $character_manager->loadCharacter(5871);
+  $character_repository = \Drupal::service('dungeoncrawler_content.character_repository');
+  $selected_character = $character_repository->loadCharacter(5871);
   if (!is_object($selected_character)) {
     throw new \RuntimeException('Canonical test character 5871 is unavailable.');
   }

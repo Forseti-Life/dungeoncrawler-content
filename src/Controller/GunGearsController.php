@@ -3,7 +3,9 @@
 namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Drupal\dungeoncrawler_content\Service\EquipmentCatalogService;
 use Drupal\dungeoncrawler_content\Service\FollowerSubsystemService;
@@ -23,23 +25,31 @@ use Symfony\Component\HttpFoundation\Request;
  */
 class GunGearsController extends ControllerBase {
 
-  protected CharacterManager $characterManager;
+  protected CharacterRepository $characterRepository;
+  protected CharacterCanonicalizer $characterCanonicalizer;
+  protected ActorCommandProcessor $actorCommands;
   protected EquipmentCatalogService $equipmentCatalog;
   protected FollowerSubsystemService $followerSubsystem;
 
   public function __construct(
-    CharacterManager $character_manager,
+    CharacterRepository $character_repository,
+    CharacterCanonicalizer $character_canonicalizer,
+    ActorCommandProcessor $actor_commands,
     EquipmentCatalogService $equipment_catalog,
     FollowerSubsystemService $follower_subsystem,
   ) {
-    $this->characterManager = $character_manager;
+    $this->characterRepository = $character_repository;
+    $this->characterCanonicalizer = $character_canonicalizer;
+    $this->actorCommands = $actor_commands;
     $this->equipmentCatalog = $equipment_catalog;
     $this->followerSubsystem = $follower_subsystem;
   }
 
   public static function create(ContainerInterface $container): static {
     return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
+      $container->get('dungeoncrawler_content.character_canonicalizer'),
+      $container->get('dungeoncrawler_content.actor_command_processor'),
       $container->get('dungeoncrawler_content.equipment_catalog'),
       $container->get('dungeoncrawler_content.follower_subsystem'),
     );
@@ -61,11 +71,11 @@ class GunGearsController extends ControllerBase {
    * @return array{0: object, 1: array}|JsonResponse
    */
   private function loadCharacterOrError(int $character_id): array|JsonResponse {
-    $record = $this->characterManager->loadCharacter($character_id);
+    $record = $this->characterRepository->loadCharacter($character_id);
     if (!$record) {
       return $this->jsonError('Character not found.', 404);
     }
-    $data = $this->characterManager->getCharacterData($record);
+    $data = $this->characterRepository->getCharacterData($record);
     return [$record, $data];
   }
 
@@ -73,9 +83,18 @@ class GunGearsController extends ControllerBase {
    * Save updated character_data JSON back to DB.
    */
   private function saveCharacterData(int $character_id, array $data): bool {
-    return $this->characterManager->updateCharacter($character_id, [
-      'character_data' => json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
-    ]);
+    $record = $this->characterRepository->loadCharacter($character_id);
+    if (!$record) {
+      return FALSE;
+    }
+    $receipt = $this->actorCommands->commitPrepared(
+      (string) $record->uuid,
+      (int) ($record->version ?? 0),
+      'actor.creation.save',
+      ['character_data' => json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)],
+      $this->currentUser()
+    );
+    return ($receipt['committed'] ?? FALSE) === TRUE;
   }
 
   // ── Class Subtype Selection ───────────────────────────────────────────────
@@ -131,7 +150,7 @@ class GunGearsController extends ControllerBase {
       $char['construct_companion'] = $char['construct_companion'] ?? [
         'advancement' => 'level_1',
         'hp_current'  => NULL,
-        'modification_slots' => CharacterManager::CONSTRUCT_COMPANION['modification_slots']['starting'],
+        'modification_slots' => FollowerSubsystemService::CONSTRUCT_COMPANION['modification_slots']['starting'],
         'modifications' => [],
         'active_mode' => NULL,
         'disabled' => FALSE,
@@ -141,7 +160,7 @@ class GunGearsController extends ControllerBase {
         'psychology_defaults' => is_array($bond_contract['psychology_defaults'] ?? NULL) ? $bond_contract['psychology_defaults'] : [],
       ];
       $actor_record = $this->followerSubsystem->resolveFollowerActorRecord(
-        $this->characterManager->canonicalizeCharacterData($char),
+        $this->characterCanonicalizer->canonicalizeCharacterData($char),
         (string) $character_id,
         FollowerSubsystemService::FOLLOWER_KIND_CONSTRUCT_COMPANION
       );
@@ -445,7 +464,7 @@ class GunGearsController extends ControllerBase {
     }
 
     $body = json_decode($request->getContent(), TRUE) ?? [];
-    $valid_advancements = array_keys(CharacterManager::CONSTRUCT_COMPANION['advancement']);
+    $valid_advancements = array_keys(FollowerSubsystemService::CONSTRUCT_COMPANION['advancement']);
     $advancement = $body['advancement'] ?? 'level_1';
     if (!in_array($advancement, $valid_advancements, TRUE)) {
       return $this->jsonError(
@@ -453,8 +472,8 @@ class GunGearsController extends ControllerBase {
       );
     }
 
-    $slot_count = CharacterManager::CONSTRUCT_COMPANION['modification_slots']['starting']
-      + (CharacterManager::CONSTRUCT_COMPANION['advancement'][$advancement]['new_mod_slot'] ? 1 : 0);
+    $slot_count = FollowerSubsystemService::CONSTRUCT_COMPANION['modification_slots']['starting']
+      + (FollowerSubsystemService::CONSTRUCT_COMPANION['advancement'][$advancement]['new_mod_slot'] ? 1 : 0);
 
     $modifications = array_values(array_filter((array) ($body['modifications'] ?? [])));
     $bond_contract = FollowerSubsystemService::buildCreationBondContract(
@@ -477,7 +496,7 @@ class GunGearsController extends ControllerBase {
     ];
 
     $actor_record = $this->followerSubsystem->resolveFollowerActorRecord(
-      $this->characterManager->canonicalizeCharacterData($char),
+      $this->characterCanonicalizer->canonicalizeCharacterData($char),
       (string) $character_id,
       FollowerSubsystemService::FOLLOWER_KIND_CONSTRUCT_COMPANION
     );
@@ -494,7 +513,7 @@ class GunGearsController extends ControllerBase {
 
     return $this->jsonOk([
       'construct_companion' => $char['construct_companion'],
-      'rules_reference'     => 'CharacterManager::CONSTRUCT_COMPANION',
+      'rules_reference'     => 'FollowerSubsystemService::CONSTRUCT_COMPANION',
       'actor_record'        => $actor_record,
     ]);
   }

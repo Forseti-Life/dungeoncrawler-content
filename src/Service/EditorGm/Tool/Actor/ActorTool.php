@@ -32,7 +32,7 @@ final class ActorTool implements EditorGmToolInterface {
         EditorGmToolDefinition::FAMILY_CONTEXT,
         'Inspect the actor in the canonical actor contract: identity, build, narrative, defaults, revision, validation checks, the commands and paths that can change it, and recent change history. Read-only; never creates or repairs anything.',
         FALSE,
-        'CharacterManager::inspectActor',
+        'ActorCommandProcessor::inspect',
       );
     }
     $applying = $this->operation === 'apply_actor_changes';
@@ -48,7 +48,7 @@ final class ActorTool implements EditorGmToolInterface {
         ? 'Execute one typed actor command. The actor authority locks the actor, applies only the requested operations, validates the whole result, and returns a committed receipt with next steps, or a typed failure that changed nothing.'
         : 'Preview one typed actor command against the current actor: exact changed paths with before and after values, validation checks and next steps. Read-only.',
       $applying,
-      'CharacterManager::' . ($applying ? 'executeActorCommand' : 'previewActorCommand'),
+      'ActorCommandProcessor::' . ($applying ? 'execute' : 'preview'),
       [
         EditorGmToolDefinition::argument('type', 'string', TRUE, 'Command type: ' . $types . '. Use inspect_actor to see the paths each patch command accepts.'),
         EditorGmToolDefinition::argument('operations', 'array', FALSE, 'For patch commands: list of {"op": "set", "path": "/narrative/biography", "value": "..."} or {"op": "unset", "path": "..."}. Omit for actor.archive and actor.restore.'),

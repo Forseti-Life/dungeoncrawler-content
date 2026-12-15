@@ -116,7 +116,6 @@ class CampaignCreateForm extends FormBase {
       '#type' => 'hidden',
       '#value' => $this->storylineTemplateIdForTheme($selected_theme),
     ];
-
     $form['actions'] = ['#type' => 'actions'];
     $form['actions']['submit'] = [
       '#type' => 'submit',
@@ -143,12 +142,14 @@ class CampaignCreateForm extends FormBase {
     if (!in_array($theme, ['northpole', 'classic_dungeon'], TRUE)) {
       $form_state->setErrorByName('theme', $this->t('Select a valid start location.'));
     }
-    $storyline_template_id = $this->storylineTemplateIdForTheme($theme);
-    if ($this->storylineManager->getTemplate($storyline_template_id) === NULL) {
-      $form_state->setErrorByName('', $this->t('The selected storyline is unavailable.'));
-    }
-    else {
-      $form_state->setValue('storyline_template_id', $storyline_template_id);
+    if ($form_state->getErrors() === []) {
+      $storyline_template_id = $this->storylineTemplateIdForTheme($theme);
+      if ($this->storylineManager->getTemplate($storyline_template_id) === NULL) {
+        $form_state->setErrorByName('', $this->t('The selected storyline is unavailable.'));
+      }
+      else {
+        $form_state->setValue('storyline_template_id', $storyline_template_id);
+      }
     }
 
     $payload = $this->buildCampaignPayload();

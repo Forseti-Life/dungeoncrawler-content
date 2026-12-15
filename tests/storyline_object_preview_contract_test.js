@@ -77,10 +77,14 @@ assert(
   builder.includes('renderSectionValidation(status)')
     && builder.includes('gm-storyline-wizard__section-validation')
     && builder.includes("severity === 'error' ? 'Error: ' : 'Warning: '")
-    && builder.includes('data-step-tab-findings')
+    && !builder.includes('data-step-tab-findings')
     && builder.includes("action.textContent = 'Report to GM'")
     && builder.includes("action.textContent = row.accepted ? 'Reopen warning' : 'Accept warning'"),
   'each authoring section lists its persisted validation errors and warnings',
+);
+assert(
+  builder.includes("Primary district") && builder.includes("Optional district"),
+  'district sidebar links distinguish the required primary site from optional neighbors',
 );
 assert(
   builderCss.includes('.gm-storyline-wizard__object-media')

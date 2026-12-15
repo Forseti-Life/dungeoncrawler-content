@@ -9,7 +9,6 @@ use Drupal\Component\Uuid\UuidInterface;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\ActorDocumentConverter;
 use Drupal\dungeoncrawler_content\Service\ActorCatalogService;
-use Drupal\dungeoncrawler_content\Service\ActorRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignMembershipService;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
@@ -46,7 +45,7 @@ final class SummonedCreatureServiceTest extends TestCase {
     $relationships->expects($this->never())->method('upsertRuntimeRelationship');
     $service = new SummonedCreatureService(
       $database, $definitions, new CombatEncounterStore($database),
-      new ActorRuntimeStateStore($database), $relationships,
+      $relationships,
       $this->actorCommands($database, FALSE), $principal, new \Drupal\Component\Uuid\Php(),
     );
     try {
@@ -108,7 +107,6 @@ final class SummonedCreatureServiceTest extends TestCase {
       $database,
       $definitions,
       new CombatEncounterStore($database),
-      new ActorRuntimeStateStore($database),
       $relationships = $this->createMock(
         RelationshipManagerService::class
       ),

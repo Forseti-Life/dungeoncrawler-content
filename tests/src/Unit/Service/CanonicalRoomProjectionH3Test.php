@@ -62,6 +62,121 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  */
 final class CanonicalRoomProjectionH3Test extends UnitTestCase {
 
+  private function districtCompilerFixture(): array {
+    return [
+      [
+        'kind' => 'district',
+        'dungeon_id' => 'compiler-fixture',
+        'metadata' => ['h3_origin' => ['latitude' => 40.0, 'longitude' => -75.0]],
+        'room_placements' => [[
+          'placement_id' => 'group',
+          'room_id' => 'room',
+          'origin' => ['q' => 0, 'r' => 0],
+          'rotation_steps' => 1,
+          'is_level_entrance' => TRUE,
+        ]],
+      ],
+      [
+        'name' => 'Room',
+        'hexes' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0], ['q' => 0, 'r' => 1]],
+        'entry_ports' => [['hex' => ['q' => 0, 'r' => 0], 'edge' => 0, 'is_default' => TRUE]],
+        'placements' => [
+          [
+            'instance_id' => 'object',
+            'definition_ref' => ['family' => 'obstacle', 'definition_id' => 'object'],
+            'anchor_hex' => ['q' => 0, 'r' => 0],
+            'facing' => 0,
+            'footprint' => [['q' => 1, 'r' => 0]],
+          ],
+          [
+            'instance_id' => 'actor',
+            'definition_ref' => ['family' => 'actor', 'definition_id' => 'actor'],
+            'anchor_hex' => ['q' => 0, 'r' => 1],
+          ],
+        ],
+      ],
+    ];
+  }
+
+  public function testDistrictCompilerConservesRotatedActorsAndFootprints(): void {
+    [$district, $room] = $this->districtCompilerFixture();
+    $surface = DistrictSurfaceCompiler::compile($district, ['group' => $room], 'surface');
+    $this->assertArrayNotHasKey('rooms', $surface);
+    $this->assertArrayNotHasKey('placements', $surface);
+    $anchors = [];
+    $anchor_counts = [];
+    $object_cells = [];
+    $parents = [];
+    $h3_cells = [];
+    foreach ($surface['hexes'] as $hex) {
+      $h3_cells[] = $hex['h3_index_res14'];
+      $this->assertSame(14, H3SpatialHelper::h3CellResolution($hex['h3_index_res14']));
+      $parents[H3SpatialHelper::h3CellParent($hex['h3_index_res14'], 10)] = TRUE;
+      foreach ($hex['objects'] as $object) {
+        if ($object['anchor']) {
+          $anchors[$object['instance_id']] = $object;
+          $anchor_counts[$object['instance_id']] = ($anchor_counts[$object['instance_id']] ?? 0) + 1;
+          $this->assertSame($hex['h3_index_res14'], $object['anchor_hex']['h3_index_res14']);
+        }
+        if ($object['instance_id'] === 'object') {
+          $object_cells[] = [$hex['q'], $hex['r'], $object['anchor']];
+        }
+      }
+    }
+    $this->assertCount(3, array_unique($h3_cells));
+    $this->assertCount(1, $parents);
+    $this->assertCount(2, $anchors);
+    $this->assertSame(['object' => 1, 'actor' => 1], $anchor_counts);
+    $this->assertSame(1, $anchors['object']['facing']);
+    $this->assertSame([['q' => 0, 'r' => 1]], $anchors['object']['footprint']);
+    $this->assertSame(-1, $anchors['actor']['anchor_hex']['q']);
+    $this->assertSame(1, $anchors['actor']['anchor_hex']['r']);
+    $this->assertSame([[0, 0, TRUE], [0, 1, FALSE]], $object_cells);
+  }
+
+  public function testDistrictCompilerRejectsInvalidFootprintsAndDuplicatePlacements(): void {
+    [$district, $room] = $this->districtCompilerFixture();
+    foreach ([NULL, [['q' => 1]], [['q' => '1', 'r' => 0]], [['q' => 2, 'r' => 0]]] as $footprint) {
+      $invalid = $room;
+      $invalid['placements'][0]['footprint'] = $footprint;
+      try {
+        DistrictSurfaceCompiler::compile($district, ['group' => $invalid], 'surface');
+        $this->fail('Invalid object footprint was accepted.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertStringContainsString('district_surface_entity_footprint_', $exception->getMessage());
+      }
+    }
+    $district['room_placements'][] = $district['room_placements'][0];
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('district_surface_placement_duplicate:group');
+    DistrictSurfaceCompiler::compile($district, ['group' => $room], 'surface');
+  }
+
+  public function testDistrictCompilerRejectsHexesAcrossDistrictParents(): void {
+    [$district, $room] = $this->districtCompilerFixture();
+    $room['hexes'][] = ['q' => 40, 'r' => 0];
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('district_surface_h3_identity_invalid:compiler-fixture:');
+    DistrictSurfaceCompiler::compile($district, ['group' => $room], 'surface');
+  }
+
+  public function testDistrictCompilerRejectsMissingGeographicOrigin(): void {
+    [$district, $room] = $this->districtCompilerFixture();
+    unset($district['metadata']['h3_origin']);
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('district_surface_h3_origin_missing:compiler-fixture');
+    DistrictSurfaceCompiler::compile($district, ['group' => $room], 'surface');
+  }
+
+  public function testDistrictCompilerRejectsAnchorOutsideSurface(): void {
+    [$district, $room] = $this->districtCompilerFixture();
+    $room['placements'][0]['anchor_hex'] = ['q' => 3, 'r' => 0];
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('district_surface_entity_out_of_bounds:group:object');
+    DistrictSurfaceCompiler::compile($district, ['group' => $room], 'surface');
+  }
+
   public function testDistrictSurfaceNeverExpandsBeyondStandardR10Ground(): void {
     $anchor = H3SpatialHelper::latLngToH3Index(0.0, 0.0, 14);
     $ground_hexes = [];
@@ -149,46 +264,59 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $surface = DistrictSurfaceCompiler::compile($district, ['group' => $room], 'surface');
     $surface = json_decode(json_encode($surface, JSON_THROW_ON_ERROR), TRUE, 512, JSON_THROW_ON_ERROR);
     $expected = H3SpatialHelper::projectDungeonLevelCell('site', 6, -2, 'district', $district['metadata']['h3_origin']);
-    $actor = $surface['placements'][0];
+    $actor = NULL;
+    foreach ((array) ($surface['hexes'] ?? []) as $hex) {
+      foreach ((array) ($hex['objects'] ?? []) as $object) {
+        if (!empty($object['anchor']) && ($object['instance_id'] ?? '') === 'guide-placement') {
+          $actor = $object;
+          break 2;
+        }
+      }
+    }
+    $this->assertIsArray($actor);
     $this->assertSame('guide', $actor['definition_ref']['definition_id']);
     $this->assertSame(['q' => 6, 'r' => -2, 'h3_index_res14' => $expected['h3_index']], $actor['anchor_hex']);
     $hexes = array_column($surface['hexes'], NULL, 'h3_index_res14');
     $this->assertArrayHasKey($expected['h3_index'], $hexes);
-    $projection = new CanonicalRoomProjectionService();
-    $sparse = $projection->buildPublishedCampaignSparseH3Room([
-      'placement_id' => 'surface', 'origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0,
-    ], $surface);
-    $this->assertContains($expected['h3_index'], array_column($sparse['hexes'], 'h3_index_res14'));
-    $runtime_actor = (new \ReflectionMethod($projection, 'buildPlacedActorFields'))->invoke(
-      $projection,
-      1,
-      'surface',
-      $surface,
-      [
-        'instance_id' => $actor['instance_id'], 'content_id' => 'guide', 'position' => $actor['anchor_hex'],
-        'version' => '1.0.0',
-        'definition_snapshot' => ['payload' => [
-          'actor_type' => 'npc', 'display_name' => 'Guide',
-          'state_data' => [
-            'level' => 1,
-            'hp_current' => 10,
-            'max_hp' => 10,
-            'ac' => 10,
-            'portrait' => '/portrait.png',
-          ],
-        ]],
-      ]
-    );
-    $this->assertSame($actor['anchor_hex']['h3_index_res14'], $runtime_actor['position_h3']);
-    $this->assertSame('/portrait.png', $runtime_actor['portrait']);
-    $state = json_decode(
-      (string) $runtime_actor['state_data'],
-      TRUE,
-      512,
-      JSON_THROW_ON_ERROR
-    );
-    $this->assertSame('guide', $state['source_canonical_actor_id']);
-    $this->assertSame('1.0.0', $state['source_canonical_actor_version']);
+  }
+
+  public function testDistrictCompilerStoresObjectsOnHexesAndRejectsDuplicateInstances(): void {
+    $district = [
+      'kind' => 'district',
+      'dungeon_id' => 'site',
+      'metadata' => ['h3_origin' => ['latitude' => 40.0, 'longitude' => -75.0]],
+      'room_placements' => [[
+        'placement_id' => 'group',
+        'room_id' => 'room',
+        'origin' => ['q' => 0, 'r' => 0],
+        'rotation_steps' => 0,
+        'is_level_entrance' => TRUE,
+      ]],
+    ];
+    $room = [
+      'name' => 'Room',
+      'hexes' => [['q' => 0, 'r' => 0]],
+      'entry_ports' => [['hex' => ['q' => 0, 'r' => 0], 'edge' => 0, 'is_default' => TRUE]],
+      'placements' => [[
+        'instance_id' => 'eldric',
+        'definition_ref' => ['family' => 'actor', 'definition_id' => 'eldric'],
+        'anchor_hex' => ['q' => 0, 'r' => 0],
+        'facing' => 0,
+      ]],
+    ];
+    $surface = DistrictSurfaceCompiler::compile($district, ['group' => $room], 'surface');
+
+    $this->assertArrayNotHasKey('placements', $surface);
+    $this->assertArrayNotHasKey('entities', $surface);
+    $this->assertArrayHasKey('district_id', $surface);
+    $this->assertSame('eldric', $surface['hexes'][0]['objects'][0]['instance_id']);
+    $this->assertArrayNotHasKey('room_id', $surface['hexes'][0]['objects'][0]);
+
+    $duplicate_room = $room;
+    $duplicate_room['placements'][] = $duplicate_room['placements'][0];
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('district_surface_entity_instance_duplicate');
+    DistrictSurfaceCompiler::compile($district, ['group' => $duplicate_room], 'surface');
   }
 
   /**

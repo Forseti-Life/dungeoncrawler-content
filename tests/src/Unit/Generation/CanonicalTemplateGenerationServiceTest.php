@@ -90,9 +90,12 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
       'prompt' => 'Explore',
       'seed' => 42,
       'first_quest_id' => $id,
+      'entry_district_id' => 'district-a',
     ], FALSE);
     $this->assertSame($id, $expanded['quest_templates'][0]['template_id']);
     $this->assertSame($id, $expanded['storyline_definition']['questline']['primary_quest_id']);
+    $this->assertSame('district-a', $expanded['campaign_outline']['entry_dungeon']['district_id']);
+    $this->assertSame('district-a', $expanded['quest_templates'][0]['entry_point_district_id']);
   }
 
   public function testGeneratedQuestDoesNotChangeCanonicalQuestWithSameId(): void {

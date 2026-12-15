@@ -37,7 +37,7 @@ specified in [the UI contract](H3_SPATIAL_UI_CONTRACT.md).
 ## Runtime route
 
 - `src/Controller/HexMapController.php:172` selects `hexmap_v2` and attaches
-  the v2 library; the old `js/hexmap.js` is not the only map consumer.
+  the v2 library; the old `js/hexmap.deprecated.js` is not the only map consumer.
 - `src/Controller/HexMapController.php:336` and
   `src/Controller/HexMapController.php:473` trim bootstrap data and visuals.
   `src/Controller/HexMapController.php:1461` requests room scope depth 1.

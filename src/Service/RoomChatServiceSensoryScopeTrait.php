@@ -278,15 +278,6 @@ trait RoomChatServiceSensoryScopeTrait {
       if (!is_array($entity)) {
         continue;
       }
-      $entity_room = (string) (
-        $entity['placement']['room_id']
-        ?? $entity['room_id']
-        ?? $room['room_id']
-        ?? ''
-      );
-      if ($entity_room !== $room_id) {
-        continue;
-      }
       $ref = trim((string) (
         $entity['entity_instance_id']
         ?? $entity['instance_id']
@@ -312,7 +303,7 @@ trait RoomChatServiceSensoryScopeTrait {
       'speech_volume' => 'system',
       'speech_range_ft' => 0,
       'origin_hex' => NULL,
-      'room_id' => $room_id,
+      'location_scope_id' => $room_id,
       'channel' => (string) ($message['channel'] ?? 'room'),
       'audience_actor_ids' => array_values(array_unique($actor_ids)),
       'audience_character_ids' => array_values(array_unique($character_ids)),
@@ -487,6 +478,16 @@ trait RoomChatServiceSensoryScopeTrait {
   }
 
   protected function findRoomChatRoom(array $dungeon_data, string $room_id): array {
+    $district = is_array($dungeon_data['district'] ?? NULL)
+      ? $dungeon_data['district']
+      : [];
+    $district_id = trim((string) (
+      $district['district_id'] ?? $dungeon_data['district_id'] ?? ''
+    ));
+    if ($district_id !== '' && $district_id === $room_id) {
+      $district['location_scope_id'] = $district_id;
+      return $district;
+    }
     foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
       if (!is_array($room)) {
         continue;
@@ -571,46 +572,6 @@ trait RoomChatServiceSensoryScopeTrait {
       }
     }
     if ($campaign_id > 0) {
-      if ($this->database->schema()->tableExists('dc_campaign_actor_runtime_state')) {
-        $runtime_rows = $this->database->select('dc_campaign_actor_runtime_state', 'a')
-          ->fields('a', ['actor_instance_id', 'entity_payload'])
-          ->condition('campaign_id', $campaign_id)
-          ->execute()
-          ->fetchAll(\PDO::FETCH_ASSOC);
-        foreach ($runtime_rows as $runtime_row) {
-          $entity = json_decode(
-            (string) ($runtime_row['entity_payload'] ?? ''),
-            TRUE,
-            512,
-            JSON_THROW_ON_ERROR,
-          );
-          if (!is_array($entity)) {
-            throw new \RuntimeException(sprintf(
-              'Room chat actor runtime payload is invalid for campaign %d actor %s.',
-              $campaign_id,
-              (string) ($runtime_row['actor_instance_id'] ?? ''),
-            ));
-          }
-          $ref = trim((string) (
-            $entity['entity_instance_id']
-            ?? $entity['instance_id']
-            ?? $entity['id']
-            ?? $runtime_row['actor_instance_id']
-            ?? ''
-          ));
-          if ($ref === '') {
-            throw new \RuntimeException(sprintf(
-              'Room chat actor runtime payload has no identity for campaign %d.',
-              $campaign_id,
-            ));
-          }
-          if (isset($runtime_entity_refs[$ref])) {
-            continue;
-          }
-          $runtime_entity_refs[$ref] = TRUE;
-          $entities[] = $entity;
-        }
-      }
       $campaign_rows = $this->database->select(
         'dc_campaign_characters',
         'c'
@@ -656,32 +617,20 @@ trait RoomChatServiceSensoryScopeTrait {
           ?? $state['placement']['h3_index_res14']
           ?? ''
         )));
-        $position = NULL;
-        foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
-          if (!is_array($room)) {
-            continue;
-          }
-          foreach ((array) ($room['hexes'] ?? []) as $hex) {
-            if (!is_array($hex)) {
-              continue;
-            }
-            if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === $h3
-              && is_numeric($hex['q'] ?? NULL) && is_numeric($hex['r'] ?? NULL)) {
-              $position = ['q' => (int) $hex['q'], 'r' => (int) $hex['r']];
-              break 2;
-            }
-          }
-        }
-        if (!is_array($position)) {
-          continue;
-        }
         $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findTuple(
           $campaign_id,
           (string) ($row['position_world_id'] ?? ''),
           (int) ($row['position_level_id'] ?? 0),
           $h3,
         ) : NULL;
-        $room_id = is_array($native) ? (string) $native['room_id'] : '';
+        if (!is_array($native)) {
+          continue;
+        }
+        $room_id = (string) $native['room_id'];
+        $position = [
+          'q' => (int) $native['q'],
+          'r' => (int) $native['r'],
+        ];
         $conditions = (array) ($state['conditions'] ?? []);
         $condition_lookup = array_fill_keys(
           $this->roomChatConditionNames($conditions),
@@ -699,6 +648,9 @@ trait RoomChatServiceSensoryScopeTrait {
           'placement' => [
             'room_id' => $room_id,
             'hex' => $position,
+            'h3_index_res14' => $h3,
+            'world_id' => (string) ($row['position_world_id'] ?? ''),
+            'level_id' => (int) ($row['position_level_id'] ?? 0),
           ],
           'sensory' => is_array($state['sensory'] ?? NULL)
             ? $state['sensory']

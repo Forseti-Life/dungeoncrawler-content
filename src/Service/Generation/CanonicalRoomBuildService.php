@@ -463,8 +463,8 @@ class CanonicalRoomBuildService {
           || !is_int($point['q'] ?? NULL)
           || !is_int($point['r'] ?? NULL)
           || !is_int($point['elevation_ft'] ?? NULL)
-          || $point['elevation_ft'] < -50
-          || $point['elevation_ft'] > 200) {
+          || $point['elevation_ft'] < -20
+          || $point['elevation_ft'] > 20) {
           throw new \InvalidArgumentException('canonical_room_slope_profile_point_invalid');
         }
         $coordinate = ['q' => $point['q'], 'r' => $point['r']];
@@ -536,8 +536,8 @@ class CanonicalRoomBuildService {
     }
     $transaction = $this->database->startTransaction();
     try {
-      $upper = $this->createSlopeSet($upper_room_id, $upper_profile, $publication_note);
-      $lower = $this->createSlopeSet($lower_room_id, $lower_profile, $publication_note);
+      $upper = $this->pairedSlopeSetOrCurrent($upper_room_id, $upper_profile, $publication_note);
+      $lower = $this->pairedSlopeSetOrCurrent($lower_room_id, $lower_profile, $publication_note);
       if (trim((string) ($upper['version_id'] ?? '')) === ''
         || trim((string) ($lower['version_id'] ?? '')) === '') {
         throw new \UnexpectedValueException('canonical_room_paired_slope_version_id_missing');
@@ -550,6 +550,23 @@ class CanonicalRoomBuildService {
     unset($transaction);
 
     return ['upper' => $upper, 'lower' => $lower];
+  }
+
+  private function pairedSlopeSetOrCurrent(string $room_id, array $profile, string $publication_note): array {
+    try {
+      return $this->createSlopeSet($room_id, $profile, $publication_note);
+    }
+    catch (\DomainException $exception) {
+      if (!str_starts_with($exception->getMessage(), 'canonical_room_slope_unchanged:' . $room_id)) {
+        throw $exception;
+      }
+      $current = $this->roomEditor->publishedRoom($room_id);
+      $version_id = $this->roomEditor->publishedRoomVersionId($room_id);
+      if (!is_array($current) || $version_id === NULL) {
+        throw $exception;
+      }
+      return $current + ['version_id' => $version_id];
+    }
   }
 
   public function editableRoomDraft(string $room_id): array {

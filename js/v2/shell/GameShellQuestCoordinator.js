@@ -1,5 +1,5 @@
 import { normalizeQuestSummaryPayload } from '../utils/quest-utils.js?v=20261115-quest-goals-4';
-import { _flattenQuestObjectives } from './GameShellProjectionHelpers.js?v=20261211-navigation-tdz-1';
+import { _flattenQuestObjectives } from './GameShellProjectionHelpers.js?v=20261214-district-visibility-1';
 
 export class GameShellQuestCoordinator {
   constructor(shell) {

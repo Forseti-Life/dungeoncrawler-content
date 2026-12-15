@@ -73,6 +73,36 @@ class EditorGmIntentParser {
         'reasoning' => 'The author asked for proposals without authorizing a draft change.',
       ];
     }
+    if ($surface_label === 'Storyline Builder' && !isset($context_snapshot['bounded_work_step'])
+      && $this->isDistrictSelectionRequest($utterance, $context_snapshot)) {
+      return [
+        'type' => 'tool_call',
+        'tool_name' => 'route_to_editor',
+        'arguments' => ['kind' => 'world', 'id' => ''],
+        'reasoning' => 'Open the World Editor so the author can select an unused district and bind its creation to this storyline.',
+      ];
+    }
+    if ($surface_label === 'Storyline Builder' && !isset($context_snapshot['bounded_work_step'])
+      && self::isNoActorRequiredDirective($utterance)
+      && ($actor_opt_out = $this->storylineNoActorIntent($utterance, $context_snapshot)) !== NULL) {
+      return $actor_opt_out;
+    }
+    if ($surface_label === 'Storyline Builder' && !isset($context_snapshot['bounded_work_step'])
+      && ($answer = $this->storylineCurrentQuestionAnswerIntent($utterance, $context_snapshot)) !== NULL) {
+      return $answer;
+    }
+    if ($surface_label === 'Storyline Builder' && !isset($context_snapshot['bounded_work_step'])
+      && ($deferral = $this->storylineCurrentQuestionDeferralIntent($utterance, $context_snapshot)) !== NULL) {
+      return $deferral;
+    }
+    if ($surface_label === 'Storyline Builder' && !isset($context_snapshot['bounded_work_step'])
+      && $this->isStorylineQuestionAdvanceRequest($utterance, $context_snapshot)) {
+      return [
+        'type' => 'direct_response',
+        'focus' => 'status',
+        'reasoning' => 'The author asked to begin or continue the existing validation-guided storyline workflow.',
+      ];
+    }
     if (
       in_array($surface_label, ['Storyline Builder', 'Room Editor', 'Character Creation'], TRUE)
       && !isset($context_snapshot['bounded_work_step']) && $this->isStatusOnlyRequest($utterance)
@@ -107,6 +137,8 @@ class EditorGmIntentParser {
       $skip_work = in_array($this->normalizeGovernanceUtterance($utterance), ['skip this step', 'skip this step of the saved work', 'skip this unit', 'skip the paused step'], TRUE);
       if (is_array($active_work) && in_array($this->normalizeGovernanceUtterance($utterance), [
         'continue', 'resume', 'resume saved work', 'finish it', 'continue the work',
+        'continue generating', 'keep going', 'apply as you go', 'assume all is well',
+        'assume all is well and continue', 'finish generation',
         'cancel saved work', 'cancel the saved work', 'stop saved work', 'stop the saved work',
         'skip this step', 'skip this step of the saved work', 'skip this unit', 'skip the paused step',
       ], TRUE)) {
@@ -759,6 +791,298 @@ STEP;
       && preg_match('/\b(?:do not|don\'t|dont|without)\s+(?:fix(?:ing)?|apply(?:ing)?|edit(?:ing)?|chang(?:e|ing)|sav(?:e|ing))\b/', $normalized) === 1;
   }
 
+  private function isStorylineQuestionAdvanceRequest(string $utterance, array $snapshot): bool {
+    $normalized = $this->normalizeGovernanceUtterance($utterance);
+    if (!in_array($normalized, [
+      'start',
+      'begin',
+      'continue',
+      'next',
+      'next question',
+      'generate',
+      'generate it',
+      'continue generation',
+      'start generation',
+    ], TRUE)) {
+      return FALSE;
+    }
+
+    $active_work = $snapshot['authoring_workflow']['bounded_work']['active_work'] ?? NULL;
+    return !is_array($active_work) && (
+      !empty($snapshot['current_state']['missing_content'])
+      || (int) ($snapshot['validation_summary']['error_count'] ?? 0) > 0
+      || (int) ($snapshot['validation_summary']['warning_count'] ?? 0) > 0
+    );
+  }
+
+  private function isDistrictSelectionRequest(string $utterance, array $snapshot): bool {
+    $missing = array_values(array_filter((array) ($snapshot['current_state']['missing_content'] ?? []), 'is_string'));
+    if (($missing[0] ?? '') !== 'At least one district binding') {
+      return FALSE;
+    }
+    $normalized = $this->normalizeGovernanceUtterance($utterance);
+    return preg_match('/\b(world editor|world map|select (?:a |the )?district|choose (?:a |the )?district|create (?:a |the )?district|link (?:a |the )?district|open (?:the )?world)\b/u', $normalized) === 1;
+  }
+
+  private function storylineCurrentQuestionAnswerIntent(string $utterance, array $snapshot): ?array {
+    $missing = array_values(array_filter((array) ($snapshot['current_state']['missing_content'] ?? []), 'is_string'));
+    $label = (string) ($missing[0] ?? '');
+    $answer = trim($utterance);
+    if (in_array($this->normalizeGovernanceUtterance($answer), [
+      'start', 'begin', 'continue', 'next', 'next question', 'generate',
+      'generate it', 'continue generation', 'start generation', 'keep going',
+      'apply as you go', 'assume all is well', 'assume all is well and continue',
+    ], TRUE)) {
+      return NULL;
+    }
+    if ($answer === '' || str_ends_with($answer, '?')
+      || preg_match('/^(?:what|why|how|who|when|where|can|could|would|should|do i|does it|is it)\b/iu', $answer) === 1) {
+      return NULL;
+    }
+    if ($label === 'At least one scene') {
+      $tasks = array_values(array_filter((array) ($snapshot['storyline']['process_flow']['tasks'] ?? []), 'is_array'));
+      $task = $tasks[0] ?? [];
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      $chapter_id = trim((string) ($task['chapter_id'] ?? 'storyline-chapter')) ?: 'storyline-chapter';
+      $operations = [[
+        'type' => 'append',
+        'path' => '/process_flow/journal_entries',
+        'key' => 'opening-scene',
+        'value' => [
+          'chapter_id' => $chapter_id,
+          'title' => 'Opening scene',
+          'summary' => $answer,
+        ],
+      ]];
+      if ($task_id !== '') {
+        $operations[] = [
+          'type' => 'patch',
+          'path' => '/process_flow/tasks',
+          'match' => ['field' => 'task_id', 'value' => $task_id],
+          'value' => ['scene_id' => ['$draft_ref' => 'opening-scene.scene_id']],
+        ];
+      }
+      return [
+        'type' => 'tool_call',
+        'tool_name' => 'plan_storyline_draft_operations',
+        'arguments' => [
+          'expected_revision' => (int) ($snapshot['draft']['revision'] ?? 0),
+          'operations' => $operations,
+        ],
+        'reasoning' => 'Create the opening scene from the author answer and bind the existing opening task to it.',
+        'answers_current_question' => TRUE,
+      ];
+    }
+    if ($label === 'At least one objective'
+      && preg_match('/\b(\d+)\b.*\b(?:rock|rocks|stone|stones|item|items|object|objects)\b|\b(?:rock|rocks|stone|stones|item|items|object|objects)\b.*\b(\d+)\b/iu', $answer, $count_match) === 1
+      && preg_match('/\b(?:collect|collected|gather|gathered|find|found|obtain|obtained|inventory|possess|hold)\b/iu', $answer) === 1) {
+      $count = (int) ($count_match[1] !== '' ? $count_match[1] : $count_match[2]);
+      if ($count < 1) {
+        return NULL;
+      }
+      $tasks = array_values(array_filter((array) ($snapshot['storyline']['process_flow']['tasks'] ?? []), 'is_array'));
+      $task = $tasks[0] ?? [];
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      $chapter_id = trim((string) ($task['chapter_id'] ?? 'storyline-chapter')) ?: 'storyline-chapter';
+      $scene_id = trim((string) ($task['scene_id'] ?? ''));
+      if ($task_id === '') {
+        return NULL;
+      }
+      $item_key = 'quest-collectible';
+      return [
+        'type' => 'tool_call',
+        'tool_name' => 'plan_storyline_draft_operations',
+        'arguments' => [
+          'expected_revision' => (int) ($snapshot['draft']['revision'] ?? 0),
+          'operations' => [
+            [
+              'type' => 'append',
+              'path' => '/objects/items/generation_specs',
+              'key' => $item_key,
+              'value' => [
+                'purpose' => sprintf('A collectible rock. The quest requires %d.', $count),
+                'acquisition' => 'Found while exploring the story locations.',
+                'chapter_id' => $chapter_id,
+                'scene_id' => $scene_id,
+                'quest_id' => $task_id,
+              ],
+            ],
+            [
+              'type' => 'append',
+              'path' => '/process_flow/objective_completion_criteria',
+              'key' => 'collect-all-objective',
+              'value' => [
+                'task_id' => $task_id,
+                'type' => 'collect',
+                'item' => ['$draft_ref' => $item_key . '.item_id'],
+                'required' => (string) $count,
+                'description' => $answer,
+                'next_step' => sprintf('Collect all %d rocks and hold them in the player inventory.', $count),
+              ],
+            ],
+            [
+              'type' => 'patch',
+              'path' => '/process_flow/tasks',
+              'match' => ['field' => 'task_id', 'value' => $task_id],
+              'value' => ['goal_text' => $answer],
+            ],
+          ],
+        ],
+        'reasoning' => sprintf('Create the counted rock item and collection objective supplied by the author, then set the task goal.'),
+        'answers_current_question' => TRUE,
+      ];
+    }
+
+    $fields = [
+      'Title' => ['path' => '/title', 'prefix' => '/^(?:the\s+)?title\s*(?:is|:)\s*/iu'],
+      'Premise' => ['path' => '/premise', 'prefix' => '/^(?:the\s+)?premise\s*(?:is|:)\s*/iu'],
+      'Description' => ['path' => '/description', 'prefix' => '/^(?:the\s+)?description\s*(?:is|:)\s*/iu'],
+      'Player hook' => ['path' => '/player_hook', 'prefix' => '/^(?:the\s+)?(?:player\s+hook|hook)\s*(?:is|:)\s*/iu'],
+      'Intended ending' => ['path' => '/ending', 'prefix' => '/^(?:the\s+)?(?:intended\s+ending|ending)\s*(?:is|:)\s*/iu'],
+    ];
+    if (!isset($fields[$label])) {
+      return NULL;
+    }
+    $answer = trim(preg_replace($fields[$label]['prefix'], '', $answer) ?? $answer);
+    if ($answer === '') {
+      return NULL;
+    }
+    return [
+      'type' => 'tool_call',
+      'tool_name' => 'plan_storyline_draft_operations',
+      'arguments' => [
+        'expected_revision' => (int) ($snapshot['draft']['revision'] ?? 0),
+        'operations' => [[
+          'type' => 'set',
+          'path' => $fields[$label]['path'],
+          'value' => $answer,
+        ]],
+      ],
+      'reasoning' => sprintf('Apply the author answer to the current %s question.', strtolower($label)),
+      'answers_current_question' => TRUE,
+    ];
+  }
+
+  private function storylineCurrentQuestionDeferralIntent(string $utterance, array $snapshot): ?array {
+    if (!in_array($this->normalizeGovernanceUtterance($utterance), [
+      'defer', 'defer it', 'skip it', 'skip this', 'not needed',
+      'not needed in this story', 'not in this story',
+    ], TRUE)) {
+      return NULL;
+    }
+
+    $label = (string) ($snapshot['current_state']['missing_content'][0] ?? '');
+    $check_id = '';
+    foreach ((array) ($snapshot['current_state']['checklist'] ?? []) as $check) {
+      if (is_array($check)
+        && (string) ($check['label'] ?? '') === $label
+        && in_array((string) ($check['id'] ?? ''), StorylineAuthoringDraftService::deferrableProgressChecks(), TRUE)
+        && empty($check['deferred'])) {
+        $check_id = (string) $check['id'];
+        break;
+      }
+    }
+    if ($check_id === '') {
+      return NULL;
+    }
+    $deferred = array_values(array_unique(array_merge(
+      array_values(array_filter((array) ($snapshot['storyline']['process_flow']['narrative_architecture']['deferred_checks'] ?? []), 'is_string')),
+      [$check_id],
+    )));
+    return [
+      'type' => 'tool_call',
+      'tool_name' => 'plan_storyline_draft_operations',
+      'arguments' => [
+        'expected_revision' => (int) ($snapshot['draft']['revision'] ?? 0),
+        'operations' => [[
+          'type' => 'set',
+          'path' => '/process_flow/narrative_architecture/deferred_checks',
+          'value' => $deferred,
+        ]],
+      ],
+      'reasoning' => sprintf('Defer the current optional %s check.', strtolower($label)),
+      'answers_current_question' => TRUE,
+    ];
+  }
+
+  /**
+   * Recognizes a semantic request to author a cast-free storyline.
+   */
+  public static function isNoActorRequiredDirective(string $utterance): bool {
+    $normalized = mb_strtolower(trim($utterance));
+    return preg_match(
+      '/\b(?:no|none|without|not|never)\b(?:\s+\w+){0,3}\s+\b(?:actors?|characters?|cast)\b'
+      . '|\b(?:actors?|characters?|cast)\b(?:\s+\w+){0,3}\s+\b(?:not required|not needed|unnecessary|optional)\b/u',
+      $normalized,
+    ) === 1;
+  }
+
+  private function storylineNoActorIntent(string $utterance, array $snapshot): ?array {
+    $payload = is_array($snapshot['storyline'] ?? NULL) ? $snapshot['storyline'] : [];
+    $actors = array_values(array_filter(
+      (array) ($payload['objects']['actors']['generation_specs'] ?? []),
+      'is_array',
+    ));
+    $ids = [];
+    foreach ($actors as $actor) {
+      $substantive = [
+        'role', 'display_name', 'motivation', 'dialogue', 'knowledge',
+        'availability', 'scene_id', 'location_id', 'character_id',
+        'character_sheet_revision', 'affiliations',
+      ];
+      foreach ($substantive as $field) {
+        $value = $actor[$field] ?? NULL;
+        if ($value !== NULL && $value !== '' && $value !== [] && $value !== 'indifferent') {
+          return NULL;
+        }
+      }
+      $id = trim((string) ($actor['actor_id'] ?? ''));
+      if ($id === '') {
+        return NULL;
+      }
+      $ids[] = $id;
+    }
+    $without_actors = $payload;
+    $without_actors['objects']['actors']['generation_specs'] = [];
+    foreach ($ids as $id) {
+      if (str_contains(json_encode($without_actors, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $id)) {
+        return NULL;
+      }
+    }
+    $deferred = array_values(array_unique(array_merge(
+      array_values(array_filter((array) ($payload['process_flow']['narrative_architecture']['deferred_checks'] ?? []), 'is_string')),
+      ['content_actors'],
+    )));
+    $operations = [];
+    foreach ($actors as $actor) {
+      $operations[] = [
+        'type' => 'remove',
+        'path' => '/objects/actors/generation_specs',
+        'match' => [
+          'fields' => [
+            'actor_id' => (string) $actor['actor_id'],
+            'contact_id' => (string) ($actor['contact_id'] ?? ''),
+          ],
+        ],
+      ];
+    }
+    $operations[] = [
+      'type' => 'set',
+      'path' => '/process_flow/narrative_architecture/deferred_checks',
+      'value' => $deferred,
+    ];
+    return [
+      'type' => 'tool_call',
+      'tool_name' => 'plan_storyline_draft_operations',
+      'arguments' => [
+        'expected_revision' => (int) ($snapshot['draft']['revision'] ?? 0),
+        'operations' => $operations,
+      ],
+      'reasoning' => 'Remove only unreferenced blank actor placeholders and mark actors as optional for this storyline.',
+      'answers_current_question' => TRUE,
+    ];
+  }
+
   /**
    * Resolves an accepted offer only while its saved scope still matches.
    */
@@ -1096,7 +1420,7 @@ STEP;
       'Storyline Builder' => 'For Storyline Builder, a request to define, add or choose an institution (clan, family, settlement, faction, guard, guild, cult or other group) MUST first use find_existing_institutions so one that already exists is reused under the same domain and name; institutions and the cast\'s affiliations to them are then saved with plan_storyline_draft_operations. For Storyline Builder, a question about goals, tasks or objectives that were established earlier, or a request to write objectives for a task that already exists as a published quest, MUST first use load_existing_quests. For Storyline Builder, a request to bind, add, attach or use a character the author names, or one found earlier in this conversation, MUST use bind_library_characters with every name in one call; it looks the characters up itself, so never search first and never repeat a lookup already answered. For Storyline Builder, a request to suggest or choose a character, quest giver, contact or hook whose identity the author has not fixed MUST first use find_library_characters (quest_givers_only for a quest giver or hook) so library characters can be offered before a new one is invented. For Storyline Builder, explicit requests or selected options to build roster actor character sheets MUST use build_storyline_actor_sheets with the grounded expected_revision. Omit actor_ids for the whole roster; otherwise use grounded roster IDs. This tool creates missing character drafts, derives native classes from authored roles, completes and links the sheets itself; it needs no existing character context. Role-driven generation is already a complete decision: never ask for classes, more confirmation or a separate draft ID. Sheet inspection uses inspect_storyline_actor_sheets. These sheet tools take precedence over generic draft and remediation routing. For other draft changes use plan_storyline_draft_operations, and for other missing canonical assets use plan_storyline_remediation only when explicitly requested; the harness may immediately apply the authorized plan through the owning authorities.',
       'Character Creation' => 'For Character Creation, use plan_character_draft_updates for requested changes. The GM has authority to overwrite unsaved form edits and applies validated patches against the latest locked character; never ask for save/discard, conflict resolution, or approval. Present genuine unresolved player decisions as numbered choices, one option per line. Read-only inspection and local catalog lookups never save changes. Use inspect_actor for the canonical actor view, its revision and change history. Use apply_actor_changes only for typed actor commands: actor.narrative.patch and actor.identity.patch for free-text identity and narrative paths listed by inspect_actor, and actor.archive or actor.restore when the player explicitly asks to archive or restore the character; wizard choices always go through plan_character_draft_updates. When the player asks you to build, create, make, roll up, finish, complete or auto-fill the character, or to choose, pick or decide for them, use autofill_character_draft once: put every choice the player stated or plainly implied into preferences with native IDs from the grounded reference (an evoker is subclass evocation, a former miner is the closest listed background), write the free-text fields they did not give (an original in-world personal name of at least two characters, concept, appearance, personality, backstory, age, gender) yourself so they fit the request, and leave every other rules choice out so it is filled from the native options. Never return a clarification on Character Creation and never ask the player to confirm, approve or choose before acting: act on the most reasonable reading, save it, and let the player revise afterwards.',
       'Room Editor' => 'When the room belongs to a storyline, load_story_brief says what the story needs from it (its scene, tasks, objectives and starting cast); read it before generating a layout or placing contents, and build the room to serve it. In the Room Editor, "create/make/build X" means create the canonical placeable definition for X unless the request explicitly says room, chamber, hallway, dungeon, corridor, tunnel, or site; do not clarify between an object and a new room in that case. A request to shrink or reshape a street/district hub must use plan_room_commands goal reshape_street_footprint, never shrink_footprint without an explicit hex list; the street tool derives the valid band and preserves its sole entrance. A request to revert or restore the published/base version loads the grounded base_version_id with restore_published_base; command-level undo/redo is unavailable. When validation reports an empty room, present all five recommended_features and all five catalog_matches from empty_room_recommendations, distinguishing original room-fitting ideas from existing catalog definitions. Before publication, repeatedly use furnishing_recommendations from the grounded context to recommend specific actors, obstacles, items, hazards, or traps that fit the room name and description, including an exact suggested anchor hex and why each belongs there. Do not declare a room finished while those recommendations remain unreviewed; ask the author to choose, or explicitly apply a clear request through the native command. A vague or missing room description and geometry that contradicts the declared scale/shape are validation failures, not stylistic preferences. Use create_room_draft to start a room without asking for ID mechanics. Use list_room_drafts and load_room_draft to resume/switch drafts. If no draft is active, create/load must precede draft tools. Use apply_room_command for one fully specified edit and plan_room_commands for larger plans.  Explicit fix/place/move/add/update/apply requests execute once after command preflight; ambiguous mutations are not applied. Abandon preserves the draft payload, never deletes it, and does not restore abandoned drafts. Inspect definition lifecycle before retire/restore; those tools require administrator authority, definition version and lifecycle revision (not room revision), plus a reason. Do not change published references.',
-      'District Editor' => 'When the author asks to instantiate a district, use create_located_district with the canonical world_id, signed level_id, free H3 R10 cell, map_context_id, and the intended storyline draft/chapter; it creates the standard fixed-footprint district draft and attaches the storyline spec atomically without publishing either. R9 is only a display aggregate, not a district identity. For a reported validation finding, first call describe_validation_troubleshooting with its exact finding_code, then use the returned required_tool with the finding subjects and revalidate; never answer from the summary when a native repair tool is available.       For stairs between adjacent district levels, use create_paired_district_stairs with five downhill H3 R14 cells for the current district, both ground placement IDs, and other_h3_cells when the other layer maps to different H3 cells. Apply both returned repin plans. The tool writes complementary 5-foot elevations and persists the two directional level-qualified H3 connector edges; it does not publish either district draft or infer a destination H3 from a source room. When validation reports district_level_transition_missing or district_level_transition_endpoint_missing, use create_paired_district_stairs again to repair both connector directions and their level geometry together. When the dungeon belongs to a storyline, load_story_brief says what the story needs from it (its purpose, entrance, rooms in story order and starting cast); read it before placing rooms, linking them or generating a layout, and build the site to serve it. A district may have a street ground, but it is not required before placing rooms. When a street is desired, build_district_street can create it; omit background_url for generated original neutral artwork, and use plan_district_buildings with reflow=true when appropriate. When a street is present and the first room is known, use prepare_district_navigation to carve the path from the ground external entry port to that room and make all remaining uncovered ground wall or void in one publication. Hexes under placed rooms are protected; after moving rooms, rerun prepare_district_navigation to rebuild the route, or use carve_district_corridor for additional paths. If an existing street needs more room, use resize_room before reflowing buildings; never invent a competing container or road system. To find one published room, use list_published_rooms with a distinctive search and room_type when known. For every missing or changed room, delegate_room_editor_task to the Room Editor GM for creation, editing and publication. When the author selects an approach that creates multiple named rooms, call task_queue with one delegate_room_editor_task per room, in narrative order, and set authorizes_changes=true; never return only the last room as a proposal or post a sub-agent call into chat. Each task description must name the predecessor and say that the room is published, placed, and linked for the resulting graph. After Room Editor publication returns, the harness places or repins each room; once validation-clean, publish_dungeon_version publishes the dungeon itself. Prefer delegation over route_to_editor for actual room work; route_to_editor is only for navigation. Delegated tasks already carry execution approval.',
+      'District Editor' => 'When the author asks to instantiate a district, use create_located_district with the canonical world_id, signed level_id, free H3 R10 cell, map_context_id, and the intended storyline draft/chapter; it creates the standard fixed-footprint district draft and attaches the storyline spec atomically without publishing either. R9 is only a display aggregate, not a district identity. For "create the lower level and connect it" or equivalent, use ensure_adjacent_district_transition; it reuses or creates the same-H3 adjacent-level district, binds it to the storyline, creates matching stairs and both connectors, and applies the pins. For a reported validation finding, first call describe_validation_troubleshooting with its exact finding_code, then use the returned required_tool with the finding subjects and revalidate; never answer from the summary when a native repair tool is available. For objects and actors, first use list_catalog_definitions with family actor, item, obstacle, trap, or hazard and the search term, then inspect_catalog_entry for the exact definition. Place them by delegating the authorized edit to the Room Editor GM with delegate_room_editor_task, passing the exact room and definition IDs; never mutate room contents from the District Editor. For stairs between adjacent district levels, prefer ensure_adjacent_district_transition; use create_paired_district_stairs only when the other district and both exact ground placements are already known. The paired tool writes complementary 5-foot elevations and the two directional H3-to-H3 connectors. When validation reports district_level_transition_missing or district_level_transition_endpoint_missing, use create_paired_district_stairs or ensure_adjacent_district_transition to repair both connector directions and their level geometry together. When the district belongs to a storyline, load_story_brief says what the story needs from it (purpose, entrance, rooms in story order and starting cast); read it before placing rooms, linking them or generating a layout, and build the site to serve it. A district may have a street ground, but it is not required before placing rooms. When a street is desired, build_district_street can create it; omit background_url for generated original neutral artwork, and use plan_district_buildings with reflow=true when appropriate. When a street is present and the first room is known, use prepare_district_navigation to carve the path from the ground external entry port to that room and make all remaining uncovered ground wall or void in one publication. Hexes under placed rooms are protected; after moving rooms, rerun prepare_district_navigation to rebuild the route, or use carve_district_corridor for additional paths. If an existing street needs more room, use resize_room before reflowing buildings; never invent a competing container or road system. To find one published room, use list_published_rooms with a distinctive search and room_type when known. For every missing or changed room, actor placement, item placement, or object-placement task, delegate_room_editor_task to the Room Editor GM. When the author selects an approach that creates multiple named rooms, call task_queue with one delegate_room_editor_task per room, in narrative order, and set authorizes_changes=true; never return only the last room as a proposal. Each task description must name the predecessor and say that the room is published, placed, and linked for the resulting graph. After Room Editor publication returns, the harness places or repins each room; once validation-clean, publish_dungeon_version publishes the district itself. Prefer delegation over route_to_editor for actual room work; route_to_editor is only for navigation. Delegated tasks already carry execution approval.',
       'Definition Editor' => 'For an existing definition, use plan_definition_patch to merge requested top-level payload changes and prepare update_definition. Set authorizes_changes=true only when the author explicitly requested a change, and false for preview/review or unresolved creative choices. The grounded payload and conversation_context carry the current values and earlier decisions. Treat an affirmative reply such as "yes", "both", or "all of them" to the preceding QUESTION as a resolved authorization, not a new ambiguity. Once the author has fixed the intended checks or DCs and supplied the creative direction, choose the simplest schema-valid values consistent with that direction and update related descriptive fields together. The governing harness validates and applies an authorized plan; do not call update_definition directly. Do not ask the author to repeat earlier choices. A genuinely missing decision that cannot be inferred may use one flat clarification, then continue from that answer.',
       default => 'Prefer planning tools over execution tools. A mutating tool call is a proposal that the author must approve; it is never applied by you.',
     };
@@ -1187,6 +1511,19 @@ Hard rules:
   Preserve actor IDs, contact IDs,
   relationships and every other authored field. Do not create character sheets
   or ask again about their scope when the current request only asks for names.
+- Use operation type "patch" only for rows inside a schema-declared collection.
+  Nested associative objects and their scalar children are not collections:
+  update them with operation type "set" and a concrete path. For
+  /process_flow/narrative_architecture, preserve the existing deferred_checks
+  and unrelated keys, then set the complete authoritative object in one
+  operation instead of emitting one match-based patch per beat or requirement.
+  A match field such as "id" is invalid when the target is an associative
+  object, not a list. In a bounded work step, previous_rejected_attempt is
+  producer feedback: correct that exact operation shape in the retry rather
+  than repeating or splitting the same invalid patch.
+- Every generated member of a collection needs a distinct schema identity
+  within that collection. Seven separately described rocks require seven
+  distinct item_id values, not seven rows reusing one item_id.
 - For Storyline branching requests, use the grounded branching_contract
   exactly. Author choices at /process_flow/branch_choices with typed triggers,
   actor/environment/storyline effects, deterministic state changes, and a
@@ -1401,8 +1738,11 @@ Hard rules:
   does not delegate to another GM either: it directs the author to the
   editor whose GM does the work. A request to build, generate, lay out or
   change a site, or to fix a finding whose route is dungeon_editor, uses
-  route_to_editor with kind dungeon and the site's id; the Dungeon Editor's
-  GM builds the site from the story brief. A request about one room, or a
+  route_to_editor with kind dungeon and the district's id; the District Editor's
+  GM builds the site from the story brief. If no district exists yet, route_to_editor
+  with kind world and an empty id opens the World Editor with this storyline
+  draft preselected so the author can choose an unused R10 cell. A request
+  about one room, or a
   finding whose route is room_editor, uses route_to_editor with kind room
   and the room's id. The author is shown the shortcut, which is also listed
   under "In this storyline" beside the draft. A

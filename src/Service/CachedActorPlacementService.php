@@ -14,7 +14,6 @@ final class CachedActorPlacementService {
   public function __construct(
     private readonly Connection $database,
     private readonly CombatEncounterStore $encounters,
-    private readonly ActorRuntimeStateStore $actorRuntime,
   ) {}
 
   public function cache(
@@ -54,29 +53,6 @@ final class CachedActorPlacementService {
         'actor_cache_already_active:' . $target_actor_id
       );
     }
-    $runtime_entities = $this->actorRuntime->loadActorEntities(
-      $campaign_id
-    );
-    $runtime_payload = NULL;
-    foreach ($runtime_entities as $entity) {
-      if (trim((string) (
-        $entity['entity_instance_id']
-        ?? $entity['instance_id']
-        ?? ''
-      )) === $target_actor_id) {
-        $runtime_payload = [
-          'entity_instance_id' => $target_actor_id,
-          'placement' => [
-            'h3_index_res14' => strtolower(trim((string) (
-              $entity['placement']['h3_index_res14']
-              ?? $entity['position_h3']
-              ?? ''
-            ))),
-          ],
-        ];
-        break;
-      }
-    }
     $state['cached_actor_placement'] = [
       'schema_version' => 'cached-actor-placement-v1',
       'source_definition' => strtolower(trim($source_definition)),
@@ -88,7 +64,6 @@ final class CachedActorPlacementService {
         'position_level_id' => (int) ($row['position_level_id'] ?? 0),
         'is_active' => (int) ($row['is_active'] ?? 1),
       ],
-      'runtime_payload' => $runtime_payload,
     ];
     $now = time();
     $transaction = $this->database->startTransaction();
@@ -131,15 +106,6 @@ final class CachedActorPlacementService {
             ]
           );
         }
-      }
-      if ($this->database->schema()->tableExists(
-        'dc_campaign_actor_runtime_state'
-      )) {
-        $this->database->delete(
-          'dc_campaign_actor_runtime_state'
-        )->condition('campaign_id', $campaign_id)
-          ->condition('actor_instance_id', $target_actor_id)
-          ->execute();
       }
       unset($transaction);
     }
@@ -208,12 +174,6 @@ final class CachedActorPlacementService {
           ])
           ->condition('id', (int) $row['id'])
           ->execute();
-        if (is_array($cache['runtime_payload'] ?? NULL)) {
-          $this->actorRuntime->syncFromEntities(
-            $campaign_id,
-            [$cache['runtime_payload']]
-          );
-        }
         if ($encounter_id > 0) {
           $encounter = $this->encounters->loadEncounter($encounter_id);
           foreach ((array) ($encounter['participants'] ?? []) as $participant) {

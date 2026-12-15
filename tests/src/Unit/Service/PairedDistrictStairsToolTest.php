@@ -190,6 +190,9 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
       ['upper-version', $upper_room],
       ['lower-version', $lower_room],
     ]);
+    $editor->expects($mismatched_origin ? $this->never() : $this->exactly(2))
+      ->method('applyCommand')
+      ->willReturnCallback(static fn(string $draft_id): array => ['result_revision' => 4]);
     $rooms = $this->createMock(CanonicalRoomBuildService::class);
     $connectors = $this->createMock(ConnectorDefinitionService::class);
     if (!$mismatched_origin) {
@@ -220,10 +223,10 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
               return FALSE;
             }
           }
-          return $payloads[0]['from_h3_index_res14'] === $h3_cells[3]
-            && $payloads[0]['to_h3_index_res14'] === $other_h3_cells[3]
-            && $payloads[1]['from_h3_index_res14'] === $other_h3_cells[1]
-            && $payloads[1]['to_h3_index_res14'] === $h3_cells[1];
+          return $payloads[0]['from_h3_index_res14'] === $h3_cells[2]
+            && $payloads[0]['to_h3_index_res14'] === $other_h3_cells[2]
+            && $payloads[1]['from_h3_index_res14'] === $other_h3_cells[2]
+            && $payloads[1]['to_h3_index_res14'] === $h3_cells[2];
         }))
         ->willReturn(['down', 'up']);
     }
@@ -233,8 +236,14 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
       $editor,
       $this->createMock(CanonicalDefinitionService::class),
     );
+    $uuid = $this->createMock(UuidInterface::class);
+    $uuid->method('generate')->willReturn('00000003-0000-4000-8000-000000000003');
     return [
-      'tool' => new CreatePairedDistrictStairsTool($rooms, $connectors),
+      'tool' => new CreatePairedDistrictStairsTool(
+        $rooms,
+        $connectors,
+        $uuid,
+      ),
       'context' => $context,
       'arguments' => [
         'other_district_draft_id' => 'lower-draft',

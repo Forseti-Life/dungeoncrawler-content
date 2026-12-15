@@ -2,7 +2,6 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Drupal\Tests\UnitTestCase;
 
@@ -19,7 +18,7 @@ class CharacterManagerFeatMetadataTest extends UnitTestCase {
    * @covers ::getGeneralFeats
    */
   public function testGeneralFeatsDefaultMissingSourceBookToCrb(): void {
-    $general_feats = CharacterManager::getGeneralFeats();
+    $general_feats = CharacterRulesCatalog::getGeneralFeats();
     $adopted_ancestry = $this->findFeatById($general_feats, 'adopted-ancestry');
 
     $this->assertNotNull($adopted_ancestry);
@@ -31,7 +30,7 @@ class CharacterManagerFeatMetadataTest extends UnitTestCase {
    * @covers ::getGeneralFeats
    */
   public function testGeneralFeatsPreserveExplicitSourceBook(): void {
-    $general_feats = CharacterManager::getGeneralFeats();
+    $general_feats = CharacterRulesCatalog::getGeneralFeats();
     $hireling_manager = $this->findFeatById($general_feats, 'hireling-manager');
 
     $this->assertNotNull($hireling_manager);
@@ -43,8 +42,8 @@ class CharacterManagerFeatMetadataTest extends UnitTestCase {
    * @covers ::getAncestryFeats
    */
   public function testClassAndAncestryFeatsInheritParentSourceBook(): void {
-    $wizard_feats = CharacterManager::getClassFeats('wizard');
-    $human_feats = CharacterManager::getAncestryFeats('Human');
+    $wizard_feats = CharacterRulesCatalog::getClassFeats('wizard');
+    $human_feats = CharacterRulesCatalog::getAncestryFeats('Human');
 
     $familiar = $this->findFeatById($wizard_feats, 'familiar');
     $natural_ambition = $this->findFeatById($human_feats, 'natural-ambition');
@@ -59,7 +58,7 @@ class CharacterManagerFeatMetadataTest extends UnitTestCase {
    * @covers ::getGeneralFeats
    */
   public function testExplicitPrerequisitesArePreserved(): void {
-    $general_feats = CharacterManager::getGeneralFeats();
+    $general_feats = CharacterRulesCatalog::getGeneralFeats();
     $fast_recovery = $this->findFeatById($general_feats, 'fast-recovery');
 
     $this->assertNotNull($fast_recovery);
@@ -82,15 +81,15 @@ class CharacterManagerFeatMetadataTest extends UnitTestCase {
    * @covers ::resolveWeaponProficiencyGrant
    */
   public function testWeaponProficiencyHelpersExposeAdvancedChoicesAndProgression(): void {
-    $advanced_weapons = CharacterManager::getAdvancedWeaponOptions();
-    $uncommon_weapons = CharacterManager::getUnconventionalWeaponOptions();
+    $advanced_weapons = CharacterRulesCatalog::ADVANCED_WEAPON_OPTIONS;
+    $uncommon_weapons = CharacterRulesCatalog::UNCONVENTIONAL_WEAPON_OPTIONS;
 
     $this->assertSame('Dwarven Waraxe', $advanced_weapons['dwarven-waraxe'] ?? NULL);
     $this->assertSame('Gnome Hooked Hammer', $uncommon_weapons['gnome-hooked-hammer'] ?? NULL);
-    $this->assertSame('advanced_choice', CharacterManager::resolveWeaponProficiencyGrant(['class' => 'ranger'])['mode'] ?? NULL);
-    $this->assertSame('simple', CharacterManager::resolveWeaponProficiencyGrant(['class' => 'wizard'])['granted_target'] ?? NULL);
-    $this->assertSame('martial', CharacterManager::resolveWeaponProficiencyGrant(['class' => 'rogue'])['granted_target'] ?? NULL);
-    $this->assertSame('no_upgrade', CharacterManager::resolveWeaponProficiencyGrant(['class' => 'fighter'])['mode'] ?? NULL);
+    $this->assertSame('advanced_choice', CharacterRulesCatalog::resolveWeaponProficiencyGrant(['class' => 'ranger'])['mode'] ?? NULL);
+    $this->assertSame('simple', CharacterRulesCatalog::resolveWeaponProficiencyGrant(['class' => 'wizard'])['granted_target'] ?? NULL);
+    $this->assertSame('martial', CharacterRulesCatalog::resolveWeaponProficiencyGrant(['class' => 'rogue'])['granted_target'] ?? NULL);
+    $this->assertSame('no_upgrade', CharacterRulesCatalog::resolveWeaponProficiencyGrant(['class' => 'fighter'])['mode'] ?? NULL);
   }
 
   /**

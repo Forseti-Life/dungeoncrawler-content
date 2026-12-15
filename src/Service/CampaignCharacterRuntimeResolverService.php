@@ -31,13 +31,14 @@ class CampaignCharacterRuntimeResolverService {
 
   public function __construct(
     protected readonly Connection $database,
-    protected readonly CharacterManager $characterManager,
+    protected readonly CharacterRepository $characterRepository,
     protected readonly InstitutionMembershipService $institutionMembership,
     protected readonly FollowerSubsystemService $followerSubsystem,
     protected readonly TimeInterface $time,
     protected readonly CampaignMembershipService $campaignMembership,
     protected readonly ?ActorCommandProcessor $actorCommands = NULL,
     protected readonly ?AccountInterface $principal = NULL,
+    protected readonly ?\Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue $forestCaveDistrictQueue = NULL,
   ) {}
 
   /**
@@ -208,7 +209,12 @@ class CampaignCharacterRuntimeResolverService {
       if (!$authority instanceof ActorCommandProcessor) {
         throw new \LogicException('campaign_actor_authority_unavailable');
       }
-      $authority->initializeCampaignPc($campaign_id, $actor_uuid, $location + [
+      $stored_location = array_intersect_key($location, array_flip([
+        'position_h3',
+        'position_world_id',
+        'position_level_id',
+      ]));
+      $authority->initializeCampaignPc($campaign_id, $actor_uuid, $stored_location + [
         'state_data' => json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
         'is_active' => 1,
         'joined' => (int) ($row['joined'] ?? 0) ?: $now,
@@ -223,6 +229,7 @@ class CampaignCharacterRuntimeResolverService {
         throw new \RuntimeException('campaign_actor_reload_failed:' . $character_id);
       }
       $this->assertRuntimePcIdentityContract($result, $campaign_id);
+      $this->recordConfirmedPlayerEntry($campaign_id, $result);
       return $result;
     }
     catch (\Throwable $exception) {
@@ -311,7 +318,7 @@ class CampaignCharacterRuntimeResolverService {
     $character_data = $this->normalizeFollowerActorRecords($character_data, (string) $canonical_character_id);
     $default_character_data = $this->normalizeFollowerActorRecords($default_character_data, (string) $canonical_character_id);
 
-    $hot = $this->characterManager->resolveHotColumnsForRecord($canonical_character, $character_data);
+    $hot = $this->characterRepository->resolveHotColumnsForRecord($canonical_character, $character_data);
     $location_fields = $this->resolveRuntimeLocationFields($campaign_id, NULL, $canonical_character, $launch_context);
     $instance_id = sprintf('pc-%d-%d', $campaign_id, $canonical_character_id);
     $runtime_state_data = $this->normalizePcRuntimeStateData($character_data, $campaign_id, $instance_id);
@@ -384,8 +391,36 @@ class CampaignCharacterRuntimeResolverService {
       ));
     }
     $this->assertRuntimePcIdentityContract($runtime_record, $campaign_id);
+    $this->recordConfirmedPlayerEntry($campaign_id, $runtime_record);
 
     return $runtime_record;
+  }
+
+  /**
+   * Queue neighbors only after the actor authority confirms player placement.
+   */
+  private function recordConfirmedPlayerEntry(int $campaign_id, array $record): void {
+    $cell = strtolower(trim((string) ($record['position_h3'] ?? '')));
+    $world = (string) ($record['position_world_id'] ?? '');
+    if ($cell === '' || $world === '') {
+      return;
+    }
+    $instance = (string) ($record['instance_id'] ?? '');
+    $native = (new NativeRoomPositionResolver($this->database))->findTuple(
+      $campaign_id, $world, (int) ($record['position_level_id'] ?? 0), $cell,
+    );
+    if ($native === NULL || $instance === '') {
+      throw new \RuntimeException('campaign_pc_runtime_position_invalid');
+    }
+    if ($this->forestCaveDistrictQueue === NULL) {
+      return;
+    }
+    $this->forestCaveDistrictQueue->confirmedPlayerMovement(
+      $campaign_id,
+      $world,
+      (int) ($record['position_level_id'] ?? 0),
+      [$cell],
+    );
   }
 
   /**
@@ -906,6 +941,12 @@ class CampaignCharacterRuntimeResolverService {
    *   Normalized location fields.
    */
   protected function resolveRuntimeLocationFields(int $campaign_id, ?array $existing_row, object $selected_character, array $launch_context = []): array {
+    $campaign_json = $this->database->select('dc_campaigns', 'c')->fields('c', ['campaign_data'])
+      ->condition('id', $campaign_id)->range(0, 1)->execute()->fetchField();
+    $campaign = is_string($campaign_json) ? json_decode($campaign_json, TRUE, 512, JSON_THROW_ON_ERROR) : NULL;
+    if (($campaign['profile']['content_profile_id'] ?? NULL) === 'forest-cave-generated-v1') {
+      return $this->generatedCampaignArrival($campaign_id, $campaign, $existing_row);
+    }
     $position_h3 = '';
     if ($position_h3 === '') {
       $maps = $this->database->select('dc_campaign_maps', 'm')
@@ -954,6 +995,60 @@ class CampaignCharacterRuntimeResolverService {
       'position_world_id' => (string) $map['world_id'],
       'position_level_id' => (int) $map['level_id'],
     ];
+  }
+
+  /**
+   * Resolve only the ready campaign-private canonical entrance or saved tuple.
+   */
+  private function generatedCampaignArrival(int $campaign_id, array $campaign, ?array $existing): array {
+    if (is_string($existing['position_h3'] ?? NULL) && $existing['position_h3'] !== '') {
+      $world = (string) ($existing['position_world_id'] ?? '');
+      $level = (int) ($existing['position_level_id'] ?? 0);
+      $cell = (string) $existing['position_h3'];
+      $native = (new NativeRoomPositionResolver($this->database))->findTuple($campaign_id, $world, $level, $cell);
+      if ($native === NULL) {
+        throw new \RuntimeException('forest_cave_pc_saved_position_invalid');
+      }
+      $runtime_id = $native['dungeon_id'];
+    }
+    else {
+      $runtime_id = $campaign['profile']['launch_policy']['default_active_dungeon_id'] ?? NULL;
+      if (!is_string($runtime_id) || $runtime_id === '') {
+        throw new \RuntimeException('forest_cave_pc_launch_identity_missing');
+      }
+      $maps = $this->database->select('dc_campaign_maps', 'm')->fields('m', ['source_dungeon_id', 'world_id', 'level_id'])
+        ->condition('campaign_id', $campaign_id)->condition('dungeon_id', $runtime_id)
+        ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($maps) !== 1) {
+        throw new \RuntimeException('forest_cave_pc_launch_map_invalid');
+      }
+      $rows = $this->database->select('dc_forest_cave_district_sources', 's')->fields('s')
+        ->condition('campaign_id', $campaign_id)->condition('source_id', $maps[0]['source_dungeon_id'])
+        ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($rows) !== 1 || !hash_equals((string) $rows[0]['payload_hash'], hash('sha256', (string) $rows[0]['source_payload']))) {
+        throw new \RuntimeException('forest_cave_pc_launch_source_invalid');
+      }
+      $snapshot = json_decode((string) $rows[0]['source_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $world = (string) $maps[0]['world_id'];
+      $level = (int) $maps[0]['level_id'];
+      $cell = $snapshot['proposal']['entrance_cell'] ?? NULL;
+      if (!is_string($cell) || ($snapshot['request']['campaign_id'] ?? NULL) !== $campaign_id
+        || ($snapshot['request']['world_id'] ?? NULL) !== $world || ($snapshot['request']['level_id'] ?? NULL) !== $level) {
+        throw new \RuntimeException('forest_cave_pc_launch_source_scope_invalid');
+      }
+      $native = (new NativeRoomPositionResolver($this->database))->findTuple($campaign_id, $world, $level, $cell);
+      if ($native === NULL || $native['dungeon_id'] !== $runtime_id) {
+        throw new \RuntimeException('forest_cave_pc_launch_position_unmapped');
+      }
+    }
+    $ready = $this->database->select('dc_forest_cave_district_jobs', 'j')
+      ->condition('campaign_id', $campaign_id)->condition('runtime_district_id', $runtime_id)
+      ->condition('world_id', $world)->condition('level_id', $level)->condition('status', 'ready')
+      ->countQuery()->execute()->fetchField();
+    if ((int) $ready !== 1) {
+      throw new \RuntimeException('forest_cave_pc_launch_district_not_ready');
+    }
+    return ['position_h3' => $cell, 'position_world_id' => $world, 'position_level_id' => $level];
   }
 
   /**

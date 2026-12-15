@@ -3,11 +3,11 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\SelectInterface;
+use Drupal\Core\Database\StatementInterface;
 use Drupal\Core\File\FileUrlGeneratorInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\AiGmService;
-use Drupal\dungeoncrawler_content\Service\ActorRuntimeStateStore;
-use Drupal\dungeoncrawler_content\Service\ActorRuntimeMutationService;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeMutationService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
@@ -372,6 +372,30 @@ final class GameCoordinatorServiceTest extends UnitTestCase {
 
   private function createTestService(array $dungeon_data): object {
     $database = $this->createMock(Connection::class);
+    $actor_rows = [];
+    foreach ((array) ($dungeon_data['entities'] ?? []) as $entity) {
+      if (!is_array($entity)) {
+        continue;
+      }
+      $metadata = is_array($entity['state']['metadata'] ?? NULL)
+        ? $entity['state']['metadata']
+        : [];
+      $actor_rows[] = [
+        'id' => (int) ($metadata['campaign_character_id'] ?? 0),
+        'character_id' => (int) ($metadata['character_id'] ?? 0),
+        'source_character_id' => (int) ($metadata['source_character_id'] ?? 0),
+        'instance_id' => (string) (
+          $entity['entity_instance_id'] ?? $entity['instance_id'] ?? ''
+        ),
+      ];
+    }
+    $actor_statement = $this->createMock(StatementInterface::class);
+    $actor_statement->method('fetchAll')->willReturn($actor_rows);
+    $actor_query = $this->createMock(SelectInterface::class);
+    $actor_query->method('fields')->willReturnSelf();
+    $actor_query->method('condition')->willReturnSelf();
+    $actor_query->method('execute')->willReturn($actor_statement);
+    $database->method('select')->willReturn($actor_query);
     $runtime_sync = $this->createMock(CampaignCharacterRuntimeSyncService::class);
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger = $this->createMock(\Psr\Log\LoggerInterface::class);
@@ -387,13 +411,8 @@ final class GameCoordinatorServiceTest extends UnitTestCase {
     $runtime_graph_assembler = $this->createMock(RuntimeGraphAssemblerService::class);
     $campaign_runtime_state_store = $this->createMock(CampaignRuntimeStateStore::class);
     $campaign_runtime_mutation_service = $this->createMock(CampaignRuntimeMutationService::class);
-    $actor_runtime_state_store = $this->createMock(ActorRuntimeStateStore::class);
-    $actor_runtime_state_store
-      ->method('loadActorEntities')
-      ->willReturn(is_array($dungeon_data['entities'] ?? NULL) ? $dungeon_data['entities'] : []);
     $room_runtime_state_store = $this->createMock(RoomRuntimeStateStore::class);
     $connection_runtime_state_store = $this->createMock(ConnectionRuntimeStateStore::class);
-    $actor_runtime_mutation_service = $this->createMock(ActorRuntimeMutationService::class);
     $room_runtime_mutation_service = $this->createMock(RoomRuntimeMutationService::class);
     $connection_runtime_mutation_service = $this->createMock(ConnectionRuntimeMutationService::class);
     $encounter_state = $this->createMock(EncounterStateService::class);
@@ -417,10 +436,8 @@ final class GameCoordinatorServiceTest extends UnitTestCase {
       $runtime_graph_assembler,
       $campaign_runtime_state_store,
       $campaign_runtime_mutation_service,
-      $actor_runtime_state_store,
       $room_runtime_state_store,
       $connection_runtime_state_store,
-      $actor_runtime_mutation_service,
       $room_runtime_mutation_service,
       $connection_runtime_mutation_service,
       $encounter_state,
@@ -446,10 +463,8 @@ final class GameCoordinatorServiceTest extends UnitTestCase {
         RuntimeGraphAssemblerService $runtime_graph_assembler,
         CampaignRuntimeStateStore $campaign_runtime_state_store,
         CampaignRuntimeMutationService $campaign_runtime_mutation_service,
-        ActorRuntimeStateStore $actor_runtime_state_store,
         RoomRuntimeStateStore $room_runtime_state_store,
         ConnectionRuntimeStateStore $connection_runtime_state_store,
-        ActorRuntimeMutationService $actor_runtime_mutation_service,
         RoomRuntimeMutationService $room_runtime_mutation_service,
         ConnectionRuntimeMutationService $connection_runtime_mutation_service,
         EncounterStateService $encounter_state,
@@ -474,10 +489,8 @@ final class GameCoordinatorServiceTest extends UnitTestCase {
           $runtime_graph_assembler,
           $campaign_runtime_state_store,
           $campaign_runtime_mutation_service,
-          $actor_runtime_state_store,
           $room_runtime_state_store,
           $connection_runtime_state_store,
-          $actor_runtime_mutation_service,
           $room_runtime_mutation_service,
           $connection_runtime_mutation_service,
           $encounter_state,

@@ -40,6 +40,14 @@ final class DistrictSurfaceCompiler {
     if ($surface_id === '') {
       throw new \InvalidArgumentException('district_surface_id_blank');
     }
+    $district_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
+    if ($district_id === '') {
+      throw new \InvalidArgumentException('district_surface_district_id_blank');
+    }
+    $origin = H3SpatialHelper::districtOrigin($dungeon);
+    if ($origin === NULL) {
+      throw new \UnexpectedValueException('district_surface_h3_origin_missing:' . $district_id);
+    }
     $placements = array_values(array_filter((array) ($dungeon['room_placements'] ?? []), 'is_array'));
     if ($placements === []) {
       throw new \UnexpectedValueException('district_surface_no_placements');
@@ -47,12 +55,17 @@ final class DistrictSurfaceCompiler {
 
     // Larger rooms first so smaller (inner) rooms overwrite them.
     $ordered = [];
+    $placement_ids = [];
     foreach ($placements as $index => $placement) {
       $placement_id = trim((string) ($placement['placement_id'] ?? ''));
       $room = $rooms_by_placement[$placement_id] ?? NULL;
       if ($placement_id === '' || !is_array($room) || !is_array($room['hexes'] ?? NULL) || $room['hexes'] === []) {
         throw new \UnexpectedValueException('district_surface_room_missing:' . $placement_id);
       }
+      if (isset($placement_ids[$placement_id])) {
+        throw new \UnexpectedValueException('district_surface_placement_duplicate:' . $placement_id);
+      }
+      $placement_ids[$placement_id] = TRUE;
       $ordered[] = ['index' => $index, 'placement' => $placement, 'room' => $room];
     }
     usort($ordered, static fn(array $a, array $b): int =>
@@ -104,6 +117,7 @@ final class DistrictSurfaceCompiler {
           $hex['q'] = $level['q'];
           $hex['r'] = $level['r'];
           $hex['group_id'] = $group_id;
+          $hex['objects'] = [];
           $hexes[$key] = $hex;
           $owner[$key] = $group_id;
         }
@@ -113,18 +127,16 @@ final class DistrictSurfaceCompiler {
       }
       $groups[$group_id] = [
         'group_id' => $group_id,
-        'location_id' => (string) ($placement['room_id'] ?? ''),
         'label' => trim((string) ($placement['label'] ?? '')) !== '' ? (string) $placement['label'] : (string) ($room['name'] ?? ''),
         'name' => (string) ($room['name'] ?? ''),
         'description' => (string) ($room['description'] ?? ''),
-        'room_type' => (string) ($room['room_type'] ?? 'room'),
         'tags' => array_values(array_map('strval', (array) ($room['metadata']['tags'] ?? []))),
         'is_level_entrance' => !empty($placement['is_level_entrance']),
         'entry_hex' => NULL,
       ];
     }
 
-    $entities = [];
+    $objects = [];
     $instance_ids = [];
     $entry_ports = [];
     $exit_ports = [];
@@ -141,28 +153,39 @@ final class DistrictSurfaceCompiler {
         $anchor = RoomPlacementTransformer::toLevel($entity['anchor_hex'], $placement);
         $anchor_key = RoomPlacementTransformer::hexKey($anchor);
         if (!isset($hexes[$anchor_key])) {
-          // The placement is outside this district's standard 2401-hex ground.
-          continue;
+          throw new \UnexpectedValueException(
+              'district_surface_entity_out_of_bounds:' . $group_id . ':' . (string) ($entity['instance_id'] ?? 'unknown')
+          );
         }
         $entity['anchor_hex'] = $anchor;
         if (is_int($entity['facing'] ?? NULL) && $entity['facing'] >= 0 && $entity['facing'] <= 5) {
           $entity['facing'] = RoomPlacementTransformer::rotateEdge($entity['facing'], $steps);
         }
-        if (is_array($entity['footprint'] ?? NULL)) {
-          $entity['footprint'] = array_map(static fn(array $offset): array =>
-            RoomPlacementTransformer::rotate((int) $offset['q'], (int) $offset['r'], $steps), $entity['footprint']);
+        if (array_key_exists('footprint', $entity)) {
+          if (!is_array($entity['footprint'])) {
+            throw new \UnexpectedValueException('district_surface_entity_footprint_invalid:' . (string) ($entity['instance_id'] ?? ''));
+          }
+          foreach ($entity['footprint'] as &$offset) {
+            if (!is_array($offset) || !is_int($offset['q'] ?? NULL) || !is_int($offset['r'] ?? NULL)) {
+              throw new \UnexpectedValueException('district_surface_entity_footprint_invalid:' . (string) ($entity['instance_id'] ?? ''));
+            }
+            $offset = RoomPlacementTransformer::rotate($offset['q'], $offset['r'], $steps);
+          }
+          unset($offset);
         }
         $instance_id = (string) ($entity['instance_id'] ?? '');
         if ($instance_id === '') {
           throw new \UnexpectedValueException('district_surface_entity_instance_missing:' . $group_id);
         }
         if (isset($instance_ids[$instance_id])) {
-          $entity['instance_id'] = self::derivedId($group_id, $instance_id);
+          throw new \UnexpectedValueException(
+          'district_surface_entity_instance_duplicate:' . $group_id . ':' . $instance_id
+          );
         }
-        $instance_ids[$entity['instance_id']] = TRUE;
-        $entity['room_id'] = $surface_id;
+        $instance_ids[$instance_id] = TRUE;
+        unset($entity['room_id']);
         $entity['group_id'] = $group_id;
-        $entities[] = $entity;
+        $objects[] = $entity;
       }
 
       if ($district_ground !== NULL && $entry !== $district_ground) {
@@ -180,7 +203,7 @@ final class DistrictSurfaceCompiler {
         $level_port['is_default'] = !empty($port['is_default']) && $groups[$group_id]['is_level_entrance'];
         $entry_ports[] = $level_port;
       }
-      if ($groups[$group_id]['room_type'] === 'street') {
+      if (strtolower((string) ($room['room_type'] ?? '')) === 'street') {
         foreach ((array) ($room['exit_ports'] ?? []) as $port) {
           $level_port = self::levelPort($port, $placement, $owner, $group_id);
           if ($level_port !== NULL) {
@@ -210,29 +233,68 @@ final class DistrictSurfaceCompiler {
       }
     }
 
-    $district_id = (string) $dungeon['dungeon_id'];
-    $origin = H3SpatialHelper::districtOrigin($dungeon);
+    $district_h3 = NULL;
+    $seen_h3 = [];
     foreach ($hexes as $key => $hex) {
       $cell = H3SpatialHelper::projectDungeonLevelCell($district_id, $hex['q'], $hex['r'], 'district', $origin);
+      $h3 = $cell['h3_index'];
+      $parent = H3SpatialHelper::h3CellParent($h3, H3SpatialHelper::DISTRICT_RESOLUTION);
+      if (isset($seen_h3[$h3]) || ($district_h3 !== NULL && $parent !== $district_h3)) {
+        throw new \UnexpectedValueException('district_surface_h3_identity_invalid:' . $district_id . ':' . $h3);
+      }
+      $seen_h3[$h3] = TRUE;
+      $district_h3 = $parent;
       $hexes[$key]['h3_index_res14'] = $cell['h3_index'];
       $hexes[$key]['h3_index'] = $cell['h3_index'];
       $hexes[$key]['lat'] = $cell['latitude'];
       $hexes[$key]['lng'] = $cell['longitude'];
     }
-    foreach ($entities as &$entity) {
-      $key = RoomPlacementTransformer::hexKey($entity['anchor_hex']);
-      $entity['anchor_hex']['h3_index_res14'] = $hexes[$key]['h3_index_res14'];
+    foreach ($objects as &$object) {
+      $anchor_key = RoomPlacementTransformer::hexKey($object['anchor_hex']);
+      if (!isset($hexes[$anchor_key])) {
+        throw new \UnexpectedValueException(
+          'district_surface_entity_anchor_missing:' . (string) ($object['group_id'] ?? '') . ':' . (string) ($object['instance_id'] ?? '')
+        );
+      }
+      $object['anchor_hex']['h3_index_res14'] = $hexes[$anchor_key]['h3_index_res14'];
+
+      $occupied_keys = [$anchor_key];
+      $object['footprint'] = is_array($object['footprint'] ?? NULL) ? $object['footprint'] : [];
+      foreach ((array) $object['footprint'] as $offset) {
+        if (!is_array($offset)) {
+          throw new \UnexpectedValueException(
+            'district_surface_entity_footprint_invalid:' . (string) ($object['instance_id'] ?? '')
+          );
+        }
+        $footprint = [
+          'q' => (int) $object['anchor_hex']['q'] + (int) ($offset['q'] ?? 0),
+          'r' => (int) $object['anchor_hex']['r'] + (int) ($offset['r'] ?? 0),
+        ];
+        $footprint_key = RoomPlacementTransformer::hexKey($footprint);
+        if (!isset($hexes[$footprint_key])) {
+          throw new \UnexpectedValueException(
+            'district_surface_entity_footprint_out_of_bounds:' . (string) ($object['instance_id'] ?? '')
+          );
+        }
+        $occupied_keys[] = $footprint_key;
+      }
+      $occupied_keys = array_values(array_unique($occupied_keys));
+
+      foreach ($occupied_keys as $occupied_key) {
+        $hex_object = $object;
+        $hex_object['anchor'] = $occupied_key === $anchor_key;
+        $hexes[$occupied_key]['objects'][] = $hex_object;
+      }
     }
-    unset($entity);
+    unset($object);
 
     $base = $ordered[0]['room'];
     return [
       'schema_version' => self::SCHEMA_VERSION,
       'surface_id' => $surface_id,
-      'room_id' => (string) $dungeon['dungeon_id'],
+      'district_id' => $district_id,
       'name' => (string) ($dungeon['name'] ?? ''),
       'description' => (string) ($dungeon['description'] ?? ''),
-      'room_type' => 'district',
       'size_category' => (string) ($base['size_category'] ?? 'gargantuan'),
       'hexes' => array_values($hexes),
       'terrain' => is_array($base['terrain'] ?? NULL) ? $base['terrain'] : [],
@@ -241,7 +303,6 @@ final class DistrictSurfaceCompiler {
       'gameplay_defaults' => is_array($base['gameplay_defaults'] ?? NULL) ? $base['gameplay_defaults'] : [],
       'entry_ports' => $entry_ports,
       'exit_ports' => $exit_ports,
-      'placements' => $entities,
       'groups' => array_values($groups),
       'entrance_group_id' => $entrance[0]['group_id'],
       'metadata' => [

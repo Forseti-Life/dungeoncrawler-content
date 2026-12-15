@@ -11,7 +11,7 @@ use Drupal\Core\Ajax\SettingsCommand;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\SchemaLoader;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
@@ -24,7 +24,7 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 class CharacterSetupController extends ControllerBase {
 
   public function __construct(
-    protected CharacterManager $characterManager,
+    protected CharacterRepository $characterRepository,
     protected SchemaLoader $schemaLoader,
     protected CharacterCreationGmService $characterCreationGm,
     protected CsrfTokenGenerator $csrfToken,
@@ -35,7 +35,7 @@ class CharacterSetupController extends ControllerBase {
    */
   public static function create(ContainerInterface $container): static {
     return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
       $container->get('dungeoncrawler_content.schema_loader'),
       $container->get('dungeoncrawler_content.character_creation_gm'),
       $container->get('csrf_token'),
@@ -230,7 +230,7 @@ class CharacterSetupController extends ControllerBase {
    * Loads a character owned by the current user or by an administrator.
    */
   private function loadOwnedCharacter(int $character_id): ?object {
-    $character = $this->characterManager->loadCharacter($character_id);
+    $character = $this->characterRepository->loadCharacter($character_id);
     if (!$character) {
       return NULL;
     }

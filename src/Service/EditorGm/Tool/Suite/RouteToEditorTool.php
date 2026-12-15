@@ -2,6 +2,7 @@
 
 namespace Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Suite;
 
+use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface;
@@ -18,11 +19,11 @@ final class RouteToEditorTool implements EditorGmToolInterface {
     return new EditorGmToolDefinition(
       'route_to_editor',
       EditorGmToolDefinition::FAMILY_PLANNING,
-      'Resolve the deep link into the editor that owns a room, dungeon, or definition family so the author can be routed there.',
+      'Resolve the deep link into the editor that owns a room, district, definition family, or world-location selection so the author can be routed there.',
       FALSE,
       'EditorSuiteService::editorUrl()',
       [
-        EditorGmToolDefinition::argument('kind', 'string', TRUE, 'room, dungeon, or definition_family.'),
+        EditorGmToolDefinition::argument('kind', 'string', TRUE, 'room, dungeon, world, or definition_family.'),
         EditorGmToolDefinition::argument('id', 'string', FALSE, 'Subject id; omit for the editor landing page.'),
       ],
     );
@@ -34,7 +35,14 @@ final class RouteToEditorTool implements EditorGmToolInterface {
     if (!is_string($id)) {
       throw new \InvalidArgumentException('argument_invalid:id');
     }
-    return ['kind' => $kind, 'id' => $id, 'route' => $this->suite->editorUrl($kind, trim($id))];
+    $route = $this->suite->editorUrl($kind, trim($id));
+    $storyline_draft_id = $context instanceof DungeonEditorGmToolContext
+      ? $context->selectedStorylineDraftId()
+      : ($context->surfaceId() === 'storyline_builder' ? $context->draftId : NULL);
+    if ($kind === 'world' && $storyline_draft_id !== NULL && $storyline_draft_id !== '') {
+      $route .= (str_contains($route, '?') ? '&' : '?') . 'storyline_draft_id=' . rawurlencode($storyline_draft_id);
+    }
+    return ['kind' => $kind, 'id' => $id, 'route' => $route];
   }
 
 }

@@ -10,7 +10,6 @@ use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverServic
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\ActorStateService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterStateService;
 use Drupal\dungeoncrawler_content\Service\DungeonSnapshotRefresherService;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
@@ -1472,7 +1471,6 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
         $this->createMock(RelationshipManagerService::class),
         $this->createMock(RuntimeGraphAssemblerService::class),
         $this->createMock(StateValidationService::class),
-        $this->createMock(CharacterManager::class),
         $this->createMock(ActorStateService::class),
       ])
       ->onlyMethods(['buildCampaignAccessBootstrap'])

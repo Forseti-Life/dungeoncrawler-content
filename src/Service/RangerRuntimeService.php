@@ -9,6 +9,50 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 final class RangerRuntimeService {
 
+  /**
+   * Ranger Warden Spells (APG focus spells).
+   *
+   * Warden spells use the ranger's primal focus pool.
+   * Refocus activity: 10 minutes spent in nature.
+   * Warden spell effects are terrain-based or creature-type bonuses per spell.
+   */
+  public const RANGER_WARDEN_SPELLS = [
+    'pool' => [
+      'tradition'      => 'primal',
+      'refocus_method' => '10 minutes spent in nature',
+      'pool_shared'    => TRUE,
+      'pool_note'      => 'Warden spells draw from the same primal focus pool as other ranger focus spells. Refocus in nature counts toward the general focus pool (same FP pool, different activity name).',
+    ],
+    'spells' => [
+      'animal-form' => [
+        'id'          => 'animal-form',
+        'name'        => 'Animal Form (Warden)',
+        'action_cost' => 2,
+        'fp_cost'     => 1,
+        'traits'      => ['Focus', 'Morph', 'Polymorph', 'Primal', 'Transmutation'],
+        'description' => 'Assume the form of a small or medium animal native to the terrain you scouted. Gain that animal\'s natural attacks and movement modes for 1 minute.',
+      ],
+      'terrain-form' => [
+        'id'          => 'terrain-form',
+        'name'        => 'Terrain Form',
+        'action_cost' => 2,
+        'fp_cost'     => 1,
+        'traits'      => ['Focus', 'Morph', 'Primal', 'Transmutation'],
+        'terrain_based' => TRUE,
+        'description' => 'Your body adapts to the favored terrain. Gain a movement benefit (climb speed, swim speed, burrow speed, or similar) appropriate to the terrain for 10 minutes.',
+      ],
+      'warden-s-boon' => [
+        'id'          => 'wardens-boon',
+        'name'        => "Warden's Boon",
+        'action_cost' => 1,
+        'fp_cost'     => 1,
+        'traits'      => ['Focus', 'Primal', 'Transmutation'],
+        'creature_type_bonus' => TRUE,
+        'description' => 'You and allies within 30 ft gain +1 status bonus to attack rolls and skill checks against creatures of a type matching your Warden Spells feat selection for 1 minute.',
+      ],
+    ],
+  ];
+
   public const EDGES = ['flurry', 'precision', 'outwit'];
 
   public function __construct(

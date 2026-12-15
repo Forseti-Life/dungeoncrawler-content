@@ -3493,10 +3493,6 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       ], $preserve_native_actor_placement);
     }
 
-    $actor_store = $this->resolveActorRuntimeStateStoreService();
-    if ($actor_store instanceof ActorRuntimeStateStore && is_array($dungeon_data['entities'] ?? NULL)) {
-      $actor_store->syncFromEntities($campaign_id, $dungeon_data['entities']);
-    }
   }
 
   /**
@@ -3512,19 +3508,6 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     }
 
     $indexed = [];
-    $actor_store = $this->resolveActorRuntimeStateStoreService();
-    if ($actor_store instanceof ActorRuntimeStateStore) {
-      foreach ($actor_store->loadActorEntities($campaign_id) as $entity) {
-        if (!is_array($entity) || trim((string) ($entity['placement']['room_id'] ?? '')) !== $room_id) {
-          continue;
-        }
-        $key = $this->buildBootstrapRoomEntityIdentityKey($entity);
-        if ($key !== '') {
-          $indexed[$key] = $entity;
-        }
-      }
-    }
-
     foreach ((array) ($dungeon_data['entities'] ?? []) as $entity) {
       if (!is_array($entity) || trim((string) ($entity['placement']['room_id'] ?? '')) !== $room_id) {
         continue;
@@ -3757,17 +3740,6 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     }
     $service = \Drupal::service('dungeoncrawler_content.campaign_character_runtime_sync');
     return $service instanceof CampaignCharacterRuntimeSyncService ? $service : NULL;
-  }
-
-  /**
-   * Resolve actor runtime state store when available.
-   */
-  protected function resolveActorRuntimeStateStoreService(): ?ActorRuntimeStateStore {
-    if (!\Drupal::hasService('dungeoncrawler_content.actor_runtime_state_store')) {
-      return NULL;
-    }
-    $service = \Drupal::service('dungeoncrawler_content.actor_runtime_state_store');
-    return $service instanceof ActorRuntimeStateStore ? $service : NULL;
   }
 
   /**

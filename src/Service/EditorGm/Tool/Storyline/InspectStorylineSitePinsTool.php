@@ -79,7 +79,7 @@ final class InspectStorylineSitePinsTool implements EditorGmToolInterface {
         'dungeon_id' => $id,
         'version_id' => $version,
         'ready' => TRUE,
-        'room_placements' => count($manifest['rooms_by_placement']),
+        'district_id' => (string) ($manifest['district_id'] ?? ''),
         'placed_definition_count' => array_sum(array_map('count', $manifest['placed_definitions'])),
         'unresolved_implicit_actor_quests' => $manifest['unresolved_implicit_actor_quests'],
         'snapshot_actor_quest_defaults' => $manifest['snapshot_actor_quest_defaults'],

@@ -33,7 +33,7 @@ class StorylineManagerService {
     'actor' => ['dead', 'fled', 'lost'],
     'task' => ['completed', 'failed', 'superseded'],
   ];
-  public const STORYLINE_BRANCH_ENVIRONMENT_TARGET_TYPES = ['room', 'dungeon', 'location', 'world'];
+  public const STORYLINE_BRANCH_ENVIRONMENT_TARGET_TYPES = ['room', 'district', 'location', 'world'];
   public const STORYLINE_BRANCH_TARGET_TYPES = ['task', 'scene', 'conflict', 'chapter', 'storyline'];
   public const STORYLINE_BRANCH_OPERATIONS = ['unlock', 'lock', 'reveal', 'conceal', 'redirect', 'escalate', 'resolve', 'set'];
   public const STORYLINE_BRANCH_STATE_CHANGE_OPERATIONS = ['set', 'increment', 'decrement', 'add', 'remove'];
@@ -1038,10 +1038,10 @@ class StorylineManagerService {
       'findings' => $entity_linkage_findings,
     ];
 
-    $dungeon_room_contract_errors = $this->validateDungeonRoomContractsStage($storyline_data, $normalized_payload_type);
-    $stages['dungeon_room_contracts'] = [
-      'valid' => $dungeon_room_contract_errors === [],
-      'errors' => $dungeon_room_contract_errors,
+    $district_contract_errors = $this->validateDistrictContractsStage($storyline_data, $normalized_payload_type);
+    $stages['district_contracts'] = [
+      'valid' => $district_contract_errors === [],
+      'errors' => $district_contract_errors,
     ];
 
     $errors = [];
@@ -2361,77 +2361,47 @@ class StorylineManagerService {
    * @return array<int, string>
    *   Validation errors for this stage.
    */
-  protected function validateDungeonRoomContractsStage(array $storyline_data, string $payload_type): array {
+  protected function validateDistrictContractsStage(array $storyline_data, string $payload_type): array {
     if ($payload_type !== 'definition') {
       return [];
     }
 
     $errors = [];
-    $dungeon_room_ids = [];
-    foreach ($this->extractReferencedDungeonIds($storyline_data) as $dungeon_id) {
-      $dungeon_row = $this->loadCanonicalDungeonEntity($dungeon_id);
-      if (!is_array($dungeon_row)) {
-        $errors[] = "dungeon '{$dungeon_id}': canonical dungeon template row not found in dungeoncrawler_content_dungeons.";
+    foreach ($this->extractReferencedDistrictIds($storyline_data) as $district_id) {
+      $district_row = $this->loadCanonicalDungeonEntity($district_id);
+      if (!is_array($district_row)) {
+        $errors[] = "district '{$district_id}': canonical district row not found.";
         continue;
       }
-
-      $dungeon_data = $this->decodeJsonArrayValue($dungeon_row['dungeon_data'] ?? NULL);
-      if ($dungeon_data === []) {
-        $errors[] = "dungeon '{$dungeon_id}': dungeon_data contract is required.";
+      $district_data = $this->decodeJsonArrayValue($district_row['dungeon_data'] ?? NULL);
+      if (($district_data['kind'] ?? NULL) !== 'district') {
+        $errors[] = "district '{$district_id}': canonical source is not a district.";
         continue;
       }
-
-      $room_contract = $this->resolveCanonicalDungeonRoomContract($dungeon_data);
-      $entry_room = $room_contract['entry_room_id'];
-      $room_ids = $room_contract['room_ids'];
-      $dungeon_room_ids[$dungeon_id] = array_fill_keys($room_ids, TRUE);
-
-      if ($room_ids === []) {
-        $errors[] = "dungeon '{$dungeon_id}': dungeon_data must define at least one room.";
+      if (($district_row['publication_status'] ?? NULL) !== 'published'
+        || trim((string) ($district_row['published_version_id'] ?? '')) === '') {
+        $errors[] = "district '{$district_id}': a published district version is required.";
       }
-      if ($entry_room === '') {
-        $errors[] = "dungeon '{$dungeon_id}': dungeon_data must define an entry room.";
+      $surface = is_array($district_data['metadata']['compiled_surface'] ?? NULL)
+        ? $district_data['metadata']['compiled_surface']
+        : [];
+      if (!is_array($surface['hexes'] ?? NULL) || $surface['hexes'] === []) {
+        $errors[] = "district '{$district_id}': compiled H3 surface is required.";
       }
-      elseif ($room_ids !== [] && !in_array($entry_room, $room_ids, TRUE)) {
-        $errors[] = "dungeon '{$dungeon_id}': entry room '{$entry_room}' must be included in its rooms.";
+      if (!$this->database->schema()->tableExists('dungeoncrawler_content_district_copy_packages')) {
+        $errors[] = "district '{$district_id}': copy package storage is unavailable.";
       }
-
-      foreach ($room_ids as $room_id) {
-        $room_row = $this->loadCanonicalRoomEntity($room_id);
-        if (!is_array($room_row)) {
-          $errors[] = "dungeon '{$dungeon_id}': room '{$room_id}' is missing from canonical room templates.";
-          continue;
+      elseif (trim((string) ($district_row['published_version_id'] ?? '')) !== '') {
+        $package = $this->database->select('dungeoncrawler_content_district_copy_packages', 'p')
+          ->fields('p', ['version_id'])
+          ->condition('dungeon_id', $district_id)
+          ->condition('version_id', $district_row['published_version_id'])
+          ->range(0, 1)
+          ->execute()
+          ->fetchField();
+        if ($package === FALSE) {
+          $errors[] = "district '{$district_id}': published copy package is missing for the current version.";
         }
-        $layout_data = $this->decodeJsonArrayValue($room_row['layout_data'] ?? NULL);
-        $contents_data = $this->decodeJsonArrayValue($room_row['contents_data'] ?? NULL);
-        if ($layout_data === []) {
-          $errors[] = "dungeon '{$dungeon_id}': room '{$room_id}' layout_data contract is required.";
-        }
-        if ($contents_data === []) {
-          $errors[] = "dungeon '{$dungeon_id}': room '{$room_id}' contents_data contract is required.";
-        }
-      }
-    }
-
-    foreach ((array) ($storyline_data['asset_references'] ?? []) as $index => $reference) {
-      if (
-        !is_array($reference)
-        || strtolower(trim((string) ($reference['asset_type'] ?? ''))) !== 'room'
-      ) {
-        continue;
-      }
-      $room_id = trim((string) ($reference['asset_id'] ?? ''));
-      $dungeon_id = trim((string) ($reference['link_data']['dungeon_id'] ?? ''));
-      $path = "asset_references[{$index}]";
-      if ($room_id === '' || $dungeon_id === '') {
-        continue;
-      }
-      if (!isset($dungeon_room_ids[$dungeon_id])) {
-        $errors[] = "{$path}: room '{$room_id}' references dungeon '{$dungeon_id}' without a valid canonical dungeon-room contract.";
-        continue;
-      }
-      if (!isset($dungeon_room_ids[$dungeon_id][$room_id])) {
-        $errors[] = "{$path}: room '{$room_id}' is not placed in its declared dungeon '{$dungeon_id}'. Publish that dungeon with the room placed, or correct its site binding.";
       }
     }
 
@@ -2445,7 +2415,7 @@ class StorylineManagerService {
    *   Raw objects.rooms.generation_specs rows.
    *
    * @return array<int, string>
-   *   Blocking room-to-dungeon binding errors.
+   *   Blocking room-to-district placement errors.
    */
   public function validateAuthoredRoomDungeonBindings(array $rooms): array {
     $errors = [];
@@ -2455,31 +2425,31 @@ class StorylineManagerService {
         continue;
       }
       $room_id = trim((string) ($room['room_id'] ?? ''));
-      $dungeon_id = trim((string) ($room['dungeon_id'] ?? ''));
+      $district_id = trim((string) ($room['dungeon_id'] ?? ''));
       $path = "objects.rooms.generation_specs[{$index}]";
-      if ($room_id === '' || $dungeon_id === '') {
-        $errors[] = "{$path}: room_id and dungeon_id are required for site validation.";
+      if ($room_id === '' || $district_id === '') {
+        $errors[] = "{$path}: room_id and district_id are required for district placement validation.";
         continue;
       }
-      if (!array_key_exists($dungeon_id, $dungeon_contracts)) {
-        $dungeon_row = $this->loadCanonicalDungeonEntity($dungeon_id);
-        if (!is_array($dungeon_row)) {
-          $dungeon_contracts[$dungeon_id] = NULL;
+      if (!array_key_exists($district_id, $dungeon_contracts)) {
+        $district_row = $this->loadCanonicalDungeonEntity($district_id);
+        if (!is_array($district_row)) {
+          $dungeon_contracts[$district_id] = NULL;
         }
         else {
-          $dungeon_data = $this->decodeJsonArrayValue($dungeon_row['dungeon_data'] ?? NULL);
-          $contract = $dungeon_data === []
+          $district_data = $this->decodeJsonArrayValue($district_row['dungeon_data'] ?? NULL);
+          $contract = $district_data === [] || ($district_data['kind'] ?? NULL) !== 'district'
             ? ['room_ids' => []]
-            : $this->resolveCanonicalDungeonRoomContract($dungeon_data);
-          $dungeon_contracts[$dungeon_id] = array_fill_keys($contract['room_ids'], TRUE);
+            : $this->resolveCanonicalDungeonRoomContract($district_data);
+          $dungeon_contracts[$district_id] = array_fill_keys($contract['room_ids'], TRUE);
         }
       }
-      if ($dungeon_contracts[$dungeon_id] === NULL) {
-        $errors[] = "{$path}: declared dungeon '{$dungeon_id}' does not have a canonical dungeon contract.";
+      if ($dungeon_contracts[$district_id] === NULL) {
+        $errors[] = "{$path}: declared district '{$district_id}' does not have a canonical district contract.";
         continue;
       }
-      if (!isset($dungeon_contracts[$dungeon_id][$room_id])) {
-        $errors[] = "{$path}: room '{$room_id}' is not placed in declared dungeon '{$dungeon_id}'. Publish that dungeon with the room placed, or correct its site binding.";
+      if (!isset($dungeon_contracts[$district_id][$room_id])) {
+        $errors[] = "{$path}: room '{$room_id}' is not placed in district '{$district_id}'. Publish the district with the room placement, or correct the district binding.";
       }
     }
     return array_values(array_unique($errors));
@@ -2593,6 +2563,38 @@ class StorylineManagerService {
     return $ids;
   }
 
+  /**
+   * Extract referenced district ids from storyline payload.
+   *
+   * @return array<int, string>
+   *   Unique district ids.
+   */
+  public function extractReferencedDistrictIds(array $storyline_data): array {
+    $district_ids = [];
+    foreach (StorylineRealizationService::collectStorylineAssetReferences($storyline_data, ['district']) as $reference) {
+      $id = trim((string) ($reference['asset_id'] ?? ''));
+      if ($id !== '') {
+        $district_ids[$id] = TRUE;
+      }
+    }
+    $outline = is_array($storyline_data['metadata']['generated_outline'] ?? NULL)
+      ? $storyline_data['metadata']['generated_outline']
+      : [];
+    $entry = trim((string) ($outline['entry_dungeon']['district_id'] ?? ''));
+    if ($entry !== '') {
+      $district_ids[$entry] = TRUE;
+    }
+    foreach ((array) ($outline['dungeons'] ?? []) as $district) {
+      $id = is_array($district) ? trim((string) ($district['district_id'] ?? '')) : '';
+      if ($id !== '') {
+        $district_ids[$id] = TRUE;
+      }
+    }
+    $ids = array_keys($district_ids);
+    sort($ids);
+    return $ids;
+  }
+
     /**
      * Dispatch per-entity-type contract validators.
      *
@@ -2609,7 +2611,7 @@ class StorylineManagerService {
         'hazard' => $this->validateReferencedHazardEntityContractStub($entity_type, $entity_id, $context),
         'item' => $this->validateReferencedItemEntityContractStub($entity_type, $entity_id, $context, $findings),
         'room', 'location' => $this->validateReferencedLocationEntityContractStub($entity_type, $entity_id, $context, $findings),
-        'dungeon' => $this->validateReferencedDungeonEntityContractStub($entity_type, $entity_id, $context),
+        'district' => $this->validateReferencedDistrictEntityContract($entity_type, $entity_id, $context),
         'faction', 'institution'
           => $this->validateReferencedFactionEntityContractStub($entity_type, $entity_id, $context),
         default => [],
@@ -2631,9 +2633,7 @@ class StorylineManagerService {
         'creature',
         'hazard',
         'item',
-        'room',
-        'location',
-        'dungeon',
+        'district',
         'faction',
         'institution',
       ];
@@ -2855,66 +2855,24 @@ class StorylineManagerService {
      * @return array<int, string>
      *   Validation errors.
      */
-    protected function validateReferencedDungeonEntityContractStub(string $entity_type, string $entity_id, array $context): array {
+    protected function validateReferencedDistrictEntityContract(string $entity_type, string $entity_id, array $context): array {
       $row = $this->loadCanonicalDungeonEntity($entity_id);
       if ($row === NULL) {
-        return [$this->formatEntityTypeContractError($entity_type, $entity_id, $context, 'referenced dungeon is missing from canonical dungeon templates.')];
+        return [$this->formatEntityTypeContractError($entity_type, $entity_id, $context, 'referenced district is missing from canonical district storage.')];
       }
 
-      $dungeon_data = $this->decodeJsonArrayValue($row['dungeon_data'] ?? NULL);
-      if ($dungeon_data === []) {
-        return [$this->formatEntityTypeContractError($entity_type, $entity_id, $context, 'dungeon_data contract is required.')];
+      $district_data = $this->decodeJsonArrayValue($row['dungeon_data'] ?? NULL);
+      if (($district_data['kind'] ?? NULL) !== 'district') {
+        return [$this->formatEntityTypeContractError($entity_type, $entity_id, $context, 'canonical source is not a district.')];
       }
-
-      $room_contract = $this->resolveCanonicalDungeonRoomContract($dungeon_data);
-      $rooms = $room_contract['room_ids'];
-      $entry_room = $room_contract['entry_room_id'];
       $errors = [];
-      if ($rooms === []) {
-        $errors[] = $this->formatEntityTypeContractError($entity_type, $entity_id, $context, 'dungeon_data must define at least one room.');
+      if (($row['publication_status'] ?? NULL) !== 'published' || trim((string) ($row['published_version_id'] ?? '')) === '') {
+        $errors[] = $this->formatEntityTypeContractError($entity_type, $entity_id, $context, 'a published district version is required.');
       }
-      if ($entry_room === '') {
-        $errors[] = $this->formatEntityTypeContractError($entity_type, $entity_id, $context, 'dungeon_data must define an entry room.');
+      $surface = $district_data['metadata']['compiled_surface'] ?? NULL;
+      if (!is_array($surface) || !is_array($surface['hexes'] ?? NULL) || $surface['hexes'] === []) {
+        $errors[] = $this->formatEntityTypeContractError($entity_type, $entity_id, $context, 'compiled H3 surface is required.');
       }
-      elseif ($rooms !== [] && !in_array($entry_room, $rooms, TRUE)) {
-        $errors[] = $this->formatEntityTypeContractError($entity_type, $entity_id, $context, "entry room '{$entry_room}' must be included in its rooms.");
-      }
-
-      $room_contract_refs = [];
-      if ($entry_room !== '') {
-        $room_contract_refs[] = [
-          'room_id' => $entry_room,
-          'path' => $room_contract['entry_room_path'],
-        ];
-      }
-      foreach ($rooms as $index => $room_id) {
-        $room_contract_refs[] = [
-          'room_id' => $room_id,
-          'path' => $room_contract['room_paths'][$room_id] ?? "dungeon_data.rooms[{$index}]",
-        ];
-      }
-
-      $validated_room_ids = [];
-      $base_path = trim((string) ($context['path'] ?? 'entity_reference'));
-      foreach ($room_contract_refs as $room_ref) {
-        $room_id = trim((string) ($room_ref['room_id'] ?? ''));
-        if ($room_id === '' || isset($validated_room_ids[$room_id])) {
-          continue;
-        }
-        $validated_room_ids[$room_id] = TRUE;
-
-        $room_context = $context;
-        $room_path = trim((string) ($room_ref['path'] ?? ''));
-        $room_context['path'] = $base_path !== '' && $room_path !== ''
-          ? "{$base_path}.{$room_path}"
-          : ($room_path !== '' ? $room_path : $base_path);
-
-        $errors = array_merge(
-          $errors,
-          $this->validateReferencedLocationEntityContractStub('room', $room_id, $room_context)
-        );
-      }
-
       return $errors;
     }
 
@@ -3024,7 +2982,7 @@ class StorylineManagerService {
       }
 
       $row = $this->database->select('dungeoncrawler_content_dungeons', 'd')
-        ->fields('d', ['dungeon_id', 'name', 'dungeon_data'])
+        ->fields('d', ['dungeon_id', 'name', 'dungeon_data', 'published_version_id', 'publication_status'])
         ->condition('dungeon_id', $dungeon_id)
         ->range(0, 1)
         ->execute()
@@ -3109,12 +3067,12 @@ class StorylineManagerService {
   /**
    * Realizes storyline actors and returns the updated campaign storyline.
    */
-  public function realizeCampaignStorylineActors(int $campaign_id, array $storyline, array $room_mappings = []): array {
+  public function realizeCampaignStorylineActors(int $campaign_id, array $storyline, array $district_mappings = []): array {
     if ($this->storylineRealizationService === NULL) {
       throw new \RuntimeException('Storyline actor realization service is required.');
     }
     $storyline_id = trim((string) ($storyline['storyline_id'] ?? ''));
-    $this->storylineRealizationService->realizeStorylineNpcs($campaign_id, $storyline, [], $room_mappings);
+    $this->storylineRealizationService->realizeStorylineNpcs($campaign_id, $storyline, [], $district_mappings);
     $updated = $this->getCampaignStoryline($campaign_id, $storyline_id, FALSE);
     if (!is_array($updated)) {
       throw new \RuntimeException('Campaign storyline actor realization could not be reloaded.');
@@ -3156,7 +3114,7 @@ class StorylineManagerService {
       }
       $contacts = is_array($storyline_data['contacts'] ?? NULL) ? $storyline_data['contacts'] : [];
       $needs_materialization = FALSE;
-      $room_mappings = (array) ($storyline_data['metadata']['campaign_attachment']['room_mappings'] ?? []);
+      $district_mappings = (array) ($storyline_data['metadata']['campaign_attachment']['district_mappings'] ?? []);
       foreach ($contacts as $contact) {
         if (!is_array($contact)) {
           continue;
@@ -3168,7 +3126,7 @@ class StorylineManagerService {
           continue;
         }
         $source_location_id = trim((string) ($runtime_materialization['canonical_location_id'] ?? ''));
-        if (($room_mappings[$source_location_id] ?? $source_location_id) !== $location_id) {
+        if (($district_mappings[$source_location_id] ?? $source_location_id) !== $location_id) {
           continue;
         }
         $needs_materialization = TRUE;
@@ -3184,7 +3142,7 @@ class StorylineManagerService {
       ];
       $transaction = $this->database->startTransaction();
       try {
-        if (!array_key_exists($source_location_id, $room_mappings)) {
+        if (!array_key_exists($source_location_id, $district_mappings)) {
           $campaign = $this->database->select('dc_campaigns', 'c')
             ->fields('c', ['id'])->condition('id', $campaign_id)
             ->forUpdate()->execute()->fetchField();
@@ -3201,7 +3159,7 @@ class StorylineManagerService {
               && $room[0]['source_room_id'] !== $source_location_id)) {
             throw new \DomainException('storyline_actor_location_mapping_missing:' . $source_location_id);
           }
-          $room_mappings[$source_location_id] = $location_id;
+          $district_mappings[$source_location_id] = $location_id;
         }
         $realized = array_merge(
           $realized,
@@ -3209,7 +3167,7 @@ class StorylineManagerService {
             $campaign_id,
             $storyline,
             (array) ($storyline_data['metadata']['campaign_attachment']['actor_mappings'] ?? []),
-            $room_mappings,
+            $district_mappings,
             \Drupal::currentUser()
           )
         );
@@ -3680,7 +3638,7 @@ class StorylineManagerService {
       ));
     }
 
-    $room_ids = $this->collectActiveStorylineRoomIds($storyline);
+    $room_ids = $this->collectActiveStorylineDistrictIds($storyline);
     if ($room_ids === []) {
       return;
     }
@@ -3885,19 +3843,19 @@ class StorylineManagerService {
   }
 
   /**
-   * Collect unique storyline room asset identifiers from persisted storyline payload.
+   * Collect unique storyline district asset identifiers from persisted payload.
    *
    * @return array<int, string>
-   *   Unique room IDs.
+   *   Unique runtime district IDs.
    */
-  protected function collectActiveStorylineRoomIds(array $storyline): array {
+  protected function collectActiveStorylineDistrictIds(array $storyline): array {
     $room_ids = [];
     $asset_links = is_array($storyline['asset_links'] ?? NULL) ? $storyline['asset_links'] : [];
     foreach ($asset_links as $link) {
       if (!is_array($link)) {
         continue;
       }
-      if (strtolower(trim((string) ($link['asset_type'] ?? ''))) !== 'room') {
+      if (strtolower(trim((string) ($link['asset_type'] ?? ''))) !== 'district') {
         continue;
       }
       $room_id = trim((string) ($link['asset_id'] ?? ''));
@@ -3911,7 +3869,7 @@ class StorylineManagerService {
       if (!is_array($reference)) {
         continue;
       }
-      if (strtolower(trim((string) ($reference['asset_type'] ?? ''))) !== 'room') {
+      if (strtolower(trim((string) ($reference['asset_type'] ?? ''))) !== 'district') {
         continue;
       }
       $room_id = trim((string) ($reference['asset_id'] ?? ''));
@@ -3920,15 +3878,15 @@ class StorylineManagerService {
       }
     }
 
-    $room_mappings = is_array($storyline_data['metadata']['campaign_attachment']['room_mappings'] ?? NULL)
-      ? $storyline_data['metadata']['campaign_attachment']['room_mappings']
+    $district_mappings = is_array($storyline_data['metadata']['campaign_attachment']['district_mappings'] ?? NULL)
+      ? $storyline_data['metadata']['campaign_attachment']['district_mappings']
       : [];
-    foreach ($room_mappings as $source_room_id => $runtime_room_id) {
-      $source_room_id = trim((string) $source_room_id);
-      $runtime_room_id = trim((string) $runtime_room_id);
-      if ($source_room_id !== '' && $runtime_room_id !== '' && isset($room_ids[$source_room_id])) {
-        unset($room_ids[$source_room_id]);
-        $room_ids[$runtime_room_id] = TRUE;
+    foreach ($district_mappings as $source_district_id => $runtime_district_id) {
+      $source_district_id = trim((string) $source_district_id);
+      $runtime_district_id = trim((string) $runtime_district_id);
+      if ($source_district_id !== '' && $runtime_district_id !== '' && isset($room_ids[$source_district_id])) {
+        unset($room_ids[$source_district_id]);
+        $room_ids[$runtime_district_id] = TRUE;
       }
     }
 
@@ -4780,17 +4738,15 @@ class StorylineManagerService {
       $lead_location_id = $this->resolveStorylineLeadLocationId($definition, $asset_references);
       $speaker_contact = $this->resolvePrimaryQuestGiverContact($contacts);
 
-      $entry_dungeon_id = trim((string) ($outline['entry_point']['primary_dungeon_id'] ?? ''));
-      if (!is_array($outline['entry_dungeon'] ?? NULL) && $first_chapter !== [] && $entry_dungeon_id !== '') {
+      $entry_district_id = trim((string) ($outline['entry_point']['primary_district_id'] ?? ''));
+      if (!is_array($outline['entry_dungeon'] ?? NULL) && $first_chapter !== [] && $entry_district_id !== '') {
         $chapter_name = trim((string) ($first_chapter['name'] ?? $first_chapter['chapter_id'] ?? 'First Lead'));
-        $entry_point_room_id = trim((string) ($outline['entry_point']['primary_location_id'] ?? ''));
         $style = trim((string) ($tags[0] ?? 'generated lead'));
         $outline['entry_dungeon'] = [
-          'dungeon_id' => $entry_dungeon_id,
+          'district_id' => $entry_district_id,
           'name' => $chapter_name !== '' ? $chapter_name : 'First Lead',
           'style' => $style !== '' ? $style : 'generated lead',
-          // Hard contract: entry_dungeon.entrance_room_id must be a room/location id, never a scene id.
-          'entrance_room_id' => $entry_point_room_id,
+          'location_targets' => [],
           'lead_location_id' => $lead_location_id,
           'lead_location_hint' => 'Start at ' . str_replace('_', ' ', $lead_location_id) . ' and follow the first lead.',
         ];
@@ -4815,6 +4771,13 @@ class StorylineManagerService {
         $outline['progression_connectors'] = $this->buildDefaultBootstrapProgressionConnectors($outline, $lead_location_id);
       }
     }
+    if (is_array($outline['entry_dungeon'] ?? NULL)
+      && trim((string) ($outline['entry_dungeon']['district_id'] ?? '')) !== '') {
+      unset($outline['entry_dungeon']['dungeon_id'], $outline['entry_dungeon']['entrance_room_id'], $outline['entry_dungeon']['rooms']);
+      $outline['entry_dungeon']['location_targets'] = is_array($outline['entry_dungeon']['location_targets'] ?? NULL)
+        ? $outline['entry_dungeon']['location_targets']
+        : [];
+    }
 
     $metadata['generated_outline'] = $outline;
     return $metadata;
@@ -4824,19 +4787,17 @@ class StorylineManagerService {
    * Build fallback bootstrap progression connectors for first-lead handoff flow.
    */
   protected function buildDefaultBootstrapProgressionConnectors(array $outline, string $lead_location_id): array {
-    $target_dungeon_id = (string) ($outline['entry_dungeon']['dungeon_id'] ?? 'generated-entry-dungeon');
-    $target_room_id = (string) ($outline['entry_dungeon']['entrance_room_id'] ?? 'generated-entry-room');
+    $target_district_id = (string) ($outline['entry_dungeon']['district_id'] ?? 'generated-entry-district');
     $source_id = (string) ($outline['bootstrap_handoff']['speaker_npc_id'] ?? 'tavern_keeper');
     $narrative = (string) ($outline['bootstrap_handoff']['lead_text'] ?? 'The questgiver points the party toward the first lead.');
 
     return [[
-      'connector_id' => trim((string) ($target_dungeon_id . '-bootstrap-handoff')),
+      'connector_id' => trim((string) ($target_district_id . '-bootstrap-handoff')),
       'source_type' => 'npc',
       'source_id' => $source_id,
       'mechanism' => 'npc_direction',
       'from_location_id' => $lead_location_id,
-      'target_dungeon_id' => $target_dungeon_id,
-      'target_room_id' => $target_room_id,
+      'target_district_id' => $target_district_id,
       'narrative' => $narrative,
     ]];
   }
@@ -4958,13 +4919,13 @@ class StorylineManagerService {
     if ($primary_location_id === '') {
       $primary_location_id = $this->resolveEntryPointPrimaryLocationId($asset_references, $primary_chapter_id, $primary_scene_id);
     }
-    $primary_dungeon_id = trim((string) (
-      $entry_point['primary_dungeon_id']
-      ?? $definition['primary_dungeon_id']
-      ?? ($definition['metadata']['generated_outline']['entry_dungeon']['dungeon_id'] ?? '')
+    $primary_district_id = trim((string) (
+      $entry_point['primary_district_id']
+      ?? $definition['primary_district_id']
+      ?? ($definition['metadata']['generated_outline']['entry_dungeon']['district_id'] ?? '')
     ));
-    if ($primary_dungeon_id === '') {
-      $primary_dungeon_id = $this->resolveEntryPointPrimaryDungeonId($asset_references, $primary_chapter_id, $primary_scene_id, $primary_location_id);
+    if ($primary_district_id === '') {
+      $primary_district_id = $this->resolveEntryPointPrimaryDungeonId($asset_references, $primary_chapter_id, $primary_scene_id, $primary_location_id);
     }
     $broker_contact = $this->resolveBrokerContactForQuestGiver($contacts, $primary_quest_giver_id);
     $broker_id = trim((string) ($entry_point['broker_id'] ?? $broker_contact['entity_id'] ?? ''));
@@ -4992,7 +4953,7 @@ class StorylineManagerService {
     return [
       'primary_quest_giver_id' => $primary_quest_giver_id,
       'primary_quest_giver_name' => $primary_quest_giver_name,
-      'primary_dungeon_id' => $primary_dungeon_id,
+      'primary_district_id' => $primary_district_id,
       'primary_chapter_id' => $primary_chapter_id,
       'primary_scene_id' => $primary_scene_id,
       'primary_location_id' => $primary_location_id,
@@ -5016,7 +4977,7 @@ class StorylineManagerService {
       }
       $asset_type = trim((string) ($reference['asset_type'] ?? ''));
       $asset_id = trim((string) ($reference['asset_id'] ?? ''));
-      if (!in_array($asset_type, ['room', 'location'], TRUE) || $asset_id === '') {
+      if (!in_array($asset_type, [ 'district'], TRUE) || $asset_id === '') {
         continue;
       }
       if (
@@ -5033,7 +4994,7 @@ class StorylineManagerService {
       }
       $asset_type = trim((string) ($reference['asset_type'] ?? ''));
       $asset_id = trim((string) ($reference['asset_id'] ?? ''));
-      if (!in_array($asset_type, ['room', 'location'], TRUE) || $asset_id === '') {
+      if (!in_array($asset_type, ['room', 'location', 'district'], TRUE) || $asset_id === '') {
         continue;
       }
       if ($chapter_id !== '' && trim((string) ($reference['chapter_id'] ?? '')) === $chapter_id) {
@@ -5058,9 +5019,9 @@ class StorylineManagerService {
           || ($reference['asset_id'] ?? '') !== $location_id) {
           continue;
         }
-        $dungeon_id = trim((string) ($reference['link_data']['dungeon_id'] ?? ''));
-        if ($dungeon_id !== '') {
-          $bound_dungeons[$dungeon_id] = $dungeon_id;
+        $district_id = trim((string) ($reference['link_data']['district_id'] ?? ''));
+        if ($district_id !== '') {
+          $bound_dungeons[$district_id] = $district_id;
         }
       }
       if ($bound_dungeons !== []) {
@@ -5074,7 +5035,7 @@ class StorylineManagerService {
       }
       $asset_type = trim((string) ($reference['asset_type'] ?? ''));
       $asset_id = trim((string) ($reference['asset_id'] ?? ''));
-      if ($asset_type !== 'dungeon' || $asset_id === '') {
+      if ($asset_type !== 'district' || $asset_id === '') {
         continue;
       }
       if (
@@ -5091,7 +5052,7 @@ class StorylineManagerService {
       }
       $asset_type = trim((string) ($reference['asset_type'] ?? ''));
       $asset_id = trim((string) ($reference['asset_id'] ?? ''));
-      if ($asset_type !== 'dungeon' || $asset_id === '') {
+      if ($asset_type !== 'district' || $asset_id === '') {
         continue;
       }
       if ($chapter_id !== '' && trim((string) ($reference['chapter_id'] ?? '')) === $chapter_id) {
@@ -6049,8 +6010,12 @@ class StorylineManagerService {
       $choices = array_values(array_filter(is_array($node['choices'] ?? NULL) ? $node['choices'] : [], 'is_array'));
       try {
         $node_goal = QuestGoalContract::fromStorylineNode($node);
+        $goal_label = trim((string) ($node_goal['goal_text'] ?? ''));
+        $display_quest = $goal_label !== ''
+          ? $goal_label
+          : $quest_id;
         foreach ($node_goal !== NULL ? QuestGoalContract::validate($node_goal, NULL) : [] as $goal_error) {
-          $message = "Questline node '{$quest_id}': {$goal_error}";
+          $message = "Task '{$display_quest}': {$goal_error}";
           $errors[] = $message;
           $findings[] = [
             'severity' => 'error',
@@ -6063,7 +6028,8 @@ class StorylineManagerService {
       }
       catch (\DomainException $e) {
         $node_goal = NULL;
-        $errors[] = "Questline node '{$quest_id}' has a choice marked as an approach but states no goal.";
+        $display_quest = trim((string) ($node['goal']['goal_text'] ?? '')) ?: $quest_id;
+        $errors[] = "Task '{$display_quest}' has a choice marked as an approach but states no goal.";
       }
       if ($choices !== []) {
         $decision_choices = [];
@@ -6660,10 +6626,12 @@ class StorylineManagerService {
 
     $entry_dungeon = is_array($outline['entry_dungeon'] ?? NULL) ? $outline['entry_dungeon'] : [];
     if ($entry_dungeon !== []) {
-      $entry_dungeon_id = trim((string) ($entry_dungeon['dungeon_id'] ?? ''));
-      $entry_room_id = trim((string) ($entry_dungeon['entrance_room_id'] ?? ''));
-      if ($entry_dungeon_id === '' || $entry_room_id === '') {
-        $errors[] = 'Storyline entry_dungeon must define both dungeon_id and entrance_room_id.';
+      if (trim((string) ($entry_dungeon['district_id'] ?? '')) === '') {
+        $errors[] = 'Storyline entry_dungeon must define district_id.';
+      }
+      if (array_key_exists('dungeon_id', $entry_dungeon) || array_key_exists('entrance_room_id', $entry_dungeon)
+        || array_key_exists('rooms', $entry_dungeon)) {
+        $errors[] = 'Storyline entry_dungeon must not contain room or dungeon topology.';
       }
     }
 
@@ -6676,13 +6644,12 @@ class StorylineManagerService {
 
       $source_type = trim((string) ($connector['source_type'] ?? ''));
       $source_id = trim((string) ($connector['source_id'] ?? ''));
-      $target_dungeon_id = trim((string) ($connector['target_dungeon_id'] ?? ''));
-      $target_room_id = trim((string) ($connector['target_room_id'] ?? ''));
+      $target_district_id = trim((string) ($connector['target_district_id'] ?? ''));
       if ($source_type === '' || $source_id === '') {
         $errors[] = "{$connector_path}: source_type and source_id are required.";
       }
-      if ($target_dungeon_id === '' || $target_room_id === '') {
-        $errors[] = "{$connector_path}: target_dungeon_id and target_room_id are required.";
+      if ($target_district_id === '') {
+        $errors[] = "{$connector_path}: target_district_id is required.";
       }
     }
 
@@ -6696,22 +6663,9 @@ class StorylineManagerService {
     }
 
     $entry_dungeon = is_array($outline['entry_dungeon'] ?? NULL) ? $outline['entry_dungeon'] : [];
-    $entry_dungeon_id = trim((string) ($entry_dungeon['dungeon_id'] ?? ''));
-    $entry_room_id = trim((string) ($entry_dungeon['entrance_room_id'] ?? ''));
-    if ($entry_dungeon_id !== '' && !isset($canonical_index['dungeon_ids'][$entry_dungeon_id])) {
-      $errors[] = "[DCV_NAV_ENTRY_DUNGEON_MISSING] entry_dungeon.dungeon_id '{$entry_dungeon_id}' is not in canonical dungeon templates.";
-    }
-    if ($entry_room_id !== '' && !isset($canonical_index['room_ids'][$entry_room_id])) {
-      $errors[] = "[DCV_NAV_ENTRY_ROOM_MISSING] entry_dungeon.entrance_room_id '{$entry_room_id}' is not in canonical room templates.";
-    }
-    if (
-      $entry_dungeon_id !== ''
-      && $entry_room_id !== ''
-      && isset($canonical_index['dungeon_ids'][$entry_dungeon_id])
-      && isset($canonical_index['room_ids'][$entry_room_id])
-      && !isset($canonical_index['dungeon_room_ids'][$entry_dungeon_id][$entry_room_id])
-    ) {
-      $errors[] = "[DCV_NAV_ENTRY_ROOM_NOT_IN_DUNGEON] entry_dungeon.entrance_room_id '{$entry_room_id}' is not linked to dungeon '{$entry_dungeon_id}'.";
+    $entry_district_id = trim((string) ($entry_dungeon['district_id'] ?? ''));
+    if ($entry_district_id !== '' && !isset($canonical_index['district_ids'][$entry_district_id])) {
+      $errors[] = "[DCV_NAV_ENTRY_DISTRICT_MISSING] entry_dungeon.district_id '{$entry_district_id}' is not a canonical district.";
     }
 
     $chapter_ids = [];
@@ -6785,12 +6739,12 @@ class StorylineManagerService {
       $connector_path = "progression_connectors[{$index}]";
       $source_type = strtolower(trim((string) ($connector['source_type'] ?? '')));
       $source_id = trim((string) ($connector['source_id'] ?? ''));
-      $target_dungeon_id = trim((string) ($connector['target_dungeon_id'] ?? ''));
-      $target_room_id = trim((string) ($connector['target_room_id'] ?? ''));
+      $target_district_id = trim((string) ($connector['target_district_id'] ?? ''));
 
       if ($source_id !== '') {
         $source_valid = match ($source_type) {
           'npc', 'campaign_npc', 'character', 'creature' => isset($actor_ids[$source_id]),
+          'district' => isset($canonical_index['district_ids'][$source_id]),
           'dungeon' => isset($canonical_index['dungeon_ids'][$source_id]),
           'room', 'location' => isset($canonical_index['room_ids'][$source_id]),
           'chapter' => isset($chapter_ids[$source_id]),
@@ -6802,20 +6756,8 @@ class StorylineManagerService {
         }
       }
 
-      if ($target_dungeon_id !== '' && !isset($canonical_index['dungeon_ids'][$target_dungeon_id])) {
-        $errors[] = "[DCV_NAV_CONNECTOR_TARGET_DUNGEON_MISSING] {$connector_path}: target_dungeon_id '{$target_dungeon_id}' is not in canonical dungeon templates.";
-      }
-      if ($target_room_id !== '' && !isset($canonical_index['room_ids'][$target_room_id])) {
-        $errors[] = "[DCV_NAV_CONNECTOR_TARGET_ROOM_MISSING] {$connector_path}: target_room_id '{$target_room_id}' is not in canonical room templates.";
-      }
-      if (
-        $target_dungeon_id !== ''
-        && $target_room_id !== ''
-        && isset($canonical_index['dungeon_ids'][$target_dungeon_id])
-        && isset($canonical_index['room_ids'][$target_room_id])
-        && !isset($canonical_index['dungeon_room_ids'][$target_dungeon_id][$target_room_id])
-      ) {
-        $errors[] = "[DCV_NAV_CONNECTOR_TARGET_ROOM_NOT_IN_DUNGEON] {$connector_path}: target_room_id '{$target_room_id}' is not linked to target_dungeon_id '{$target_dungeon_id}'.";
+      if ($target_district_id !== '' && !isset($canonical_index['district_ids'][$target_district_id])) {
+        $errors[] = "[DCV_NAV_CONNECTOR_TARGET_DISTRICT_MISSING] {$connector_path}: target_district_id '{$target_district_id}' is not a canonical district.";
       }
     }
 
@@ -7185,6 +7127,7 @@ class StorylineManagerService {
    *   Human-readable context path for error messages.
    *
    * @return array{
+   *   district_ids: array<string, bool>,
    *   nodes: array<string, array<string, mixed>>,
    *   depends_on: array<string, array<int, string>>,
    *   unlocks_to: array<string, array<int, string>>,
@@ -7926,8 +7869,8 @@ class StorylineManagerService {
         $template_id,
       );
       $quest = $generator->generateQuestFromTemplate($template_id, $campaign_id, $context);
-      $location_mappings = is_array($storyline_data['metadata']['campaign_attachment']['room_mappings'] ?? NULL)
-        ? $storyline_data['metadata']['campaign_attachment']['room_mappings']
+      $location_mappings = is_array($storyline_data['metadata']['campaign_attachment']['district_mappings'] ?? NULL)
+        ? $storyline_data['metadata']['campaign_attachment']['district_mappings']
         : [];
       $storage->insertQuest($this->translateQuestReferences(
         $quest,
@@ -8120,7 +8063,7 @@ class StorylineManagerService {
       if ($asset_type === 'item') {
         $item_ids[$asset_id] = TRUE;
       }
-      if (in_array($asset_type, ['room', 'location'], TRUE)) {
+      if (in_array($asset_type, ['district', 'room', 'location'], TRUE)) {
         $location_ids[$asset_id] = TRUE;
       }
     }
@@ -8170,10 +8113,17 @@ class StorylineManagerService {
       }
     }
     foreach (array_values(array_filter(is_array($outline['dungeons'] ?? NULL) ? $outline['dungeons'] : [], 'is_array')) as $dungeon) {
-      foreach (array_values(array_filter(is_array($dungeon['rooms'] ?? NULL) ? $dungeon['rooms'] : [], 'is_array')) as $room) {
-        foreach (array_values(array_filter(array_map('strval', is_array($room['npc_ids'] ?? NULL) ? $room['npc_ids'] : []), static fn(string $id): bool => trim($id) !== '')) as $npc_id) {
+      foreach (array_values(array_filter(is_array($dungeon['location_targets'] ?? NULL) ? $dungeon['location_targets'] : [], 'is_array')) as $location) {
+        foreach (array_values(array_filter(array_map('strval', is_array($location['npc_ids'] ?? NULL) ? $location['npc_ids'] : []), static fn(string $id): bool => trim($id) !== '')) as $npc_id) {
           $outline_npc_ids[$npc_id] = TRUE;
         }
+      }
+    }
+    foreach (array_values(array_filter(is_array($outline['entry_dungeon']['location_targets'] ?? NULL)
+      ? $outline['entry_dungeon']['location_targets'] : [], 'is_array')) as $location) {
+      foreach (array_values(array_filter(array_map('strval', is_array($location['npc_ids'] ?? NULL)
+        ? $location['npc_ids'] : []), static fn(string $id): bool => trim($id) !== '')) as $npc_id) {
+        $outline_npc_ids[$npc_id] = TRUE;
       }
     }
 
@@ -8417,7 +8367,7 @@ class StorylineManagerService {
       if ($asset_type === 'npc' && $asset_id !== '') {
         $declared_asset_npc_ids[$asset_id] = TRUE;
       }
-      if (in_array($asset_type, ['room', 'location'], TRUE) && $asset_id !== '') {
+      if (in_array($asset_type, ['district', 'room', 'location'], TRUE) && $asset_id !== '') {
         if (!isset($location_asset_anchors[$asset_id])) {
           $location_asset_anchors[$asset_id] = [
             'chapter_id' => trim((string) ($reference['chapter_id'] ?? '')),
@@ -8451,9 +8401,9 @@ class StorylineManagerService {
       }
       $link_data = is_array($reference['link_data'] ?? NULL) ? $reference['link_data'] : [];
       if ($asset_type === 'room') {
-        $dungeon_id = trim((string) ($link_data['dungeon_id'] ?? ''));
-        if ($dungeon_id !== '' && !isset($asset_ids_by_type['dungeon'][$dungeon_id])) {
-          $errors[] = "Room asset '{$asset_id}' references unknown dungeon '{$dungeon_id}'.";
+        $district_id = trim((string) ($link_data['district_id'] ?? ''));
+        if ($district_id !== '' && !isset($asset_ids_by_type['district'][$district_id])) {
+          $errors[] = "Room asset '{$asset_id}' references unknown district '{$district_id}'.";
         }
       }
       if ($asset_type === 'item') {
@@ -8523,8 +8473,7 @@ class StorylineManagerService {
 
     $outline = is_array($definition['metadata']['generated_outline'] ?? NULL) ? $definition['metadata']['generated_outline'] : [];
     $outline_location_index = $this->collectOutlineLocationAnchors($outline);
-    $outline_declared_dungeons = $outline_location_index['dungeons'];
-    $outline_declared_rooms = $outline_location_index['rooms'];
+    $outline_declared_districts = $outline_location_index['districts'];
 
     $entry_point = is_array($outline['entry_point'] ?? NULL) ? $outline['entry_point'] : [];
     if ($entry_point === []) {
@@ -8533,7 +8482,7 @@ class StorylineManagerService {
     else {
       $primary_quest_giver_id = trim((string) ($entry_point['primary_quest_giver_id'] ?? ''));
       $primary_quest_giver_name = trim((string) ($entry_point['primary_quest_giver_name'] ?? ''));
-      $primary_dungeon_id = trim((string) ($entry_point['primary_dungeon_id'] ?? ''));
+      $primary_district_id = trim((string) ($entry_point['primary_district_id'] ?? ''));
       $primary_chapter_id = trim((string) ($entry_point['primary_chapter_id'] ?? ''));
       $primary_scene_id = trim((string) ($entry_point['primary_scene_id'] ?? ''));
       $primary_location_id = trim((string) ($entry_point['primary_location_id'] ?? ''));
@@ -8555,17 +8504,14 @@ class StorylineManagerService {
           'field' => 'primary_quest_giver_name',
         ], FALSE);
       }
-      if ($primary_dungeon_id === '') {
-        $errors[] = 'Storyline entry_point.primary_dungeon_id is required and must reference a storyline or canonical dungeon anchor.';
+      if ($primary_district_id === '') {
+        $errors[] = 'Storyline entry_point.primary_district_id is required and must reference a storyline or canonical district anchor.';
       }
       if ($primary_chapter_id === '') {
         $errors[] = 'Storyline entry_point.primary_chapter_id is required.';
       }
       if ($primary_scene_id === '') {
         $errors[] = 'Storyline entry_point.primary_scene_id is required.';
-      }
-      if ($primary_location_id === '') {
-        $errors[] = 'Storyline entry_point.primary_location_id is required and must reference a storyline or canonical room/location anchor.';
       }
       if ($has_quests && $primary_quest_giver_id !== '' && $detail_summary === '') {
         $report('storyline_entry_quest_giver_missing', 'The primary quest giver has no briefing summary.', [
@@ -8622,7 +8568,7 @@ class StorylineManagerService {
       }
       if ($primary_location_id !== '') {
         if (!isset($location_asset_anchors[$primary_location_id])) {
-          $errors[] = "Storyline entry_point primary location '{$primary_location_id}' is not declared as a room/location asset reference.";
+          $errors[] = "Storyline entry_point primary location '{$primary_location_id}' is not declared as a district/location asset reference.";
         }
         else {
           $location_anchor = $location_asset_anchors[$primary_location_id];
@@ -8659,40 +8605,26 @@ class StorylineManagerService {
       foreach ($canonical_index['errors'] as $canonical_error) {
         $errors[] = $canonical_error;
       }
-      $primary_dungeon_is_storyline_declared = $primary_dungeon_id !== '' && (
-        isset($outline_declared_dungeons[$primary_dungeon_id]) || isset($chapter_ids[$primary_dungeon_id])
+      $primary_district_is_storyline_declared = $primary_district_id !== '' && (
+        isset($outline_declared_districts[$primary_district_id]) || isset($chapter_ids[$primary_district_id])
       );
       $primary_location_is_storyline_declared = $primary_location_id !== '' && (
-        isset($outline_declared_rooms[$primary_location_id]) || isset($scene_ids[$primary_location_id]) || isset($location_asset_anchors[$primary_location_id])
+        isset($outline_declared_districts[$primary_location_id]) || isset($scene_ids[$primary_location_id]) || isset($location_asset_anchors[$primary_location_id])
       );
 
       if (
-        $primary_dungeon_id !== ''
-        && !isset($canonical_index['dungeon_ids'][$primary_dungeon_id])
-        && !$primary_dungeon_is_storyline_declared
+        $primary_district_id !== ''
+        && !isset($canonical_index['district_ids'][$primary_district_id])
+        && !$primary_district_is_storyline_declared
       ) {
-        $errors[] = "Storyline entry_point primary dungeon '{$primary_dungeon_id}' is not defined in canonical dungeon templates.";
+        $errors[] = "Storyline entry_point primary district '{$primary_district_id}' is not defined in canonical district templates.";
       }
       if (
         $primary_location_id !== ''
-        && !isset($canonical_index['room_ids'][$primary_location_id])
+        && !isset($canonical_index['district_ids'][$primary_location_id])
         && !$primary_location_is_storyline_declared
       ) {
-        $errors[] = "Storyline entry_point primary location '{$primary_location_id}' is not defined in canonical room templates.";
-      }
-      if (
-        $primary_dungeon_id !== ''
-        && $primary_location_id !== ''
-        && isset($canonical_index['dungeon_ids'][$primary_dungeon_id])
-        && isset($canonical_index['room_ids'][$primary_location_id])
-      ) {
-        $dungeon_rooms = $canonical_index['dungeon_room_ids'][$primary_dungeon_id] ?? [];
-        if ($dungeon_rooms === []) {
-          $errors[] = "Canonical dungeon '{$primary_dungeon_id}' does not declare entry/room links needed for entry-point validation.";
-        }
-        elseif (!isset($dungeon_rooms[$primary_location_id])) {
-          $errors[] = "Storyline entry_point primary location '{$primary_location_id}' is not linked to canonical dungeon '{$primary_dungeon_id}'.";
-        }
+        $errors[] = "Storyline entry_point primary location '{$primary_location_id}' is not defined in canonical district templates.";
       }
 
       if ($introduction_path === 'brokered') {
@@ -8747,8 +8679,7 @@ class StorylineManagerService {
       }
     }
 
-    $outline_dungeons = $outline_declared_dungeons;
-    $outline_rooms = $outline_declared_rooms;
+    $outline_districts = $outline_declared_districts;
     $outline_npcs = $contact_entity_ids + $declared_asset_npc_ids;
     foreach (array_values(array_filter(is_array($outline['sub_bosses'] ?? NULL) ? $outline['sub_bosses'] : [], 'is_array')) as $boss) {
       $boss_id = trim((string) ($boss['boss_id'] ?? ''));
@@ -8762,44 +8693,17 @@ class StorylineManagerService {
     }
 
     foreach (array_values(array_filter(is_array($outline['dungeons'] ?? NULL) ? $outline['dungeons'] : [], 'is_array')) as $dungeon) {
-      $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
-      if ($dungeon_id === '') {
+      $district_id = trim((string) ($dungeon['district_id'] ?? ''));
+      if ($district_id === '') {
         continue;
       }
-      $rooms = array_values(array_filter(is_array($dungeon['rooms'] ?? NULL) ? $dungeon['rooms'] : [], 'is_array'));
-      $room_ids = [];
-      foreach ($rooms as $room) {
-        $room_id = trim((string) ($room['room_id'] ?? ''));
-        if ($room_id === '') {
-          continue;
-        }
-        $room_ids[$room_id] = TRUE;
-        foreach (array_values(array_filter(array_map('strval', is_array($room['npc_ids'] ?? NULL) ? $room['npc_ids'] : []))) as $npc_id) {
-          if (!isset($outline_npcs[$npc_id])) {
-            $errors[] = "Room '{$room_id}' references unknown NPC '{$npc_id}'.";
-          }
-        }
-      }
-
-      if ((int) ($dungeon['room_count'] ?? 0) !== count($rooms)) {
-        $errors[] = "Dungeon '{$dungeon_id}' room_count does not match realized room definitions.";
-      }
-      foreach (['entrance_room_id', 'boss_room_id'] as $room_field) {
-        $room_id = trim((string) ($dungeon[$room_field] ?? ''));
-        if ($room_id !== '' && !isset($room_ids[$room_id])) {
-          $errors[] = "Dungeon '{$dungeon_id}' references unknown room '{$room_id}' in {$room_field}.";
-        }
-      }
+      $outline_districts[$district_id] = TRUE;
     }
 
     $entry_dungeon = is_array($outline['entry_dungeon'] ?? NULL) ? $outline['entry_dungeon'] : [];
-    $entry_dungeon_id = trim((string) ($entry_dungeon['dungeon_id'] ?? ''));
-    if ($entry_dungeon_id !== '' && !isset($outline_dungeons[$entry_dungeon_id]) && !isset($chapter_ids[$entry_dungeon_id])) {
-      $errors[] = "Entry dungeon '{$entry_dungeon_id}' is not defined by the storyline.";
-    }
-    $entry_room_id = trim((string) ($entry_dungeon['entrance_room_id'] ?? ''));
-    if ($entry_room_id !== '' && !isset($outline_rooms[$entry_room_id]) && !isset($scene_ids[$entry_room_id])) {
-      $errors[] = "Entry room '{$entry_room_id}' is not defined by the storyline.";
+    $entry_district_id = trim((string) ($entry_dungeon['district_id'] ?? ''));
+    if ($entry_district_id !== '') {
+      $outline_districts[$entry_district_id] = TRUE;
     }
 
     foreach (array_values(array_filter(is_array($outline['progression_connectors'] ?? NULL) ? $outline['progression_connectors'] : [], 'is_array')) as $connector) {
@@ -8810,13 +8714,9 @@ class StorylineManagerService {
         $errors[] = "Progression connector '{$connector_id}' references unknown NPC source '{$source_id}'.";
       }
 
-      $target_dungeon_id = trim((string) ($connector['target_dungeon_id'] ?? ''));
-      if ($target_dungeon_id !== '' && !isset($outline_dungeons[$target_dungeon_id]) && !isset($chapter_ids[$target_dungeon_id])) {
-        $errors[] = "Progression connector '{$connector_id}' points to unknown dungeon '{$target_dungeon_id}'.";
-      }
-      $target_room_id = trim((string) ($connector['target_room_id'] ?? ''));
-      if ($target_room_id !== '' && !isset($outline_rooms[$target_room_id]) && !isset($scene_ids[$target_room_id])) {
-        $errors[] = "Progression connector '{$connector_id}' points to unknown room '{$target_room_id}'.";
+      $target_district_id = trim((string) ($connector['target_district_id'] ?? ''));
+      if ($target_district_id !== '' && !isset($outline_districts[$target_district_id]) && !isset($chapter_ids[$target_district_id])) {
+        $errors[] = "Progression connector '{$connector_id}' points to unknown district '{$target_district_id}'.";
       }
     }
 
@@ -8932,38 +8832,28 @@ class StorylineManagerService {
   /**
    * Collect outline-declared dungeon and room anchors.
    *
-   * @return array{dungeons: array<string, bool>, rooms: array<string, bool>}
-   *   Dedupe maps keyed by declared dungeon and room ids.
+   * @return array{districts: array<string, bool>, rooms: array<string, bool>}
+   *   Dedupe maps keyed by declared district and legacy location ids.
    */
   protected function collectOutlineLocationAnchors(array $outline): array {
-    $dungeons = [];
+    $districts = [];
     $rooms = [];
 
     foreach (array_values(array_filter(is_array($outline['dungeons'] ?? NULL) ? $outline['dungeons'] : [], 'is_array')) as $dungeon) {
-      $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
-      if ($dungeon_id !== '') {
-        $dungeons[$dungeon_id] = TRUE;
-      }
-      foreach (array_values(array_filter(is_array($dungeon['rooms'] ?? NULL) ? $dungeon['rooms'] : [], 'is_array')) as $room) {
-        $room_id = trim((string) ($room['room_id'] ?? ''));
-        if ($room_id !== '') {
-          $rooms[$room_id] = TRUE;
-        }
+      $district_id = trim((string) ($dungeon['district_id'] ?? ''));
+      if ($district_id !== '') {
+        $districts[$district_id] = TRUE;
       }
     }
 
     $entry_dungeon = is_array($outline['entry_dungeon'] ?? NULL) ? $outline['entry_dungeon'] : [];
-    $entry_dungeon_id = trim((string) ($entry_dungeon['dungeon_id'] ?? ''));
-    if ($entry_dungeon_id !== '') {
-      $dungeons[$entry_dungeon_id] = TRUE;
-    }
-    $entry_room_id = trim((string) ($entry_dungeon['entrance_room_id'] ?? ''));
-    if ($entry_room_id !== '') {
-      $rooms[$entry_room_id] = TRUE;
+    $entry_district_id = trim((string) ($entry_dungeon['district_id'] ?? ''));
+    if ($entry_district_id !== '') {
+      $districts[$entry_district_id] = TRUE;
     }
 
     return [
-      'dungeons' => $dungeons,
+      'districts' => $districts,
       'rooms' => $rooms,
     ];
   }
@@ -9969,75 +9859,62 @@ class StorylineManagerService {
       }
     }
 
-    $outline_dungeon_ids = [];
-    $outline_room_ids = [];
+    $outline_district_ids = [];
     foreach (array_values(array_filter(is_array($outline['dungeons'] ?? NULL) ? $outline['dungeons'] : [], 'is_array')) as $dungeon) {
-      $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
-      if ($dungeon_id !== '') {
-        $outline_dungeon_ids[$dungeon_id] = TRUE;
-      }
-      foreach (array_values(array_filter(is_array($dungeon['rooms'] ?? NULL) ? $dungeon['rooms'] : [], 'is_array')) as $room) {
-        $room_id = trim((string) ($room['room_id'] ?? ''));
-        if ($room_id !== '') {
-          $outline_room_ids[$room_id] = TRUE;
-        }
+      $district_id = trim((string) ($dungeon['district_id'] ?? ''));
+      if ($district_id !== '') {
+        $outline_district_ids[$district_id] = TRUE;
       }
     }
 
     if ($entry_dungeon === []) {
       $entry_dungeon = [];
     }
-    $entry_dungeon_id = trim((string) ($entry_dungeon['dungeon_id'] ?? ''));
+    $entry_district_id = trim((string) ($entry_dungeon['district_id'] ?? ''));
     if (
       $canonical_chapter_id !== ''
-      && ($entry_dungeon_id === '' || (!isset($outline_dungeon_ids[$entry_dungeon_id]) && !isset($chapter_ids[$entry_dungeon_id])))
+      && $entry_district_id === ''
     ) {
-      $entry_dungeon['dungeon_id'] = $canonical_chapter_id;
+      $entry_district_id = trim((string) ($outline['entry_point']['primary_district_id'] ?? ''));
+      if ($entry_district_id !== '') {
+        $entry_dungeon['district_id'] = $entry_district_id;
+      }
     }
     if (empty($entry_dungeon['name']) && !empty($first_chapter['name'])) {
       $entry_dungeon['name'] = (string) $first_chapter['name'];
     }
 
-    $canonical_room_id = trim((string) ($outline['entry_point']['primary_location_id'] ?? ''));
-    if ($canonical_room_id === '') {
-      $canonical_room_id = $this->resolveEntryPointPrimaryLocationId(
+    $canonical_district_id = trim((string) ($outline['entry_point']['primary_district_id'] ?? $entry_district_id));
+    if ($canonical_district_id === '') {
+      $canonical_district_id = $this->resolveEntryPointPrimaryLocationId(
         array_values(array_filter(is_array($storyline_data['asset_references'] ?? NULL) ? $storyline_data['asset_references'] : [], 'is_array')),
         $canonical_chapter_id,
         $canonical_scene_id
       );
     }
-    if ($canonical_room_id === '' && isset($outline_room_ids[$canonical_scene_id])) {
-      $canonical_room_id = $canonical_scene_id;
+    if ($canonical_district_id !== '') {
+      $entry_dungeon['district_id'] = $canonical_district_id;
     }
-
-    $entry_room_id = trim((string) ($entry_dungeon['entrance_room_id'] ?? ''));
-    if (
-      $canonical_room_id !== ''
-      && ($entry_room_id === '' || !isset($outline_room_ids[$entry_room_id]))
-    ) {
-      $entry_dungeon['entrance_room_id'] = $canonical_room_id;
-    }
+    unset($entry_dungeon['dungeon_id'], $entry_dungeon['entrance_room_id'], $entry_dungeon['rooms']);
+    $entry_dungeon['location_targets'] = is_array($entry_dungeon['location_targets'] ?? NULL)
+      ? $entry_dungeon['location_targets']
+      : [];
     $outline['entry_dungeon'] = $entry_dungeon;
 
-    $target_dungeon_id = trim((string) ($entry_dungeon['dungeon_id'] ?? $canonical_chapter_id));
-    $target_room_id = trim((string) ($entry_dungeon['entrance_room_id'] ?? $canonical_room_id));
+    $target_district_id = trim((string) $entry_dungeon['district_id']);
+    if ($target_district_id !== '') {
+      $outline_district_ids[$target_district_id] = TRUE;
+    }
     $connectors = [];
     foreach (array_values(array_filter(is_array($outline['progression_connectors'] ?? NULL) ? $outline['progression_connectors'] : [], 'is_array')) as $connector) {
-      $connector_target_dungeon_id = trim((string) ($connector['target_dungeon_id'] ?? ''));
+      $connector_target_district_id = trim((string) ($connector['target_district_id'] ?? ''));
       if (
-        $target_dungeon_id !== ''
-        && ($connector_target_dungeon_id === '' || (!isset($outline_dungeon_ids[$connector_target_dungeon_id]) && !isset($chapter_ids[$connector_target_dungeon_id])))
+        $target_district_id !== ''
+        && ($connector_target_district_id === '' || !isset($outline_district_ids[$connector_target_district_id]))
       ) {
-        $connector['target_dungeon_id'] = $target_dungeon_id;
+        $connector['target_district_id'] = $target_district_id;
       }
-
-      $connector_target_room_id = trim((string) ($connector['target_room_id'] ?? ''));
-      if (
-        $target_room_id !== ''
-        && ($connector_target_room_id === '' || !isset($outline_room_ids[$connector_target_room_id]))
-      ) {
-        $connector['target_room_id'] = $target_room_id;
-      }
+      unset($connector['target_dungeon_id'], $connector['target_room_id']);
 
       $connectors[] = $connector;
     }
@@ -10066,6 +9943,7 @@ class StorylineManagerService {
     }
 
     $index = [
+      'district_ids' => [],
       'dungeon_ids' => [],
       'room_ids' => [],
       'dungeon_room_ids' => [],
@@ -10099,6 +9977,9 @@ class StorylineManagerService {
         $index['dungeon_ids'][$dungeon_id] = TRUE;
 
         $dungeon_data = $this->decodeJsonArrayValue($row['dungeon_data'] ?? []);
+        if (($dungeon_data['kind'] ?? NULL) === 'district') {
+          $index['district_ids'][$dungeon_id] = TRUE;
+        }
         $room_contract = $this->resolveCanonicalDungeonRoomContract($dungeon_data);
         $entry_room_id = $room_contract['entry_room_id'];
         if ($entry_room_id !== '') {

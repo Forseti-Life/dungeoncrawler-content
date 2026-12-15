@@ -474,7 +474,7 @@ dungeoncrawler_content.room_editor_edit:
   methods: [GET]
   requirements:
     _user_is_logged_in: 'TRUE'
-    room_id: '[a-z0-9][a-z0-9_-]{0,99}'
+    room_id: '[a-z0-9][a-z0-9:_-]{0,99}'
 
 dungeoncrawler_content.editor_warning_review:
   path: '/dungeoncrawler/editor-warnings/{surface}/{draft_id}'
@@ -799,7 +799,7 @@ dungeoncrawler_content.room_editor_open:
   methods: [GET]
   requirements:
     _user_is_logged_in: 'TRUE'
-    room_id: '[A-Za-z0-9][A-Za-z0-9_-]{0,99}'
+    room_id: '[A-Za-z0-9][A-Za-z0-9:_-]{0,99}'
 
 dungeoncrawler_content.room_editor_history:
   path: '/api/room-editor/history/{room_id}'
@@ -808,7 +808,7 @@ dungeoncrawler_content.room_editor_history:
   methods: [GET]
   requirements:
     _user_is_logged_in: 'TRUE'
-    room_id: '[A-Za-z0-9][A-Za-z0-9_-]{0,99}'
+    room_id: '[A-Za-z0-9][A-Za-z0-9:_-]{0,99}'
 
 dungeoncrawler_content.room_editor_draft_get:
   path: '/api/room-editor/drafts/{draft_id}'
@@ -1979,7 +1979,7 @@ dungeoncrawler_content.api.room_state_get:
   requirements:
     _permission: 'access dungeoncrawler characters'
     dungeon_id: '[A-Za-z0-9_-]+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 
@@ -1992,7 +1992,7 @@ dungeoncrawler_content.api.room_state_set:
     _csrf_request_header_mode: TRUE
     _permission: 'access dungeoncrawler characters'
     dungeon_id: '[A-Za-z0-9_-]+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 
@@ -2005,7 +2005,7 @@ dungeoncrawler_content.api.room_view_image_get:
   requirements:
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 
@@ -2017,7 +2017,7 @@ dungeoncrawler_content.api.room_chat_get:
   requirements:
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 
@@ -2030,7 +2030,7 @@ dungeoncrawler_content.api.room_chat_post:
     _csrf_request_header_mode: TRUE
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 
@@ -2043,7 +2043,7 @@ dungeoncrawler_content.api.room_chat_entry_acknowledgement:
     _csrf_request_header_mode: TRUE
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 
@@ -2056,7 +2056,7 @@ dungeoncrawler_content.api.room_chat_player_suggestion:
     _csrf_request_header_mode: TRUE
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 
@@ -2068,7 +2068,7 @@ dungeoncrawler_content.api.merchant_context:
   requirements:
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
     merchant_ref: '[A-Za-z0-9_.-]+'
   options:
     _format: json
@@ -2081,7 +2081,7 @@ dungeoncrawler_content.api.merchant_search:
   requirements:
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
     merchant_ref: '[A-Za-z0-9_.-]+'
   options:
     _format: json
@@ -2095,7 +2095,7 @@ dungeoncrawler_content.api.merchant_panel_transaction:
     _csrf_request_header_mode: TRUE
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
     merchant_ref: '[A-Za-z0-9_.-]+'
   options:
     _format: json
@@ -2109,7 +2109,7 @@ dungeoncrawler_content.api.merchant_chat_transaction:
     _csrf_request_header_mode: TRUE
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
     merchant_ref: '[A-Za-z0-9_.-]+'
   options:
     _format: json
@@ -2123,7 +2123,7 @@ dungeoncrawler_content.api.room_channels_get:
   requirements:
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 
@@ -2136,7 +2136,7 @@ dungeoncrawler_content.api.room_channels_open:
     _csrf_request_header_mode: TRUE
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 
@@ -2149,7 +2149,7 @@ dungeoncrawler_content.api.room_channels_close:
     _csrf_request_header_mode: TRUE
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
     channel_key: '[A-Za-z0-9_:\-]+'
   options:
     _format: json
@@ -3073,7 +3073,7 @@ dungeoncrawler_content.api.get_room:
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
     dungeon_id: '[A-Za-z0-9_-]+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 
@@ -3101,7 +3101,7 @@ dungeoncrawler_content.api.regenerate_room:
     _campaign_access: 'TRUE'
     campaign_id: '\d+'
     dungeon_id: '[A-Za-z0-9_-]+'
-    room_id: '[A-Za-z0-9_-]+'
+    room_id: '[A-Za-z0-9:_-]+'
   options:
     _format: json
 

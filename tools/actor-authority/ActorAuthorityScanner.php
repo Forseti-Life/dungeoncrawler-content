@@ -27,7 +27,7 @@ final class ActorAuthorityScanner {
    * Tracked tables keyed by table name, valued by ownership lane.
    *
    * Lanes follow 01-authority-and-data-model.md A3. "core" lanes are
-   * actor-owned facts that must move behind the CharacterManager command
+   * actor-owned facts that must move behind the ActorCommandProcessor command
    * facade. "domain" lanes keep their specialized owner but must be enlisted
    * in the actor unit of work. "shared" tables mix actor and nonactor rows and
    * need per-site classification.

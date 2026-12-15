@@ -5,7 +5,8 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\CharacterStateService;
 use Drupal\dungeoncrawler_content\Service\DungeonConnectorSnapshotStorage;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
@@ -28,6 +29,42 @@ use Drupal\Tests\UnitTestCase;
  * @group dungeoncrawler_content
  */
 final class StorylineDungeonManifestServiceTest extends UnitTestCase {
+
+  public function testManifestPinsCompiledDistrictDefinitionsWithoutRooms(): void {
+    $snapshot = $this->definitionSnapshot('item', 'key', '1.0.0', 'Key');
+    $placement = $this->placement($snapshot);
+    $placement['anchor'] = TRUE;
+    $placement['anchor_hex'] = ['q' => 0, 'r' => 0, 'h3_index_res14' => '8e754e64b8ae8df'];
+    $resolver = $this->createMock(RuntimeCanonicalContentResolver::class);
+    $resolver->method('resolvePinnedPublishedDungeonSource')->willReturn([
+      'aggregate' => [
+        'kind' => 'district',
+        'metadata' => ['compiled_surface' => [
+          'surface_id' => 'district',
+          'hexes' => [[
+            'q' => 0, 'r' => 0, 'h3_index_res14' => '8e754e64b8ae8df',
+            'objects' => [$placement],
+          ]],
+        ]],
+      ],
+      'version_row' => ['payload_hash' => str_repeat('a', 64)],
+    ]);
+    $options = ['database' => ':memory:'];
+    $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_dungeon_versions} (version_id TEXT PRIMARY KEY, dungeon_id TEXT, dungeon_payload TEXT, payload_hash TEXT, published_at INTEGER)');
+    $db->query('CREATE TABLE {dc_dungeon_connector_snapshots} (version_id TEXT PRIMARY KEY, dungeon_id TEXT, snapshot_data TEXT, snapshot_hash TEXT)');
+    $db->insert('dungeoncrawler_content_dungeon_versions')->fields([
+      'version_id' => 'v1', 'dungeon_id' => 'site', 'dungeon_payload' => '{"kind":"district"}',
+      'payload_hash' => str_repeat('a', 64), 'published_at' => 1,
+    ])->execute();
+    $storage = new DungeonConnectorSnapshotStorage($db);
+    $storage->record('site', 'v1', []);
+    $manifest = (new StorylineDungeonManifestService($resolver, $storage))->describe('site', 'v1');
+
+    self::assertSame('district', $manifest['district_id']);
+    self::assertArrayNotHasKey('rooms_by_placement', $manifest);
+    self::assertSame('key', $manifest['placed_definitions']['item'][0]['definition_id']);
+  }
 
   public function testManifestPinsRoomConnectorsAndEmbeddedDefinitions(): void {
     $snapshot = $this->definitionSnapshot('item', 'key', '1.0.0', 'Old key');
@@ -990,7 +1027,12 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
       'character_data' => json_encode($character, JSON_THROW_ON_ERROR), 'state_data' => '{}', 'changed' => 1,
     ])->execute();
     $definitions = new CanonicalDefinitionService($db, new DefinitionSchemaValidator());
-    $mirror = new ActorDefinitionMirror($db, $this->createMock(CharacterManager::class), $definitions);
+    $mirror = new ActorDefinitionMirror(
+      $db,
+      $this->createMock(CharacterRepository::class),
+      $this->createMock(ActorCommandProcessor::class),
+      $definitions
+    );
     $container = new ContainerBuilder();
     $container->set('dungeoncrawler_content.actor_definition_mirror', $mirror);
     \Drupal::setContainer($container);

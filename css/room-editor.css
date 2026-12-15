@@ -1000,3 +1000,6 @@ body.room-editor__body--dragging {
   align-items: center;
   gap: 0.5rem;
 }
+.character-setup-page__header-action {
+  margin-top: 0.75rem;
+}

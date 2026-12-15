@@ -76,10 +76,38 @@ final class CanonicalPairedSlopeSetTest extends UnitTestCase {
     $this->assertTrue($transaction->rolled_back);
   }
 
-  private function service(Connection $connection): CanonicalRoomBuildService {
+  public function testUnchangedProfilesReusePublishedRoomVersions(): void {
+    $connection = $this->createMock(Connection::class);
+    $connection->method('startTransaction')->willReturn(new \stdClass());
+    $rooms = $this->createMock(RoomEditorService::class);
+    $rooms->method('publishedRoom')->willReturnMap([
+      ['upper-room', ['version_id' => 'upper-current']],
+      ['lower-room', ['version_id' => 'lower-current']],
+    ]);
+    $rooms->method('publishedRoomVersionId')->willReturnMap([
+      ['upper-room', 'upper-current'],
+      ['lower-room', 'lower-current'],
+    ]);
+    $service = $this->service($connection, $rooms);
+    $service->method('createSlopeSet')->willReturnCallback(static function (string $room_id): array {
+      throw new \DomainException('canonical_room_slope_unchanged:' . $room_id);
+    });
+
+    $result = $service->createPairedSlopeSets(
+      'upper-room',
+      [['q' => 0, 'r' => 0, 'elevation_ft' => 0]],
+      'lower-room',
+      [['q' => 0, 'r' => 0, 'elevation_ft' => 20]],
+      'paired',
+    );
+    $this->assertSame('upper-current', $result['upper']['version_id']);
+    $this->assertSame('lower-current', $result['lower']['version_id']);
+  }
+
+  private function service(Connection $connection, ?RoomEditorService $rooms = NULL): CanonicalRoomBuildService {
     return $this->getMockBuilder(CanonicalRoomBuildService::class)
       ->setConstructorArgs([
-        $this->createMock(RoomEditorService::class),
+        $rooms ?? $this->createMock(RoomEditorService::class),
         $this->createMock(EditorCanonicalGenerationPlanService::class),
         $this->createMock(CanonicalDefinitionService::class),
         $this->createMock(UuidInterface::class),

@@ -56,7 +56,9 @@ class EditorGmController extends ControllerBase {
       $definition_scope = $this->definitionScopeFromQuery($request);
       $data = $this->harness->describe($_surface, $draft_id, $profile, $definition_scope);
       if ($session = $this->conversationSession($_surface, $draft_id, TRUE, $definition_scope)) {
-        $data['conversation'] = $this->chatSessions->getRecentMessagesChronological((int) $session['id'], ChatSessionManager::MAX_QUERY_MESSAGES);
+        $data['conversation'] = $this->compactEditorConversation(
+          $this->chatSessions->getRecentMessagesChronological((int) $session['id'], 20),
+        );
         if ($_surface === 'definition_editor') {
           $last_result = $this->latestEditorAssistantResult((int) $session['id']);
           if (!empty($last_result['proposed_execution'])) {
@@ -72,12 +74,52 @@ class EditorGmController extends ControllerBase {
   }
 
   /**
+   * Keeps transcript restoration small enough for the interactive editor.
+   */
+  private function compactEditorConversation(array $messages): array {
+  return array_values(array_map(static function (array $message): array {
+    $metadata = is_array($message['metadata'] ?? NULL) ? $message['metadata'] : [];
+    $compact_metadata = [
+      'editor_gm_role' => (string) ($metadata['editor_gm_role'] ?? ''),
+    ];
+    $response = $metadata['editor_gm_response'] ?? NULL;
+    if (is_array($response)) {
+      $result = is_array($response['tool_result'] ?? NULL) ? $response['tool_result'] : [];
+      $compact_result = array_intersect_key($result, array_flip([
+        'intent',
+        'question',
+        'options',
+        'assistant_response',
+        'next_steps',
+        'tool_calls',
+        'requires_approval',
+        'proposed_execution',
+      ]));
+      $compact_metadata['editor_gm_response'] = [
+        'tool_calls' => is_array($response['tool_calls'] ?? NULL) ? $response['tool_calls'] : [],
+        'tool_result' => $compact_result,
+      ];
+    }
+    return array_intersect_key($message, array_flip([
+      'id',
+      'speaker',
+      'speaker_type',
+      'speaker_ref',
+      'message',
+      'message_type',
+      'created',
+    ])) + ['metadata' => $compact_metadata];
+  }, $messages));
+  }
+
+  /**
    * Executes one editor GM request envelope.
    */
   public function execute(string $_surface, Request $request, ?string $draft_id = NULL): JsonResponse {
     if ($csrf = $this->validateCsrf($request)) {
       return $csrf;
     }
+    set_time_limit(180);
     try {
       $body = $this->decodeBody($request);
       $definition_scope = is_array($body['tool_context']['scope'] ?? NULL)

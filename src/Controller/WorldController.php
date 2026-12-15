@@ -69,7 +69,10 @@ class WorldController extends ControllerBase {
             <h2>World Heatmaps</h2>
             <p>Compare published storylines at R5–R13, or choose R14 to see placed-object density in the selected world and level.</p>
           </div>
-          <a class="btn btn-outline-warning" href="' . Url::fromRoute('dungeoncrawler_content.storyline_management')->toString() . '">Open Storyline Library</a>
+          <div class="world-storyline-globe__actions">
+            <a class="btn btn-outline-warning" href="' . Url::fromRoute('dungeoncrawler_content.world_management')->toString() . '">Select a District Location</a>
+            <a class="btn btn-outline-warning" href="' . Url::fromRoute('dungeoncrawler_content.storyline_management')->toString() . '">Open Storyline Library</a>
+          </div>
         </div>',
       ],
       'toolbar' => [

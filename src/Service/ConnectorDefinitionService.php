@@ -3,6 +3,8 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
+use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -159,6 +161,14 @@ class ConnectorDefinitionService {
       [(string) $data['dungeon_id'], $from, 'from_level_id'],
       [(string) $data['to_dungeon_id'], $to, 'to_level_id'],
     ] as [$district, $h3, $level_field]) {
+      if ($this->activeDraftDistrictHasEndpoint(
+        $district,
+        $h3,
+        (string) ($data['world_id'] ?? ''),
+        (int) $data[$level_field],
+      )) {
+        continue;
+      }
       $package = $this->database->select('dungeoncrawler_content_district_copy_packages', 'p')
         ->fields('p', ['world_id', 'level_id'])
         ->condition('dungeon_id', $district)
@@ -175,6 +185,71 @@ class ConnectorDefinitionService {
         throw new \RuntimeException("Connector $id endpoint $h3 is not in district $district at its declared world/level.");
       }
     }
+  }
+
+  private function activeDraftDistrictHasEndpoint(
+    string $district_id,
+    string $h3_index,
+    string $world_id,
+    int $level_id,
+  ): bool {
+    if (!$this->database->schema()->tableExists('dungeoncrawler_content_dungeon_editor_drafts')) {
+      return FALSE;
+    }
+    $drafts = $this->database->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')
+      ->fields('d', ['dungeon_payload'])
+      ->condition('dungeon_id', $district_id)
+      ->condition('status', 'active')
+      ->range(0, 2)
+      ->execute()
+      ->fetchCol();
+    if (count($drafts) !== 1) {
+      return FALSE;
+    }
+    $district = json_decode((string) $drafts[0], TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($district)
+      || ($district['metadata']['world_id'] ?? NULL) !== $world_id
+      || (int) ($district['metadata']['level_id'] ?? PHP_INT_MIN) !== $level_id) {
+      return FALSE;
+    }
+    foreach ((array) ($district['room_placements'] ?? []) as $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $version_id = trim((string) ($placement['version_id'] ?? ''));
+      if ($version_id === '') {
+        continue;
+      }
+      $room_payload = $this->database->select('dungeoncrawler_content_room_versions', 'v')
+        ->fields('v', ['room_payload'])
+        ->condition('version_id', $version_id)
+        ->range(0, 1)
+        ->execute()
+        ->fetchField();
+      if (!is_string($room_payload)) {
+        continue;
+      }
+      $room = json_decode($room_payload, TRUE, 512, JSON_THROW_ON_ERROR);
+      $anchor = (string) ($room['metadata']['district_footprint_anchor'] ?? '');
+      if ($anchor === '') {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        $level_hex = RoomPlacementTransformer::toLevel($hex, $placement);
+        $cell = H3SpatialHelper::h3CellAtOffset(
+          $anchor,
+          (int) ($level_hex['q'] ?? 0),
+          (int) ($level_hex['r'] ?? 0),
+        );
+        if ($cell === strtolower($h3_index)) {
+          return TRUE;
+        }
+      }
+    }
+    return FALSE;
   }
 
   /**
@@ -443,6 +518,164 @@ class ConnectorDefinitionService {
   // ---------------------------------------------------------------------------
   // Campaign table: dc_campaign_connections
   // ---------------------------------------------------------------------------
+
+  /**
+   * Atomically project a pair of immutable campaign-private canonical stairs.
+   *
+   * Both source snapshots and both campaign district copies must already exist
+   * in the caller's transaction. No shared-library definition is published.
+   *
+   * @return list<string>
+   *   Directional connector IDs.
+   */
+  public function saveCampaignCanonicalPairedStairs(int $campaign_id, string $upper_runtime_id, string $lower_runtime_id): array {
+    if (!$this->database->inTransaction() || $campaign_id <= 0
+      || $upper_runtime_id === '' || $lower_runtime_id === '' || $upper_runtime_id === $lower_runtime_id) {
+      throw new \InvalidArgumentException('campaign_canonical_stairs_transaction_or_identity_invalid');
+    }
+    $layers = [];
+    foreach ([$upper_runtime_id, $lower_runtime_id] as $runtime_id) {
+      $map = $this->database->select('dc_campaign_maps', 'm')
+        ->fields('m', ['source_dungeon_id', 'world_id', 'level_id'])
+        ->condition('campaign_id', $campaign_id)->condition('dungeon_id', $runtime_id)
+        ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($map) !== 1) {
+        throw new \RuntimeException('campaign_canonical_stairs_map_invalid');
+      }
+      $source = $this->database->select('dc_forest_cave_district_sources', 's')
+        ->fields('s')->condition('campaign_id', $campaign_id)
+        ->condition('source_id', $map[0]['source_dungeon_id'])->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($source) !== 1 || !hash_equals((string) $source[0]['payload_hash'], hash('sha256', (string) $source[0]['source_payload']))) {
+        throw new \RuntimeException('campaign_canonical_stairs_source_invalid');
+      }
+      $snapshot = json_decode((string) $source[0]['source_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $request = $snapshot['request'] ?? NULL;
+      $aggregate = $snapshot['canonical']['aggregate'] ?? NULL;
+      if (!is_array($request) || !is_array($aggregate)
+        || ($request['campaign_id'] ?? NULL) !== $campaign_id
+        || ($request['world_id'] ?? NULL) !== $map[0]['world_id']
+        || ($request['level_id'] ?? NULL) !== (int) $map[0]['level_id']
+        || ($snapshot['proposal']['level'] ?? NULL) !== (int) $map[0]['level_id']
+        || ($aggregate['metadata']['world_id'] ?? NULL) !== $map[0]['world_id']
+        || ($aggregate['metadata']['level_id'] ?? NULL) !== (int) $map[0]['level_id']
+        || ($aggregate['metadata']['generated_campaign_id'] ?? NULL) !== $campaign_id) {
+        throw new \RuntimeException('campaign_canonical_stairs_source_scope_invalid');
+      }
+      $layers[] = ['runtime' => $runtime_id, 'request' => $request, 'snapshot' => $snapshot];
+    }
+    [$upper, $lower] = $layers;
+    if ($upper['request']['world_id'] !== $lower['request']['world_id']
+      || $upper['request']['district_h3'] !== $lower['request']['district_h3']
+      || $upper['request']['level_id'] - 1 !== $lower['request']['level_id']
+      || $upper['request']['seed'] !== $lower['request']['seed']
+      || $upper['request']['party_level'] !== $lower['request']['party_level']
+      || $upper['request']['population_rule'] !== $lower['request']['population_rule']) {
+      throw new \RuntimeException('campaign_canonical_stairs_pair_identity_invalid');
+    }
+    if (!ForestCaveDistrictPlanner::proposesDownward(
+      (string) $campaign_id, $upper['request']['world_id'], $upper['request']['district_h3'], $upper['request']['level_id']
+    )) {
+      throw new \RuntimeException('campaign_canonical_stairs_not_selected');
+    }
+    $path = $upper['snapshot']['proposal']['stairs']['down'] ?? NULL;
+    if (!is_array($path) || !array_is_list($path) || count($path) !== 5
+      || $path !== ($lower['snapshot']['proposal']['stairs']['up'] ?? NULL)
+      || count(array_unique($path)) !== 5) {
+      throw new \RuntimeException('campaign_canonical_stairs_path_invalid');
+    }
+    $threshold_hexes = [];
+    foreach ($layers as $index => $layer) {
+      $proposal = $layer['snapshot']['proposal'];
+      $hexes = array_column((array) ($layer['snapshot']['canonical']['aggregate']['metadata']['compiled_surface']['hexes'] ?? []), NULL, 'h3_index_res14');
+      $layout_json = $this->database->select('dc_campaign_districts', 'd')->fields('d', ['layout_data'])
+        ->condition('campaign_id', $campaign_id)->condition('room_id', $layer['runtime'])
+        ->range(0, 1)->execute()->fetchField();
+      $layout = is_string($layout_json) ? json_decode($layout_json, TRUE, 512, JSON_THROW_ON_ERROR) : NULL;
+      $runtime_hexes = array_column((array) ($layout['hexes'] ?? []), NULL, 'h3_index_res14');
+      $protected = array_fill_keys((array) ($proposal['protected_cells'] ?? []), TRUE);
+      $blocked = array_fill_keys(array_column((array) ($proposal['obstacles'] ?? []), 'h3_index'), TRUE);
+      foreach ($path as $step => $cell) {
+        if (!is_string($cell) || H3SpatialHelper::h3CellResolution($cell) !== 14
+          || H3SpatialHelper::h3CellParent($cell, 10) !== $upper['request']['district_h3']
+          || ($step > 0 && !in_array($cell, H3SpatialHelper::h3GridDisk($path[$step - 1], 1), TRUE))
+          || !isset($protected[$cell]) || isset($blocked[$cell])) {
+          throw new \RuntimeException('campaign_canonical_stairs_path_not_protected');
+        }
+        $hex = $hexes[$cell] ?? NULL;
+        if (!is_array($hex) || ($hex['terrain_type'] ?? NULL) !== 'stairs'
+          || empty($hex['passable']) || ($hex['elevation_ft'] ?? NULL) !== (($index === 0 ? 0 : 20) - 5 * $step)
+          || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+          throw new \RuntimeException('campaign_canonical_stairs_profile_invalid');
+        }
+        $runtime_hex = $runtime_hexes[$cell] ?? NULL;
+        if (!is_array($runtime_hex) || ($runtime_hex['terrain_type'] ?? NULL) !== 'stairs'
+          || empty($runtime_hex['passable']) || ($runtime_hex['elevation_ft'] ?? NULL) !== $hex['elevation_ft']
+          || ($runtime_hex['q'] ?? NULL) !== $hex['q'] || ($runtime_hex['r'] ?? NULL) !== $hex['r']) {
+          throw new \RuntimeException('campaign_canonical_stairs_runtime_profile_invalid');
+        }
+        $mapped = $this->database->select('dungeoncrawler_content_h3_room_cells', 'h')
+          ->condition('dungeon_id', $layer['runtime'])->condition('room_id', $layer['runtime'])
+          ->condition('h3_resolution', 14)->condition('cell_role', 'room_hex')->condition('h3_index', $cell)
+          ->condition('source_q', $hex['q'])->condition('source_r', $hex['r'])->countQuery()->execute()->fetchField();
+        if ((int) $mapped !== 1) {
+          throw new \RuntimeException('campaign_canonical_stairs_runtime_mapping_invalid');
+        }
+        if ($step === 2) {
+          $threshold_hexes[$index] = ['q' => $hex['q'], 'r' => $hex['r']];
+        }
+      }
+    }
+    $ids = [];
+    $transaction = $this->database->startTransaction();
+    try {
+      foreach ([[0, 1], [1, 0]] as [$from, $to]) {
+        $id = 'fc-stair-' . substr(hash('sha256', json_encode([
+          $campaign_id, $layers[$from]['runtime'], $layers[$to]['runtime'], $path[2],
+        ], JSON_THROW_ON_ERROR)), 0, 48);
+        $data = [
+          'connection_id' => $id,
+          'dungeon_id' => $layers[$from]['runtime'], 'to_dungeon_id' => $layers[$to]['runtime'],
+          'world_id' => $upper['request']['world_id'],
+          'from_level_id' => $layers[$from]['request']['level_id'], 'to_level_id' => $layers[$to]['request']['level_id'],
+          'from_room_id' => $layers[$from]['runtime'], 'to_room_id' => $layers[$to]['runtime'],
+          'from_hex' => $threshold_hexes[$from], 'to_hex' => $threshold_hexes[$to],
+          'from_h3_index_res14' => $path[2], 'to_h3_index_res14' => $path[2],
+          'kind' => 'stairs', 'direction' => 'one_way', 'default_state' => 'open',
+          'is_discovered_default' => 1, 'description' => 'Campaign-canonical paired district stairs.',
+        ];
+        $existing = $this->database->select('dc_campaign_connections', 'c')->fields('c')
+          ->condition('campaign_id', $campaign_id)->condition('connection_id', $id)
+          ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+        if (count($existing) > 1) {
+          throw new \RuntimeException('campaign_canonical_stairs_connector_conflict');
+        }
+        if ($existing !== []) {
+          $row = $existing[0];
+          foreach (['dungeon_id', 'to_dungeon_id', 'world_id', 'from_level_id', 'to_level_id', 'from_room_id', 'to_room_id', 'from_h3_index_res14', 'to_h3_index_res14', 'kind', 'direction'] as $field) {
+            if ((string) ($row[$field] ?? '') !== (string) $data[$field]) {
+              throw new \RuntimeException('campaign_canonical_stairs_connector_conflict');
+            }
+          }
+          foreach (['from', 'to'] as $endpoint) {
+            foreach (['q', 'r'] as $coordinate) {
+              if ((int) ($row[$endpoint . '_hex_' . $coordinate] ?? PHP_INT_MAX) !== $data[$endpoint . '_hex'][$coordinate]) {
+                throw new \RuntimeException('campaign_canonical_stairs_connector_conflict');
+              }
+            }
+          }
+        }
+        else {
+          $this->saveCampaignConnector($campaign_id, $data);
+        }
+        $ids[] = $id;
+      }
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+    return $ids;
+  }
 
   /**
    * Upsert one campaign-scoped connector instance. Returns connection_id.

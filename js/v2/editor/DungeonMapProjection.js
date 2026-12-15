@@ -71,6 +71,9 @@ export function projectDungeonMap(model, {
           spec,
         );
         const local = toMapHex(level);
+        const roomHex = localHexes.find((hex) => (
+          Number(hex.q) === Number(local.q) && Number(hex.r) === Number(local.r)
+        ));
         const key = `${placement.placement_id}:${port.port_id}`;
         const entry = {
           placementId: placement.placement_id,
@@ -81,6 +84,7 @@ export function projectDungeonMap(model, {
           edge: toMapEdge(level.edge),
           linked: port.kind === 'exit' && linkedExitPorts.has(key),
           highlight: portHighlight(key),
+          elevation_ft: Number(roomHex?.elevation_ft || 0),
         };
         ports.push(entry);
         portIndex.set(key, entry);

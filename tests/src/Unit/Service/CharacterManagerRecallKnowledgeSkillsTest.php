@@ -2,7 +2,7 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CreatureIdentificationService;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -21,15 +21,15 @@ class CharacterManagerRecallKnowledgeSkillsTest extends UnitTestCase {
   public function testSingleSkillCreatureGroups(): void {
     $this->assertSame(
       ['arcana', 'lore_gm'],
-      CharacterManager::recallKnowledgeSkillsForTraits(['Humanoid'])
+      CreatureIdentificationService::recallKnowledgeSkillsForTraits(['Humanoid'])
     );
     $this->assertSame(
       ['nature', 'lore_gm'],
-      CharacterManager::recallKnowledgeSkillsForTraits(['animal'])
+      CreatureIdentificationService::recallKnowledgeSkillsForTraits(['animal'])
     );
     $this->assertSame(
       ['religion', 'lore_gm'],
-      CharacterManager::recallKnowledgeSkillsForTraits(['Undead'])
+      CreatureIdentificationService::recallKnowledgeSkillsForTraits(['Undead'])
     );
   }
 
@@ -39,15 +39,15 @@ class CharacterManagerRecallKnowledgeSkillsTest extends UnitTestCase {
   public function testMultiSkillCreatureGroups(): void {
     $this->assertSame(
       ['arcana', 'nature', 'lore_gm'],
-      CharacterManager::recallKnowledgeSkillsForTraits(['dragon'])
+      CreatureIdentificationService::recallKnowledgeSkillsForTraits(['dragon'])
     );
     $this->assertSame(
       ['nature', 'occultism', 'lore_gm'],
-      CharacterManager::recallKnowledgeSkillsForTraits(['fey'])
+      CreatureIdentificationService::recallKnowledgeSkillsForTraits(['fey'])
     );
     $this->assertSame(
       ['occultism', 'lore_gm'],
-      CharacterManager::recallKnowledgeSkillsForTraits(['spirit'])
+      CreatureIdentificationService::recallKnowledgeSkillsForTraits(['spirit'])
     );
   }
 
@@ -57,7 +57,7 @@ class CharacterManagerRecallKnowledgeSkillsTest extends UnitTestCase {
   public function testUnknownTraitFallsBackToLoreOnly(): void {
     $this->assertSame(
       ['lore_gm'],
-      CharacterManager::recallKnowledgeSkillsForTraits(['clockwork-swarm'])
+      CreatureIdentificationService::recallKnowledgeSkillsForTraits(['clockwork-swarm'])
     );
   }
 
@@ -67,7 +67,7 @@ class CharacterManagerRecallKnowledgeSkillsTest extends UnitTestCase {
   public function testTraitNormalizationAndDeduplication(): void {
     $this->assertSame(
       ['arcana', 'nature', 'lore_gm'],
-      CharacterManager::recallKnowledgeSkillsForTraits([' Dragon ', 'dragon', 'ELEMENTAL'])
+      CreatureIdentificationService::recallKnowledgeSkillsForTraits([' Dragon ', 'dragon', 'ELEMENTAL'])
     );
   }
 

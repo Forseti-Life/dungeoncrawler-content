@@ -728,6 +728,14 @@ class AgentHarnessManagementService {
             : "Open the District Editor and save the room placement. Then return here to revalidate."],
         ];
       }
+      if ($kind === 'world') {
+        return [
+          'answer' => "World Editor Required\nSelect an unoccupied district cell in the World Editor. Creating it will claim the location, attach it to this storyline draft, and open the District Editor.",
+          'next_steps' => [$route !== ''
+            ? "Open {$route} and select or create the district."
+            : 'Open the World Editor and select or create the district.'],
+        ];
+      }
     }
     if ($tool_name === self::TOOL_SUBMIT_BACKLOG_SUGGESTION) {
       $response = $this->buildBacklogSuggestionSummary($tool_result, $context_snapshot);
@@ -984,7 +992,6 @@ class AgentHarnessManagementService {
         'next_steps' => [],
       ];
     }
-    $revision = (int) ($tool_result['result_revision'] ?? $context_snapshot['draft']['revision'] ?? 0);
     $reasoning = trim((string) ($tool_result['reasoning'] ?? ''));
 
     $change_lines = $existing_lines;
@@ -1001,7 +1008,7 @@ class AgentHarnessManagementService {
       }
     }
 
-    $applied_body = $reasoning !== '' ? $reasoning : sprintf('Saved %d update(s) to draft revision %d.', count($changes), $revision);
+    $applied_body = $reasoning !== '' ? $reasoning : sprintf('Updated the active draft with %d change(s).', count($changes));
     if ($change_lines !== []) {
       $applied_body .= "\n" . implode("\n", array_slice(array_values(array_unique($change_lines)), 0, 8));
     }
@@ -1143,15 +1150,13 @@ class AgentHarnessManagementService {
   private function describeStorylineCurrentState(array $context_snapshot): string {
     $state = is_array($context_snapshot['current_state'] ?? NULL) ? $context_snapshot['current_state'] : [];
     $validation = is_array($context_snapshot['validation_summary'] ?? NULL) ? $context_snapshot['validation_summary'] : [];
-    $revision = (int) ($context_snapshot['draft']['revision'] ?? $state['revision'] ?? 0);
     $percent = (int) ($state['completion_percent'] ?? 0);
     $errors = (int) ($validation['error_count'] ?? $state['error_count'] ?? 0);
     $warnings = (int) ($validation['warning_count'] ?? $state['warning_count'] ?? 0);
     $missing = array_values(array_filter((array) ($state['missing_content'] ?? []), 'is_string'));
 
     $summary = sprintf(
-      'Revision %d is at %d%% completion with %d validation error(s) and %d warning(s).',
-      $revision,
+      'The active draft is at %d%% completion with %d validation error(s) and %d warning(s).',
       $percent,
       $errors,
       $warnings,
@@ -1252,7 +1257,7 @@ class AgentHarnessManagementService {
     $state['warning_count'] = $validation['warning_count'] ?? $state['warning_count'] ?? count($validation['warnings'] ?? []);
     $next_steps = $guidance['recommend']($state);
     $next = trim((string) ($next_steps[0] ?? ''));
-    if ($next === 'Have the GM address the next validation finding.') {
+    if ($next === 'How should I address the next validation error shown in the worklist?') {
       foreach (self::ERROR_ROUTE_STEPS as $route => $step) {
         $found = $this->firstValidationFinding($validation, 'error', $route);
         if ($found['message'] === '') {
@@ -1267,7 +1272,7 @@ class AgentHarnessManagementService {
         )];
       }
     }
-    if ($next === 'Have the GM address the next validation warning.') {
+    if ($next === 'How should I handle the next validation warning shown in the worklist?') {
       $found = !empty($state['accepted_warning_count'])
         ? $this->firstValidationFinding($validation, 'warning', required_message: (string) ($state['first_open_warning'] ?? ''))
         : $this->firstValidationFinding($validation, 'warning');

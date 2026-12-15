@@ -14,7 +14,7 @@ declare(strict_types=1);
 use Drupal\Core\Session\UserSession;
 
 $database = \Drupal::database();
-$manager = \Drupal::service('dungeoncrawler_content.character_manager');
+$actor_commands = \Drupal::service('dungeoncrawler_content.actor_command_processor');
 $uuid = \Drupal::service('uuid');
 $checks = 0;
 $check = static function (bool $condition, string $message) use (&$checks): void {
@@ -67,14 +67,14 @@ try {
     ['op' => 'set', 'path' => '/narrative/biography', 'value' => 'Keeps the toll ledger and a second, private one.'],
     ['op' => 'set', 'path' => '/narrative/description', 'value' => 'A ferry warden with ink-stained cuffs.'],
   ]);
-  $preview = $manager->previewActorCommand($edit, $owner);
+  $preview = $actor_commands->preview($edit, $owner);
   $check(($preview['intent'] ?? NULL) === 'preview', 'Preview must plan: ' . json_encode($preview));
   $check(array_column($preview['changed'], 'path') === ['/narrative/biography', '/narrative/description'], 'Preview lists exact changed paths.');
   $check($unchanged(), 'Preview must not write.');
   $check((int) $database->select('dc_actor_command_receipts', 'r')->condition('actor_uuid', $actor_uuid)->countQuery()->execute()->fetchField() === 0, 'Preview stores no receipt.');
 
   // Execute: an older inspected revision still applies to the latest row.
-  $receipt = $manager->executeActorCommand($edit, $owner);
+  $receipt = $actor_commands->execute($edit, $owner);
   $check($receipt['committed'] === TRUE, 'Valid edit commits: ' . json_encode($receipt));
   $check($receipt['inspected_revision'] === 2 && $receipt['applied_from_revision'] === 4 && $receipt['new_revision'] === 5, 'Receipt reports inspected, applied-from and new revisions.');
   $check($receipt['next_steps'] !== [], 'Receipt always carries next steps.');
@@ -90,18 +90,18 @@ try {
   $check(json_decode($history[0]['document'], TRUE)['narrative']['biography'] === $data['backstory'], 'History stores the validated canonical document.');
 
   // Idempotency.
-  $replay = $manager->executeActorCommand($edit, $owner);
+  $replay = $actor_commands->execute($edit, $owner);
   $check($replay == $receipt && (int) $load()['version'] === 5, 'Replaying a command returns the same receipt without a second write.');
   $reused = $edit;
   $reused['payload']['operations'][0]['value'] = 'Different text under the same command id.';
-  $check($manager->executeActorCommand($reused, $owner)['code'] === 'actor_command_id_reused', 'A reused command id with a different request is rejected.');
+  $check($actor_commands->execute($reused, $owner)['code'] === 'actor_command_id_reused', 'A reused command id with a different request is rejected.');
 
   // No-change command: receipt, no revision.
-  $same = $manager->executeActorCommand($command([['op' => 'set', 'path' => '/narrative/description', 'value' => 'A ferry warden with ink-stained cuffs.']]), $owner);
+  $same = $actor_commands->execute($command([['op' => 'set', 'path' => '/narrative/description', 'value' => 'A ferry warden with ink-stained cuffs.']]), $owner);
   $check($same['committed'] === TRUE && $same['changed'] === [] && $same['new_revision'] === 5 && str_starts_with($same['next_steps'][0], 'Nothing changed'), 'A no-change command does not advance the revision.');
 
   // Rename keeps every copy and the hot column equal.
-  $rename = $manager->executeActorCommand($command([['op' => 'set', 'path' => '/identity/name', 'value' => 'Odalys Fenwick-Marr']], 'actor.identity.patch'), $owner);
+  $rename = $actor_commands->execute($command([['op' => 'set', 'path' => '/identity/name', 'value' => 'Odalys Fenwick-Marr']], 'actor.identity.patch'), $owner);
   $row = $load();
   $data = json_decode($row['character_data'], TRUE);
   $check($rename['new_revision'] === 6 && $row['name'] === 'Odalys Fenwick-Marr' && $data['name'] === $row['name'] && $data['display_name'] === $row['name'] && $data['basicInfo']['name'] === $row['name'], 'Rename updates the column and every stored copy.');
@@ -121,35 +121,35 @@ try {
     'actor_not_found unknown uuid' => [$command([['op' => 'set', 'path' => '/narrative/fears', 'value' => 'a']], 'actor.narrative.patch', ['actor_uuid' => \Drupal::service('uuid')->generate()]), $owner, 'actor_not_found'],
   ];
   foreach ($failures as $label => [$bad, $account, $code]) {
-    $result = $manager->executeActorCommand($bad, $account);
+    $result = $actor_commands->execute($bad, $account);
     $check($result['committed'] === FALSE && $result['code'] === $code, $label . ' => ' . json_encode($result));
     $check($result['next_steps'] !== [], $label . ' explains the next step.');
     $check($load() == $baseline, $label . ' must change nothing.');
   }
 
   // Unset removes the stored fact everywhere.
-  $removed = $manager->executeActorCommand($command([['op' => 'unset', 'path' => '/narrative/biography']]), $owner);
+  $removed = $actor_commands->execute($command([['op' => 'unset', 'path' => '/narrative/biography']]), $owner);
   $data = json_decode($load()['character_data'], TRUE);
   $check($removed['committed'] === TRUE && !isset($data['backstory']) && !isset($data['basicInfo']['backstory']), 'Unset removes every stored copy.');
 
   // Lifecycle: archive blocks edits, restore returns the previous status.
   $lifecycle = static fn(string $type): array => ['payload' => []] + $command([], $type);
-  $archived = $manager->executeActorCommand($lifecycle('actor.archive'), $owner);
+  $archived = $actor_commands->execute($lifecycle('actor.archive'), $owner);
   $row = $load();
   $meta = json_decode($row['character_data'], TRUE)['_archive_meta'] ?? NULL;
   $check($archived['committed'] === TRUE && (int) $row['status'] === 2 && ($meta['previous_status'] ?? NULL) === 0, 'Archive sets the status and remembers the previous one: ' . json_encode($archived));
   $check($archived['changed'] === [['path' => '/lifecycle/archived', 'before' => FALSE, 'after' => TRUE]], 'Archive reports its change.');
-  $again = $manager->executeActorCommand($lifecycle('actor.archive'), $owner);
+  $again = $actor_commands->execute($lifecycle('actor.archive'), $owner);
   $check($again['committed'] === TRUE && $again['changed'] === [] && $again['new_revision'] === $archived['new_revision'], 'Archiving an archived actor changes nothing.');
-  $blocked = $manager->executeActorCommand($command([['op' => 'set', 'path' => '/narrative/fears', 'value' => 'Deep water.']]), $owner);
+  $blocked = $actor_commands->execute($command([['op' => 'set', 'path' => '/narrative/fears', 'value' => 'Deep water.']]), $owner);
   $check($blocked['code'] === 'actor_precondition_failed', 'Archived actors cannot be edited.');
-  $check($manager->executeActorCommand($lifecycle('actor.archive') + ['x' => 1], $owner)['code'] === 'actor_contract_invalid', 'Lifecycle envelope stays strict.');
+  $check($actor_commands->execute($lifecycle('actor.archive') + ['x' => 1], $owner)['code'] === 'actor_contract_invalid', 'Lifecycle envelope stays strict.');
   $with_ops = $command([['op' => 'set', 'path' => '/narrative/fears', 'value' => 'x']], 'actor.restore');
-  $check($manager->executeActorCommand($with_ops, $owner)['code'] === 'actor_contract_invalid', 'Lifecycle commands accept no operations.');
-  $restored = $manager->executeActorCommand($lifecycle('actor.restore'), $owner);
+  $check($actor_commands->execute($with_ops, $owner)['code'] === 'actor_contract_invalid', 'Lifecycle commands accept no operations.');
+  $restored = $actor_commands->execute($lifecycle('actor.restore'), $owner);
   $row = $load();
   $check($restored['committed'] === TRUE && (int) $row['status'] === 0 && !isset(json_decode($row['character_data'], TRUE)['_archive_meta']), 'Restore returns the previous status and clears the marker.');
-  $check($manager->executeActorCommand($command([['op' => 'set', 'path' => '/narrative/fears', 'value' => 'Deep water.']]), $owner)['committed'] === TRUE, 'A restored actor can be edited again.');
+  $check($actor_commands->execute($command([['op' => 'set', 'path' => '/narrative/fears', 'value' => 'Deep water.']]), $owner)['committed'] === TRUE, 'A restored actor can be edited again.');
 
   // The archive confirmation form writes through the command authority.
   $switcher = \Drupal::service('account_switcher');
@@ -170,18 +170,18 @@ try {
   $check($last === ['command_type' => 'actor.archive', 'principal_uid' => (string) $owner_uid], 'Archive form leaves a command history record: ' . json_encode($last));
 
   // Delete: only an unreferenced library actor; history keeps the final state.
-  $manager->executeActorCommand($lifecycle('actor.restore'), $owner);
+  $actor_commands->execute($lifecycle('actor.restore'), $owner);
   $instance_uuid = \Drupal::service('uuid')->generate();
   $instance_id = (int) $database->insert('dc_campaign_characters')->fields([
     'uuid' => $instance_uuid, 'campaign_id' => 987650, 'character_id' => 0, 'uid' => $owner_uid, 'type' => 'npc', 'role' => 'contact',
     'name' => 'Odalys (campaign)', 'level' => 2, 'lifecycle_state' => 'campaign_npc', 'status' => 0, 'version' => 0,
     'source_character_id' => $id, 'instance_id' => 'odalys-fixture', 'character_data' => '{}', 'created' => 1, 'changed' => 1,
   ])->execute();
-  $referenced = $manager->executeActorCommand($lifecycle('actor.delete'), $owner);
+  $referenced = $actor_commands->execute($lifecycle('actor.delete'), $owner);
   $check($referenced['code'] === 'actor_precondition_failed' && str_contains($referenced['message'], '1 campaign actor'), 'A library actor with campaign instances cannot be deleted: ' . json_encode($referenced));
   $instance_delete = ['payload' => []] + $command([], 'actor.delete', ['scope' => 'campaign_instance', 'actor_uuid' => $instance_uuid, 'campaign_id' => 987650]);
-  $check($manager->executeActorCommand($instance_delete, $owner)['code'] === 'actor_precondition_failed', 'A campaign actor cannot be deleted.');
-  $check($manager->executeActorCommand($lifecycle('actor.delete'), $stranger)['code'] === 'actor_not_found', 'Another user cannot delete the actor.');
+  $check($actor_commands->execute($instance_delete, $owner)['code'] === 'actor_precondition_failed', 'A campaign actor cannot be deleted.');
+  $check($actor_commands->execute($lifecycle('actor.delete'), $stranger)['code'] === 'actor_not_found', 'Another user cannot delete the actor.');
   $database->delete('dc_campaign_characters')->condition('id', $instance_id)->execute();
   $final_revision = (int) $load()['version'];
   // Through the real delete confirmation form.
@@ -228,17 +228,17 @@ try {
       'target' => ['scope' => 'draft', 'actor_uuid' => $draft_uuid], 'type' => 'actor.build.apply_choices',
       'base_revision' => 1, 'payload' => ['choices' => ['concept' => 'A ferry pilot turned river warden.']],
     ];
-    $chosen = $manager->executeActorCommand($choices, $owner);
+    $chosen = $actor_commands->execute($choices, $owner);
     $check($chosen['committed'] === TRUE && $chosen['command_type'] === 'actor.build.apply_choices' && $chosen['new_revision'] === 2 && in_array('concept', $chosen['applied_fields'], TRUE), 'Wizard choices commit as a typed command: ' . json_encode(array_diff_key($chosen, ['validation' => 1, 'changed' => 1])));
-    $check($manager->executeActorCommand($choices, $owner) == $chosen && (int) $database->query('SELECT version FROM {dc_campaign_characters} WHERE id = :id', [':id' => $draft_id])->fetchField() === 2, 'Replaying the choice command does not save twice.');
+    $check($actor_commands->execute($choices, $owner) == $chosen && (int) $database->query('SELECT version FROM {dc_campaign_characters} WHERE id = :id', [':id' => $draft_id])->fetchField() === 2, 'Replaying the choice command does not save twice.');
     $history_types = $database->query('SELECT command_type FROM {dc_actor_revisions} WHERE actor_uuid = :u ORDER BY revision', [':u' => $draft_uuid])->fetchCol();
     $check($history_types === ['actor.narrative.patch', 'actor.build.apply_choices'], 'History attributes the wizard save to its command: ' . json_encode($history_types));
     $bad_choice = ['command_id' => \Drupal::service('uuid')->generate(), 'payload' => ['choices' => ['ancestry' => 'not-an-ancestry']]] + $choices;
-    $refused = $manager->executeActorCommand($bad_choice, $owner);
+    $refused = $actor_commands->execute($bad_choice, $owner);
     $check($refused['committed'] === FALSE && $refused['code'] === 'actor_choice_ineligible' && (int) $database->query('SELECT version FROM {dc_campaign_characters} WHERE id = :id', [':id' => $draft_id])->fetchField() === 2, 'An ineligible choice is refused and changes nothing: ' . json_encode($refused['code'] ?? NULL));
 
     // New actors are created by the authority, which allocates identity.
-    $new = $manager->createPreparedActor('actor.draft.create', [
+    $new = $actor_commands->createPrepared('actor.draft.create', [
       'campaign_id' => 0, 'name' => 'Pell Marrow', 'level' => 1, 'status' => 0, 'lifecycle_state' => 'draft_library',
       'character_data' => json_encode(['name' => 'Pell Marrow', 'level' => 1, 'step' => 1]),
     ], $owner);
@@ -246,7 +246,7 @@ try {
     $check($created_row === ['uuid' => $new['target']['actor_uuid'], 'instance_id' => $new['target']['actor_uuid'], 'uid' => (string) $owner_uid, 'version' => '0'], 'The authority allocates identity, owner and revision: ' . json_encode($created_row));
     $check($database->query('SELECT command_type FROM {dc_actor_revisions} WHERE actor_uuid = :u', [':u' => $new['target']['actor_uuid']])->fetchCol() === ['actor.draft.create'], 'Creation is recorded in history.');
     try {
-      $manager->createPreparedActor('actor.draft.create', ['campaign_id' => 0, 'name' => 'x', 'uuid' => 'forged'], $owner);
+      $actor_commands->createPrepared('actor.draft.create', ['campaign_id' => 0, 'name' => 'x', 'uuid' => 'forged'], $owner);
       $check(FALSE, 'A caller-supplied identity must be rejected.');
     }
     catch (\LogicException $exception) {
@@ -288,7 +288,7 @@ try {
     $check($database->query('SELECT command_type FROM {dc_actor_revisions} WHERE actor_uuid = :u ORDER BY revision', [':u' => $library['uuid']])->fetchCol() === ['actor.template.import', 'actor.template.import', 'actor.template.import'], 'Each definition save is recorded in the actor history.');
     $unsupported = $def_tools->get('apply_actor_changes')->execute(['type' => 'actor.identity.patch', 'operations' => [['op' => 'set', 'path' => '/identity/personal/age', 'value' => '40']]], $def_context);
     $check($unsupported['committed'] === FALSE && $unsupported['code'] === 'actor_contract_invalid', 'A path the definition cannot hold is refused.');
-    $direct = $manager->executeActorCommand(['target' => ['scope' => 'template', 'actor_uuid' => $library['uuid']], 'base_revision' => 2] + $command([['op' => 'set', 'path' => '/narrative/biography', 'value' => 'Bypass.']]), \Drupal::currentUser());
+    $direct = $actor_commands->execute(['target' => ['scope' => 'template', 'actor_uuid' => $library['uuid']], 'base_revision' => 2] + $command([['op' => 'set', 'path' => '/narrative/biography', 'value' => 'Bypass.']]), \Drupal::currentUser());
     $check($direct['committed'] === FALSE && $direct['code'] === 'actor_definition_owned' && $definitions->definitionPayload('actor', $slug)['state_data']['backstory'] === 'Counts every crossing twice.', 'A definition row cannot be changed around the definition service: ' . json_encode($direct));
     $check((int) $database->query('SELECT COUNT(*) FROM {dc_canonical_actors} WHERE actor_id = :s', [':s' => $slug])->fetchField() === 0 && $definitions->catalogEntry('actor', $slug)['label'] === 'Ferry Warden Odalys', 'The library actor row is the only store of a pc/npc definition.');
     $story_tools = \Drupal::service('dungeoncrawler_content.editor_gm_surface.storyline_builder')->registry();

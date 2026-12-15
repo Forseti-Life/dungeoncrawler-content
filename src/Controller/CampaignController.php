@@ -14,7 +14,8 @@ use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Form\CampaignCreateForm;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
 use Drupal\dungeoncrawler_content\Service\ChatSessionManager;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterCreationService;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\GameCoordinatorService;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
@@ -35,7 +36,8 @@ class CampaignController extends ControllerBase {
   private const STARTER_CITY_STREETS_ROOM_ID = 'tpl_room_absalom_streets';
 
   protected Connection $database;
-  protected CharacterManager $characterManager;
+  protected CharacterCreationService $characterCreation;
+  protected CharacterRepository $characterRepository;
   protected FormBuilderInterface $formBuilderService;
   protected GeneratedImageRepository $imageRepository;
   protected InstitutionMembershipService $institutionMembership;
@@ -46,9 +48,10 @@ class CampaignController extends ControllerBase {
   protected TimeInterface $time;
   protected CampaignLifecycleService $campaignLifecycle;
 
-  public function __construct(Connection $database, CharacterManager $character_manager, FormBuilderInterface $form_builder, GeneratedImageRepository $image_repository, InstitutionMembershipService $institution_membership, CampaignCharacterRuntimeResolverService $runtime_resolver, GameCoordinatorService $game_coordinator, NavigationService $navigation_service, RuntimeBootstrapService $runtime_bootstrap, TimeInterface $time, CampaignLifecycleService $campaign_lifecycle, protected CampaignMembershipService $campaignMembership) {
+  public function __construct(Connection $database, CharacterCreationService $character_creation, CharacterRepository $character_repository, FormBuilderInterface $form_builder, GeneratedImageRepository $image_repository, InstitutionMembershipService $institution_membership, CampaignCharacterRuntimeResolverService $runtime_resolver, GameCoordinatorService $game_coordinator, NavigationService $navigation_service, RuntimeBootstrapService $runtime_bootstrap, TimeInterface $time, CampaignLifecycleService $campaign_lifecycle, protected CampaignMembershipService $campaignMembership) {
     $this->database = $database;
-    $this->characterManager = $character_manager;
+    $this->characterCreation = $character_creation;
+    $this->characterRepository = $character_repository;
     $this->formBuilderService = $form_builder;
     $this->imageRepository = $image_repository;
     $this->institutionMembership = $institution_membership;
@@ -66,7 +69,8 @@ class CampaignController extends ControllerBase {
   public static function create(ContainerInterface $container) {
     return new static(
       $container->get('database'),
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_creation'),
+      $container->get('dungeoncrawler_content.character_repository'),
       $container->get('form_builder'),
       $container->get('dungeoncrawler_content.generated_image_repository'),
       $container->get('dungeoncrawler_content.institution_membership'),
@@ -289,7 +293,7 @@ class CampaignController extends ControllerBase {
       throw new AccessDeniedHttpException();
     }
 
-    $characters = $this->characterManager->getUserCharacters();
+    $characters = $this->characterRepository->getUserCharacters();
     $character_cards = [];
     $campaign_names = [
       0 => $this->t('Unattached Characters')->render(),
@@ -306,9 +310,9 @@ class CampaignController extends ControllerBase {
       if ((int) ($record->campaign_id ?? 0) > 0 && (int) $record->campaign_id !== $campaign_id) {
         continue;
       }
-      $data = $this->characterManager->getCharacterData($record);
+      $data = $this->characterRepository->getCharacterData($record);
       $char = $data['character'] ?? [];
-      $hot = $this->characterManager->resolveHotColumnsForRecord($record, $data);
+      $hot = $this->characterRepository->resolveHotColumnsForRecord($record, $data);
 
       $select_url = NULL;
       $continue_url = NULL;
@@ -1563,7 +1567,7 @@ class CampaignController extends ControllerBase {
       '@user_id' => (int) $this->currentUser()->id(),
     ]);
 
-    $character_id = $this->characterManager->createQuickPlayCampaignCharacter($campaign_id);
+    $character_id = $this->characterCreation->createQuickPlayCampaignCharacter($campaign_id);
 
     $this->getLogger('dungeoncrawler_content')->notice('Campaign quick play redirecting to character selection: campaign_id=@campaign_id quick_play_character_id=@character_id', [
       '@campaign_id' => $campaign_id,
@@ -1594,7 +1598,7 @@ class CampaignController extends ControllerBase {
       throw new AccessDeniedHttpException();
     }
 
-    $selected_character = $this->characterManager->loadCharacter($character_id);
+    $selected_character = $this->characterRepository->loadCharacter($character_id);
     if (!$selected_character) {
       throw new NotFoundHttpException();
     }
@@ -1603,7 +1607,7 @@ class CampaignController extends ControllerBase {
       throw new NotFoundHttpException('Playable character not found.');
     }
 
-    if (!$this->characterManager->isOwner($selected_character)) {
+    if (!$this->characterRepository->isOwner($selected_character)) {
       throw new AccessDeniedHttpException();
     }
 

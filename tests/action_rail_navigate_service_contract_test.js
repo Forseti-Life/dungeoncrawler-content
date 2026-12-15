@@ -23,7 +23,6 @@ function assert(condition, message) {
 }
 
 const navigatePanelServiceSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/services/action-rail-navigate-panel-service.js'), 'utf8');
-const legacyHexmapSource = fs.readFileSync(path.resolve(__dirname, '../js/hexmap.js'), 'utf8');
 const panelSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/panels/ActionRailPanel.js'), 'utf8');
 const navigationSystemSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/systems/NavigationSystem.js'), 'utf8');
 const gameShellSource = require('./helpers/js-source.js').readGameShellSource();
@@ -37,15 +36,6 @@ assert(
     && !navigatePanelServiceSource.includes('collectVisitedNavigateLocationGroups(')
     && !navigatePanelServiceSource.includes('Known destinations'),
   'navigate panel service renders direct room exits only and does not merge known destinations'
-);
-
-assert(
-  !legacyHexmapSource.includes("import { fetchVisitedNavigateLocationGroups } from './v2/services/navigate-location-service.js';")
-    && legacyHexmapSource.includes('const groups = this.collectNavigateLocationGroups(context);')
-    && !legacyHexmapSource.includes('const visitedGroups = this.collectVisitedNavigateLocationGroups(context, campaignId);')
-    && !legacyHexmapSource.includes('const questTargetGroups = this.collectQuestTargetNavigateLocationGroups(context, routeGroups, visitedGroups);')
-    && !legacyHexmapSource.includes('Known destinations'),
-  'legacy hexmap navigation also renders direct room exits only'
 );
 
 assert(

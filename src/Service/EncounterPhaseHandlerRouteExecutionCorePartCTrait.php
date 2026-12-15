@@ -1827,7 +1827,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
    * team combatants are rewarded.
    *
    * XP per defeated enemy uses the same delta-based table already used
-   * to budget encounter difficulty ({@see CharacterManager::computeCreatureXp()}).
+   * to budget encounter difficulty ({@see EncounterBalancer::computeCreatureXp()}).
    * Currency uses the same per-encounter GP budget already used for
    * wealth-by-level ({@see TreasureByLevelService::getLevelBudget()}),
    * split evenly across the surviving player characters.
@@ -1860,7 +1860,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     }
 
     $rows = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'instance_id', 'level', 'experience_points', 'character_data'])
+      ->fields('c', ['id', 'uuid', 'version', 'instance_id', 'level', 'experience_points', 'character_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('instance_id', array_merge($defeated_enemy_ids, $player_ids), 'IN')
       ->execute()
@@ -1878,7 +1878,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     $total_xp = 0;
     foreach ($defeated_enemy_ids as $enemy_id) {
       $enemy_level = max(1, (int) ($rows[$enemy_id]['level'] ?? 1));
-      $total_xp += CharacterManager::computeCreatureXp($enemy_level, $party_level) ?? 0;
+      $total_xp += EncounterBalancer::computeCreatureXp($enemy_level, $party_level) ?? 0;
     }
 
     $treasure_service = \Drupal::service('dungeoncrawler_content.treasure_by_level');
@@ -1886,7 +1886,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     $currency_gp_total = (float) $budget['per_encounter_gp'];
     $currency_gp_share = $party_size > 0 ? round($currency_gp_total / $party_size, 2) : 0.0;
 
-    $character_manager = \Drupal::service('dungeoncrawler_content.character_manager');
+    $actor_commands = \Drupal::service('dungeoncrawler_content.actor_command_processor');
     $recipients = [];
     foreach ($player_rows as $instance_id => $row) {
       $character_data = json_decode((string) ($row['character_data'] ?? '{}'), TRUE);
@@ -1898,10 +1898,22 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       $current_gp = (float) ($character_data['currency']['gp'] ?? 0);
       $character_data['currency']['gp'] = $current_gp + $currency_gp_share;
 
-      $character_manager->updateCharacter((int) $row['id'], [
-        'experience_points' => $new_xp,
-        'character_data' => $character_data,
-      ]);
+      $receipt = $actor_commands->commitPrepared(
+        (string) $row['uuid'],
+        (int) ($row['version'] ?? 0),
+        'actor.creation.save',
+        [
+          'experience_points' => $new_xp,
+          'character_data' => json_encode(
+            CharacterDocumentNormalizer::normalizePersistentCharacterPayload($character_data),
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE
+          ),
+        ],
+        \Drupal::currentUser()
+      );
+      if (($receipt['committed'] ?? FALSE) !== TRUE) {
+        throw new \RuntimeException('encounter_reward_actor_write_rejected');
+      }
       $recipients[] = [
         'entity_id' => $instance_id,
         'xp_awarded' => $total_xp,

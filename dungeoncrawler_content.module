@@ -17,6 +17,16 @@ use Drupal\Core\Url;
 use Drupal\node\NodeInterface;
 
 /**
+ * Implements hook_cron().
+ */
+function dungeoncrawler_content_cron(): void {
+  if (\Drupal::database()->schema()->tableExists('dc_forest_cave_district_jobs')
+    && \Drupal::hasService('dungeoncrawler_content.forest_cave_district_queue')) {
+    \Drupal::service('dungeoncrawler_content.forest_cave_district_queue')->requeueStalePending();
+  }
+}
+
+/**
  * Implements hook_form_FORM_ID_alter() for user_login_form.
  */
 function dungeoncrawler_content_form_user_login_form_alter(array &$form, FormStateInterface $form_state, $form_id): void {

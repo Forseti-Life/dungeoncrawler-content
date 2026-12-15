@@ -40,7 +40,6 @@ class CoordinatorRuntimeReadService {
     protected readonly RuntimeBootstrapService $runtimeBootstrap,
     protected readonly RuntimeGraphAssemblerService $runtimeGraphAssembler,
     protected readonly CampaignRuntimeStateStore $campaignRuntimeStateStore,
-    protected readonly ActorRuntimeStateStore $actorRuntimeStateStore,
     protected readonly CampaignCharacterRuntimeSyncService $campaignCharacterRuntimeSync,
     protected readonly RoomRuntimeStateStore $roomRuntimeStateStore,
     LoggerChannelFactoryInterface $logger_factory,
@@ -199,30 +198,14 @@ class CoordinatorRuntimeReadService {
   }
 
   /**
-   * Resolve one actor's current room id from actor runtime slice rows.
+   * Resolve one actor's current room id from campaign character authority.
    */
   protected function resolveActorRoomIdFromRuntimeStore(int $campaign_id, ?string $actor_id = NULL): ?string {
     $actor_id = trim((string) $actor_id);
     if ($actor_id === '') {
       return NULL;
     }
-    foreach ($this->actorRuntimeStateStore->loadActorEntities($campaign_id) as $entity) {
-      if (!is_array($entity)) {
-        continue;
-      }
-      $entity_instance_id = trim((string) (
-        $entity['entity_instance_id']
-        ?? $entity['instance_id']
-        ?? $entity['id']
-        ?? ''
-      ));
-      if ($entity_instance_id !== $actor_id) {
-        continue;
-      }
-      $room_id = trim((string) ($entity['placement']['room_id'] ?? ''));
-      return $room_id !== '' ? $room_id : NULL;
-    }
-    return NULL;
+    return $this->campaignCharacterRuntimeSync->resolveActorRoomId($campaign_id, $actor_id);
   }
 
   /**
@@ -325,45 +308,6 @@ class CoordinatorRuntimeReadService {
         $this->resolveStartupRoomId($decoded);
       }
 
-      $stage_started_at = hrtime(true);
-      $runtime_entities = $this->actorRuntimeStateStore->loadActorEntities($campaign_id);
-      $load_runtime_entities_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
-      $runtime_entities_before_scope_count = is_array($runtime_entities) ? count($runtime_entities) : 0;
-      $scope_runtime_entities_ms = 0.0;
-      if ($room_scope_depth >= 0 && $runtime_entities !== []) {
-        $stage_started_at = hrtime(true);
-        $scoped_room_ids = [];
-        foreach ($decoded['rooms'] ?? [] as $room) {
-          if (!is_array($room)) {
-            continue;
-          }
-          $room_id = trim((string) ($room['room_id'] ?? ''));
-          if ($room_id !== '') {
-            $scoped_room_ids[$room_id] = TRUE;
-          }
-        }
-        $preferred_actor_id = trim((string) ($preferred_actor_id ?? ''));
-        $runtime_entities = array_values(array_filter($runtime_entities, static function ($entity) use ($scoped_room_ids, $preferred_actor_id): bool {
-          if (!is_array($entity)) {
-            return FALSE;
-          }
-          $entity_id = trim((string) (
-            $entity['entity_instance_id']
-            ?? $entity['instance_id']
-            ?? $entity['id']
-            ?? ''
-          ));
-          if ($preferred_actor_id !== '' && $entity_id === $preferred_actor_id) {
-            return TRUE;
-          }
-          $entity_room_id = trim((string) ($entity['placement']['room_id'] ?? ''));
-          return $entity_room_id !== '' && isset($scoped_room_ids[$entity_room_id]);
-        }));
-        $scope_runtime_entities_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
-      }
-      if ($runtime_entities !== []) {
-        $decoded['entities'] = $runtime_entities;
-      }
       $decoded['__campaign_dungeon_row_id'] = (int) ($row['id'] ?? 0);
       $bypass_active_room_sync = !empty($diagnostic_context['bypass_active_room_sync']);
       $should_sync_active_room_players = $bypass_active_room_sync
@@ -377,7 +321,7 @@ class CoordinatorRuntimeReadService {
       }
 
       if (!empty($diagnostic_context)) {
-        $this->logger->debug('Action availability context load timing: campaign=@campaign_id actor=@actor_id trace=@trace_id total_ms=@total resolve_runtime_character_ms=@resolve_runtime_character_ms row_load_ms=@row_load_ms row_decode_ms=@row_decode_ms runtime_state_ms=@runtime_state_ms runtime_graph_ms=@runtime_graph_ms runtime_entities_load_ms=@runtime_entities_load_ms runtime_entities_scope_ms=@runtime_entities_scope_ms runtime_entities_before_scope=@runtime_entities_before_scope runtime_entities_after_scope=@runtime_entities_after_scope sync_players_ms=@sync_players_ms sync_players_bypassed=@sync_players_bypassed membership_projection_mode=@membership_projection_mode requested_room_id=@requested_room_id active_room_id=@active_room_id room_scope_depth=@room_scope_depth payload_bytes=@payload_bytes', [
+        $this->logger->debug('Action availability context load timing: campaign=@campaign_id actor=@actor_id trace=@trace_id total_ms=@total resolve_runtime_character_ms=@resolve_runtime_character_ms row_load_ms=@row_load_ms row_decode_ms=@row_decode_ms runtime_state_ms=@runtime_state_ms runtime_graph_ms=@runtime_graph_ms sync_players_ms=@sync_players_ms sync_players_bypassed=@sync_players_bypassed membership_projection_mode=@membership_projection_mode requested_room_id=@requested_room_id active_room_id=@active_room_id room_scope_depth=@room_scope_depth payload_bytes=@payload_bytes', [
           '@campaign_id' => $campaign_id,
           '@actor_id' => trim((string) ($preferred_actor_id ?? '')),
           '@trace_id' => trim((string) ($diagnostic_context['trace_id'] ?? '')),
@@ -387,10 +331,6 @@ class CoordinatorRuntimeReadService {
           '@row_decode_ms' => $decode_row_ms,
           '@runtime_state_ms' => $load_runtime_state_ms,
           '@runtime_graph_ms' => $build_runtime_graph_ms,
-          '@runtime_entities_load_ms' => $load_runtime_entities_ms,
-          '@runtime_entities_scope_ms' => $scope_runtime_entities_ms,
-          '@runtime_entities_before_scope' => $runtime_entities_before_scope_count,
-          '@runtime_entities_after_scope' => is_array($runtime_entities) ? count($runtime_entities) : 0,
           '@sync_players_ms' => $sync_active_room_players_ms,
           '@requested_room_id' => trim((string) ($requested_room_id ?? '')),
           '@active_room_id' => trim((string) ($decoded['active_room_id'] ?? '')),

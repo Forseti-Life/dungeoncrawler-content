@@ -34,6 +34,44 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
     $this->assertFalse($inspect->execute([], $context)['warnings'][$id]['accepted']);
   }
 
+  public function testDecisionRefreshesAndStoresValidationBeforeReturningStatus(): void {
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('hasPermission')->willReturn(TRUE);
+    $account->method('id')->willReturn(7);
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn(['draft_id' => 'draft-1', 'revision' => 3, 'status' => 'editing']);
+    $drafts->method('validateDraft')->willReturn(['warnings' => ['A warning.'], 'errors' => []]);
+    $drafts->expects($this->once())
+      ->method('validateAndStoreDraft')
+      ->with('draft-1', 'editing')
+      ->willReturn(['warnings' => ['A warning.'], 'errors' => []]);
+    $drafts->expects($this->once())
+      ->method('persistedDraftStatus')
+      ->with('draft-1')
+      ->willReturn(['completion_percent' => 75]);
+    $drafts->expects($this->never())->method('persistCurrentStatus');
+    $context = new StorylineBuilderGmToolContext(
+      'draft-1',
+      'editing',
+      $drafts,
+      $this->createMock(CanonicalDefinitionService::class),
+    );
+    $tool = new StorylineWarningReviewTool(
+      new EditorWarningReview(new KeyValueMemoryFactory()),
+      $account,
+      TRUE,
+    );
+    $warning_id = hash('sha256', json_encode(['message' => 'A warning.']));
+
+    $result = $tool->execute([
+      'expected_revision' => 3,
+      'warning_id' => $warning_id,
+      'decision' => 'accept',
+    ], $context);
+
+    $this->assertSame(['completion_percent' => 75], $result['current_state']);
+  }
+
   /**
    * @dataProvider rejectedDecisions
    */
@@ -74,6 +112,8 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
     $drafts = $this->createMock(StorylineAuthoringDraftService::class);
     $drafts->method('getDraft')->willReturn(['draft_id' => 'draft-1', 'revision' => 3, 'status' => $status]);
     $drafts->method('validateDraft')->willReturn(['warnings' => ['A warning.'], 'errors' => ['An error.']]);
+    $drafts->method('validateAndStoreDraft')->willReturn(['warnings' => ['A warning.'], 'errors' => ['An error.']]);
+    $drafts->method('persistedDraftStatus')->willReturn(['completion_percent' => 50]);
     $drafts->method('summarizeDraftStatus')->willReturn(['completion_percent' => 50]);
     $review = new EditorWarningReview(new KeyValueMemoryFactory());
     $context = new StorylineBuilderGmToolContext('draft-1', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));

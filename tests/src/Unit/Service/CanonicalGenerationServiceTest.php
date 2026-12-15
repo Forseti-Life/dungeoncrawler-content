@@ -432,7 +432,14 @@ final class CanonicalGenerationServiceTest extends TestCase {
       $links = array_values(array_filter($commands, static fn(array $command): bool => $command['type'] === 'link_ports'));
       return [
         'rejected' => NULL,
-        'validation' => ['is_valid' => TRUE, 'findings' => []],
+        'validation' => [
+          'is_valid' => FALSE,
+          'findings' => [[
+            'code' => 'district_surface_not_published',
+            'severity' => 'error',
+            'message' => 'Existing publication work remains.',
+          ]],
+        ],
         'dungeon' => [
           'room_placements' => array_map(static fn(array $command): array => $command['payload'], $placements),
           'port_links' => array_map(static fn(array $command): array => $command['payload'], $links),
@@ -456,6 +463,8 @@ final class CanonicalGenerationServiceTest extends TestCase {
     ], new DungeonEditorGmToolContext('draft-dungeon', 'editing', $dungeonEditor, $definitions));
 
     $this->assertSame('dungeon_layout', $result['generation_type']);
+    $this->assertFalse($result['validation']['is_valid']);
+    $this->assertSame('district_surface_not_published', $result['validation']['findings'][0]['code']);
     $placeSteps = array_values(array_filter($result['command_plan']['steps'], static fn(array $step): bool => $step['command_type'] === 'place_room'));
     $linkSteps = array_values(array_filter($result['command_plan']['steps'], static fn(array $step): bool => $step['command_type'] === 'link_ports'));
     $this->assertCount(3, $placeSteps);
@@ -485,6 +494,7 @@ final class CanonicalGenerationServiceTest extends TestCase {
         ],
       ];
     }
+
     $ai = $this->ai([[
       'name' => 'Original path',
       'rooms' => [
@@ -535,6 +545,62 @@ final class CanonicalGenerationServiceTest extends TestCase {
       });
     $this->assertSame(['room-a', 'room-b', 'room-c'], array_column($result['selected_rooms'], 'room_id'));
     $this->assertSame(3, $result['preview_summary']['placement_count']);
+  }
+
+  public function testDungeonGenerationPromptCompactsLargeRoomLibrary(): void {
+    $core = new CanonicalGenerationService(NULL, $this->time(), $this->loggerFactory());
+    $service = new CanonicalDungeonLayoutPlanService($core);
+    $library = [];
+    for ($index = 0; $index < 30; $index++) {
+      $ports = [];
+      for ($port = 0; $port < 8; $port++) {
+        $ports[] = [
+          'port_id' => sprintf('port-%d-%d', $index, $port),
+          'hex' => ['q' => $port, 'r' => $index],
+          'edge' => $port % 6,
+          'label' => 'A long but valid published room port label ' . $port,
+          'kind' => 'door',
+          'direction' => 'bidirectional',
+          'default_state' => 'open',
+          'requirements' => [['detail' => str_repeat('room requirement ', 8)]],
+          'tags' => ['entrance', 'connector', 'published'],
+        ];
+      }
+      $library[] = [
+        'room_id' => sprintf('published-room-%02d', $index),
+        'version_id' => sprintf('version-%02d', $index),
+        'version' => '1.0.0',
+        'name' => 'Published Room ' . $index,
+        'room_type' => 'chamber',
+        'hex_count' => 225,
+        'entry_port_count' => 1,
+        'exit_port_count' => 1,
+        'ports' => $ports,
+      ];
+    }
+    $method = new \ReflectionMethod($service, 'dungeonPrompt');
+    $prompt = $method->invoke($service, [
+      'prompt' => 'Connect three published rooms.',
+      'theme' => 'stone',
+      'room_count' => 3,
+      'level' => 1,
+      'link_kind' => 'door',
+      'link_direction' => 'bidirectional',
+      'default_state' => 'open',
+      'required_room_ids' => [],
+      'publication_ready' => FALSE,
+      'seed' => 1,
+    ], [
+      'draft_id' => 'draft-1',
+      'revision' => 1,
+    ], [
+      'dungeon_id' => 'dungeon-1',
+      'name' => 'Compact Prompt',
+      'room_placements' => [],
+    ], $library, []);
+
+    $this->assertLessThanOrEqual(32768, mb_strlen($prompt));
+    $this->assertStringNotContainsString("\n  \"", $prompt);
   }
 
   public function testRequiredRoomsRecoverFromAnUnsealableModelOrder(): void {

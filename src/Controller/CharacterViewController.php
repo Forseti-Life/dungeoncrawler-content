@@ -13,9 +13,11 @@ use Drupal\dungeoncrawler_content\Render\StorylineReviewPage;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Form\CharacterPortraitRegenerateForm;
 use Drupal\dungeoncrawler_content\Form\CharacterPortraitUploadForm;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
+use Drupal\dungeoncrawler_content\Service\DowntimeEconomyRules;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesUtility;
 use Drupal\dungeoncrawler_content\Service\ActorStateService;
 use Drupal\dungeoncrawler_content\Service\FeatLibraryService;
@@ -38,7 +40,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 class CharacterViewController extends ControllerBase {
 
-  protected CharacterManager $characterManager;
+  protected CharacterRepository $characterRepository;
+  protected CharacterCanonicalizer $characterCanonicalizer;
   protected ActorStateService $actorStateService;
   protected FeatEffectManager $featEffectManager;
   protected FeatLibraryService $featLibrary;
@@ -53,8 +56,9 @@ class CharacterViewController extends ControllerBase {
   protected ?CharacterCreationGmService $characterCreationGm;
   protected SensoryPerceptionService $sensoryPerception;
 
-  public function __construct(CharacterManager $character_manager, ActorStateService $actor_state_service, FeatEffectManager $feat_effect_manager, FeatLibraryService $feat_library, RelationshipManagerService $relationship_manager, ?NpcPsychologyService $npc_psychology_service, GeneratedImageRepository $image_repository, FollowerSubsystemService $follower_subsystem, Connection $database, TimeInterface $time, ?QuestTrackerService $quest_tracker = NULL, ?QuestGeneratorService $quest_generator = NULL, ?CharacterCreationGmService $character_creation_gm = NULL, ?SensoryPerceptionService $sensory_perception = NULL) {
-    $this->characterManager = $character_manager;
+  public function __construct(CharacterRepository $character_repository, CharacterCanonicalizer $character_canonicalizer, ActorStateService $actor_state_service, FeatEffectManager $feat_effect_manager, FeatLibraryService $feat_library, RelationshipManagerService $relationship_manager, ?NpcPsychologyService $npc_psychology_service, GeneratedImageRepository $image_repository, FollowerSubsystemService $follower_subsystem, Connection $database, TimeInterface $time, ?QuestTrackerService $quest_tracker = NULL, ?QuestGeneratorService $quest_generator = NULL, ?CharacterCreationGmService $character_creation_gm = NULL, ?SensoryPerceptionService $sensory_perception = NULL) {
+    $this->characterRepository = $character_repository;
+    $this->characterCanonicalizer = $character_canonicalizer;
     $this->actorStateService = $actor_state_service;
     $this->featEffectManager = $feat_effect_manager;
     $this->featLibrary = $feat_library;
@@ -73,7 +77,8 @@ class CharacterViewController extends ControllerBase {
 
   public static function create(ContainerInterface $container) {
     return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
+      $container->get('dungeoncrawler_content.character_canonicalizer'),
       $container->get('dungeoncrawler_content.actor_state_service'),
       $container->get('dungeoncrawler_content.feat_effect_manager'),
       $container->get('dungeoncrawler_content.feat_library'),
@@ -96,7 +101,7 @@ class CharacterViewController extends ControllerBase {
   public function viewCharacter(int $character_id) {
     $campaign_id = (int) (\Drupal::request()->query->get('campaign_id') ?? 0);
 
-    $record = $this->characterManager->loadCharacter($character_id);
+    $record = $this->characterRepository->loadCharacter($character_id);
 
     if (!$record) {
       throw new NotFoundHttpException();
@@ -109,7 +114,7 @@ class CharacterViewController extends ControllerBase {
     }
 
     $is_admin = $this->currentUser()->hasPermission('administer site configuration');
-    $is_owner = $this->characterManager->isOwner($record);
+    $is_owner = $this->characterRepository->isOwner($record);
     $is_campaign_owner = $campaign_id > 0 ? $this->isCampaignOwner($campaign_id) : FALSE;
     if (!$is_owner && !$is_admin && !$is_campaign_owner) {
       throw new AccessDeniedHttpException();
@@ -176,7 +181,7 @@ class CharacterViewController extends ControllerBase {
       ));
     }
     $runtime_id = (int) ($rows[0]->id ?? 0);
-    $runtime = $this->characterManager->loadCharacter(
+    $runtime = $this->characterRepository->loadCharacter(
       $runtime_id
     );
     if (!$runtime) {
@@ -193,9 +198,9 @@ class CharacterViewController extends ControllerBase {
   protected function buildCharacterSheetRenderArray(object $record, int $campaign_id = 0): array {
     // Decode character data via manager and normalize onto the canonical shape
     // used by the character sheet.
-    $decoded = $this->characterManager->getCharacterData($record);
-    $char_data = $this->characterManager->canonicalizeCharacterData($decoded);
-    $hot = $this->characterManager->resolveHotColumnsForRecord($record, $char_data);
+    $decoded = $this->characterRepository->getCharacterData($record);
+    $char_data = $this->characterCanonicalizer->canonicalizeCharacterData($decoded);
+    $hot = $this->characterRepository->resolveHotColumnsForRecord($record, $char_data);
 
     $state = $this->actorStateService->getState(
       (string) $record->id,
@@ -518,11 +523,11 @@ class CharacterViewController extends ControllerBase {
     $equipment_items = $this->enrichEquipmentItems(
       $inventory_display['items']
     );
-    $inv_currency = CharacterManager::normalizeCurrencyDenominations(
+    $inv_currency = DowntimeEconomyRules::normalizeCurrencyDenominations(
       is_array($inventory['currency'] ?? NULL) ? $inventory['currency'] : [],
       isset($char_data['gold']) ? (float) $char_data['gold'] : 15.0
     );
-    $equipment_gold = CharacterManager::currencyDenominationsToGoldValue($inv_currency);
+    $equipment_gold = DowntimeEconomyRules::currencyDenominationsToGoldValue($inv_currency);
 
     $portrait_url = $this->resolveCampaignCharacterPortraitUrl(
       (int) $record->id,
@@ -745,12 +750,12 @@ class CharacterViewController extends ControllerBase {
     $build_choice_data = $char_data;
     $source_character_id = (int) ($record->source_character_id ?? 0);
     if ($source_character_id > 0 && $source_character_id !== (int) $record->id) {
-      $source_record = $this->characterManager->loadCharacter(
+      $source_record = $this->characterRepository->loadCharacter(
         $source_character_id
       );
       if ($source_record) {
-        $source_data = $this->characterManager->canonicalizeCharacterData(
-          $this->characterManager->getCharacterData($source_record)
+        $source_data = $this->characterCanonicalizer->canonicalizeCharacterData(
+          $this->characterRepository->getCharacterData($source_record)
         );
         $build_choice_data = array_replace_recursive(
           $char_data,
@@ -1217,9 +1222,9 @@ class CharacterViewController extends ControllerBase {
       }
     }
 
-    $record = $this->characterManager->loadActorBySlugOrId($actor_id, $campaign_id);
+    $record = $this->characterRepository->loadActorBySlugOrId($actor_id, $campaign_id);
     if ($record) {
-      $is_owner = $this->characterManager->isOwner($record);
+      $is_owner = $this->characterRepository->isOwner($record);
       $is_campaign_owner = $campaign_id > 0 ? $this->isCampaignOwner($campaign_id) : FALSE;
       if (!$is_admin && !$is_owner && !$is_campaign_owner && $campaign_id <= 0) {
         throw new AccessDeniedHttpException();
@@ -1463,20 +1468,20 @@ class CharacterViewController extends ControllerBase {
    */
   public function viewFollowerActor(int $character_id, string $follower_kind): array {
     $campaign_id = (int) (\Drupal::request()->query->get('campaign_id') ?? 0);
-    $record = $this->characterManager->loadCharacter($character_id);
+    $record = $this->characterRepository->loadCharacter($character_id);
     if (!$record) {
       throw new NotFoundHttpException();
     }
 
     $is_admin = $this->currentUser()->hasPermission('administer site configuration');
-    $is_owner = $this->characterManager->isOwner($record);
+    $is_owner = $this->characterRepository->isOwner($record);
     $is_campaign_owner = $campaign_id > 0 ? $this->isCampaignOwner($campaign_id) : FALSE;
     if (!$is_owner && !$is_admin && !$is_campaign_owner) {
       throw new AccessDeniedHttpException();
     }
 
-    $decoded = $this->characterManager->getCharacterData($record);
-    $char_data = $this->characterManager->canonicalizeCharacterData($decoded);
+    $decoded = $this->characterRepository->getCharacterData($record);
+    $char_data = $this->characterCanonicalizer->canonicalizeCharacterData($decoded);
     $char_data['character_id'] = (int) $record->id;
     $target_kind = strtolower(trim($follower_kind));
     $contracts = $this->followerSubsystem->resolveFollowerActorContracts($char_data, (string) $record->id);
@@ -2867,7 +2872,7 @@ class CharacterViewController extends ControllerBase {
       return [];
     }
 
-    $query = $this->characterManager->getDatabase()
+    $query = $this->database
       ->select('dungeoncrawler_content_registry', 'r')
       ->fields('r', ['content_id', 'name', 'schema_data'])
       ->condition('content_id', $ids, 'IN');
@@ -4075,7 +4080,7 @@ class CharacterViewController extends ControllerBase {
    * Title callback for character view page.
    */
   public function viewTitle(int $character_id): string {
-    $record = $this->characterManager->loadCharacter($character_id);
+    $record = $this->characterRepository->loadCharacter($character_id);
     return $record ? $record->name : 'Character Not Found';
   }
 

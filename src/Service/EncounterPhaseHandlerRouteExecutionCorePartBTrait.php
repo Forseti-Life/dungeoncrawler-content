@@ -2715,94 +2715,36 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       );
     }
 
-    $runtime_row = $this->database->select(
-      'dc_campaign_actor_runtime_state',
-      'a'
-    )
-      ->fields('a', ['entity_payload'])
+    $actor = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id', 'state_data'])
       ->condition('campaign_id', $campaign_id)
-      ->condition('actor_instance_id', $actor_id)
+      ->condition('instance_id', $actor_id)
       ->range(0, 1)
       ->execute()
       ->fetchAssoc();
-    if (is_array($runtime_row)) {
-      $payload = json_decode(
-        (string) ($runtime_row['entity_payload'] ?? '{}'),
-        TRUE,
-        512,
-        JSON_THROW_ON_ERROR
-      );
-      if (!is_array($payload)) {
-        throw new \RuntimeException(
-          'campaign_actor_runtime_payload_invalid:' . $actor_id
-        );
-      }
-      unset(
-        $payload['state']['hidden'],
-        $payload['state']['metadata']['hidden']
-      );
-      $this->database->update('dc_campaign_actor_runtime_state')
-        ->fields([
-          'entity_payload' => json_encode(
-            $payload,
-            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
-          ),
-          'updated' => time(),
-        ])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('actor_instance_id', $actor_id)
-        ->execute();
+    if (!is_array($actor)) {
+      throw new \RuntimeException('campaign_actor_not_found:' . $actor_id);
     }
-
-    if ($placement_instance_id === '') {
-      return;
+    $state = json_decode(
+      (string) ($actor['state_data'] ?? '{}'),
+      TRUE,
+      512,
+      JSON_THROW_ON_ERROR
+    );
+    if (!is_array($state)) {
+      throw new \RuntimeException('campaign_actor_state_invalid:' . $actor_id);
     }
-    $districts = $this->database->select('dc_campaign_districts', 'd')
-      ->fields('d', ['id', 'contents_data'])
-      ->condition('campaign_id', $campaign_id)
-      ->execute()
-      ->fetchAll();
-    foreach ($districts as $district) {
-      $contents = json_decode(
-        (string) ($district->contents_data ?? '{}'),
-        TRUE,
-        512,
-        JSON_THROW_ON_ERROR
-      );
-      if (!is_array($contents) || !is_array($contents['entities'] ?? NULL)) {
-        continue;
-      }
-      $changed = FALSE;
-      foreach ($contents['entities'] as &$entity) {
-        if (
-          !is_array($entity)
-          || trim((string) ($entity['instance_id'] ?? '')) !== $placement_instance_id
-        ) {
-          continue;
-        }
-        if (array_key_exists('hidden', $entity['overrides'] ?? [])) {
-          unset($entity['overrides']['hidden']);
-          $changed = TRUE;
-        }
-        if (array_key_exists('hidden', $entity['state_defaults'] ?? [])) {
-          unset($entity['state_defaults']['hidden']);
-          $changed = TRUE;
-        }
-        break;
-      }
-      unset($entity);
-      if ($changed) {
-        $this->database->update('dc_campaign_districts')
-          ->fields([
-            'contents_data' => json_encode(
-              $contents,
-              JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
-            ),
-          ])
-          ->condition('id', $district->id)
-          ->execute();
-      }
-    }
+    unset($state['hidden'], $state['metadata']['hidden']);
+    $this->database->update('dc_campaign_characters')
+      ->fields([
+        'state_data' => json_encode(
+          $state,
+          JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+        ),
+        'updated' => time(),
+      ])
+      ->condition('id', (int) $actor['id'])
+      ->execute();
   }
 
   /**

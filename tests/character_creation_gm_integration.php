@@ -23,17 +23,17 @@ try {
   \Drupal::currentUser()->setAccount(\Drupal\user\Entity\User::load(1));
   $drafts = \Drupal::service('dungeoncrawler_content.character_creation_gm');
   $harness = \Drupal::service('dungeoncrawler_content.editor_gm_harness');
-  $manager = \Drupal::service('dungeoncrawler_content.character_manager');
+  $repository = \Drupal::service('dungeoncrawler_content.character_repository');
   $draft = $drafts->createDraft();
   $id = $draft['character_id'];
-  $before = $manager->loadCharacter($id)->character_data;
+  $before = $repository->loadCharacter($id)->character_data;
   $report = $drafts->validateData($draft['payload']);
   $state_validator = \Drupal::service('dungeoncrawler_content.state_validation_service');
   $check($report === $state_validator->validateCharacterDraft($draft['payload']), 'The GM must use the existing state-validation subsystem.');
   $check($report['valid'] && !$report['ready'], 'Empty drafts must be editable but not ready.');
   $check(count($report['steps']) === 8, 'Validation must inspect all eight steps.');
   $check(isset($report['steps'][5]['choices']['general_feat']), 'Reference must include real conditional form choices.');
-  $check($before === $manager->loadCharacter($id)->character_data, 'Inspection must not persist.');
+  $check($before === $repository->loadCharacter($id)->character_data, 'Inspection must not persist.');
   $call = static function (string $tool, array $arguments = [], bool $dry_run = FALSE) use ($harness, $id): array {
     return $harness->handle('character_creation', (string) $id, [
       'schema_version' => 'editor-gm-request-v1',
@@ -57,7 +57,7 @@ try {
   $check($drafts->getCatalogEntry('feat', $feat['id'])['entry'] === $feat, 'Feat rules must come intact from the owning local library.');
   $spell = \Drupal::service('dungeoncrawler_content.spell_catalog')->getSpells()[0];
   $check($drafts->getCatalogEntry('spell', $spell['id'])['entry'] === $spell, 'Spell rules and description provenance must come intact from the local spell service.');
-  $check($before === $manager->loadCharacter($id)->character_data, 'Catalog tools must not modify the character.');
+  $check($before === $repository->loadCharacter($id)->character_data, 'Catalog tools must not modify the character.');
   $check(count($review['player_review']) === count($report['errors']) + count($report['warnings']), 'Player review must reuse all authoritative findings, not a second completeness model.');
   $boost_choices = $review['steps'][4]['choices']['free_boosts'];
   $check($boost_choices['selection_count'] === 4 && $boost_choices['unique_items'], 'Boost contracts must expose the native exact count and uniqueness.');

@@ -241,3 +241,24 @@
 .dungeon-editor__howto {
   margin: 0;
 }
+.dungeon-editor__metadata-summary {
+  cursor: pointer;
+  margin-bottom: 0;
+}
+
+.dungeon-editor__metadata-panel details[open] .dungeon-editor__metadata-summary {
+  margin-bottom: var(--space-3, 12px);
+}
+
+.dungeon-editor__metadata-panel details > summary:focus-visible {
+  outline: 2px solid var(--primary, #60a5fa);
+  outline-offset: 3px;
+}
+.dungeon-editor__sidebar-tools {
+  display: grid;
+  gap: var(--space-3, 12px);
+}
+
+.dungeon-editor__sidebar-tools .room-editor__drawer-section {
+  padding: 0;
+}

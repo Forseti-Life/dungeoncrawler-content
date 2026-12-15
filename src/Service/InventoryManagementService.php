@@ -942,7 +942,7 @@ class InventoryManagementService {
           else {
             $char_data['currency'] = $new_currency;
           }
-          $char_data = CharacterManager::normalizePersistentCharacterPayload($char_data);
+          $char_data = CharacterDocumentNormalizer::normalizePersistentCharacterPayload($char_data);
           $this->database->update('dc_campaign_characters')
             ->fields(['character_data' => json_encode($char_data)])
             ->condition('id', $owner_id)
@@ -3480,7 +3480,7 @@ class InventoryManagementService {
       ?? $character_data['currency']
       ?? ['cp' => 0, 'sp' => 0, 'gp' => 0, 'pp' => 0];
 
-    return CharacterManager::normalizeCurrencyDenominations(
+    return DowntimeEconomyRules::normalizeCurrencyDenominations(
       is_array($currency) ? $currency : [],
       isset($character_data['gold']) ? (float) $character_data['gold'] : NULL
     );
@@ -3517,9 +3517,9 @@ class InventoryManagementService {
    * Keep canonical spell/feat mirrors aligned before persisting character rows.
    */
   protected function synchronizeCharacterPersistencePayloads(array &$character_data, ?array &$runtime_state = NULL): void {
-    $character_data = CharacterManager::normalizePersistentCharacterPayload($character_data);
+    $character_data = CharacterDocumentNormalizer::normalizePersistentCharacterPayload($character_data);
     if ($runtime_state !== NULL) {
-      $runtime_state = CharacterManager::normalizePersistentCharacterPayload($runtime_state);
+      $runtime_state = CharacterDocumentNormalizer::normalizePersistentCharacterPayload($runtime_state);
     }
   }
 

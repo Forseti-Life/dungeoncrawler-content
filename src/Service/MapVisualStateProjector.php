@@ -68,6 +68,9 @@ class MapVisualStateProjector {
    * Build canonical visual map state from the current hexmap payload.
    */
   public function project(array $dungeon_payload, array $launch_context = [], array $launch_character = [], ?array $native_scope = NULL): array {
+    if (is_array($dungeon_payload['district'] ?? NULL)) {
+      return $this->projectDistrict($dungeon_payload, $launch_context, $launch_character, $native_scope);
+    }
     $active_room_id = trim((string) ($dungeon_payload['active_room_id'] ?? $launch_context['room_id'] ?? ''));
     $rooms = is_array($dungeon_payload['rooms'] ?? NULL) ? $dungeon_payload['rooms'] : [];
     if ($active_room_id === '' && $rooms !== []) {
@@ -392,6 +395,177 @@ class MapVisualStateProjector {
         'object_definitions' => $object_definitions,
         'layer_order' => self::LAYER_ORDER,
         'legend' => $this->buildLegend($topology_rooms, $connections, $occupants),
+      ],
+    ];
+  }
+
+  /**
+   * Project a compiled district as one H3 surface with per-hex objects.
+   */
+  protected function projectDistrict(
+    array $dungeon_payload,
+    array $launch_context,
+    array $launch_character,
+    ?array $native_scope,
+  ): array {
+    $district = $dungeon_payload['district'];
+    $district_id = trim((string) (
+      $district['district_id']
+      ?? $dungeon_payload['district_id']
+      ?? ''
+    ));
+    if ($district_id === '') {
+      throw new \DomainException('District visual projection requires district_id.');
+    }
+    $hexes = [];
+    $occupants = [];
+    $object_definitions = $this->normalizeObjectDefinitions($dungeon_payload);
+    $state = is_array($district['state'] ?? NULL) ? $district['state'] : [];
+    $visible_hex_ids = array_values(array_unique(array_filter(array_map(
+      static fn(mixed $id): string => strtolower(trim((string) $id)),
+      (array) ($state['visible_hex_ids'] ?? $state['visibleHexIds'] ?? []),
+    ))));
+    $launch_h3 = strtolower(trim((string) (
+      $launch_character['position_h3']
+      ?? $launch_character['h3_index_res14']
+      ?? ($native_scope['h3_index_res14'] ?? '')
+    )));
+    if ($visible_hex_ids === [] && $launch_h3 !== '') {
+      $visible_hex_ids[] = $launch_h3;
+    }
+    $visible_lookup = array_fill_keys($visible_hex_ids, TRUE);
+    $discovered_lookup = array_fill_keys(array_values(array_unique(array_merge(
+      $visible_hex_ids,
+      array_values(array_filter(array_map(
+        static fn(mixed $id): string => strtolower(trim((string) $id)),
+        (array) ($state['discovered_hexes'] ?? $state['discoveredHexes'] ?? []),
+      ))),
+    ))), TRUE);
+
+    foreach ((array) ($district['hexes'] ?? []) as $source_hex) {
+      if (!is_array($source_hex)) {
+        continue;
+      }
+      $h3 = strtolower(trim((string) ($source_hex['h3_index_res14'] ?? $source_hex['h3_index'] ?? '')));
+      if ($h3 === '' || !is_numeric($source_hex['q'] ?? NULL) || !is_numeric($source_hex['r'] ?? NULL)) {
+        throw new \DomainException(sprintf(
+          'District %s contains a hex without H3 or q/r coordinates.',
+          $district_id
+        ));
+      }
+      $objects = [];
+      foreach ((array) ($source_hex['objects'] ?? []) as $object) {
+        if (!is_array($object)) {
+          continue;
+        }
+        $instance_id = trim((string) ($object['instance_id'] ?? ''));
+        if ($instance_id === '') {
+          throw new \DomainException(sprintf(
+            'District %s hex %s contains an object without instance_id.',
+            $district_id,
+            $h3
+          ));
+        }
+        $family = strtolower(trim((string) (
+          $object['family']
+          ?? $object['definition_ref']['family']
+          ?? ''
+        )));
+        if ($family === 'actor' && is_array($object['state'] ?? NULL)) {
+          if (!isset($visible_lookup[$h3])) {
+            continue;
+          }
+          $metadata = is_array($object['state']['metadata'] ?? NULL)
+            ? $object['state']['metadata']
+            : [];
+          $occupants[] = [
+            'occupant_id' => $instance_id,
+            'occupant_type' => (string) (
+              $object['state']['entity_type']
+              ?? 'npc'
+            ),
+            'district_id' => $district_id,
+            'h3_index_res14' => $h3,
+            'placement' => [
+              'q' => (int) $source_hex['q'],
+              'r' => (int) $source_hex['r'],
+              'h3_index_res14' => $h3,
+            ],
+            'label' => trim((string) (
+              $metadata['display_name']
+              ?? $metadata['name']
+              ?? $instance_id
+            )),
+            'state' => $object['state'],
+          ];
+        }
+        if ($family !== 'actor' || isset($visible_lookup[$h3])) {
+          $objects[] = $object;
+        }
+      }
+      $hexes[] = [
+        'hex_id' => $h3,
+        'h3_index_res14' => $h3,
+        'q' => (int) $source_hex['q'],
+        'r' => (int) $source_hex['r'],
+        'terrain_type' => $this->normalizeTileType($source_hex),
+        'lighting' => $this->normalizeLightingLevel($source_hex['lighting'] ?? 'normal'),
+        'elevation_ft' => is_numeric($source_hex['elevation_ft'] ?? NULL)
+          ? (float) $source_hex['elevation_ft']
+          : 0.0,
+        'is_visible' => isset($visible_lookup[$h3]),
+        'is_discovered' => isset($discovered_lookup[$h3]),
+        'objects' => $objects,
+      ];
+    }
+    if ($hexes === []) {
+      throw new \DomainException(sprintf(
+        'District %s has no tactical hexes.',
+        $district_id
+      ));
+    }
+
+    return [
+      'schema_version' => self::SCHEMA_VERSION,
+      'map_meta' => [
+        'campaign_id' => (int) ($launch_context['campaign_id'] ?? 0),
+        'dungeon_level_id' => (string) (
+          $launch_context['dungeon_level_id']
+          ?? $dungeon_payload['level_id']
+          ?? ''
+        ),
+        'map_id' => (string) (
+          $dungeon_payload['map_id']
+          ?? $launch_context['map_id']
+          ?? $district_id
+        ),
+        'district_id' => $district_id,
+        'h3_scope' => $native_scope,
+      ],
+      'topology' => [
+        'district' => [
+          'district_id' => $district_id,
+          'name' => (string) ($district['name'] ?? ''),
+          'description' => (string) ($district['description'] ?? ''),
+          'hexes' => $hexes,
+        ],
+        'hexes' => $hexes,
+        'connections' => array_values(is_array($district['gateways'] ?? NULL) ? $district['gateways'] : []),
+        'regions' => [],
+      ],
+      'visibility' => [
+        'district_id' => $district_id,
+        'visible_hex_ids' => $visible_hex_ids,
+        'discovered_hex_ids' => array_keys($discovered_lookup),
+      ],
+      'occupants' => [
+        'entities' => $occupants,
+        'actors' => $occupants,
+      ],
+      'actor_roster' => $occupants,
+      'presentation' => [
+        'object_definitions' => $object_definitions,
+        'layer_order' => self::LAYER_ORDER,
       ],
     ];
   }

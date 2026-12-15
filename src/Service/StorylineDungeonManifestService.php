@@ -26,34 +26,26 @@ final class StorylineDungeonManifestService {
       'dungeon_id' => $dungeon_id,
       'version_id' => $version_id,
     ]);
+    if (($published['aggregate']['kind'] ?? NULL) !== 'district') {
+      throw new \UnexpectedValueException('storyline_district_manifest_requires_district:' . $dungeon_id);
+    }
+    $surface = $published['aggregate']['metadata']['compiled_surface'] ?? NULL;
+    if (!is_array($surface) || !is_array($surface['hexes'] ?? NULL)) {
+      throw new \UnexpectedValueException('storyline_district_manifest_surface_missing:' . $dungeon_id);
+    }
     $connector_rows = $this->connectors->load($dungeon_id, $version_id);
-    $rooms = [];
     $definitions = [];
     $implicit_actor_quests = [];
     $snapshot_actor_quests = [];
     $item_quest_associations = [];
-    foreach ($published['aggregate']['room_placements'] as $placement) {
-      $placement_id = (string) $placement['placement_id'];
-      $version = $published['room_versions_by_placement'][$placement_id] ?? NULL;
-      if (!is_array($version) || !is_array($version['row'] ?? NULL) || !is_array($version['room'] ?? NULL)) {
-        throw new \UnexpectedValueException('storyline_dungeon_manifest_room_missing:' . $placement_id);
-      }
-      if ((int) ($version['row']['published_at'] ?? 0) <= 0
-        || preg_match('/^[a-f0-9]{64}$/', (string) ($version['row']['payload_hash'] ?? '')) !== 1) {
-        throw new \UnexpectedValueException('storyline_dungeon_manifest_room_unpublished:' . $placement_id);
-      }
-      $rooms[$placement_id] = [
-        'room_id' => (string) $placement['room_id'],
-        'version_id' => (string) $placement['version_id'],
-        'payload_hash' => (string) $version['row']['payload_hash'],
-      ];
-      $entities = $version['room']['placements'] ?? [];
-      if (!is_array($entities) || !array_is_list($entities)) {
-        throw new \UnexpectedValueException('storyline_dungeon_manifest_placements_invalid:' . $placement_id);
-      }
+    foreach ($surface['hexes'] as $hex) {
+      $entities = array_values(array_filter(
+        is_array($hex['objects'] ?? NULL) ? $hex['objects'] : [],
+        static fn(mixed $entity): bool => is_array($entity) && !empty($entity['anchor']),
+      ));
       foreach ($entities as $entity) {
         if (!is_array($entity) || !is_array($entity['definition_ref'] ?? NULL) || !is_array($entity['definition_snapshot'] ?? NULL)) {
-          throw new \UnexpectedValueException('storyline_dungeon_manifest_definition_missing:' . $placement_id);
+          throw new \UnexpectedValueException('storyline_district_manifest_definition_missing');
         }
         $reference = $entity['definition_ref'];
         $family = (string) ($reference['family'] ?? '');
@@ -78,7 +70,7 @@ final class StorylineDungeonManifestService {
           $association = CanonicalRoomProjectionService::describeItemQuestAssociation($entity['definition_snapshot']['payload']);
           if ($association !== NULL && $association !== '') {
             $item_quest_associations[] = [
-              'room_placement_id' => $placement_id,
+              'district_id' => $dungeon_id,
               'item_instance_id' => (string) ($entity['instance_id'] ?? ''),
               'item_id' => $id,
               'quest_id' => $association,
@@ -86,11 +78,11 @@ final class StorylineDungeonManifestService {
           }
         }
         if ($family !== 'actor' && array_key_exists('actor_quest_defaults_snapshot', $entity)) {
-          throw new \UnexpectedValueException('room_actor_quest_defaults_family_invalid:' . $id);
+          throw new \UnexpectedValueException('district_actor_quest_defaults_family_invalid:' . $id);
         }
         if ($family === 'actor') {
           $actor_quests = [
-            'room_placement_id' => $placement_id,
+            'district_id' => $dungeon_id,
             'actor_instance_id' => (string) ($entity['instance_id'] ?? ''),
             'actor_id' => $id,
           ];
@@ -115,7 +107,6 @@ final class StorylineDungeonManifestService {
         }
       }
     }
-    ksort($rooms, SORT_STRING);
     ksort($definitions, SORT_STRING);
     foreach ($definitions as &$family_definitions) {
       ksort($family_definitions, SORT_STRING);
@@ -126,10 +117,10 @@ final class StorylineDungeonManifestService {
     return [
       'schema_version' => 'storyline-dungeon-manifest-v1',
       'dungeon_id' => $dungeon_id,
+      'district_id' => trim((string) ($surface['surface_id'] ?? $dungeon_id)),
       'version_id' => $version_id,
       'payload_hash' => (string) $published['version_row']['payload_hash'],
       'connector_rows_hash' => $this->hash($connector_rows),
-      'rooms_by_placement' => $rooms,
       'placed_definitions' => $definitions,
       'unresolved_implicit_actor_quests' => $implicit_actor_quests,
       'snapshot_actor_quest_defaults' => $snapshot_actor_quests,
@@ -148,7 +139,6 @@ final class StorylineDungeonManifestService {
       throw new \InvalidArgumentException('storyline_dungeon_manifest_pins_invalid');
     }
     $dungeons = [];
-    $room_pins = [];
     $definition_pins = [];
     foreach ($pins as $pin) {
       if (!is_array($pin) || !is_string($pin['dungeon_id'] ?? NULL) || $pin['dungeon_id'] === ''
@@ -163,14 +153,6 @@ final class StorylineDungeonManifestService {
         continue;
       }
       $manifest = $this->describe($dungeon_id, $pin['version_id']);
-      foreach ($manifest['rooms_by_placement'] as $room) {
-        $id = $room['room_id'];
-        $room_pin = ['version_id' => $room['version_id'], 'payload_hash' => $room['payload_hash']];
-        if (isset($room_pins[$id]) && $room_pins[$id] !== $room_pin) {
-          throw new \UnexpectedValueException('storyline_dungeon_manifest_room_conflict:' . $id);
-        }
-        $room_pins[$id] = $room_pin;
-      }
       foreach ($manifest['placed_definitions'] as $family => $definitions) {
         foreach ($definitions as $definition) {
           $id = $definition['definition_id'];

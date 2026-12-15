@@ -9,7 +9,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Form\CharacterCreationStepForm;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -21,14 +21,14 @@ use Symfony\Component\HttpFoundation\Request;
 class CharacterCreationStepController extends ControllerBase {
 
   public function __construct(
-    protected CharacterManager $characterManager,
+    protected CharacterRepository $characterRepository,
     protected CsrfTokenGenerator $csrfToken,
     protected Connection $database,
   ) {}
 
   public static function create(ContainerInterface $container) {
     return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
       $container->get('csrf_token'),
       $container->get('database'),
     );
@@ -54,7 +54,7 @@ class CharacterCreationStepController extends ControllerBase {
     }
     $query = [];
     if ($character_id) {
-      $character = $this->characterManager->loadCharacter($character_id);
+      $character = $this->characterRepository->loadCharacter($character_id);
       if (!$character || ((int) $character->uid !== (int) $this->currentUser()->id()
         && !$this->currentUser()->hasPermission('administer dungeoncrawler content'))) {
         throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException();
@@ -99,7 +99,7 @@ class CharacterCreationStepController extends ControllerBase {
     $values = $request->request->all();
     $character_id = (int) ($values['character_id'] ?? $request->query->get('character_id', 0));
     $campaign_id = (int) ($values['campaign_id'] ?? $request->query->get('campaign_id', 0));
-    $character = $character_id ? $this->characterManager->loadCharacter($character_id) : NULL;
+    $character = $character_id ? $this->characterRepository->loadCharacter($character_id) : NULL;
     if ($character_id && !$character) {
       return new JsonResponse(['success' => FALSE, 'message' => 'Character draft not found.'], 404);
     }

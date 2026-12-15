@@ -5,7 +5,7 @@ namespace Drupal\dungeoncrawler_content\Controller;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Url;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -14,19 +14,19 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  */
 class CharacterListController extends ControllerBase {
 
-  protected CharacterManager $characterManager;
+  protected CharacterRepository $characterRepository;
   protected Connection $database;
   protected GeneratedImageRepository $imageRepository;
 
-  public function __construct(CharacterManager $character_manager, Connection $database, GeneratedImageRepository $image_repository) {
-    $this->characterManager = $character_manager;
+  public function __construct(CharacterRepository $character_repository, Connection $database, GeneratedImageRepository $image_repository) {
+    $this->characterRepository = $character_repository;
     $this->database = $database;
     $this->imageRepository = $image_repository;
   }
 
   public static function create(ContainerInterface $container) {
     return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
       $container->get('database'),
       $container->get('dungeoncrawler_content.generated_image_repository'),
     );
@@ -52,13 +52,13 @@ class CharacterListController extends ControllerBase {
     }
 
     // Campaign selection should operate on canonical library characters.
-    $characters = $this->characterManager->getUserCharacters(NULL, $campaign_id !== NULL ? 0 : NULL);
+    $characters = $this->characterRepository->getUserCharacters(NULL, $campaign_id !== NULL ? 0 : NULL);
 
     $character_cards = [];
     foreach ($characters as $record) {
-      $data = $this->characterManager->getCharacterData($record);
+      $data = $this->characterRepository->getCharacterData($record);
       $char = $data['character'] ?? [];
-      $hot = $this->characterManager->resolveHotColumnsForRecord($record, $data);
+      $hot = $this->characterRepository->resolveHotColumnsForRecord($record, $data);
 
       $view_url = Url::fromRoute('dungeoncrawler_content.character_view', ['character_id' => $record->id]);
       if ($campaign_id !== NULL) {

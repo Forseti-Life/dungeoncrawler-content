@@ -16,6 +16,7 @@ class NativeHexMovementService {
     private readonly NativeRoomPositionResolver $positions,
     private readonly NativeH3ScopeService $scopes,
     private readonly MovementResolverService $movement,
+    private readonly ?ConnectorDefinitionService $connectors = NULL,
   ) {}
 
   /**
@@ -158,6 +159,13 @@ class NativeHexMovementService {
     if (isset($route['error'])) {
       return $route;
     }
+    foreach ((array) ($route['path'] ?? []) as $step) {
+      $key = (int) ($step['q'] ?? 0) . ':' . (int) ($step['r'] ?? 0);
+      if ($key !== '0:0' && $key !== $target['q'] . ':' . $target['r']
+        && abs((float) ($scope['indexed_owners'][$key]['elevation_ft'] ?? 0)) >= self::LAYER_SWITCH_THRESHOLD_FT) {
+        return ['error' => 'Movement must stop at a level-transition threshold.'];
+      }
+    }
     $destination = $this->movement->resolveLevelMovementDestination($target, $scope);
     if ($destination === NULL || !$destination['passable']) {
       throw new \RuntimeException('Native movement destination changed while planning.');
@@ -165,6 +173,16 @@ class NativeHexMovementService {
     $destination['world_id'] = $native_scope['world_id'] ?? NULL;
     $destination['level_id'] = $native_scope['level_id'] ?? NULL;
     $destination = $this->resolveElevationLayerTransition($campaign_id, $target_h3, $destination, $scope, $native_scope);
+    if (($destination['level_id'] ?? NULL) !== ($native_scope['level_id'] ?? NULL)) {
+      $blocked = $this->database->select('dc_campaign_characters', 'c')
+        ->condition('campaign_id', $campaign_id)->condition('id', (int) $actor_position['id'], '<>')
+        ->condition('is_active', 1)->condition('position_world_id', $destination['world_id'])
+        ->condition('position_level_id', $destination['level_id'])
+        ->condition('position_h3', $destination['h3_index_res14'])->countQuery()->execute()->fetchField();
+      if ((int) $blocked > 0) {
+        return ['error' => 'The destination hex is occupied.'];
+      }
+    }
     $mark('elevation_transition');
     $h3_path = [];
     foreach ((array) ($route['path'] ?? []) as $step) {
@@ -243,21 +261,37 @@ class NativeHexMovementService {
     else {
       return $destination;
     }
+    if (($local_hex['terrain_type'] ?? NULL) !== 'stairs') {
+      throw new \RuntimeException('Native level transition requires a stair threshold.');
+    }
 
     $target_dungeon_ids = $native_scope['adjacent_dungeon_ids'][$target_level] ?? [];
+    if ($target_dungeon_ids === []) {
+      throw new \RuntimeException('Native level transition has no loaded destination district.');
+    }
 
     $world_id = $native_scope['world_id'] ?? NULL;
     if (!is_string($world_id) || $world_id === '') {
       throw new \RuntimeException('Native layer transition is missing its world identity.');
     }
-    $destination_h3 = strtolower($target_h3);
+    if ($this->connectors === NULL) {
+      throw new \RuntimeException('Native level transition requires canonical connector authority.');
+    }
+    $connection = $this->connectors->resolveCampaignLevelTransition(
+      $campaign_id, $world_id, $level_id, $target_level, strtolower($target_h3),
+      (array) ($native_scope['dungeon_ids'] ?? []), $target_dungeon_ids,
+    );
+    $destination_h3 = (string) $connection['h3_index_res14'];
     $target_position = $this->positions->findTuple(
       $campaign_id,
       $world_id,
       $target_level,
       $destination_h3,
     );
-    if ($target_position === NULL) {
+    if ($target_position === NULL || $target_position['dungeon_id'] !== $connection['dungeon_id']
+      || $target_position['room_id'] !== $connection['room_id']
+      || $target_position['q'] !== $connection['local_hex']['q']
+      || $target_position['r'] !== $connection['local_hex']['r']) {
       throw new \RuntimeException(sprintf(
         'Level %d does not own target H3 %s.',
         $target_level,

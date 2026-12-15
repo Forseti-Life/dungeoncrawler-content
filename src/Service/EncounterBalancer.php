@@ -53,6 +53,47 @@ class EncounterBalancer {
     4 => 160,
   ];
 
+  public const CHARACTER_ADJUSTMENT_XP = 20;
+
+  public static function computeCreatureXp(int $creature_level, int $party_level): ?int {
+    $delta = $creature_level - $party_level;
+    if ($delta > 4) {
+      return NULL;
+    }
+    if ($delta < -4) {
+      return 0;
+    }
+    return self::XP_BY_LEVEL_DIFF[$delta];
+  }
+
+  public static function classifyEncounterTier(int $total_xp): string {
+    if ($total_xp <= self::XP_BUDGETS['trivial']) {
+      return 'trivial';
+    }
+    if ($total_xp <= self::XP_BUDGETS['low']) {
+      return 'low';
+    }
+    if ($total_xp <= self::XP_BUDGETS['moderate']) {
+      return 'moderate';
+    }
+    if ($total_xp <= self::XP_BUDGETS['severe']) {
+      return 'severe';
+    }
+    if ($total_xp <= self::XP_BUDGETS['extreme']) {
+      return 'extreme';
+    }
+    return 'beyond_extreme';
+  }
+
+  public static function adjustXpBudgetForPartySize(int $budget, int $party_size): int {
+    $delta_pcs = $party_size - 4;
+    return max(0, $budget + ($delta_pcs * self::CHARACTER_ADJUSTMENT_XP));
+  }
+
+  public static function isDoubleCatchupXp(int $pc_level, int $party_level): bool {
+    return $pc_level < $party_level;
+  }
+
   /**
    * The database connection.
    *
@@ -189,7 +230,7 @@ class EncounterBalancer {
    *
    * Uses the canonical PF2e Character Adjustment rule:
    * each PC above or below 4 adds or subtracts CHARACTER_ADJUSTMENT_XP (20 XP).
-   * Source: PF2e CRB Chapter 10; see CharacterManager::CHARACTER_ADJUSTMENT_XP.
+   * Source: PF2e CRB Chapter 10; see self::CHARACTER_ADJUSTMENT_XP.
    *
    * @param int $budget
    *   Base XP budget for a 4-PC party.
@@ -200,7 +241,7 @@ class EncounterBalancer {
    *   Adjusted XP budget (minimum 0).
    */
   private function adjustBudgetForPartySize(int $budget, int $party_size): int {
-    return CharacterManager::adjustBudgetForPartySize($budget, $party_size);
+    return self::adjustXpBudgetForPartySize($budget, $party_size);
   }
 
   /**

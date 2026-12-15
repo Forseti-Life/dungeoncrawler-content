@@ -158,8 +158,8 @@
               },
               "elevation_ft": {
                 "type": "integer",
-                "minimum": -50,
-                "maximum": 200
+                "minimum": -20,
+                "maximum": 20
               },
               "h3_index_res14": {
                 "type": "string",

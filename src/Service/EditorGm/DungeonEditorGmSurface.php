@@ -9,6 +9,7 @@ use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\BuildSiteFromStoryBriefTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreateLocatedDistrictTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreatePairedDistrictStairsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\EnsureAdjacentDistrictTransitionTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DistrictInstantiationService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ListUnattachedDungeonsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\LoadStoryBriefTool;
@@ -32,6 +33,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreateDistrictSl
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\RingDistrictTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\PrepareDistrictNavigationTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\RepairDistrictLevelTransitionTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\EditDistrictHexTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ResizeRoomTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ReflowDungeonTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\InspectDistrictTool;
@@ -141,12 +143,22 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
       if ($connectors === NULL) {
         throw new \LogicException('Paired district stair authoring requires the canonical connector authority.');
       }
-      $tools[] = new CreatePairedDistrictStairsTool($roomBuild, $connectors);
+      $tools[] = new CreatePairedDistrictStairsTool($roomBuild, $connectors, $uuid);
+      if ($districtInstantiation !== NULL && $storylines !== NULL) {
+        $tools[] = new EnsureAdjacentDistrictTransitionTool(
+          $districtInstantiation,
+          $storylines,
+          $roomBuild,
+          $connectors,
+          $uuid,
+        );
+      }
       $tools[] = new RepairDistrictLevelTransitionTool($roomBuild, $uuid);
       $tools[] = new CarveDistrictCorridorTool($roomBuild);
       $tools[] = new PrepareDistrictNavigationTool($roomBuild);
       $tools[] = new RingDistrictTool($roomBuild);
     }
+    $tools[] = new EditDistrictHexTool($uuid);
     if ($generation !== NULL) {
       array_splice($tools, 11, 0, [new GenerateDungeonLayoutTool($generation)]);
     }
@@ -190,7 +202,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
     if ($draft_id === NULL) {
       throw new \LogicException('editor_gm_draft_required:dungeon_editor');
     }
-    return new DungeonEditorGmToolContext($draft_id, $profile, $this->dungeonEditor, $this->definitions);
+    return new DungeonEditorGmToolContext($draft_id, $profile, $this->dungeonEditor, $this->definitions, $scope);
   }
 
 }

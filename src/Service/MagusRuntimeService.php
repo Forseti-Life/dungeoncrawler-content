@@ -9,6 +9,25 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 final class MagusRuntimeService {
 
+  /**
+   * Magus focus spells (granted by Hybrid Study and class features).
+   * Structure mirrors BARD_FOCUS_SPELLS.
+   */
+  public const MAGUS_FOCUS_SPELLS = [
+    ['id' => 'spinning-staff', 'name' => 'Spinning Staff', 'level' => 1, 'school' => 'Evocation', 'cast' => '1 action',
+      'traditions' => ['arcane'], 'traits' => ['Arcane', 'Evocation', 'Magus'],
+      'description' => 'You spin your staff and it strikes all adjacent enemies. Make a melee Strike against each adjacent enemy using your staff. These Strikes all count toward your multiple attack penalty but each is resolved separately.'],
+    ['id' => 'shielding-strike', 'name' => 'Shielding Strike', 'level' => 1, 'school' => 'Abjuration', 'cast' => '2 actions',
+      'traditions' => ['arcane'], 'traits' => ['Arcane', 'Abjuration', 'Magus'],
+      'description' => 'You strike and immediately draw magical energy to your shield. Make a melee Strike; until the start of your next turn, your shield gains Hardness 5 in addition to its normal Hardness.'],
+    ['id' => 'force-fang', 'name' => 'Force Fang', 'level' => 1, 'school' => 'Evocation', 'cast' => '1 action',
+      'traditions' => ['arcane'], 'traits' => ['Arcane', 'Evocation', 'Force', 'Magus'],
+      'description' => 'Your unarmed Strike or weapon Strike surges with force. Make a melee Strike; it deals 1d4 extra force damage. The additional damage bypasses all damage resistances.'],
+    ['id' => 'thunderous-strike', 'name' => 'Thunderous Strike', 'level' => 1, 'school' => 'Evocation', 'cast' => '2 actions',
+      'traditions' => ['arcane'], 'traits' => ['Arcane', 'Evocation', 'Sonic', 'Magus'],
+      'description' => 'You charge your Strike with sonic energy. Make a melee Strike; on a hit the target must succeed at a Fortitude save (DC = your spell DC) or be deafened for 1 round.'],
+  ];
+
   public const HYBRID_STUDIES = [
     'inexorable-iron',
     'laughing-shadow',

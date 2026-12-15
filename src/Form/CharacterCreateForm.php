@@ -5,7 +5,7 @@ namespace Drupal\dungeoncrawler_content\Form;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Url;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterCreationService;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -14,15 +14,15 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  */
 class CharacterCreateForm extends FormBase {
 
-  protected CharacterManager $characterManager;
+  protected CharacterCreationService $characterCreation;
 
-  public function __construct(CharacterManager $character_manager) {
-    $this->characterManager = $character_manager;
+  public function __construct(CharacterCreationService $character_creation) {
+    $this->characterCreation = $character_creation;
   }
 
   public static function create(ContainerInterface $container) {
     return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_creation'),
     );
   }
 
@@ -134,7 +134,7 @@ class CharacterCreateForm extends FormBase {
       'backstory' => $form_state->getValue('backstory'),
     ];
 
-    $id = $this->characterManager->createCharacter($name, $ancestry, $class, $options);
+    $id = $this->characterCreation->createCharacter($name, $ancestry, $class, $options);
 
     $this->messenger()->addStatus($this->t('@name has entered the dungeon! A Level 1 @ancestry @class ready for adventure.', [
       '@name' => $name,

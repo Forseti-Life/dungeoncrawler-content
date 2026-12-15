@@ -33,17 +33,19 @@ const TYPE_COLORS = {
   obstacle: 0x6b7280,         // gray
 };
 
-/** Entity type z-index layers (match old hexmap getEntityRenderZIndex) */
-function getZIndex(entityType, q = 0, r = 0) {
-  const depth = r * 100 + q;
+/** Visual depth first, entity type only as a same-hex tie-breaker. */
+function getZIndex(entityType, q = 0, r = 0, visualY = null) {
+  const depth = Number.isFinite(Number(visualY)) ? Math.round(Number(visualY)) : r * 100 + q;
+  let typeRank = 0;
   switch (entityType) {
-    case 'obstacle':        return 1000 + depth;
-    case 'item':            return 2000 + depth;
+    case 'obstacle':        typeRank = 1; break;
+    case 'item':            typeRank = 2; break;
     case 'creature':
-    case 'npc':             return 3000 + depth;
-    case 'player_character': return 4000 + depth;
-    default:                return 2500 + depth;
+    case 'npc':             typeRank = 3; break;
+    case 'player_character': typeRank = 4; break;
+    default:                typeRank = 2;
   }
+  return depth * 10 + typeRank;
 }
 
 export class HexTokenRenderer {
@@ -193,7 +195,7 @@ export class HexTokenRenderer {
         token.x = token._baseX = motion.x;
         token.y = token._baseY = motion.y;
       }
-      token.zIndex = getZIndex(identity?.entityType ?? 'unknown', pos.q, pos.r);
+      token.zIndex = getZIndex(identity?.entityType ?? 'unknown', pos.q, pos.r, token.y);
       objectContainer.addChild(token);
       this._tokens.set(entity.id, token);
     }
@@ -219,7 +221,7 @@ export class HexTokenRenderer {
   _buildTokenContainer(entity, pos, render, identity) {
     const hexCanvas = this.hexCanvas;
     const hexSize = hexCanvas.config.hexSize;
-    const pixelPos = hexCanvas.axialToPixel(pos.q, pos.r, hexSize);
+    const pixelPos = hexCanvas.hexVisualPosition(pos.q, pos.r, hexSize);
 
     const container = new PIXI.Container();
     container.x = pixelPos.x;
@@ -623,8 +625,14 @@ export class HexTokenRenderer {
     if (!token) return;
     const pos = entity.getComponent?.('PositionComponent');
     if (!pos) return;
-    const { x, y } = this.hexCanvas.axialToPixel(pos.q, pos.r, this.hexCanvas.config.hexSize);
+    const { x, y } = this.hexCanvas.hexVisualPosition(pos.q, pos.r, this.hexCanvas.config.hexSize);
     const key = this._motionKey(entity);
+    token.zIndex = getZIndex(
+      entity.getComponent?.('IdentityComponent')?.entityType ?? token._entityType,
+      pos.q,
+      pos.r,
+      y,
+    );
     const previous = this._motions.get(key);
     if (previous && previous.toX === x && previous.toY === y) return;
     const distance = Math.hypot(x - token.x, y - token.y);
@@ -663,6 +671,13 @@ export class HexTokenRenderer {
       motion.y = motion.fromY + (motion.toY - motion.fromY) * eased;
       motion.token.x = motion.token._baseX = motion.x;
       motion.token.y = motion.token._baseY = motion.y;
+      motion.token.zIndex = getZIndex(
+        motion.token._entityType ?? 'unknown',
+        0,
+        0,
+        motion.token.y,
+      );
+      motion.token.parent?.sortChildren?.();
       this.bus.emit('canvas:actor-motion', { entity: motion.entity });
       if (progress === 1) this._finishMotion(key);
     }
@@ -689,7 +704,11 @@ export class HexTokenRenderer {
   showPendingMove(entity, q, r) {
     const token = this._tokens.get(entity?.id);
     if (!token) return false;
-    const position = this.hexCanvas?.axialToPixel?.(Number(q), Number(r), this.hexCanvas?.config?.hexSize);
+    const position = this.hexCanvas?.hexVisualPosition?.(
+      Number(q),
+      Number(r),
+      this.hexCanvas?.config?.hexSize,
+    );
     if (!position) return false;
 
     if (!token._pendingMoveOrigin) {

@@ -8,6 +8,7 @@ use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\DependencyInjection\ClassResolverInterface;
 use Drupal\dungeoncrawler_content\Form\CharacterCreationStepForm;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 
 /**
  * Character draft authority used by the shared editor GM surface.
@@ -36,7 +37,9 @@ class CharacterCreationGmService {
     protected AccountProxyInterface $currentUser,
     protected TimeInterface $time,
     protected UuidInterface $uuid,
-    protected CharacterManager $characterManager,
+    protected CharacterRepository $characterRepository,
+    protected CharacterCanonicalizer $characterCanonicalizer,
+    protected ActorCommandProcessor $actorCommands,
     protected AbilityScoreTracker $abilityScoreTracker,
     protected InstitutionMembershipService $institutionMembership,
     protected FactionGenerationService $factionGeneration,
@@ -157,7 +160,10 @@ class CharacterCreationGmService {
    * Canonical actor view of this draft: document, revision, findings, history.
    */
   public function inspectActor(int $character_id): array {
-    return $this->characterManager->inspectActor((string) $this->loadOwnedDraft($character_id)->uuid);
+    return $this->actorCommands->inspect(
+      (string) $this->loadOwnedDraft($character_id)->uuid,
+      $this->currentUser
+    );
   }
 
   /**
@@ -180,8 +186,8 @@ class CharacterCreationGmService {
     }
 
     return $execute
-      ? $this->characterManager->executeActorCommand($command)
-      : $this->characterManager->previewActorCommand($command);
+      ? $this->actorCommands->execute($command, $this->currentUser)
+      : $this->actorCommands->preview($command, $this->currentUser);
   }
 
   public function validateData(array $data, ?int $campaign_id = NULL, bool $include_option_details = FALSE): array {
@@ -682,7 +688,7 @@ class CharacterCreationGmService {
     }
     $class = (string) ($sanitized['class'] ?? $current_data['class'] ?? '');
     if ((!empty($sanitized['cantrips']) || !empty($sanitized['spells_first']))
-      && !$this->characterManager->resolveClassTradition($class, array_replace($current_data, $sanitized))) {
+      && !SpellCatalogService::resolveClassTradition($class, array_replace($current_data, $sanitized))) {
       throw new \InvalidArgumentException('Class spell selections require a spellcasting class.');
     }
     if (!empty($sanitized['arcane_thesis']) && $class !== 'wizard') {
@@ -692,7 +698,7 @@ class CharacterCreationGmService {
     $ancestry_for_heritage = $sanitized['ancestry'] ?? (string) ($current_data['ancestry'] ?? '');
     if (isset($sanitized['heritage']) && $ancestry_for_heritage !== '') {
       $canonical = CharacterRulesUtility::resolveAncestryCanonicalName($ancestry_for_heritage);
-      if ($canonical === '' || !CharacterManager::isValidHeritageForAncestry($canonical, $sanitized['heritage'])) {
+      if ($canonical === '' || !CharacterRulesCatalog::isValidHeritageForAncestry($canonical, $sanitized['heritage'])) {
         throw new \InvalidArgumentException('The heritage does not belong to the selected ancestry.', 422);
       }
     }
@@ -732,7 +738,7 @@ class CharacterCreationGmService {
    * Load a draft record owned by the current user.
    */
   private function loadOwnedDraft(int $character_id): object {
-    $record = $this->characterManager->loadCharacter($character_id);
+    $record = $this->characterRepository->loadCharacter($character_id);
     $is_admin = $this->currentUser->hasPermission('administer dungeoncrawler content');
     if (!$record || ((int) $record->uid !== (int) $this->currentUser->id() && !$is_admin)) {
       throw new \UnexpectedValueException('Character draft not found or access denied.');
@@ -748,7 +754,7 @@ class CharacterCreationGmService {
       $data = json_decode((string) $record->character_data, TRUE);
       $canonical = is_array($data['basicInfo'] ?? NULL) && is_array($data['resources'] ?? NULL) && is_array($data['defenses'] ?? NULL);
       $form_data = $canonical ? $data : (is_array($data['wizard'] ?? NULL) ? $data['wizard'] : $data);
-      return $this->characterManager->canonicalizeCharacterData(is_array($form_data) ? $form_data : []);
+      return $this->characterCanonicalizer->canonicalizeCharacterData(is_array($form_data) ? $form_data : []);
     }
 
     return [

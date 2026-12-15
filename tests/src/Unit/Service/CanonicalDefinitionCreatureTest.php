@@ -8,8 +8,9 @@ use Drupal\Core\Database\Schema;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
@@ -507,7 +508,8 @@ final class CanonicalDefinitionCreatureTest extends TestCase {
     $snapshot = $definitions->placementSnapshot('actor', 'guide');
     $mirror = new ActorDefinitionMirror(
       $this->createMock(Connection::class),
-      $this->createMock(CharacterManager::class),
+      $this->createMock(CharacterRepository::class),
+      $this->createMock(ActorCommandProcessor::class),
       $definitions,
     );
     \Drupal::getContainer()->set('dungeoncrawler_content.actor_definition_mirror', $mirror);
@@ -626,7 +628,12 @@ final class CanonicalDefinitionCreatureTest extends TestCase {
       'character_data' => json_encode($stored, JSON_THROW_ON_ERROR), 'changed' => 1,
     ])->execute();
     $definitions = new CanonicalDefinitionService($db, new DefinitionSchemaValidator());
-    $mirror = new ActorDefinitionMirror($db, $this->createMock(CharacterManager::class), $definitions);
+    $mirror = new ActorDefinitionMirror(
+      $db,
+      $this->createMock(CharacterRepository::class),
+      $this->createMock(ActorCommandProcessor::class),
+      $definitions
+    );
     $container = new ContainerBuilder();
     $container->set('dungeoncrawler_content.actor_definition_mirror', $mirror);
     \Drupal::setContainer($container);

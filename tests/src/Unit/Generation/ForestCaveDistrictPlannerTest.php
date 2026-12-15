@@ -1,0 +1,179 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\Tests\dungeoncrawler_content\Unit\Generation;
+
+use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+
+#[Group('dungeoncrawler_content')]
+#[Group('generation')]
+final class ForestCaveDistrictPlannerTest extends TestCase {
+
+  public function testForestIsDeterministicAndRequiredCellsRemainTraversable(): void {
+    $entrance = H3SpatialHelper::latLngToH3Index(0.0, 0.0, 14);
+    $footprint = H3SpatialHelper::h3GridDisk($entrance, 6);
+    $transitions = [$footprint[20], $footprint[80]];
+    $original = $footprint;
+    $plan = ForestCaveDistrictPlanner::plan($footprint, $entrance, $transitions, 'forest-seed', 0);
+    $this->assertSame($original, $footprint);
+    $this->assertSame($plan, ForestCaveDistrictPlanner::plan(array_reverse($footprint), $entrance, array_reverse($transitions), 'forest-seed', 0));
+    $this->assertNotSame($plan, ForestCaveDistrictPlanner::plan($footprint, $entrance, $transitions, 'other-seed', 0));
+    $this->assertSame('forest', $plan['profile']);
+    $this->assertCount(count($footprint), $plan['cells']);
+    $this->assertNotEmpty($plan['obstacles']);
+    foreach ($plan['cells'] as $cell) {
+      $this->assertSame(['terrain_type' => 'dirt', 'passable' => TRUE, 'role' => 'ground'], array_diff_key($cell, ['h3_index' => TRUE]));
+    }
+    $blocked = array_fill_keys(array_column($plan['obstacles'], 'h3_index'), TRUE);
+    $this->assertSame([], array_values(array_intersect(array_keys($blocked), $plan['protected_cells'])));
+    foreach ($plan['obstacles'] as $obstacle) {
+      $this->assertSame('obstacle', $obstacle['family']);
+      $this->assertSame('custom', $obstacle['category']);
+      $this->assertFalse($obstacle['passable']);
+      $this->assertNotEmpty($obstacle['description']);
+    }
+    $open = array_diff($footprint, array_keys($blocked));
+    $reachable = $this->reachable($entrance, $open);
+    $this->assertCount(count($open), $reachable);
+    foreach ([$entrance, ...$transitions] as $required) {
+      $this->assertArrayHasKey($required, $reachable);
+    }
+  }
+
+  public function testCaveAllTraversableCellsArePhysicallyConnected(): void {
+    $entrance = H3SpatialHelper::latLngToH3Index(37.7749, -122.4194, 14);
+    $footprint = H3SpatialHelper::h3GridDisk($entrance, 7);
+    $transitions = [$footprint[30], $footprint[100]];
+    $plan = ForestCaveDistrictPlanner::plan($footprint, $entrance, $transitions, 'cave-seed', -2);
+    $this->assertSame($plan, ForestCaveDistrictPlanner::plan(array_reverse($footprint), $entrance, array_reverse($transitions), 'cave-seed', -2));
+    $this->assertSame('cave', $plan['profile']);
+    $this->assertSame([], $plan['obstacles']);
+    $roles = array_column($plan['cells'], 'role');
+    $this->assertContains('chamber', $roles);
+    $this->assertContains('corridor', $roles);
+    $this->assertContains('wall', $roles);
+    $open = [];
+    foreach ($plan['cells'] as $cell) {
+      $this->assertSame($cell['role'] !== 'wall', $cell['passable']);
+      $this->assertSame($cell['passable'] ? 'rough_stone' : 'wall', $cell['terrain_type']);
+      if ($cell['passable']) {
+        $open[] = $cell['h3_index'];
+      }
+    }
+    $reachable = $this->reachable($entrance, $open);
+    $this->assertCount(count($open), $reachable);
+    foreach ($transitions as $cell) {
+      $this->assertArrayHasKey($cell, $reachable);
+    }
+  }
+
+  public function testRealFullDistrictAndPentagon(): void {
+    $anchor = H3SpatialHelper::latLngToH3Index(0.0, 0.0, 14);
+    $district = H3SpatialHelper::districtTacticalCells($anchor);
+    $plan = ForestCaveDistrictPlanner::plan($district, $anchor, [$district[0], end($district)], 'full', -1);
+    $this->assertCount(count($district), $plan['cells']);
+    $open = array_column(array_filter($plan['cells'], static fn(array $cell): bool => $cell['passable']), 'h3_index');
+    $this->assertCount(count($open), $this->reachable($anchor, $open));
+
+    $pentagon = '8e0800000000007';
+    $disk = H3SpatialHelper::h3GridDisk($pentagon, 2);
+    $plan = ForestCaveDistrictPlanner::plan($disk, $pentagon, [end($disk)], 'pentagon', -1);
+    $open = array_column(array_filter($plan['cells'], static fn(array $cell): bool => $cell['passable']), 'h3_index');
+    $this->assertCount(count($open), $this->reachable($pentagon, $open));
+  }
+
+  public function testSingleCellFootprintRemainsTraversable(): void {
+    $cell = H3SpatialHelper::latLngToH3Index(0.0, 0.0, 14);
+    foreach ([0, -1] as $level) {
+      $plan = ForestCaveDistrictPlanner::plan([$cell], $cell, [$cell], 'seed', $level);
+      $this->assertTrue($plan['cells'][0]['passable']);
+      $this->assertSame([], $plan['obstacles']);
+    }
+  }
+
+  public function testInvalidInputsFailRatherThanInventingConnectivity(): void {
+    $cell = H3SpatialHelper::latLngToH3Index(0.0, 0.0, 14);
+    $disk = H3SpatialHelper::h3GridDisk($cell, 2);
+    $far = end($disk);
+    $wrong_resolution = H3SpatialHelper::h3CellParent($cell, 13);
+    $cases = [
+      [[], $cell, [], 'seed', 0],
+      [array_fill(0, 2402, $cell), $cell, [], 'seed', 0],
+      [[$cell, $cell], $cell, [], 'seed', 0],
+      [[$cell], $cell, [$cell, $cell], 'seed', 0],
+      [[$cell], $cell, [$far], 'seed', 0],
+      [[$cell, $far], $cell, [], 'seed', 0],
+      [[$wrong_resolution], $wrong_resolution, [], 'seed', 0],
+      [[strtoupper($cell)], strtoupper($cell), [], 'seed', 0],
+      [['8e0000000000000'], '8e0000000000000', [], 'seed', 0],
+      [[$cell], $cell, [], '', 0],
+      [[$cell], $cell, [], 'seed', 1],
+    ];
+    foreach ($cases as $arguments) {
+      try {
+        ForestCaveDistrictPlanner::plan(...$arguments);
+        $this->fail('Invalid planner inputs must fail.');
+      }
+      catch (\InvalidArgumentException $exception) {
+        $this->assertNotSame('', $exception->getMessage());
+      }
+    }
+  }
+
+  public function testDownwardPolicyIsStableScopedAndBounded(): void {
+    $cell = H3SpatialHelper::latLngToH3Index(0.0, 0.0, 10);
+    $results = [];
+    for ($i = 0; $i < 1000; $i++) {
+      $results[] = ForestCaveDistrictPlanner::proposesDownward('campaign-' . $i, 'world', $cell, 0);
+    }
+    $count = count(array_filter($results));
+    $this->assertGreaterThan(20, $count);
+    $this->assertLessThan(80, $count);
+    $this->assertSame($results[23], ForestCaveDistrictPlanner::proposesDownward('campaign-23', 'world', $cell, 0));
+    $this->assertNotSame(
+      $results,
+      array_map(static fn(int $i): bool => ForestCaveDistrictPlanner::proposesDownward('campaign-' . $i, 'other-world', $cell, 0), range(0, 999))
+    );
+    $this->assertNotSame(
+      $results,
+      array_map(static fn(int $i): bool => ForestCaveDistrictPlanner::proposesDownward('campaign-' . $i, 'world', $cell, -1), range(0, 999))
+    );
+    $other_cell = H3SpatialHelper::h3GridDisk($cell, 1)[1];
+    $this->assertNotSame(
+      $results,
+      array_map(static fn(int $i): bool => ForestCaveDistrictPlanner::proposesDownward('campaign-' . $i, 'world', $other_cell, 0), range(0, 999))
+    );
+    $positive = array_map(static fn(int $i): bool => ForestCaveDistrictPlanner::proposesDownward('campaign-' . $i, 'world', $cell, 1), range(0, 999));
+    $this->assertNotSame($results, $positive);
+    $this->assertContains(TRUE, $positive);
+    $this->expectException(\InvalidArgumentException::class);
+    ForestCaveDistrictPlanner::proposesDownward(' ', 'world', $cell, 0);
+  }
+
+  /**
+   * @param list<string> $open
+   * @return array<string, bool>
+   */
+  private function reachable(string $start, array $open): array {
+    $set = array_fill_keys($open, TRUE);
+    if (!isset($set[$start])) {
+      return [];
+    }
+    $seen = [$start => TRUE];
+    $queue = [$start];
+    for ($i = 0; $i < count($queue); $i++) {
+      foreach (array_slice(H3SpatialHelper::h3GridDisk($queue[$i], 1), 1) as $neighbor) {
+        if (isset($set[$neighbor]) && !isset($seen[$neighbor])) {
+          $seen[$neighbor] = TRUE;
+          $queue[] = $neighbor;
+        }
+      }
+    }
+    return $seen;
+  }
+
+}

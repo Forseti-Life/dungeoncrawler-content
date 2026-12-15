@@ -5,7 +5,8 @@ namespace Drupal\dungeoncrawler_content\Form;
 use Drupal\Core\Form\ConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Url;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -14,16 +15,19 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 class CharacterDeleteForm extends ConfirmFormBase {
 
-  protected CharacterManager $characterManager;
+  protected CharacterRepository $characterRepository;
+  protected ActorCommandProcessor $actorCommands;
   protected ?object $character = NULL;
 
-  public function __construct(CharacterManager $character_manager) {
-    $this->characterManager = $character_manager;
+  public function __construct(CharacterRepository $character_repository, ActorCommandProcessor $actor_commands) {
+    $this->characterRepository = $character_repository;
+    $this->actorCommands = $actor_commands;
   }
 
   public static function create(ContainerInterface $container) {
     return new static(
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
+      $container->get('dungeoncrawler_content.actor_command_processor'),
     );
   }
 
@@ -61,8 +65,8 @@ class CharacterDeleteForm extends ConfirmFormBase {
   }
 
   public function buildForm(array $form, FormStateInterface $form_state, ?int $character_id = NULL) {
-    $this->character = $this->characterManager->loadCharacter($character_id);
-    if (!$this->character || !$this->characterManager->isOwner($this->character)) {
+    $this->character = $this->characterRepository->loadCharacter($character_id);
+    if (!$this->character || !$this->characterRepository->isOwner($this->character)) {
       throw new NotFoundHttpException();
     }
 
@@ -71,7 +75,7 @@ class CharacterDeleteForm extends ConfirmFormBase {
 
   public function submitForm(array &$form, FormStateInterface $form_state) {
     $campaign_id = (int) $this->character->campaign_id;
-    $receipt = $this->characterManager->executeActorCommand([
+    $receipt = $this->actorCommands->execute([
       'contract_version' => 'actor-command-v1',
       'command_id' => \Drupal::service('uuid')->generate(),
       'target' => ['actor_uuid' => $this->character->uuid] + ($campaign_id > 0
@@ -80,7 +84,7 @@ class CharacterDeleteForm extends ConfirmFormBase {
       'type' => 'actor.delete',
       'base_revision' => (int) $this->character->version,
       'payload' => [],
-    ]);
+    ], $this->currentUser());
 
     if (empty($receipt['committed'])) {
       $this->messenger()->addError($this->t('Unable to delete %name: @reason @next', [

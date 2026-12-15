@@ -96,7 +96,7 @@ class LanguageService {
       return [];
     }
 
-    // Get from CharacterManager ANCESTRIES constant
+    // Read from the canonical character rules catalog.
     $ancestries = CharacterRulesCatalog::ANCESTRIES;
     $canonical = CharacterRulesUtility::resolveAncestryCanonicalName($ancestry);
     

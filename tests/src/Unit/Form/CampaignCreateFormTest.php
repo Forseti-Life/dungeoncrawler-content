@@ -65,4 +65,33 @@ class CampaignCreateFormTest extends UnitTestCase {
     $this->assertArrayHasKey('theme', $retired->getErrors());
   }
 
+  public function testGeneratedForestCampaignIsNotSelectable(): void {
+    $schemas = $this->createMock(SchemaLoader::class);
+    $schemas->method('validateCampaignData')->willReturn(['valid' => TRUE, 'errors' => []]);
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(1700000000);
+    $form = new CampaignCreateForm(
+      $this->createMock(Connection::class),
+      $this->createMock(UuidInterface::class),
+      $time,
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(CampaignClockService::class),
+      $schemas,
+      $this->createMock(CampaignInitializationService::class),
+      $this->createMock(CampaignNameGeneratorService::class),
+      $this->createMock(StorylineManagerService::class),
+    );
+    $form->setStringTranslation($this->getStringTranslationStub());
+    $state = new FormState();
+    $state->setValue('theme', 'forest_cave');
+    $built = $form->buildForm([], $state);
+    $this->assertArrayNotHasKey('forest_cave', $built['theme']['#options']);
+    $this->assertArrayNotHasKey('forest_world_id', $built);
+    $this->assertArrayNotHasKey('forest_district_h3', $built);
+    $this->assertArrayNotHasKey('forest_seed', $built);
+    $this->assertArrayNotHasKey('forest_party_level', $built);
+    $form->validateForm($built, $state);
+    $this->assertArrayHasKey('theme', $state->getErrors());
+  }
+
 }

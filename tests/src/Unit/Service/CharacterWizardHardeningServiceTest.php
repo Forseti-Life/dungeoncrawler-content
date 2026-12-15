@@ -7,7 +7,6 @@ use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterWizardHardeningService;
 use PHPUnit\Framework\TestCase;
 
@@ -20,7 +19,6 @@ class CharacterWizardHardeningServiceTest extends TestCase {
 
   private function buildService(): CharacterWizardHardeningService {
     return new CharacterWizardHardeningService(
-      $this->createMock(CharacterManager::class),
       $this->createMock(Connection::class),
       $this->createMock(CampaignCharacterRuntimeResolverService::class),
       $this->createMock(TimeInterface::class),
@@ -96,7 +94,6 @@ class CharacterWizardHardeningServiceTest extends TestCase {
       ->willReturn(['id' => 8204]);
     $resolver->expects($this->never())->method('ensureCanonicalLibraryFollowerDataset');
     $service = new CharacterWizardHardeningService(
-      $this->createMock(CharacterManager::class),
       $database,
       $resolver,
       $this->createMock(TimeInterface::class),

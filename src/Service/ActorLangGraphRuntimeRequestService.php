@@ -45,12 +45,7 @@ class ActorLangGraphRuntimeRequestService {
       ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
-    $actor_rows = $this->database->select('dc_campaign_actor_runtime_state', 'a')
-      ->fields('a', ['actor_instance_id', 'entity_payload'])
-      ->condition('a.campaign_id', $campaign_id)
-      ->condition('a.room_id', $room_id)
-      ->execute()
-      ->fetchAll();
+    $actor_rows = $this->loadActorPayloadRows($campaign_id, $room_id);
     $runtime_available = $this->runtimeControlPlaneAvailable();
     $speaker_refs = [strtolower(trim($speaker_actor_id))];
     foreach ($actor_rows as $actor_row) {
@@ -162,13 +157,8 @@ class ActorLangGraphRuntimeRequestService {
     if ($campaign_id <= 0 || $encounter_id <= 0 || trim($actor_instance_id) === '') {
       throw new \InvalidArgumentException('actor_runtime_encounter_turn_context_invalid');
     }
-    $row = $this->database->select('dc_campaign_actor_runtime_state', 'a')
-      ->fields('a', ['entity_payload'])
-      ->condition('a.campaign_id', $campaign_id)
-      ->condition('a.actor_instance_id', $actor_instance_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
+    $rows = $this->loadActorPayloadRows($campaign_id, NULL, $actor_instance_id);
+    $row = $rows[0] ?? NULL;
     if (!is_array($row)) {
       throw new \RuntimeException('actor_runtime_actor_not_found:' . $actor_instance_id);
     }
@@ -221,6 +211,52 @@ class ActorLangGraphRuntimeRequestService {
         ]
       ),
     ];
+  }
+
+  /**
+   * @return array<int, array<string, mixed>>
+   */
+  private function loadActorPayloadRows(
+    int $campaign_id,
+    ?string $room_id,
+    ?string $actor_instance_id = NULL,
+  ): array {
+    $query = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', [
+        'instance_id', 'position_h3', 'position_world_id',
+        'position_level_id', 'state_data',
+      ])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('is_active', 1);
+    if ($actor_instance_id !== NULL) {
+      $query->condition('instance_id', $actor_instance_id);
+    }
+    $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $resolver = new NativeRoomPositionResolver($this->database);
+    $payloads = [];
+    foreach ($rows as $row) {
+      $h3 = trim((string) ($row['position_h3'] ?? ''));
+      $world_id = trim((string) ($row['position_world_id'] ?? ''));
+      if ($room_id !== NULL) {
+        if ($h3 === '' || $world_id === '') {
+          continue;
+        }
+        $position = $resolver->findTuple(
+          $campaign_id,
+          $world_id,
+          (int) ($row['position_level_id'] ?? 0),
+          $h3,
+        );
+        if (!is_array($position) || (string) $position['room_id'] !== $room_id) {
+          continue;
+        }
+      }
+      $payloads[] = [
+        'actor_instance_id' => (string) ($row['instance_id'] ?? ''),
+        'entity_payload' => (string) ($row['state_data'] ?? '{}'),
+      ];
+    }
+    return $payloads;
   }
 
   /**

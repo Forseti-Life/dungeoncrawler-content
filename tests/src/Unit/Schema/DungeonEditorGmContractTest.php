@@ -104,6 +104,7 @@ class DungeonEditorGmContractTest extends TestCase {
     'apply_dungeon_commands',
     'publish_dungeon_version',
     'decide_dungeon_warnings',
+    'edit_district_hex',
   ];
 
   private function root(): string {
@@ -209,6 +210,7 @@ class DungeonEditorGmContractTest extends TestCase {
     $this->assertArrayHasKey('prepare_district_navigation', $by_name, 'The GM can carve district access and block remaining ground in one operation.');
     $this->assertArrayHasKey('create_district_slope_set', $by_name, 'The GM can author a connected stair profile on district ground.');
     $this->assertArrayHasKey('create_located_district', $by_name, 'The GM can claim a free canonical world-layer cell and attach its district to a storyline.');
+    $this->assertArrayHasKey('ensure_adjacent_district_transition', $by_name, 'The GM can create or reuse an adjacent level, bind it, and connect it in one action.');
     $this->assertArrayHasKey('create_paired_district_stairs', $by_name, 'The GM can author matching five-cell stairs between adjacent district layers.');
     $this->assertArrayHasKey('repair_district_level_transition', $by_name, 'The GM can repair the level missing canonical stairs.');
     $slope_arguments = array_column($by_name['create_district_slope_set']['arguments'], NULL, 'name');

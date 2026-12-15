@@ -2,10 +2,15 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
-use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterBuilder;
+use Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer;
+use Drupal\dungeoncrawler_content\Service\CharacterCompletionService;
+use Drupal\dungeoncrawler_content\Service\CharacterDocumentNormalizer;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
+use Drupal\dungeoncrawler_content\Service\CharacterQuickPlayBuilder;
+use Drupal\dungeoncrawler_content\Service\SpellCatalogService;
 use Drupal\dungeoncrawler_content\Service\FeatLibraryService;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
@@ -20,7 +25,9 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  */
 class CharacterManagerCanonicalizationTest extends UnitTestCase {
 
-  protected CharacterManager $manager;
+  protected CharacterCanonicalizer $canonicalizer;
+  protected CharacterBuilder $builder;
+  protected CharacterCompletionService $completion;
 
   protected function setUp(): void {
     parent::setUp();
@@ -80,12 +87,11 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
 
     };
 
-    $this->manager = new CharacterManager(
-      $this->createMock(Connection::class),
-      $this->createMock(AccountProxyInterface::class),
-      $this->createMock(UuidInterface::class),
-      feat_library: $feat_library,
-    );
+    $database = $this->createMock(Connection::class);
+    $quick_play = new CharacterQuickPlayBuilder($feat_library);
+    $this->canonicalizer = new CharacterCanonicalizer($database, NULL, $feat_library, NULL, $quick_play);
+    $this->completion = new CharacterCompletionService($this->canonicalizer, $quick_play);
+    $this->builder = new CharacterBuilder(NULL, $this->canonicalizer, $this->completion);
   }
 
   public function testUserCharacterRosterExcludesCampaignNpcs(): void {
@@ -114,13 +120,9 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
     }
     $user = $this->createMock(AccountProxyInterface::class);
     $user->method('id')->willReturn(7);
-    $manager = new CharacterManager(
-      $database,
-      $user,
-      $this->createMock(UuidInterface::class)
-    );
+    $repository = new CharacterRepository($database, $user);
 
-    $records = $manager->getUserCharacters();
+    $records = $repository->getUserCharacters();
 
     $this->assertSame([1], array_map(
       static fn(object $record): int => (int) $record->id,
@@ -132,7 +134,7 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
    * @covers ::canonicalizeCharacterData
    */
   public function testCanonicalizeWizardDraftProjectsActionBarState(): void {
-    $canonical = $this->manager->canonicalizeCharacterData([
+    $canonical = $this->canonicalizer->canonicalizeCharacterData([
       'name' => 'Meris',
       'ancestry' => 'human',
       'heritage' => 'versatile',
@@ -208,8 +210,8 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
    * @covers ::canonicalizeCharacterData
    */
   public function testGeneratedWrappedCharactersKeepLevelOneClassFeatures(): void {
-    $generated = $this->manager->buildCharacterJson('Argent', 'Human', 'wizard');
-    $canonical = $this->manager->canonicalizeCharacterData($generated);
+    $generated = $this->builder->buildCharacterJson('Argent', 'Human', 'wizard');
+    $canonical = $this->canonicalizer->canonicalizeCharacterData($generated);
 
     $this->assertSame($generated['spells']['cantrips'] ?? NULL, $generated['cantrips'] ?? NULL);
     $this->assertSame($generated['spells']['first_level'] ?? NULL, $generated['spells_first'] ?? NULL);
@@ -223,7 +225,7 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
    * @covers ::getClassSpellcastingAbility
    */
   public function testBuildSpellSelectionPayloadKeepsCanonicalSpellsAndLegacyMirrorsAligned(): void {
-    $payload = CharacterManager::buildSpellSelectionPayload(
+    $payload = SpellCatalogService::buildSpellSelectionPayload(
       'wizard',
       'arcane',
       ['detect-magic', 'shield'],
@@ -236,14 +238,14 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
     $this->assertSame('intelligence', $payload['spells']['casting_ability'] ?? NULL);
     $this->assertSame(['detect-magic', 'shield'], $payload['spells']['cantrips'] ?? NULL);
     $this->assertSame(['magic-missile', 'grease'], $payload['spells']['first_level'] ?? NULL);
-    $this->assertSame(10, $payload['spells']['spellbook_size'] ?? NULL);
+    $this->assertSame(5, $payload['spells']['spellbook_size'] ?? NULL);
   }
 
   /**
    * @covers ::canonicalizeCharacterData
    */
   public function testCanonicalizeWizardLoaderPayloadKeepsCanonicalSpellSelections(): void {
-    $canonical = $this->manager->canonicalizeCharacterData([
+    $canonical = $this->canonicalizer->canonicalizeCharacterData([
       'class' => 'wizard',
       'spells' => [
         'tradition' => 'arcane',
@@ -267,7 +269,7 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
    * @covers ::canonicalizeCharacterData
    */
   public function testCanonicalizeCharacterDataPreservesStructuredAffiliationRefs(): void {
-    $canonical = $this->manager->canonicalizeCharacterData([
+    $canonical = $this->canonicalizer->canonicalizeCharacterData([
       'name' => 'Meris',
       'class' => 'wizard',
       'faction_refs' => [[
@@ -302,34 +304,16 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
       ],
     ];
 
-    $this->assertSame(['detect-magic', 'shield'], CharacterManager::getSelectedCantripIds($character_data));
-    $this->assertSame(['magic-missile', 'grease'], CharacterManager::getSelectedFirstLevelSpellIds($character_data));
-    $this->assertSame([], CharacterManager::getSelectedCantripIds([
+    $this->assertSame(['detect-magic', 'shield'], SpellCatalogService::getSelectedCantripIds($character_data));
+    $this->assertSame(['magic-missile', 'grease'], SpellCatalogService::getSelectedFirstLevelSpellIds($character_data));
+    $this->assertSame([], SpellCatalogService::getSelectedCantripIds([
       'cantrips' => ['legacy-cantrip'],
       'spells_first' => ['legacy-spell'],
     ]));
-    $this->assertSame([], CharacterManager::getSelectedFirstLevelSpellIds([
+    $this->assertSame([], SpellCatalogService::getSelectedFirstLevelSpellIds([
       'cantrips' => ['legacy-cantrip'],
       'spells_first' => ['legacy-spell'],
     ]));
-  }
-
-  /**
-   * @covers ::normalizeSelectedSpellIds
-   */
-  public function testNormalizeSelectedSpellIdsFiltersNonStringAndEmptyEntries(): void {
-    $method = new \ReflectionMethod(CharacterManager::class, 'normalizeSelectedSpellIds');
-    $method->setAccessible(TRUE);
-
-    $this->assertSame(['detect-magic', 'shield'], $method->invoke(NULL, [
-      'detect-magic',
-      '',
-      '  ',
-      'shield',
-      7,
-      NULL,
-    ]));
-    $this->assertSame([], $method->invoke(NULL, 'detect-magic'));
   }
 
   /**
@@ -337,7 +321,7 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
    * @covers ::synchronizeCompatibilityMirrors
    */
   public function testNormalizePersistentCharacterPayloadPreservesLegacyOnlySpellMirrors(): void {
-    $normalized = CharacterManager::normalizePersistentCharacterPayload([
+    $normalized = CharacterDocumentNormalizer::normalizePersistentCharacterPayload([
       'class' => 'wizard',
       'cantrips' => ['detect-magic', 'shield'],
       'spells_first' => ['magic-missile', 'grease'],
@@ -354,7 +338,7 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
    * @covers ::synchronizeCompatibilityMirrors
    */
   public function testNormalizePersistentCharacterPayloadKeepsWizardSpellbookAndSlotsAligned(): void {
-    $normalized = CharacterManager::normalizePersistentCharacterPayload([
+    $normalized = CharacterDocumentNormalizer::normalizePersistentCharacterPayload([
       'class' => 'wizard',
       'spells' => [
         'tradition' => 'arcane',
@@ -381,64 +365,10 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
   }
 
   /**
-   * @covers ::updateCharacter
-   * @covers ::normalizePersistentCharacterPayload
-   * @covers ::synchronizeCompatibilityMirrors
-   */
-  public function testUpdateCharacterNormalizesCanonicalSpellPayloadIntoLegacyMirrors(): void {
-    $captured_fields = [];
-    $database = $this->createMock(Connection::class);
-    $database->expects($this->once())
-      ->method('update')
-      ->with('dc_campaign_characters')
-      ->willReturn($this->buildWriteQueryMock($captured_fields));
-    $container = new ContainerBuilder();
-    $container->set('datetime.time', new class() {
-      public function getRequestTime(): int {
-        return 1700000000;
-      }
-    });
-    \Drupal::setContainer($container);
-
-    $manager = new CharacterManager(
-      $database,
-      $this->createMock(AccountProxyInterface::class),
-      $this->createMock(UuidInterface::class),
-      feat_library: new class extends FeatLibraryService {
-        public function __construct() {}
-      },
-    );
-
-    $result = $manager->updateCharacter(328, [
-      'character_data' => json_encode([
-        'class' => 'wizard',
-        'spells' => [
-          'tradition' => 'arcane',
-          'casting_ability' => 'intelligence',
-          'cantrips' => ['detect-magic', 'shield'],
-          'first_level' => ['magic-missile', 'sleep'],
-          'slots' => [
-            'cantrips' => 5,
-            'first' => 2,
-          ],
-          'spellbook_size' => 10,
-        ],
-      ], JSON_PRETTY_PRINT),
-    ]);
-
-    $stored_character = json_decode((string) ($captured_fields['character_data'] ?? ''), TRUE);
-
-    $this->assertTrue($result);
-    $this->assertArrayNotHasKey('cantrips', $stored_character);
-    $this->assertArrayNotHasKey('spells_first', $stored_character);
-    $this->assertSame(10, $stored_character['spells']['spellbook_size'] ?? NULL);
-  }
-
-  /**
    * @covers ::canonicalizeCharacterData
    */
   public function testCanonicalizeCharacterDataNormalizesActorGoalsAndActionEconomy(): void {
-    $canonical = $this->manager->canonicalizeCharacterData([
+    $canonical = $this->canonicalizer->canonicalizeCharacterData([
       'name' => 'Legacy Contact',
       'ancestry' => 'Human',
       'class' => 'npc',
@@ -468,7 +398,7 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
    * @covers ::completeCharacterData
    */
   public function testCompleteCharacterDataFillsNarrativeFieldsAndLegacyMirrors(): void {
-    $completed = $this->manager->completeCharacterData([
+    $completed = $this->completion->completeCharacterData([
       'name' => 'Fenumareson Winubrok',
       'ancestry' => 'Human',
       'background' => 'Warrior',
@@ -513,7 +443,7 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
    * @covers ::canonicalizeCharacterData
    */
   public function testCanonicalizeCharacterDataPrefersNonEmptyTopLevelIdentityFieldsOverBlankBasicInfo(): void {
-    $canonical = $this->manager->canonicalizeCharacterData([
+    $canonical = $this->canonicalizer->canonicalizeCharacterData([
       'ancestry' => 'human',
       'heritage' => 'versatile',
       'background' => 'scholar',

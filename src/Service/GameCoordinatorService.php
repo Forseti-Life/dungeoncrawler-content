@@ -5,6 +5,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Geometry\DistrictSurfaceLocator;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Statement\FetchAs;
 use Drupal\Core\File\FileUrlGeneratorInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Psr\Log\LoggerInterface;
@@ -127,10 +128,8 @@ class GameCoordinatorService {
   protected RuntimeGraphAssemblerService $runtimeGraphAssembler;
   protected CampaignRuntimeStateStore $campaignRuntimeStateStore;
   protected CampaignRuntimeMutationService $campaignRuntimeMutationService;
-  protected ActorRuntimeStateStore $actorRuntimeStateStore;
   protected RoomRuntimeStateStore $roomRuntimeStateStore;
   protected ConnectionRuntimeStateStore $connectionRuntimeStateStore;
-  protected ActorRuntimeMutationService $actorRuntimeMutationService;
   protected RoomRuntimeMutationService $roomRuntimeMutationService;
   protected ConnectionRuntimeMutationService $connectionRuntimeMutationService;
   protected RoomStateService $roomStateService;
@@ -215,10 +214,8 @@ class GameCoordinatorService {
     RuntimeGraphAssemblerService $runtime_graph_assembler,
     CampaignRuntimeStateStore $campaign_runtime_state_store,
     CampaignRuntimeMutationService $campaign_runtime_mutation_service,
-    ActorRuntimeStateStore $actor_runtime_state_store,
     RoomRuntimeStateStore $room_runtime_state_store,
     ConnectionRuntimeStateStore $connection_runtime_state_store,
-    ActorRuntimeMutationService $actor_runtime_mutation_service,
     RoomRuntimeMutationService $room_runtime_mutation_service,
     ConnectionRuntimeMutationService $connection_runtime_mutation_service,
     EncounterStateService $encounter_state,
@@ -242,10 +239,8 @@ class GameCoordinatorService {
     $this->runtimeGraphAssembler = $runtime_graph_assembler;
     $this->campaignRuntimeStateStore = $campaign_runtime_state_store;
     $this->campaignRuntimeMutationService = $campaign_runtime_mutation_service;
-    $this->actorRuntimeStateStore = $actor_runtime_state_store;
     $this->roomRuntimeStateStore = $room_runtime_state_store;
     $this->connectionRuntimeStateStore = $connection_runtime_state_store;
-    $this->actorRuntimeMutationService = $actor_runtime_mutation_service;
     $this->roomRuntimeMutationService = $room_runtime_mutation_service;
     $this->connectionRuntimeMutationService = $connection_runtime_mutation_service;
     $this->roomStateService = $room_state_service;
@@ -1518,26 +1513,14 @@ class GameCoordinatorService {
       }
     }
 
-    foreach ($this->actorRuntimeStateStore->loadActorEntities($campaign_id) as $entity) {
-      if (!is_array($entity)) {
-        continue;
-      }
-      $entity_instance_id = trim((string) (
-        $entity['entity_instance_id']
-        ?? $entity['instance_id']
-        ?? $entity['id']
-        ?? $entity['entity_ref']['content_id']
-        ?? ''
-      ));
-      if ($entity_instance_id !== $actor_id) {
-        continue;
-      }
-
-      $name = trim((string) ($entity['state']['metadata']['display_name'] ?? ($entity['name'] ?? '')));
-      return $name !== '' ? $name : $actor_id;
-    }
-
-    return $actor_id;
+    $name = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['name'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('instance_id', $actor_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
+    return is_string($name) && trim($name) !== '' ? trim($name) : $actor_id;
   }
 
   /**
@@ -1548,41 +1531,27 @@ class GameCoordinatorService {
       return NULL;
     }
 
-    $entities = $this->actorRuntimeStateStore->loadActorEntities($campaign_id);
-    if ($entities === []) {
-      return NULL;
-    }
-
     $exact_matches = [];
     $source_matches = [];
-    foreach ($entities as $entity) {
-      if (!is_array($entity)) {
-        continue;
-      }
-
-      $instance_id = trim((string) (
-        $entity['state']['metadata']['runtime_entity_id']
-        ?? $entity['entity_instance_id']
-        ?? $entity['instance_id']
-        ?? $entity['id']
-        ?? ''
-      ));
+    $rows = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id', 'character_id', 'source_character_id', 'instance_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('is_active', 1)
+      ->execute()
+      ->fetchAll(FetchAs::Associative);
+    foreach ($rows as $row) {
+      $instance_id = trim((string) ($row['instance_id'] ?? ''));
       if ($instance_id === '') {
         continue;
       }
-      if ((int) ($entity['state']['metadata']['campaign_character_id'] ?? 0) === $character_id) {
+      if ((int) ($row['id'] ?? 0) === $character_id) {
         $exact_matches[$instance_id] = TRUE;
         continue;
       }
 
       $candidate_character_ids = [
-        $entity['state']['metadata']['source_character_id'] ?? NULL,
-        $entity['state']['metadata']['character_id'] ?? NULL,
-        $entity['character_id'] ?? NULL,
-        $entity['source_character_id'] ?? NULL,
-        $entity['state']['character_id'] ?? NULL,
-        $entity['entity_ref']['character_id'] ?? NULL,
-        $entity['entity_ref']['content_id'] ?? NULL,
+        $row['character_id'] ?? NULL,
+        $row['source_character_id'] ?? NULL,
       ];
       foreach ($candidate_character_ids as $candidate_character_id) {
         $candidate_character_id = trim((string) $candidate_character_id);
@@ -1622,22 +1591,7 @@ class GameCoordinatorService {
 
     $actor_id = trim((string) $actor_id);
     if ($actor_id !== '') {
-      foreach ($this->actorRuntimeStateStore->loadActorEntities($campaign_id) as $entity) {
-        if (!is_array($entity)) {
-          continue;
-        }
-        $entity_instance_id = trim((string) (
-          $entity['entity_instance_id']
-          ?? $entity['instance_id']
-          ?? $entity['id']
-          ?? ''
-        ));
-        if ($entity_instance_id !== $actor_id) {
-          continue;
-        }
-        $actor_room_id = trim((string) ($entity['placement']['room_id'] ?? ''));
-        return $actor_room_id !== '' ? $actor_room_id : NULL;
-      }
+      return $this->campaignCharacterRuntimeSync->resolveActorRoomId($campaign_id, $actor_id);
     }
 
     return NULL;
@@ -3431,13 +3385,6 @@ class GameCoordinatorService {
       ));
     }
 
-    $actor_entities = is_array($mutation_envelope['actor_entities'] ?? NULL)
-      ? $mutation_envelope['actor_entities']
-      : [];
-    if ($actor_entities !== []) {
-      $this->actorRuntimeMutationService->persistEntities($campaign_id, $actor_entities);
-    }
-
     $rooms = is_array($mutation_envelope['rooms'] ?? NULL) ? $mutation_envelope['rooms'] : [];
     if ($rooms !== []) {
       $this->roomRuntimeMutationService->persistRooms($campaign_id, $rooms);
@@ -4096,24 +4043,14 @@ class GameCoordinatorService {
   }
 
   /**
-   * Resolve one actor's current room id from actor runtime slice rows.
+   * Resolve one actor's current location from campaign character authority.
    */
   protected function resolveActorRoomIdFromRuntimeStore(int $campaign_id, ?string $actor_id = NULL): ?string {
     $actor_id = trim((string) $actor_id);
     if ($actor_id === '') {
       return NULL;
     }
-    foreach ($this->actorRuntimeStateStore->loadActorEntities($campaign_id) as $entity) {
-      if (!is_array($entity)) {
-        continue;
-      }
-      if ($this->resolveEntityIdFromPayload($entity) !== $actor_id) {
-        continue;
-      }
-      $room_id = trim((string) ($entity['placement']['room_id'] ?? ''));
-      return $room_id !== '' ? $room_id : NULL;
-    }
-    return NULL;
+    return $this->campaignCharacterRuntimeSync->resolveActorRoomId($campaign_id, $actor_id);
   }
 
 }

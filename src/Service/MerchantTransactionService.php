@@ -415,6 +415,7 @@ class MerchantTransactionService {
         'character_id',
         'instance_id',
         'name',
+        'position_h3',
         'character_data',
         'state_data',
       ])
@@ -440,21 +441,7 @@ class MerchantTransactionService {
       throw new \InvalidArgumentException('Merchant not found in the active room.');
     }
 
-    $runtime = $this->database->select('dc_campaign_actor_runtime_state', 'a')
-      ->fields('a', ['entity_payload'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('actor_instance_id', (string) $merchant['instance_id'])
-      ->range(0, 1)
-      ->execute()
-      ->fetchField();
-    $runtime_payload = is_string($runtime)
-      ? (json_decode($runtime, TRUE) ?: [])
-      : [];
-    $merchant_h3 = strtolower(trim((string) (
-      $runtime_payload['placement']['h3_index_res14']
-      ?? $runtime_payload['placement']['hex']['h3_index_res14']
-      ?? ''
-    )));
+    $merchant_h3 = strtolower(trim((string) ($merchant['position_h3'] ?? '')));
     if ($merchant_h3 === '') {
       throw new \InvalidArgumentException('Merchant has no authoritative H3 placement.');
     }

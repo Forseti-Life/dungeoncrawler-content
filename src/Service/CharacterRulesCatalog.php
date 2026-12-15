@@ -5,9 +5,8 @@ namespace Drupal\dungeoncrawler_content\Service;
 /**
  * Canonical PF2e character rules catalog.
  *
- * This extraction is the first CharacterManager decomposition slice: keep
- * legacy CharacterManager constants as compatibility aliases while moving
- * dataset ownership into dedicated catalog classes.
+ * Canonical character rules catalog. Legacy facades may expose compatibility
+ * aliases, but this catalog owns the dataset.
  */
 final class CharacterRulesCatalog {
 
@@ -2419,5 +2418,2135 @@ final class CharacterRulesCatalog {
    * PF2e Class Feats (Level 1 feats available at character creation).
    * Organized by class with feat traits, prerequisites, and effects.
    */
+
+  /**
+   * Heritage-granted reaction abilities catalog.
+   *
+   * Key: reaction ability ID (matches granted_abilities entries in HERITAGES).
+   * Each entry describes the trigger, effect, and type for use by the combat engine.
+   */
+  public const HERITAGE_REACTIONS = [
+    'call-on-ancient-blood' => [
+      'id'          => 'call-on-ancient-blood',
+      'name'        => 'Call on Ancient Blood',
+      'action_type' => 'reaction',
+      'heritage'    => 'ancient-blooded-dwarf',
+      'ancestry'    => 'Dwarf',
+      'trigger'     => 'saving_throw_before_roll_magical',
+      'effect'      => [
+        'type'        => 'circumstance_bonus',
+        'stat'        => 'saving_throw',
+        'value'       => 1,
+        'duration'    => 'end_of_turn',
+        'includes_trigger' => TRUE,
+      ],
+      'description' => 'Your ancestors\' innate resistance to magic surges. You gain a +1 circumstance bonus to saving throws until the end of this turn (including the triggering save).',
+    ],
+  ];
+
+  /**
+   * Returns the granted ability IDs for a given ancestry and heritage ID.
+   *
+   * Usage: CharacterRulesCatalog::getHeritageGrantedAbilities('Dwarf', 'ancient-blooded-dwarf')
+   *
+   * @param string $ancestry_canonical
+   *   Canonical ancestry name (e.g., 'Dwarf').
+   * @param string $heritage_id
+   *   Heritage machine ID (e.g., 'ancient-blooded-dwarf').
+   *
+   * @return string[]
+   *   Array of granted ability IDs, or empty array if none.
+   */
+  public static function getHeritageGrantedAbilities(string $ancestry_canonical, string $heritage_id): array {
+    $heritages = self::HERITAGES[$ancestry_canonical] ?? [];
+    foreach ($heritages as $heritage) {
+      if (($heritage['id'] ?? '') === $heritage_id) {
+        return $heritage['granted_abilities'] ?? [];
+      }
+    }
+    return [];
+  }
+
+  /**
+   * Validates that a heritage_id belongs to the given ancestry.
+   *
+   * @param string $ancestry_canonical
+   *   Canonical ancestry name.
+   * @param string $heritage_id
+   *   Heritage machine ID to validate.
+   *
+   * @return bool
+   *   TRUE if the heritage is valid for this ancestry.
+   */
+  public static function isValidHeritageForAncestry(string $ancestry_canonical, string $heritage_id): bool {
+    $heritages = self::HERITAGES[$ancestry_canonical] ?? [];
+    foreach ($heritages as $heritage) {
+      if (($heritage['id'] ?? '') === $heritage_id) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Returns ancestry feats with inherited source-book metadata applied.
+   *
+   * @param string|null $ancestry_canonical
+   *   Optional canonical ancestry name. When omitted, returns the full feat map.
+   *
+   * @return array
+   *   Either the full ancestry feat map or a single ancestry's feat list.
+   */
+  public static function getAncestryFeats(?string $ancestry_canonical = NULL): array {
+    if ($ancestry_canonical !== NULL) {
+      return self::normalizeFeatList(
+        self::ANCESTRY_FEATS[$ancestry_canonical] ?? [],
+        self::ANCESTRIES[$ancestry_canonical]['source_book'] ?? 'crb'
+      );
+    }
+
+    $feats = [];
+    foreach (array_keys(self::ANCESTRY_FEATS) as $ancestry_name) {
+      $feats[$ancestry_name] = self::getAncestryFeats($ancestry_name);
+    }
+    return $feats;
+  }
+
+  /**
+   * Returns class feats with inherited source-book metadata applied.
+   *
+   * @param string|null $class_id
+   *   Optional class machine ID. When omitted, returns the full feat map.
+   *
+   * @return array
+   *   Either the full class feat map or a single class's feat list.
+   */
+  public static function getClassFeats(?string $class_id = NULL): array {
+    if ($class_id !== NULL) {
+      return self::normalizeFeatList(
+        self::CLASS_FEATS[$class_id] ?? [],
+        self::CLASSES[$class_id]['source_book'] ?? 'crb'
+      );
+    }
+
+    $feats = [];
+    foreach (array_keys(self::CLASS_FEATS) as $current_class_id) {
+      $feats[$current_class_id] = self::getClassFeats($current_class_id);
+    }
+    return $feats;
+  }
+
+  public static function getClassData(string $class_id): ?array {
+    return self::CLASSES[strtolower($class_id)] ?? NULL;
+  }
+
+  public static function getClassHP(string $class_id): int {
+    return (int) (self::getClassData($class_id)['hp'] ?? 8);
+  }
+
+  /**
+   * Canonical weapon-group choices from the PF2e weapon catalog.
+   *
+   * @return array<string,string>
+   */
+  public static function getWeaponGroupOptions(): array {
+    return EquipmentCatalogService::getWeaponGroupOptions();
+  }
+
+  /**
+   * Returns general feats with CRB as the implicit source book.
+   *
+   * @return array[]
+   *   General feat definitions.
+   */
+  public static function getGeneralFeats(): array {
+    return self::normalizeFeatList(self::GENERAL_FEATS, 'crb');
+  }
+
+  /**
+   * Returns skill feats with CRB as the implicit source book.
+   *
+   * @return array[]
+   *   Skill feat definitions.
+   */
+  public static function getSkillFeats(): array {
+    return self::normalizeFeatList(self::SKILL_FEATS, 'crb');
+  }
+
+  /**
+   * Applies inherited metadata defaults to a feat list.
+   *
+   * @param array[] $feats
+   *   Feat definitions.
+   * @param string $default_source_book
+   *   Source book to apply when a feat omits one.
+   *
+   * @return array[]
+   *   Normalized feat definitions.
+   */
+  private static function normalizeFeatList(array $feats, string $default_source_book): array {
+    foreach ($feats as &$feat) {
+      if (($feat['source_book'] ?? '') === '' && $default_source_book !== '') {
+        $feat['source_book'] = $default_source_book;
+      }
+      if (($feat['prerequisites'] ?? '') === '') {
+        $feat['prerequisites'] = 'none';
+      }
+    }
+    unset($feat);
+
+    return $feats;
+  }
+
+  /**
+   * Returns all eligible ancestry feats for a character based on ancestry and
+   * selected heritage, expanding the pool via cross_ancestry_feat_pool.
+   *
+   * A character is normally eligible for feats from their own ancestry. If
+   * their selected heritage defines cross_ancestry_feat_pool (e.g. Half-Elf
+   * adds 'Elf' and 'Half-Elf'), feats from those additional ancestries are
+   * merged into the result.
+   *
+   * @param string $ancestry_canonical
+   *   Canonical ancestry name (e.g. "Human").
+   * @param string $heritage_id
+   *   Heritage machine ID (e.g. "half-elf"). Pass empty string for no heritage.
+   *
+   * @return array[]
+   *   Flat array of ancestry feat definitions, each with id, name, level,
+   *   traits, prerequisites, and benefit keys.
+   */
+  public static function getEligibleAncestryFeats(string $ancestry_canonical, string $heritage_id = ''): array {
+    $pools = [$ancestry_canonical];
+
+    if ($heritage_id !== '') {
+      $heritage = self::getHeritageDefinition($ancestry_canonical, $heritage_id);
+      if ($heritage !== NULL && !empty($heritage['cross_ancestry_feat_pool'])) {
+        $extra = (array) $heritage['cross_ancestry_feat_pool'];
+        foreach ($extra as $pool_ancestry) {
+          if (!in_array($pool_ancestry, $pools, TRUE)) {
+            $pools[] = $pool_ancestry;
+          }
+        }
+      }
+    }
+
+    $feats = [];
+    $seen = [];
+    foreach ($pools as $pool) {
+      foreach (self::getAncestryFeats($pool) as $feat) {
+        $id = $feat['id'] ?? '';
+        if ($id !== '' && !isset($seen[$id])) {
+          $seen[$id] = TRUE;
+          $feats[] = $feat;
+        }
+      }
+    }
+    return $feats;
+  }
+
+  /**
+   * Returns the traits a character gains from their selected heritage, in
+   * addition to their base ancestry traits.
+   *
+   * @param string $ancestry_canonical
+   *   Canonical ancestry name.
+   * @param string $heritage_id
+   *   Heritage machine ID.
+   *
+   * @return string[]
+   *   Array of trait strings to add (may be empty).
+   */
+  public static function getHeritageTraitAdditions(string $ancestry_canonical, string $heritage_id): array {
+    $heritage = self::getHeritageDefinition($ancestry_canonical, $heritage_id);
+    if ($heritage === NULL) {
+      return [];
+    }
+    return $heritage['traits_add'] ?? [];
+  }
+
+  /**
+   * Returns the full heritage definition for an ancestry/heritage pair.
+   */
+  public static function getHeritageDefinition(string $ancestry_canonical, string $heritage_id): ?array {
+    if ($ancestry_canonical === '' || $heritage_id === '') {
+      return NULL;
+    }
+
+    $heritages = self::HERITAGES[$ancestry_canonical] ?? [];
+    foreach ($heritages as $heritage) {
+      if (($heritage['id'] ?? '') === $heritage_id) {
+        return $heritage;
+      }
+    }
+
+    return NULL;
+  }
+
+  /**
+   * Maps caster classes to their spellcasting tradition.
+   * Used to look up spells from the registry by tradition tag.
+   * Non-caster classes are not listed here.
+   */
+  public const CLASS_TRADITIONS = [
+    'wizard'   => 'arcane',
+    'cleric'   => 'divine',
+    'bard'     => 'occult',
+    'druid'    => 'primal',
+    'sorcerer' => NULL,   // Sorcerer picks a tradition via bloodline.
+    'oracle'   => 'divine',
+    'witch'    => NULL,   // Witch picks via patron.
+    'magus'    => 'arcane',
+    'summoner' => NULL,   // Summoner picks via eidolon type.
+  ];
+
+  /**
+   * Wizard Arcane Schools — each of the 8 specialist schools plus Universalist.
+   *
+   * Each school grants:
+   *  - An extra spell slot at each level (for school spells only)
+   *  - 2 focus spells keyed to the school
+   *  - A school spell (listed as the primary arcane school spell)
+   *
+   * Source: PF2E CRB ch03 (Wizard — Arcane School feature).
+   */
+  public const ARCANE_SCHOOLS = [
+    'abjuration' => [
+      'id'          => 'abjuration',
+      'name'        => 'School of Abjuration',
+      'description' => 'You specialize in protective magic. You excel at dispelling magic and warding against harm.',
+      'school_spells' => ['protective-ward', 'energy-absorption'],
+      'primary_spell' => 'protective-ward',
+      'focus_spells' => ['protective-ward', 'energy-absorption'],
+      'school_cantrip' => NULL,
+      'benefit' => 'Gain 1 extra spell slot of each rank for school spells. Gain Protective Ward (1-action focus spell: +1 AC aura 10 ft, Sustained). Gain Energy Absorption (reaction: reduce damage from spell by 3 × rank).',
+    ],
+    'conjuration' => [
+      'id'          => 'conjuration',
+      'name'        => 'School of Conjuration',
+      'description' => 'You specialize in summoning creatures and teleporting across space.',
+      'school_spells' => ['augment-summoning', 'dimensional-steps'],
+      'primary_spell' => 'augment-summoning',
+      'focus_spells' => ['augment-summoning', 'dimensional-steps'],
+      'school_cantrip' => NULL,
+      'benefit' => 'Gain Augment Summoning (free action focus spell: summoned creature gains a +1 status bonus to attack rolls and saves for 1 minute). Gain Dimensional Steps (action focus spell: teleport up to 20 feet).',
+    ],
+    'divination' => [
+      'id'          => 'divination',
+      'name'        => 'School of Divination',
+      'description' => 'You specialize in gaining information and perceiving hidden truths.',
+      'school_spells' => ['diviner-s-sight', 'dread-aura'],
+      'primary_spell' => "diviner-s-sight",
+      'focus_spells' => ["diviner-s-sight", 'scholastic-dissertation'],
+      'school_cantrip' => NULL,
+      'benefit' => "Gain Diviner's Sight (free action focus spell: glimpse a creature's future — learn if next action is Peaceful, Uncertain, or Dangerous vs you). Gain Scholastic Dissertation.",
+    ],
+    'enchantment' => [
+      'id'          => 'enchantment',
+      'name'        => 'School of Enchantment',
+      'description' => 'You specialize in influencing the minds of others.',
+      'school_spells' => ['charming-words', 'dread-aura'],
+      'primary_spell' => 'charming-words',
+      'focus_spells' => ['charming-words', 'dread-aura'],
+      'school_cantrip' => NULL,
+      'benefit' => 'Gain Charming Words (action focus spell: target becomes helpful toward you for 1 round on fail). Gain Dread Aura (1-action focus spell: frightened 1 aura, Sustained).',
+    ],
+    'evocation' => [
+      'id'          => 'evocation',
+      'name'        => 'School of Evocation',
+      'description' => 'You specialize in harnessing raw magical energy and dealing damage.',
+      'school_spells' => ['force-bolt', 'thunderburst'],
+      'primary_spell' => 'force-bolt',
+      'focus_spells' => ['force-bolt', 'thunderburst'],
+      'school_cantrip' => NULL,
+      'benefit' => 'Gain Force Bolt (action focus spell: 1d4+Int ranged force damage, 1 free action on spell cast). Gain Thunderburst (2-action: 30-ft burst, 2d10 sonic, Fortitude save).',
+    ],
+    'illusion' => [
+      'id'          => 'illusion',
+      'name'        => 'School of Illusion',
+      'description' => 'You specialize in creating deceptive images and misleading the senses.',
+      'school_spells' => ['warped-terrain', 'invisibility-cloak'],
+      'primary_spell' => 'warped-terrain',
+      'focus_spells' => ['warped-terrain', 'invisibility-cloak'],
+      'school_cantrip' => NULL,
+      'benefit' => 'Gain Warped Terrain (action focus spell: 5-ft illusory difficult terrain square, 1 minute). Gain Invisibility Cloak (2-action focus spell: become invisible until end of next turn or until you attack).',
+    ],
+    'necromancy' => [
+      'id'          => 'necromancy',
+      'name'        => 'School of Necromancy',
+      'description' => 'You specialize in life, death, and the undead.',
+      'school_spells' => ['call-of-the-grave', 'life-siphon'],
+      'primary_spell' => 'call-of-the-grave',
+      'focus_spells' => ['call-of-the-grave', 'life-siphon'],
+      'school_cantrip' => NULL,
+      'benefit' => 'Gain Call of the Grave (2-action focus spell: 30-ft range, sickened 1 on fail Fortitude). Gain Life Siphon (reaction: when you cast a necromancy spell you lose HP from, regain 1d8 HP per spell rank).',
+    ],
+    'transmutation' => [
+      'id'          => 'transmutation',
+      'name'        => 'School of Transmutation',
+      'description' => 'You specialize in altering and transforming creatures and objects.',
+      'school_spells' => ['physical-boost', 'shifting-form'],
+      'primary_spell' => 'physical-boost',
+      'focus_spells' => ['physical-boost', 'shifting-form'],
+      'school_cantrip' => NULL,
+      'benefit' => 'Gain Physical Boost (action focus spell: target gains +2 status bonus to one physical ability check of your choice for 1 round). Gain Shifting Form (2-action: transform limbs for swim or climb speed 25 ft, 1 minute).',
+    ],
+    'universalist' => [
+      'id'          => 'universalist',
+      'name'        => 'Universalist',
+      'description' => 'You refuse to limit yourself to one school, studying all eight equally. You gain Hand of the Apprentice as an arcane school spell and can use a flexible pool to replenish one spell slot per day.',
+      'school_spells' => ['hand-of-the-apprentice'],
+      'primary_spell' => 'hand-of-the-apprentice',
+      'focus_spells' => ['hand-of-the-apprentice'],
+      'school_cantrip' => NULL,
+      'benefit' => 'Gain Hand of the Apprentice (action focus spell: hurl a held weapon as a ranged Strike using Intelligence, then it returns). Gain Drain Arcane Bond once per day to restore one prepared spell. No extra school spell slots, but no spell slot restrictions.',
+      'no_extra_slot'  => TRUE,
+    ],
+  ];
+
+  /**
+   * Canonical sorcerer bloodline metadata.
+   *
+   * `granted_spells` are keyed by spell rank, with `0` representing the cantrip
+   * granted at level 1. Genie uses `granted_spells_by_subtype` to fill the
+   * variable ranks determined by the selected genie lineage.
+   */
+  public const SORCERER_BLOODLINES = [
+    'aberrant'    => [
+      'tradition' => 'occult',
+      'label' => 'Aberrant',
+      'description' => 'Something extradimensional warped your lineage, granting occult power.',
+      'granted_spells' => [0 => 'daze', 1 => 'spider sting', 2 => 'touch of idiocy', 3 => 'vampiric touch', 4 => 'confusion', 5 => 'black tentacles', 6 => 'feeblemind', 7 => 'warp mind', 8 => 'uncontrollable dance', 9 => 'unfathomable song'],
+      'bloodline_spells' => ['initial' => 'tentacular limbs', 'advanced' => 'aberrant whispers', 'greater' => 'unusual anatomy'],
+      'blood_magic' => 'Aberrant whispers shield one target\'s mind or your own, granting a +2 status bonus to Will saving throws for 1 round.',
+      'blood_magic_damage_type' => 'mental',
+    ],
+    'angelic'     => [
+      'tradition' => 'divine',
+      'label' => 'Angelic',
+      'description' => 'Celestial blood flows through you, granting divine spellcasting.',
+      'granted_spells' => [0 => 'light', 1 => 'heal', 2 => 'spiritual weapon', 3 => 'searing light', 4 => 'divine wrath', 5 => 'flame strike', 6 => 'blade barrier', 7 => 'divine decree', 8 => 'divine aura', 9 => 'foresight'],
+      'bloodline_spells' => ['initial' => 'angelic halo', 'advanced' => 'angelic wings', 'greater' => 'celestial brand'],
+      'blood_magic' => 'An angelic aura protects you or one target, granting a +1 status bonus to saving throws for 1 round.',
+      'blood_magic_damage_type' => 'positive',
+    ],
+    'demonic'     => [
+      'tradition' => 'divine',
+      'label' => 'Demonic',
+      'description' => 'Fiendish ancestry grants you raw divine power twisted toward destruction.',
+      'granted_spells' => [0 => 'acid splash', 1 => 'fear', 2 => 'enlarge', 3 => 'slow', 4 => 'divine wrath', 5 => 'abyssal plague', 6 => 'disintegrate', 7 => 'divine decree', 8 => 'divine aura', 9 => 'implosion'],
+      'bloodline_spells' => ['initial' => 'glutton\'s jaw', 'advanced' => 'swamp of sloth', 'greater' => 'abyssal wrath'],
+      'blood_magic' => 'The corruption of sin weakens a target\'s defenses or makes you more imposing. Either a target takes a -1 status penalty to AC for 1 round, or you gain a +1 status bonus to Intimidation checks for 1 round.',
+      'blood_magic_damage_type' => 'acid',
+    ],
+    'draconic'    => [
+      'tradition' => 'arcane',
+      'label' => 'Draconic',
+      'description' => 'The blood of dragons flows through your veins, granting arcane mastery.',
+      'subtype_required' => TRUE,
+      'subtypes' => ['black', 'blue', 'brass', 'bronze', 'copper', 'gold', 'green', 'red', 'silver', 'white', 'acid', 'cold', 'electricity', 'fire', 'poison'],
+      'granted_spells' => [0 => 'shield', 1 => 'true strike', 2 => 'resist energy', 3 => 'haste', 4 => 'spell immunity', 5 => 'chromatic wall', 6 => 'dragon form', 7 => 'mask of terror', 8 => 'prismatic wall', 9 => 'overwhelming presence'],
+      'bloodline_spells' => ['initial' => 'dragon claws', 'advanced' => 'dragon breath', 'greater' => 'dragon wings'],
+      'blood_magic' => 'Draconic scales grow briefly on you or one target, granting a +1 status bonus to AC for 1 round.',
+      'blood_magic_damage_type_by_subtype' => [
+        'black' => 'acid',
+        'blue' => 'electricity',
+        'brass' => 'fire',
+        'bronze' => 'electricity',
+        'copper' => 'acid',
+        'gold' => 'fire',
+        'green' => 'poison',
+        'red' => 'fire',
+        'silver' => 'cold',
+        'white' => 'cold',
+        'acid' => 'acid',
+        'cold' => 'cold',
+        'electricity' => 'electricity',
+        'fire' => 'fire',
+        'poison' => 'poison',
+      ],
+    ],
+    'elemental'   => [
+      'tradition' => 'primal',
+      'label' => 'Elemental',
+      'description' => 'Elemental forces surge within you, granting primal spellcasting.',
+      'subtype_required' => TRUE,
+      'subtypes' => ['air', 'earth', 'fire', 'water', 'bludgeoning'],
+      'granted_spells' => [0 => 'produce flame', 1 => 'burning hands', 2 => 'resist energy', 3 => 'fireball', 4 => 'freedom of movement', 5 => 'elemental form', 6 => 'repulsion', 7 => 'energy aegis', 8 => 'prismatic wall', 9 => 'storm of vengeance'],
+      'bloodline_spells' => ['initial' => 'elemental toss', 'advanced' => 'elemental motion', 'greater' => 'elemental blast'],
+      'blood_magic' => 'Elemental energy surrounds you or a target. Either you gain a +1 status bonus to Intimidation checks for 1 round, or a target takes 1 damage per spell level.',
+      'blood_magic_damage_type_by_subtype' => [
+        'air' => 'bludgeoning',
+        'earth' => 'bludgeoning',
+        'fire' => 'fire',
+        'water' => 'bludgeoning',
+        'bludgeoning' => 'bludgeoning',
+      ],
+    ],
+    'fey'         => [
+      'tradition' => 'primal',
+      'label' => 'Fey',
+      'description' => 'Fey creatures somewhere in your lineage grant primal power.',
+      'granted_spells' => [0 => 'ghost sound', 1 => 'charm', 2 => 'hideous laughter', 3 => 'enthrall', 4 => 'suggestion', 5 => 'cloak of colors', 6 => 'mislead', 7 => 'visions of danger', 8 => 'uncontrollable dance', 9 => 'resplendent mansion'],
+      'bloodline_spells' => ['initial' => 'faerie dust', 'advanced' => 'fey disappearance', 'greater' => 'fey glamour'],
+      'blood_magic' => 'Colorful fey glamours dance around you or one target, causing them to be concealed for 1 round.',
+      'blood_magic_damage_type' => 'mental',
+    ],
+    'hag'         => [
+      'tradition' => 'occult',
+      'label' => 'Hag',
+      'description' => 'A hag ancestor grants you occult spellcasting.',
+      'granted_spells' => [0 => 'daze', 1 => 'illusory disguise', 2 => 'touch of idiocy', 3 => 'blindness', 4 => 'outcast\'s curse', 5 => 'mariner\'s curse', 6 => 'baleful polymorph', 7 => 'warp mind', 8 => 'spiritual epidemic', 9 => 'nature\'s enmity'],
+      'bloodline_spells' => ['initial' => 'jealous hex', 'advanced' => 'horrific visage', 'greater' => 'you\'re mine'],
+      'blood_magic' => 'Spiteful curses punish your foes. The first creature that deals damage to you before the end of your next turn takes 2 mental damage per spell level and must attempt a basic Will save.',
+      'blood_magic_damage_type' => 'mental',
+    ],
+    'imperial'    => [
+      'tradition' => 'arcane',
+      'label' => 'Imperial',
+      'description' => 'Your bloodline carries arcane power from ancient rulers or conquerors.',
+      'granted_spells' => [0 => 'detect magic', 1 => 'magic missile', 2 => 'dispel magic', 3 => 'haste', 4 => 'dimension door', 5 => 'prying eye', 6 => 'disintegrate', 7 => 'prismatic spray', 8 => 'maze', 9 => 'prismatic sphere'],
+      'bloodline_spells' => ['initial' => 'ancestral memories', 'advanced' => 'extend spell', 'greater' => 'arcane countermeasure'],
+      'blood_magic' => 'A surge of ancestral memories grants you or one target a +1 status bonus to skill checks for 1 round.',
+      'blood_magic_damage_type' => 'force',
+    ],
+    'undead'      => [
+      'tradition' => 'divine',
+      'label' => 'Undead',
+      'description' => 'Undead taint in your lineage grants you divine necromantic power.',
+      'granted_spells' => [0 => 'chill touch', 1 => 'harm', 2 => 'false life', 3 => 'bind undead', 4 => 'talking corpse', 5 => 'cloudkill', 6 => 'vampiric exsanguination', 7 => 'finger of death', 8 => 'horrid wilting', 9 => 'wail of the banshee'],
+      'bloodline_spells' => ['initial' => 'undeath\'s blessing', 'advanced' => 'drain life', 'greater' => 'grasping grave'],
+      'blood_magic' => 'Necromantic energy flows through you or one target. Either you gain temporary Hit Points equal to the spell\'s level for 1 round, or a target takes 1 negative damage per spell level.',
+      'blood_magic_damage_type' => 'negative',
+    ],
+    'genie'       => [
+      'tradition' => 'arcane',
+      'label' => 'Genie',
+      'description' => 'Elemental genie power flows in your blood. Choose a subtype at 1st level: Janni, Djinni, Efreeti, Marid, or Shaitan — each determines certain granted spells.',
+      'subtype_required' => TRUE,
+      'subtypes' => ['janni', 'djinni', 'efreeti', 'marid', 'shaitan'],
+      'granted_spells' => [0 => 'detect magic', 1 => 'illusory disguise', 3 => 'enthrall', 4 => 'creation', 6 => 'true seeing', 7 => 'energy aegis', 9 => 'resplendent mansion'],
+      'granted_spells_by_subtype' => [
+        'janni' => [2 => 'create food', 5 => 'banishment', 8 => 'scintillating pattern'],
+        'djinni' => [2 => 'invisibility', 5 => 'illusory scene', 8 => 'punishing winds'],
+        'efreeti' => [2 => 'enlarge', 5 => 'elemental form (fire only)', 8 => 'maze'],
+        'marid' => [2 => 'water walk', 5 => 'control water', 8 => 'horrid wilting'],
+        'shaitan' => [2 => 'glitterdust', 5 => 'wall of stone', 8 => 'earthquake'],
+      ],
+      'bloodline_spells' => ['initial' => 'genie\'s veil', 'advanced' => 'heart\'s desire', 'greater' => 'wish-twisted form'],
+      'blood_magic' => 'Your spellcasting warps reality and distracts your foes. Either you gain a +1 status bonus to Deception checks for 1 round, or a target takes a -1 status penalty to Perception for 1 round.',
+      'blood_magic_damage_type' => 'mental',
+    ],
+    'nymph'       => [
+      'tradition' => 'primal',
+      'label' => 'Nymph',
+      'description' => 'A nymph ancestor grants you primal connection to natural beauty and elemental forces.',
+      'granted_spells' => [0 => 'tanglefoot', 1 => 'charm', 2 => 'calm emotions', 3 => 'animal vision', 4 => 'vital beacon', 5 => 'crushing despair', 6 => 'repulsion', 7 => 'unfettered pack', 8 => 'moment of renewal', 9 => 'overwhelming presence'],
+      'bloodline_spells' => ['initial' => 'nymph\'s token', 'advanced' => 'blinding beauty', 'greater' => 'establish ward'],
+      'blood_magic' => 'Nymph grace accentuates your movements and distracts your foes, either granting you a +1 status bonus to Diplomacy checks for 1 round or imposing a -1 status penalty on one target\'s Will saves for 1 round.',
+      'blood_magic_damage_type' => 'mental',
+    ],
+  ];
+
+  /**
+   * Witch patron → tradition mapping.
+   */
+  public const WITCH_PATRONS = [
+    'curse'   => ['tradition' => 'occult',  'label' => 'Curse',   'patron_skill' => 'Occultism',  'hex_cantrip' => 'evil-eye',          'granted_spell' => 'phantom-pain',      'description' => 'Your patron embodies curses and misfortune, granting occult power.'],
+    'fate'    => ['tradition' => 'occult',  'label' => 'Fate',    'patron_skill' => 'Occultism',  'hex_cantrip' => 'nudge-fate',        'granted_spell' => 'augury',            'description' => 'Your patron sees and manipulates the threads of fate.'],
+    'fervor'  => ['tradition' => 'divine',  'label' => 'Fervor',  'patron_skill' => 'Religion',   'hex_cantrip' => 'stoke-the-heart',   'granted_spell' => 'zealous-conviction', 'description' => 'Your patron is a divine being of zealous conviction.'],
+    'night'   => ['tradition' => 'occult',  'label' => 'Night',   'patron_skill' => 'Stealth',    'hex_cantrip' => 'shroud-of-night',   'granted_spell' => 'sleep',             'description' => 'Darkness and shadow are your patron\'s domain.'],
+    'rune'    => ['tradition' => 'arcane',  'label' => 'Rune',    'patron_skill' => 'Arcana',     'hex_cantrip' => 'discern-secrets',   'granted_spell' => 'magic-missile',     'description' => 'Your patron commands the power of arcane runes.'],
+    'wild'    => ['tradition' => 'primal',  'label' => 'Wild',    'patron_skill' => 'Nature',     'hex_cantrip' => 'wilding-word',      'granted_spell' => 'natures-enmity',    'description' => 'Nature and the wild are your patron\'s domain.'],
+    'winter'  => ['tradition' => 'primal',  'label' => 'Winter',  'patron_skill' => 'Nature',     'hex_cantrip' => 'clinging-ice',      'granted_spell' => 'gust-of-wind',      'description' => 'The cold power of winter flows through your patron.'],
+  ];
+
+  public const ANCESTRY_FEATS = [
+    'Human' => [
+      ['id' => 'adapted-cantrip', 'name' => 'Adapted Cantrip', 'level' => 1, 'traits' => ['Human'], 'prerequisites' => 'Spellcasting class feature',
+        'benefit' => 'Choose one cantrip from the arcane, divine, occult, or primal spell list. You can cast this spelled as an innate spell at will.'],
+      ['id' => 'cooperative-nature', 'name' => 'Cooperative Nature', 'level' => 1, 'traits' => ['Human'], 'prerequisites' => '',
+        'benefit' => 'Aid grants a +5 circumstance bonus to skill checks instead of +2, and a +2 circumstance bonus to attack rolls or AC instead of +1.'],
+      ['id' => 'general-training', 'name' => 'General Training', 'level' => 1, 'traits' => ['Human'], 'prerequisites' => '',
+        'benefit' => 'You gain one 1st-level general feat.'],
+      ['id' => 'haughty-obstinacy', 'name' => 'Haughty Obstinacy', 'level' => 1, 'traits' => ['Human'], 'prerequisites' => '',
+        'benefit' => '+1 circumstance bonus to Will saves against mental effects. On a success, the effect source is temporarily immune to further attempts for 10 minutes.'],
+      ['id' => 'natural-ambition', 'name' => 'Natural Ambition', 'level' => 1, 'traits' => ['Human'], 'prerequisites' => '',
+        'benefit' => 'You gain a 1st-level class feat for your class.'],
+      ['id' => 'natural-skill', 'name' => 'Natural Skill', 'level' => 1, 'traits' => ['Human'], 'prerequisites' => '',
+        'benefit' => 'You gain training in two skills of your choice.'],
+      ['id' => 'unconventional-weaponry', 'name' => 'Unconventional Weaponry', 'level' => 1, 'traits' => ['Human'], 'prerequisites' => '',
+        'benefit' => 'Choose one uncommon weapon. You gain access to that weapon and become trained in that weapon.'],
+    ],
+    'Dwarf' => [
+      ['id' => 'dwarven-lore', 'name' => 'Dwarven Lore', 'level' => 1, 'traits' => ['Dwarf'], 'prerequisites' => '',
+        'benefit' => 'Trained in Crafting and Religion. Gain Crafting Lore and Dwarven Lore.',
+        'special' => [
+          'skill_grants' => ['crafting' => 'trained', 'religion' => 'trained'],
+          'lore_subcategories' => ['Crafting Lore', 'Dwarven Lore'],
+        ],
+      ],
+      ['id' => 'dwarven-weapon-familiarity', 'name' => 'Dwarven Weapon Familiarity', 'level' => 1, 'traits' => ['Dwarf'], 'prerequisites' => '',
+        'benefit' => 'You are trained with the battle axe, pick, and warhammer, and all dwarf weapons. For proficiency, treat martial dwarf weapons as simple, and advanced dwarf weapons as martial.',
+        'special' => [
+          'weapon_proficiencies' => ['battleaxe' => 'trained', 'pick' => 'trained', 'warhammer' => 'trained'],
+          'dwarf_weapon_proficiency_shift' => ['martial' => 'simple', 'advanced' => 'martial'],
+          'dwarf_weapon_feats_unlocked' => TRUE,
+        ],
+      ],
+      ['id' => 'rock-runner', 'name' => 'Rock Runner', 'level' => 1, 'traits' => ['Dwarf'], 'prerequisites' => '',
+        'benefit' => 'You can ignore difficult terrain caused by rubble and uneven ground made of stone and earth. You are not flat-footed when Balancing on uneven or slippery stone. Acrobatics DC to Balance on narrow surfaces and uneven ground made of stone or earth is reduced by 2.',
+        'special' => [
+          'difficult_terrain_immunity' => ['stone_rubble', 'earth_uneven'],
+          'flat_footed_stone_immunity' => TRUE,
+          'stone_surface_acrobatics_dc_reduction' => 2,
+        ],
+      ],
+      ['id' => 'stonecunning', 'name' => 'Stonecunning', 'level' => 1, 'traits' => ['Dwarf'], 'prerequisites' => '',
+        'benefit' => '+2 circumstance bonus on Perception checks to notice unusual stonework. When not Seeking, you get a check to find unusual stonework when you pass within 10 feet of it.',
+        'special' => [
+          'perception_bonus_stonework' => ['type' => 'circumstance', 'value' => 2],
+          'auto_check_trigger' => 'within_10ft_stonework',
+        ],
+      ],
+      ['id' => 'unburdened-iron', 'name' => 'Unburdened Iron', 'level' => 1, 'traits' => ['Dwarf'], 'prerequisites' => '',
+        'benefit' => 'Ignore the reduction to Speed from wearing armor and reduce the encumbered speed penalty from 5 feet to only 0 feet.',
+        'special' => [
+          'armor_speed_penalty_reduction' => 5,
+          'armor_speed_penalty_minimum' => 0,
+        ],
+      ],
+      ['id' => 'vengeful-hatred', 'name' => 'Vengeful Hatred', 'level' => 1, 'traits' => ['Dwarf'], 'prerequisites' => '',
+        'benefit' => 'Choose drow, duergar, giant, or orc when you take this feat. +1 circumstance damage per weapon die against creatures with that trait.',
+        'special' => [
+          'target_type_selection' => TRUE,
+          'target_type_options' => ['drow', 'duergar', 'giant', 'orc'],
+          'damage_bonus' => ['type' => 'circumstance', 'value' => 1, 'per' => 'weapon_die', 'condition' => 'against selected target type'],
+        ],
+      ],
+    ],
+    'Elf' => [
+      ['id' => 'ancestral-longevity', 'name' => 'Ancestral Longevity', 'level' => 1, 'traits' => ['Elf'], 'prerequisites' => '',
+        'benefit' => 'You become trained in one skill of your choice. Once per day after rest, you can switch which skill you are trained in.'],
+      ['id' => 'elven-lore', 'name' => 'Elven Lore', 'level' => 1, 'traits' => ['Elf'], 'prerequisites' => '',
+        'benefit' => 'Trained in Arcana and Nature. Gain Elven Lore skill.'],
+      ['id' => 'elven-weapon-familiarity', 'name' => 'Elven Weapon Familiarity', 'level' => 1, 'traits' => ['Elf'], 'prerequisites' => '',
+        'benefit' => 'You are trained with longbows, composite longbows, longswords, rapiers, shortbows, and composite shortbows. For proficiency, treat martial elf weapons as simple, and advanced elf weapons as martial.'],
+      ['id' => 'forlorn', 'name' => 'Forlorn', 'level' => 1, 'traits' => ['Elf'], 'prerequisites' => '',
+        'benefit' => '+1 circumstance bonus on saving throws against emotion effects. If you roll a success on a save against an emotion effect, you get a critical success instead.'],
+      ['id' => 'nimble-elf', 'name' => 'Nimble Elf', 'level' => 1, 'traits' => ['Elf'], 'prerequisites' => '',
+        'benefit' => 'Your Speed increases to 35 feet.'],
+      ['id' => 'otherworldly-magic', 'name' => 'Otherworldly Magic', 'level' => 1, 'traits' => ['Elf'], 'prerequisites' => '',
+        'benefit' => 'Choose one cantrip from the primal spell list. You can cast it as a primal innate spell at will.'],
+      ['id' => 'unwavering-mien', 'name' => 'Unwavering Mien', 'level' => 1, 'traits' => ['Elf'], 'prerequisites' => '',
+        'benefit' => 'When you roll a success on a saving throw against a mental effect, you critically succeed instead.'],
+    ],
+    'Gnome' => [
+      ['id' => 'animal-accomplice', 'name' => 'Animal Accomplice', 'level' => 1, 'traits' => ['Gnome'], 'prerequisites' => '',
+        'benefit' => 'You gain a familiar. If you retrain this feat, you lose the familiar.'],
+      ['id' => 'burrow-elocutionist', 'name' => 'Burrow Elocutionist', 'level' => 1, 'traits' => ['Gnome'], 'prerequisites' => '',
+        'benefit' => 'You can speak with burrowing animals (badgers, moles, rabbits, etc.). This doesn\'t make them friendly.'],
+      ['id' => 'fey-fellowship', 'name' => 'Fey Fellowship', 'level' => 1, 'traits' => ['Gnome'], 'prerequisites' => '',
+        'benefit' => '+2 circumstance bonus to Perception checks against fey creatures; +2 circumstance bonus to all saving throws against fey creatures. Bonuses apply only when the opposing entity has the fey creature-type tag. Multiple circumstance bonuses vs. fey do not stack (only highest applies). In a social encounter involving a fey creature, you may attempt a Diplomacy check to Make an Impression as a 1-action activity (immediate, no 1-minute conversation required), but the check takes a –5 penalty. If the immediate check fails, you may still attempt the normal 1-minute conversation retry with no further penalty from this feat. If you also have the Glad-Hand skill feat and the target is a fey creature, the –5 penalty on the immediate Diplomacy check is waived.',
+        'conditions' => [
+          'fey_target_required' => TRUE,
+          'perception_bonus'    => ['type' => 'circumstance', 'value' => 2, 'against' => 'fey creatures'],
+          'save_bonus'          => ['type' => 'circumstance', 'value' => 2, 'against' => 'fey creatures'],
+          'immediate_diplomacy' => [
+            'action_cost'      => 1,
+            'check'            => 'Diplomacy (Make an Impression)',
+            'penalty'          => -5,
+            'retry_allowed'    => TRUE,
+            'retry_penalty'    => 0,
+            'retry_duration'   => '1 minute (normal Make an Impression)',
+          ],
+          'glad_hand_interaction' => [
+            'feat_required'    => 'Glad-Hand',
+            'target_must_be_fey' => TRUE,
+            'effect'           => 'Waives the –5 penalty on the immediate Diplomacy check.',
+          ],
+        ],
+      ],
+      ['id' => 'first-world-magic', 'name' => 'First World Magic', 'level' => 1, 'traits' => ['Gnome'], 'prerequisites' => '',
+        'benefit' => 'Choose one primal cantrip. You can cast it as a primal innate spell at will.'],
+      ['id' => 'gnome-obsession', 'name' => 'Gnome Obsession', 'level' => 1, 'traits' => ['Gnome'], 'prerequisites' => '',
+        'benefit' => 'Pick a Lore skill subcategory. You become trained in that Lore skill (or an expert if already trained). During downtime, if you perform a task connected to your obsession, you gain a +1 circumstance bonus to any related skill checks.'],
+      ['id' => 'gnome-weapon-familiarity', 'name' => 'Gnome Weapon Familiarity', 'level' => 1, 'traits' => ['Gnome'], 'prerequisites' => '',
+        'benefit' => 'Trained with glaive and kukri. For proficiency, treat martial gnome weapons as simple, advanced gnome weapons as martial.'],
+      ['id' => 'illusion-sense', 'name' => 'Illusion Sense', 'level' => 1, 'traits' => ['Gnome'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to Will saves against illusions and to Perception checks to disbelieve illusions. When you move into an area with an illusion you can see, you automatically attempt a Perception check to disbelieve it (no action required).'],
+      ['id' => 'natural-performer', 'name' => 'Natural Performer', 'level' => 1, 'traits' => ['Gnome'], 'prerequisites' => '',
+        'benefit' => 'You become trained in Performance. Choose one specialization at character creation: singing, dancing, or acting. When you use Perform with your chosen specialization, you gain a +1 circumstance bonus to the check.'],
+      ['id' => 'vibrant-display', 'name' => 'Vibrant Display', 'level' => 1, 'traits' => ['Gnome', 'Visual'], 'prerequisites' => '',
+        'benefit' => 'You spend 2 actions to display a dazzling burst of vivid coloration. All creatures within 10 feet that can see you must attempt a Will save (DC = 10 + your Charisma modifier + your level). Failure: the creature becomes fascinated by you until the end of your next turn. Success: no effect. Creatures are then temporarily immune to this effect for 1 minute.'],
+      ['id' => 'first-world-adept', 'name' => 'First World Adept', 'level' => 9, 'traits' => ['Gnome'], 'prerequisites' => 'At least one primal innate spell',
+        'benefit' => 'You gain faerie fire and invisibility as 2nd-level primal innate spells. You can cast each of these primal innate spells once per day.',
+        'prerequisite_primal_innate_spell' => TRUE],
+      ['id' => 'vivacious-conduit', 'name' => 'Vivacious Conduit', 'level' => 9, 'traits' => ['Gnome'], 'prerequisites' => '',
+        'benefit' => 'If you rest for 10 minutes, you regain Hit Points equal to your Constitution modifier × half your level. This is cumulative with any healing you receive from Treat Wounds.'],
+      ['id' => 'gnome-weapon-specialist', 'name' => 'Gnome Weapon Specialist', 'level' => 5, 'traits' => ['Gnome'], 'prerequisites' => 'Gnome Weapon Familiarity',
+        'benefit' => 'Whenever you critically hit with a glaive, kukri, or any weapon with the gnome trait, you apply the weapon\'s critical specialization effect.',
+        'prerequisite_gnome_weapon_familiarity' => TRUE],
+      ['id' => 'gnome-weapon-expertise', 'name' => 'Gnome Weapon Expertise', 'level' => 13, 'traits' => ['Gnome'], 'prerequisites' => 'Gnome Weapon Familiarity',
+        'benefit' => 'Whenever you gain a class feature that grants expert or greater proficiency in a given weapon or weapons, you also gain that proficiency in all gnome weapons in which you are trained.',
+        'prerequisite_gnome_weapon_familiarity' => TRUE],
+    ],
+    'Goblin' => [
+      ['id' => 'burn-it', 'name' => 'Burn It!', 'level' => 1, 'traits' => ['Goblin'], 'prerequisites' => '',
+        'benefit' => 'Fire damage you deal with non-magical weapons and alchemical items gains a +1 status bonus. Resistance to your fire damage is reduced by an amount equal to half your level (minimum 1).'],
+      ['id' => 'city-scavenger', 'name' => 'City Scavenger', 'level' => 1, 'traits' => ['Goblin'], 'prerequisites' => '',
+        'benefit' => 'You know the urban environment intimately. You can Subsist using Society or Survival in a settlement. You can use Society in place of Survival to Track and Seek in urban environments.'],
+      ['id' => 'goblin-lore', 'name' => 'Goblin Lore', 'level' => 1, 'traits' => ['Goblin'], 'prerequisites' => '',
+        'benefit' => 'Trained in Nature and Stealth. Gain Goblin Lore skill.'],
+      ['id' => 'goblin-scuttle', 'name' => 'Goblin Scuttle', 'level' => 1, 'traits' => ['Goblin'], 'prerequisites' => '',
+        'benefit' => 'When an ally ends a move action adjacent to you, you can Step as a reaction.'],
+      ['id' => 'goblin-song', 'name' => 'Goblin Song', 'level' => 1, 'traits' => ['Goblin'], 'prerequisites' => '',
+        'benefit' => 'You sing annoying songs. Attempt a Performance check against the Will DC of a single enemy within 30 feet. Success imposes frightened 1, critical success frightened 2. Target is then temporarily immune for 1 hour.'],
+      ['id' => 'goblin-weapon-familiarity', 'name' => 'Goblin Weapon Familiarity', 'level' => 1, 'traits' => ['Goblin'], 'prerequisites' => '',
+        'benefit' => 'Trained with dogslicers and horsechoppers. For proficiency, treat martial goblin weapons as simple, advanced goblin weapons as martial.'],
+      ['id' => 'goblin-weapon-frenzy', 'name' => 'Goblin Weapon Frenzy', 'level' => 5, 'traits' => ['Goblin'], 'prerequisites' => 'Goblin Weapon Familiarity',
+        'benefit' => 'Whenever you score a critical hit using a goblin weapon, you apply the weapon\'s critical specialization effect.',
+        'prerequisite_goblin_weapon_familiarity' => TRUE],
+      ['id' => 'junk-tinker', 'name' => 'Junk Tinker', 'level' => 1, 'traits' => ['Goblin'], 'prerequisites' => '',
+        'benefit' => 'Trained in Crafting. You can Craft nonmagical items from junk. Crafting DCs for such items are 5 easier, but items are shoddy (break on failed attack/check).'],
+      ['id' => 'very-sneaky', 'name' => 'Very Sneaky', 'level' => 1, 'traits' => ['Goblin'], 'prerequisites' => '',
+        'benefit' => 'You can move 5 feet farther when you take the Sneak action, up to your Speed. You don\'t become Observed at the end of a Sneak action if you lack cover or concealment, as long as you have cover, greater cover, or concealment at the end of your turn.'],
+    ],
+    'Halfling' => [
+      ['id' => 'distracting-shadows', 'name' => 'Distracting Shadows', 'level' => 1, 'traits' => ['Halfling'], 'prerequisites' => '',
+        'benefit' => 'You have a knack for avoiding notice. You can use creatures one or more sizes larger than you as cover for Hide and Sneak checks.'],
+      ['id' => 'halfling-lore', 'name' => 'Halfling Lore', 'level' => 1, 'traits' => ['Halfling'], 'prerequisites' => '',
+        'benefit' => 'Trained in Acrobatics and Stealth. Gain Halfling Lore skill.'],
+      ['id' => 'halfling-weapon-familiarity', 'name' => 'Halfling Weapon Familiarity', 'level' => 1, 'traits' => ['Halfling'], 'prerequisites' => '',
+        'benefit' => 'Trained with sling and halfling sling staff. For proficiency, treat martial halfling weapons as simple, advanced halfling weapons as martial.'],
+      ['id' => 'sure-feet', 'name' => 'Sure Feet', 'level' => 1, 'traits' => ['Halfling'], 'prerequisites' => '',
+        'benefit' => 'You can attempt Acrobatics checks to Balance on narrow surfaces and uneven ground without rolling. On a critical failure, you succeed instead.'],
+      ['id' => 'titan-slinger', 'name' => 'Titan Slinger', 'level' => 1, 'traits' => ['Halfling'], 'prerequisites' => '',
+        'benefit' => 'Your thrown weapons and sling range increment increased by 10 feet. Increases to 20 feet at 13th level.'],
+      ['id' => 'unfettered-halfling', 'name' => 'Unfettered Halfling', 'level' => 1, 'traits' => ['Halfling'], 'prerequisites' => '',
+        'benefit' => 'Success on a check to Escape is automatically a critical success. +2 circumstance bonus to checks to Escape.'],
+      ['id' => 'halfling-resolve', 'name' => 'Halfling Resolve', 'level' => 9, 'traits' => ['Halfling'], 'prerequisites' => '',
+        'benefit' => 'When you succeed on a saving throw against an emotion effect, treat it as a critical success. If you also have the Gutsy Halfling heritage, critical failures on emotion saving throws become failures instead.',
+        'special' => ['save_success_upgrade' => ['effect_type' => 'emotion', 'success_to_crit' => TRUE], 'gutsy_resolve_interaction' => TRUE]],
+      ['id' => 'ceaseless-shadows', 'name' => 'Ceaseless Shadows', 'level' => 13, 'traits' => ['Halfling'], 'prerequisites' => 'Distracting Shadows',
+        'benefit' => 'You no longer need cover or concealment to Hide or Sneak. When creatures would grant you lesser cover, you gain full cover instead and can Take Cover against those creatures. When creatures would grant you full cover, you gain greater cover instead.',
+        'special' => ['hide_sneak_no_cover_required' => TRUE, 'creature_cover_upgrade' => ['lesser_to_full' => TRUE, 'full_to_greater' => TRUE]]],
+      ['id' => 'halfling-weapon-expertise', 'name' => 'Halfling Weapon Expertise', 'level' => 13, 'traits' => ['Halfling'], 'prerequisites' => 'Halfling Weapon Familiarity',
+        'benefit' => 'Whenever you gain a class feature that grants you expert or greater proficiency in a given weapon or weapons, you also gain that proficiency in the sling, halfling sling staff, shortsword, and all halfling weapons in which you are trained.',
+        'special' => ['proficiency_cascade' => ['weapon_groups' => 'halfling_weapons', 'min_proficiency' => 'expert', 'apply_to_trained_only' => TRUE]]],
+    ],
+    'Catfolk' => [
+      ['id' => 'catfolk-lore', 'name' => 'Catfolk Lore', 'level' => 1, 'traits' => ['Catfolk'], 'prerequisites' => '',
+        'benefit' => 'You become trained in Acrobatics and Stealth, and gain Catfolk Lore.'],
+      ['id' => 'catfolk-weapon-familiarity', 'name' => 'Catfolk Weapon Familiarity', 'level' => 1, 'traits' => ['Catfolk'], 'prerequisites' => '',
+        'benefit' => 'You are trained with traditional catfolk weapons and treat martial catfolk weapons as simple for proficiency.'],
+      ['id' => 'graceful-step', 'name' => 'Graceful Step', 'level' => 1, 'traits' => ['Catfolk'], 'prerequisites' => '',
+        'benefit' => 'You gain a +2 circumstance bonus to Acrobatics checks to Balance and Tumble Through.'],
+      ['id' => 'feline-eyes', 'name' => 'Feline Eyes', 'level' => 1, 'traits' => ['Catfolk'], 'prerequisites' => '',
+        'benefit' => 'Your low-light vision sharpens; checks relying on sight in dim conditions gain a +1 circumstance bonus.'],
+      ['id' => 'well-groomed', 'name' => 'Well-Groomed', 'level' => 1, 'traits' => ['Catfolk'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to Diplomacy checks to Make an Impression in social settings where appearance matters.'],
+      ['id' => 'cat-nap', 'name' => 'Cat Nap', 'level' => 1, 'traits' => ['Catfolk'], 'prerequisites' => '',
+        'benefit' => 'You require less downtime for light rest and can recover from short rests more efficiently.'],
+    ],
+    'Half-Elf' => [
+      ['id' => 'elf-atavism', 'name' => 'Elf Atavism', 'level' => 1, 'traits' => ['Half-Elf'], 'prerequisites' => '',
+        'benefit' => 'You gain one elf ancestry feat for which you meet the prerequisites.'],
+      ['id' => 'forlorn-half-elf', 'name' => 'Forlorn Half-Elf', 'level' => 1, 'traits' => ['Half-Elf'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to saves against emotion effects and can treat one success each day as a critical success.'],
+      ['id' => 'multitalented', 'name' => 'Multitalented', 'level' => 1, 'traits' => ['Half-Elf'], 'prerequisites' => '',
+        'benefit' => 'You gain training in one skill and one additional language of your choice.'],
+      ['id' => 'mixed-heritage-adaptability', 'name' => 'Mixed Heritage Adaptability', 'level' => 1, 'traits' => ['Half-Elf'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to one trained skill of your choice; you can change it after daily preparations.'],
+      ['id' => 'elven-instincts', 'name' => 'Elven Instincts', 'level' => 1, 'traits' => ['Half-Elf'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to initiative rolls and Perception checks to Seek.'],
+      ['id' => 'cross-cultural-upbringing', 'name' => 'Cross-Cultural Upbringing', 'level' => 1, 'traits' => ['Half-Elf'], 'prerequisites' => '',
+        'benefit' => 'You gain Society training and can use Society to Recall Knowledge about either human or elven communities.'],
+    ],
+    'Half-Orc' => [
+      ['id' => 'orc-atavism', 'name' => 'Orc Atavism', 'level' => 1, 'traits' => ['Half-Orc'], 'prerequisites' => '',
+        'benefit' => 'You gain one orc ancestry feat for which you meet the prerequisites.'],
+      ['id' => 'feral-endurance', 'name' => 'Feral Endurance', 'level' => 1, 'traits' => ['Half-Orc'], 'prerequisites' => '',
+        'benefit' => 'Once per day when reduced to 0 HP, you remain at 1 HP and become wounded 1.'],
+      ['id' => 'intimidating-glare-half-orc', 'name' => 'Intimidating Glare', 'level' => 1, 'traits' => ['Half-Orc'], 'prerequisites' => '',
+        'benefit' => 'You can Demoralize a target without sharing a language.'],
+      ['id' => 'orc-weapon-familiarity-half-orc', 'name' => 'Orc Weapon Familiarity', 'level' => 1, 'traits' => ['Half-Orc'], 'prerequisites' => '',
+        'benefit' => 'You are trained in iconic orc weapons and treat martial orc weapons as simple for proficiency.'],
+      ['id' => 'scar-thickened', 'name' => 'Scar-Thickened', 'level' => 1, 'traits' => ['Half-Orc'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to Fortitude saves against persistent bleed and poison effects.'],
+      ['id' => 'unyielding-will', 'name' => 'Unyielding Will', 'level' => 1, 'traits' => ['Half-Orc'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to Will saves against fear effects.'],
+    ],
+    'Kobold' => [
+      ['id' => 'kobold-lore', 'name' => 'Kobold Lore', 'level' => 1, 'traits' => ['Kobold'], 'prerequisites' => '',
+        'benefit' => 'You become trained in Crafting and Stealth and gain Kobold Lore.'],
+      ['id' => 'snare-setter', 'name' => 'Snare Setter', 'level' => 1, 'traits' => ['Kobold'], 'prerequisites' => '',
+        'benefit' => 'You can craft and deploy simple snares more quickly, reducing setup time.'],
+      ['id' => 'draconic-ties', 'name' => 'Draconic Ties', 'level' => 1, 'traits' => ['Kobold'], 'prerequisites' => '',
+        'benefit' => 'Choose a draconic damage type; gain minor resistance to that type.'],
+      ['id' => 'tunnel-runner', 'name' => 'Tunnel Runner', 'level' => 1, 'traits' => ['Kobold'], 'prerequisites' => '',
+        'benefit' => 'You ignore movement penalties from cramped underground passages and gain +2 to Acrobatics checks to Squeeze.'],
+      ['id' => 'draconic-scout', 'name' => 'Draconic Scout', 'level' => 1, 'traits' => ['Kobold'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to initiative and Survival checks when underground.'],
+      ['id' => 'kobold-weapon-familiarity', 'name' => 'Kobold Weapon Familiarity', 'level' => 1, 'traits' => ['Kobold'], 'prerequisites' => '',
+        'benefit' => 'You are trained with traditional kobold weapons and treat martial kobold weapons as simple for proficiency.'],
+    ],
+    'Leshy' => [
+      ['id' => 'leshy-lore', 'name' => 'Leshy Lore', 'level' => 1, 'traits' => ['Leshy'], 'prerequisites' => '',
+        'benefit' => 'You become trained in Nature and Diplomacy and gain Leshy Lore.'],
+      ['id' => 'seedpod', 'name' => 'Seedpod', 'level' => 1, 'traits' => ['Leshy'], 'prerequisites' => '',
+        'benefit' => 'You can produce and throw small seed pods as a minor ranged natural attack.'],
+      ['id' => 'photosynthetic-recovery', 'name' => 'Photosynthetic Recovery', 'level' => 1, 'traits' => ['Leshy'], 'prerequisites' => '',
+        'benefit' => 'When resting in natural sunlight, you recover additional Hit Points.'],
+      ['id' => 'rooted-resilience', 'name' => 'Rooted Resilience', 'level' => 1, 'traits' => ['Leshy'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus against forced movement and effects that would knock you prone.'],
+      ['id' => 'verdant-voice', 'name' => 'Verdant Voice', 'level' => 1, 'traits' => ['Leshy'], 'prerequisites' => '',
+        'benefit' => 'You can communicate simple intent with common plants and gain +1 to Nature checks to influence plant creatures.'],
+      ['id' => 'forest-step', 'name' => 'Forest Step', 'level' => 1, 'traits' => ['Leshy'], 'prerequisites' => '',
+        'benefit' => 'You ignore difficult terrain caused by natural undergrowth.'],
+    ],
+    'Ratfolk' => [
+      ['id' => 'ratfolk-lore', 'name' => 'Ratfolk Lore', 'level' => 1, 'traits' => ['Ratfolk'], 'prerequisites' => '',
+        'benefit' => 'You become trained in Society and Thievery and gain Ratfolk Lore.'],
+      ['id' => 'cheek-pouches', 'name' => 'Cheek Pouches', 'level' => 1, 'traits' => ['Ratfolk'], 'prerequisites' => '',
+        'benefit' => 'You can stow and retrieve a small held item more efficiently each round.'],
+      ['id' => 'tunnel-vision', 'name' => 'Tunnel Vision', 'level' => 1, 'traits' => ['Ratfolk'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to Perception checks to detect movement in narrow corridors and tunnels.'],
+      ['id' => 'scrounger', 'name' => 'Scrounger', 'level' => 1, 'traits' => ['Ratfolk'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to Crafting checks to Repair and to checks to Subsist in settlements.'],
+      ['id' => 'communal-instinct', 'name' => 'Communal Instinct', 'level' => 1, 'traits' => ['Ratfolk'], 'prerequisites' => '',
+        'benefit' => 'When adjacent to an ally, you gain a +1 circumstance bonus to saves against fear.'],
+      ['id' => 'ratfolk-weapon-familiarity', 'name' => 'Ratfolk Weapon Familiarity', 'level' => 1, 'traits' => ['Ratfolk'], 'prerequisites' => '',
+        'benefit' => 'You are trained with traditional ratfolk weapons and treat martial ratfolk weapons as simple for proficiency.'],
+    ],
+    'Tengu' => [
+      ['id' => 'tengu-lore', 'name' => 'Tengu Lore', 'level' => 1, 'traits' => ['Tengu'], 'prerequisites' => '',
+        'benefit' => 'You become trained in Acrobatics and Deception and gain Tengu Lore.'],
+      ['id' => 'one-toed-hop', 'name' => 'One-Toed Hop', 'level' => 1, 'traits' => ['Tengu'], 'prerequisites' => '',
+        'benefit' => 'Your mobility training grants a +2 circumstance bonus to checks to Balance and Leap.'],
+      ['id' => 'squawk', 'name' => 'Squawk', 'level' => 1, 'traits' => ['Tengu'], 'prerequisites' => '',
+        'benefit' => 'You can emit a harsh cry to Demoralize; targets are temporarily immune for 1 hour after you use this effect.'],
+      ['id' => 'sky-bridge-runner', 'name' => 'Sky-Bridge Runner', 'level' => 1, 'traits' => ['Tengu'], 'prerequisites' => '',
+        'benefit' => 'You gain a +1 circumstance bonus to Acrobatics checks while traversing narrow or elevated surfaces.'],
+      ['id' => 'beak-adept', 'name' => 'Beak Adept', 'level' => 1, 'traits' => ['Tengu'], 'prerequisites' => '',
+        'benefit' => 'Your beak Strike gains improved handling and a +1 circumstance bonus to Disarm attempts.'],
+      ['id' => 'tengu-weapon-familiarity', 'name' => 'Tengu Weapon Familiarity', 'level' => 1, 'traits' => ['Tengu'], 'prerequisites' => '',
+        'benefit' => 'You are trained with traditional tengu weapons and treat martial tengu weapons as simple for proficiency.'],
+    ],
+    'Orc' => [
+      ['id' => 'hold-scarred', 'name' => 'Hold-Scarred Orc', 'level' => 1, 'traits' => ['Orc'], 'prerequisites' => '',
+        'benefit' => 'Trained in Stealth. Gain the Terrain Stalker feat for underground terrain. If you retrain out of this feat, you lose Terrain Stalker.'],
+      ['id' => 'orc-ferocity', 'name' => 'Orc Ferocity', 'level' => 1, 'traits' => ['Orc'], 'prerequisites' => '',
+        'benefit' => 'Once per day when reduced to 0 HP, you remain at 1 HP and become wounded 1 (or increase your wounded by 1).'],
+      ['id' => 'orc-sight', 'name' => 'Orc Sight', 'level' => 1, 'traits' => ['Orc'], 'prerequisites' => 'Low-light vision',
+        'benefit' => 'Your low-light vision is replaced with darkvision.'],
+      ['id' => 'orc-superstition', 'name' => 'Orc Superstition', 'level' => 1, 'traits' => ['Orc'], 'prerequisites' => '',
+        'benefit' => '+1 circumstance bonus to saving throws against magic. If you succeed at a save against a magical effect, treat it as a critical success instead (once per day).'],
+      ['id' => 'orc-weapon-familiarity', 'name' => 'Orc Weapon Familiarity', 'level' => 1, 'traits' => ['Orc'], 'prerequisites' => '',
+        'benefit' => 'Trained with the falchion and greataxe. For proficiency, treat martial orc weapons as simple, advanced orc weapons as martial.'],
+      ['id' => 'orc-weapon-carnage', 'name' => 'Orc Weapon Carnage', 'level' => 1, 'traits' => ['Orc'], 'prerequisites' => 'Orc Weapon Familiarity',
+        'benefit' => 'When you critically succeed at an attack roll with an orc weapon, you apply the weapon\'s critical specialization effect.'],
+    ],
+  ];
+
+  public const CLASS_FEATS = [
+    'fighter' => [
+      ['id' => 'double-slice', 'name' => 'Double Slice', 'level' => 1, 'traits' => ['Fighter'], 'prerequisites' => '',
+        'benefit' => 'You lash out at your foe with both weapons. Make two Strikes, one with each of your two melee weapons, each using your current multiple attack penalty. Both Strikes must have the same target. If the second Strike hits, combine their damage for the purposes of resistances and weaknesses. Apply your multiple attack penalty to the Strikes normally.'],
+      ['id' => 'exacting-strike', 'name' => 'Exacting Strike', 'level' => 1, 'traits' => ['Fighter', 'Press'], 'prerequisites' => '',
+        'benefit' => 'You make a controlled attack, fully accounting for your momentum. Make a melee Strike. It counts as two attacks when calculating your multiple attack penalty. If this Strike fails, you don\'t increase your multiple attack penalty.'],
+      ['id' => 'point-blank-shot', 'name' => 'Point-Blank Shot', 'level' => 1, 'traits' => ['Fighter', 'Open', 'Stance'], 'prerequisites' => '',
+        'benefit' => 'You take aim to pick off nearby enemies quickly. When using a ranged volley weapon while in this stance, you don\'t take the penalty for attacking within the weapon\'s volley range. When using a ranged weapon that doesn\'t have the volley trait, you gain a +2 circumstance bonus to damage rolls on attacks against targets within the weapon\'s first range increment.'],
+      ['id' => 'power-attack', 'name' => 'Power Attack', 'level' => 1, 'traits' => ['Fighter', 'Flourish'], 'prerequisites' => '',
+        'benefit' => 'You unleash a particularly powerful attack that clobbers your foe but leaves you a bit unbalanced. Make a melee Strike. This counts as two attacks when calculating your multiple attack penalty. If this Strike hits, you deal an extra die of weapon damage.'],
+      ['id' => 'reactive-shield', 'name' => 'Reactive Shield', 'level' => 1, 'traits' => ['Fighter'], 'prerequisites' => '',
+        'benefit' => 'Trigger: An enemy hits you with a melee Strike. You can snap your shield into place just as you would take a blow, avoiding the hit at the last second. You immediately use the Raise a Shield action and gain your shield\'s bonus to AC. The circumstance bonus applies to your AC when you\'re determining the outcome of the triggering attack.'],
+      ['id' => 'snagging-strike', 'name' => 'Snagging Strike', 'level' => 1, 'traits' => ['Fighter'], 'prerequisites' => '',
+        'benefit' => 'You combine an attack with quick grappling moves to throw an enemy off balance as long as it stays in your reach. Make a Strike while wielding a weapon with the two-hand trait, using only one hand. If this Strike hits and deals damage, the target is flat-footed until the start of your next turn.'],
+      ['id' => 'sudden-charge', 'name' => 'Sudden Charge', 'level' => 1, 'traits' => ['Fighter', 'Flourish', 'Open'], 'prerequisites' => '',
+        'benefit' => '2 actions. With a quick sprint, you dash up to your foe and swing. Stride twice. If you end your movement within melee reach of at least one enemy, you can make a melee Strike against that enemy. You can use Sudden Charge while Burrowing, Climbing, Flying, or Swimming instead of Striding if you have the corresponding movement type.'],
+    ],
+    'rogue' => [
+      ['id' => 'nimble-dodge', 'name' => 'Nimble Dodge', 'level' => 1, 'traits' => ['Rogue'], 'prerequisites' => '',
+        'benefit' => 'Trigger: A creature targets you with an attack and you can see the attacker. You deftly dodge out of the way, gaining a +2 circumstance bonus to AC against the triggering attack.'],
+      ['id' => 'trap-finder', 'name' => 'Trap Finder', 'level' => 1, 'traits' => ['Rogue'], 'prerequisites' => '',
+        'benefit' => 'You have an intuitive sense that alerts you to the dangers and presence of traps. You gain a +1 circumstance bonus to Perception checks to find traps, to AC against attacks made by traps, and to saves against traps. You can find traps that require legendary proficiency in Perception. If you critically fail a check to Disable a Device on a trap, you don\'t trigger it.'],
+      ['id' => 'twin-feint', 'name' => 'Twin Feint', 'level' => 1, 'traits' => ['Rogue'], 'prerequisites' => '',
+        'benefit' => 'You make a dazzling series of attacks with both weapons, using the first attack to throw your foe off guard against a second attack. Make one Strike with each of your two melee weapons, both against the same target. The target is automatically flat-footed against the second attack.'],
+      ['id' => 'you-re-next', 'name' => 'You\'re Next', 'level' => 1, 'traits' => ['Rogue', 'Emotion', 'Fear', 'Mental'], 'prerequisites' => '',
+        'benefit' => 'Trigger: You reduce an enemy to 0 Hit Points. After downing a foe, you menace another to sow fear. Attempt an Intimidation check with a +2 circumstance bonus to Demoralize a single creature that you can see and that can see you. This creature doesn\'t need to be within 30 feet, but it must be able to perceive the creature you just killed.'],
+    ],
+    'wizard' => [
+      ['id' => 'counterspell', 'name' => 'Counterspell', 'level' => 1, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'Trigger: A creature Casts a Spell that you have prepared. When a foe Casts a Spell and you can see its manifestations, you can use your own magic to counter it. You expend a prepared spell to counter the triggering creature\'s casting of that same spell. You lose your spell slot as if you had cast the triggering spell. You then attempt to counteract the triggering spell.'],
+      ['id' => 'eschew-materials', 'name' => 'Eschew Materials', 'level' => 1, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'You can use clever workarounds to replicate the arcane essence of certain materials. When Casting a Spell that requires material components, you can provide these material components without a spell component pouch by drawing intricate replacement sigils in the air. Unlike when providing somatic components, you still must have a hand completely free. This doesn\'t remove the need for any materials listed in the spell\'s cost entry.'],
+      ['id' => 'familiar', 'name' => 'Familiar', 'level' => 1, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'You make a pact with a creature that serves you and assists your spellcasting. You gain a familiar.'],
+      ['id' => 'hand-of-the-apprentice', 'name' => 'Hand of the Apprentice', 'level' => 1, 'traits' => ['Wizard'], 'prerequisites' => 'Universalist wizard',
+        'benefit' => 'You can magically hurl your weapon at your foe. You gain the Hand of the Apprentice arcane school spell. If you don\'t already have one, you gain a focus pool of 1 Focus Point, which you can Refocus by studying your spellbook.'],
+      ['id' => 'reach-spell', 'name' => 'Reach Spell', 'level' => 1, 'traits' => ['Concentrate', 'Metamagic', 'Wizard'], 'prerequisites' => '',
+        'benefit' => 'You extend your spell\'s range. If the next action you use is to Cast a Spell that has a range, increase that spell\'s range by 30 feet. As is standard for increasing spell ranges, if the spell normally has a range of touch, you extend its range to 30 feet.'],
+      ['id' => 'widen-spell', 'name' => 'Widen Spell', 'level' => 1, 'traits' => ['Manipulate', 'Metamagic', 'Wizard'], 'prerequisites' => '',
+        'benefit' => 'You manipulate the energy of your spell, causing it to affect a wider area. If the next action you use is to Cast a Spell that has an area of a burst, cone, or line and doesn\'t have a duration, increase the area of that spell. Add 5 feet to the radius of a burst that normally has a radius of at least 10 feet (a burst with a smaller radius is not affected). Add 5 feet to the length of a cone or line that is normally 15 feet long or smaller, and add 10 feet to the length of a larger cone or line.'],
+      ['id' => 'staff-nexus', 'name' => 'Staff Nexus Thesis', 'level' => 1, 'traits' => ['Wizard'], 'prerequisites' => '', 'thesis' => TRUE,
+        'benefit' => 'Your arcane thesis focuses on the creation and empowerment of magical staves. You begin play with a makeshift staff containing 1 cantrip and 1 first-level spell from your spellbook. The makeshift staff gains charges only by expending spell slots (1 slot = number of spell levels in charges). At 8th level you may expend 2 slots per day; at 16th level up to 3 slots. You can Craft the makeshift staff into any standard staff type at standard cost, retaining the two original spells.'],
+      // Level 2 class feats
+      ['id' => 'cantrip-expansion-wizard', 'name' => 'Cantrip Expansion', 'level' => 2, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'Add 2 additional arcane cantrips to your spellbook and gain the ability to prepare them each day. These cantrips do not count against your prepared cantrip limit.'],
+      ['id' => 'conceal-spell', 'name' => 'Conceal Spell', 'level' => 2, 'traits' => ['Concentrate', 'Manipulate', 'Metamagic', 'Wizard'], 'prerequisites' => '',
+        'benefit' => 'Your next action is to Cast a Spell. The spell gains the subtle trait, making its manifestations invisible to observers. Creatures who succeed on Perception vs your Arcana DC realize you are casting a spell.'],
+      ['id' => 'enhanced-familiar', 'name' => 'Enhanced Familiar', 'level' => 2, 'traits' => ['Wizard'], 'prerequisites' => 'Familiar',
+        'benefit' => 'Your familiar gains 2 additional familiar abilities each level. It also becomes more resilient: add your Intelligence modifier to its Hit Point total.'],
+      ['id' => 'nonlethal-spell', 'name' => 'Nonlethal Spell', 'level' => 2, 'traits' => ['Manipulate', 'Metamagic', 'Wizard'], 'prerequisites' => '',
+        'benefit' => 'If the next action you use is to Cast a Spell, that spell deals nonlethal damage. This doesn\'t work on spells that already deal nonlethal damage or on spells that don\'t deal damage.'],
+      // Level 4 class feats
+      ['id' => 'bespell-weapon', 'name' => 'Bespell Weapon', 'level' => 4, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'After Casting a non-cantrip arcane spell, your held weapon crackles with magical energy until the end of the current turn. Your next Strike with that weapon deals 1d6 extra damage of the spell\'s trait (if applicable) or 1d6 force damage.'],
+      ['id' => 'linked-focus', 'name' => 'Linked Focus', 'level' => 4, 'traits' => ['Wizard'], 'prerequisites' => 'Focus pool (arcane school or Hand of the Apprentice)',
+        'benefit' => 'When you cast an arcane spell from a spell slot, you also recover 1 Focus Point (up to your pool maximum). You may only regain 1 Focus Point this way per round.'],
+      ['id' => 'spell-penetration-feat', 'name' => 'Spell Penetration', 'level' => 4, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'Your spells are harder to resist. Targets take a -2 circumstance penalty to their saving throw or check to counteract your spells.'],
+      ['id' => 'steady-spellcasting-wizard', 'name' => 'Steady Spellcasting', 'level' => 4, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'Confidence in your spellcasting helps you maintain concentration. When a reaction or free action would disrupt your spellcasting, attempt a DC 15 flat check. On a success, the spell is not disrupted.'],
+      // Level 6 class feats
+      ['id' => 'advanced-school-spell', 'name' => 'Advanced School Spell', 'level' => 6, 'traits' => ['Wizard'], 'prerequisites' => 'Arcane School (any specialist)',
+        'benefit' => 'Gain an additional focus spell from your arcane school. Add it to your focus pool. Each time you Cast this spell, you gain a small benefit depending on your school (see ARCANE_SCHOOLS).'],
+      ['id' => 'bond-conservation', 'name' => 'Bond Conservation', 'level' => 6, 'traits' => ['Manipulate', 'Metamagic', 'Wizard'], 'prerequisites' => 'Drain Bonded Item',
+        'benefit' => 'When the next action you use is to Cast a 1-action or 2-action spell, you can Drain Bonded Item as part of the same activity. If the spell level is lower than your highest-level spell slot, you recover an additional lower-level spell slot as well.'],
+      ['id' => 'universal-versatility', 'name' => 'Universal Versatility', 'level' => 6, 'traits' => ['Wizard'], 'prerequisites' => 'Universalist wizard, Hand of the Apprentice',
+        'benefit' => 'Your command of all schools lets you borrow minor school benefits. Once per day you can gain the trained school spell of any one arcane school and cast it using your focus pool.'],
+      // Level 8 class feats
+      ['id' => 'greater-vital-evolution', 'name' => 'Greater Mental Evolution', 'level' => 8, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'Your arcane mind expands. Add 2 additional arcane spells of your choice to your spellbook. These spells do not cost gold. Additionally, your Intelligence modifier is added to initiative rolls.'],
+      ['id' => 'overwhelming-energy-wizard', 'name' => 'Overwhelming Energy', 'level' => 8, 'traits' => ['Manipulate', 'Metamagic', 'Wizard'], 'prerequisites' => '',
+        'benefit' => 'The next spell you Cast deals energy damage (acid, cold, electricity, fire, or sonic). Targets take a -5 circumstance penalty to any resistance they have against that damage type.'],
+      ['id' => 'quickened-casting-wizard', 'name' => 'Quickened Casting', 'level' => 8, 'traits' => ['Concentrate', 'Metamagic', 'Wizard'], 'prerequisites' => '',
+        'benefit' => 'Once per day, if your next action is to Cast an arcane spell that normally takes 2 actions, you may instead cast it with 1 action. You can\'t use this feat again until the next time you prepare spells.'],
+      // Level 10 class feats
+      ['id' => 'scroll-savant', 'name' => 'Scroll Savant', 'level' => 10, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'During your daily preparations, you can craft two temporary scrolls of arcane spells from your spellbook, of any rank you can prepare. These scrolls are usable only by you and expire at the next daily preparation.'],
+      ['id' => 'clever-counterspell', 'name' => 'Clever Counterspell', 'level' => 10, 'traits' => ['Wizard'], 'prerequisites' => 'Counterspell, Recognize Spell',
+        'benefit' => 'When using Counterspell, instead of needing to have the same spell prepared, you can expend any prepared spell of the same or higher rank from your spellbook to attempt to counteract the triggering spell.'],
+      // Level 12 class feats
+      ['id' => 'magic-sense', 'name' => 'Magic Sense', 'level' => 12, 'traits' => ['Detection', 'Divination', 'Wizard'], 'prerequisites' => '',
+        'benefit' => 'You have a constant, subtle sense for magic. You always detect when a spell is cast within 30 feet (like constant Detect Magic), though not necessarily the school or details.'],
+      ['id' => 'reflect-spell', 'name' => 'Reflect Spell', 'level' => 12, 'traits' => ['Wizard'], 'prerequisites' => 'Counterspell',
+        'benefit' => 'When you successfully counteract a spell with Counterspell, you can redirect the spell back at its caster. The original caster becomes the new target of their own spell.'],
+      // Level 14 class feats
+      ['id' => 'effortless-concentration', 'name' => 'Effortless Concentration', 'level' => 14, 'traits' => ['Concentrate', 'Metamagic', 'Wizard'], 'prerequisites' => '',
+        'benefit' => 'The next spell you cast gains a Sustained duration. You can Sustain it with a free action (instead of an action). This applies once per spell cast with this feat.'],
+      ['id' => 'alter-reality', 'name' => 'Alter Reality', 'level' => 14, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'You can subtly manipulate the world around you. Once per day, cast a Wish-like effect with the following restrictions: duplicate the effect of any arcane spell of 7th rank or lower without expending a spell slot.'],
+      // Level 16 class feats
+      ['id' => 'spell-combination', 'name' => 'Spell Combination', 'level' => 16, 'traits' => ['Wizard'], 'prerequisites' => 'Spell Blending thesis or Universalist',
+        'benefit' => 'Once per day during preparation, combine two prepared spells of the same rank into a dual-spell slot. When cast, both effects occur simultaneously, but you spend only one slot.'],
+      ['id' => 'infinite-eye', 'name' => 'Infinite Eye', 'level' => 16, 'traits' => ['Divination', 'Wizard'], 'prerequisites' => '',
+        'benefit' => 'You can perceive magical auras at will. As a free action, you gain Truesight with a 30-foot range for 1 round. Use this ability up to 3 times per day.'],
+      // Level 18 class feats
+      ['id' => 'reprepare-spell', 'name' => 'Reprepare Spell', 'level' => 18, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'Three times per day, as a 10-minute activity, you can reprepare any one spell from your spellbook into an empty or expended spell slot of the appropriate rank.'],
+      ['id' => 'infinite-possibilities', 'name' => 'Infinite Possibilities', 'level' => 18, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'During your daily preparations, add up to 3 spells from any tradition (not just arcane) to your spellbook as temporary entries. These entries expire at next daily prep, and the spells are treated as arcane spells while prepared from them.'],
+      // Level 20 class feats
+      ['id' => 'spell-mastery', 'name' => 'Spell Mastery', 'level' => 20, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'Choose 4 arcane spells of rank 9 or lower in your spellbook. These spells are permanently prepared — you can cast each once per day without them counting against your prepared spell slots. On subsequent castings in the same day, use normal spell slots.'],
+      ['id' => 'metamagic-mastery', 'name' => 'Metamagic Mastery', 'level' => 20, 'traits' => ['Wizard'], 'prerequisites' => '',
+        'benefit' => 'Any metamagic feat you apply to a spell does not count as an additional action. You can apply two metamagic feats to the same spell, though each still requires its own action if specified.'],
+    ],
+    'ranger' => [
+      ['id' => 'animal-companion', 'name' => 'Animal Companion', 'level' => 1, 'traits' => ['Ranger'], 'prerequisites' => '',
+        'benefit' => 'You gain the service of a young animal companion that travels with you and obeys your commands. The rules for animal companions appear on page 214.'],
+      ['id' => 'crossbow-ace', 'name' => 'Crossbow Ace', 'level' => 1, 'traits' => ['Ranger'], 'prerequisites' => '',
+        'benefit' => 'Your extensive practice with the crossbow has helped you develop an eye for trajectory. When you use a crossbow, the Quick Draw action also reloads the crossbow. When your crossbow is loaded, you can reload without drawing weapon hand.'],
+      ['id' => 'hunted-shot', 'name' => 'Hunted Shot', 'level' => 1, 'traits' => ['Flourish', 'Ranger'], 'prerequisites' => '',
+        'benefit' => 'You carefully track a target and then launch two arrows in rapid succession. Make two Strikes against your prey with your ranged weapon, or one Strike if your weapon has the volley trait. If both hit, combine their damage for resistances and weaknesses. Apply your multiple attack penalty to both. This attack counts as two attacks for your multiple attack penalty.'],
+      ['id' => 'monster-hunter', 'name' => 'Monster Hunter', 'level' => 1, 'traits' => ['Ranger'], 'prerequisites' => '',
+        'benefit' => 'You swear to hunt down a specific type of creature. Choose one of the following monster types: aberration, animal, beast, construct, dragon, elemental, fey, fungus, giant, humanoid, ooze, or undead. You gain a +2 circumstance bonus to Recall Knowledge checks and Investigation checks against creatures with this trait.'],
+      ['id' => 'twin-takedown', 'name' => 'Twin Takedown', 'level' => 1, 'traits' => ['Flourish', 'Ranger'], 'prerequisites' => '',
+        'benefit' => 'You swiftly move from one opponent to the next. Make two Strikes, each against a different target and with a different weapon. The second Strike takes the normal multiple attack penalty, but the Double Slice ability applies.'],
+    ],
+    // ── Bard Class Feats (PF2e CRB ch03) ─────────────────────────────────────
+    'bard' => [
+      // Level 1 class feats
+      ['id' => 'bardic-lore', 'name' => 'Bardic Lore', 'level' => 1, 'traits' => ['Bard'], 'prerequisites' => 'Enigma muse',
+        'benefit' => 'Gain the Bardic Lore special ability: make a Lore check on any topic even if untrained, using your occultism proficiency rank for the DC. You can also roll twice and take the better result for Lore checks.'],
+      ['id' => 'lingering-composition', 'name' => 'Lingering Composition', 'level' => 1, 'traits' => ['Bard'], 'prerequisites' => 'Maestro muse',
+        'benefit' => 'When casting a cantrip composition with 1-round duration, attempt a Performance check. Success: 3-round duration; critical success: 4-round duration; failure: 1-round duration; critical failure: immediately ends.'],
+      ['id' => 'versatile-performance', 'name' => 'Versatile Performance', 'level' => 1, 'traits' => ['Bard'], 'prerequisites' => 'Polymath muse',
+        'benefit' => 'Use Performance in place of Diplomacy to Make an Impression, Deception to lie, or Intimidation to Demoralize. You can also swap one signature spell once per day without leveling up.'],
+      ['id' => 'cantrip-expansion', 'name' => 'Cantrip Expansion', 'level' => 1, 'traits' => ['Bard'], 'prerequisites' => '',
+        'benefit' => 'Increase the number of cantrips in your spell repertoire by 2.'],
+      ['id' => 'esoteric-polymath', 'name' => 'Esoteric Polymath', 'level' => 1, 'traits' => ['Bard'], 'prerequisites' => 'Polymath muse',
+        'benefit' => 'Add any common spell from any tradition to your repertoire as a signature spell; you can cast it at the same spell rank it appears in your repertoire. Swap this spell once per day for another.'],
+      // Level 2 class feats
+      ['id' => 'inspire-competence', 'name' => 'Inspire Competence', 'level' => 2, 'traits' => ['Bard', 'Cantrip', 'Composition', 'Enchantment', 'Mental'], 'prerequisites' => '',
+        'benefit' => '[free action] Composition cantrip: one ally in 60-ft emanation gains a +2 status bonus to a skill check attempted before the end of your next turn. Sustained up to 1 minute.'],
+      ['id' => 'melodious-spell', 'name' => 'Melodious Spell', 'level' => 2, 'traits' => ['Bard', 'Concentrate', 'Metamagic'], 'prerequisites' => '',
+        'benefit' => 'The next spell you cast this turn loses the manipulate trait, gains the auditory trait, and does not require a free hand for somatic components.'],
+      ['id' => 'triple-time', 'name' => 'Triple Time', 'level' => 2, 'traits' => ['Bard', 'Cantrip', 'Composition', 'Enchantment', 'Mental'], 'prerequisites' => '',
+        'benefit' => '[free action] Composition cantrip: all allies in 60-ft emanation gain a +10-foot status bonus to Speed for as long as you Sustain the Cantrip.'],
+      ['id' => 'versatile-signature', 'name' => 'Versatile Signature', 'level' => 2, 'traits' => ['Bard'], 'prerequisites' => 'Polymath muse',
+        'benefit' => 'Swap your designated signature spells once per day during your daily preparations (instead of only on level-up).'],
+      // Level 4 class feats
+      ['id' => 'dirge-of-doom', 'name' => 'Dirge of Doom', 'level' => 4, 'traits' => ['Bard', 'Cantrip', 'Composition', 'Emotion', 'Enchantment', 'Fear', 'Mental'], 'prerequisites' => '',
+        'benefit' => '[free action] Composition cantrip: all enemies in 30-ft emanation become frightened 1. Sustained up to 1 minute; enemies become frightened 1 each turn they end within the aura.'],
+      ['id' => 'harmonize', 'name' => 'Harmonize', 'level' => 4, 'traits' => ['Bard', 'Concentrate', 'Metamagic'], 'prerequisites' => '',
+        'benefit' => 'The next spell you cast this turn is a composition spell: it does not end any currently active composition. You can have two compositions active simultaneously.'],
+      ['id' => 'steady-spellcasting', 'name' => 'Steady Spellcasting', 'level' => 4, 'traits' => ['Bard'], 'prerequisites' => '',
+        'benefit' => 'If a reaction would disrupt a spell you are Casting, roll a DC 15 flat check; on a success, the spell is not disrupted.'],
+      // Level 6 class feats
+      ['id' => 'inspire-heroics', 'name' => 'Inspire Heroics', 'level' => 6, 'traits' => ['Bard', 'Concentrate', 'Metamagic'], 'prerequisites' => 'Maestro muse',
+        'benefit' => 'The next action is to cast Inspire Courage or Inspire Competence. Roll Performance against the composition DC; success: the bonus from that composition increases by 1; critical success: the bonus increases by 2.'],
+      ['id' => 'house-of-imaginary-walls', 'name' => 'House of Imaginary Walls', 'level' => 6, 'traits' => ['Bard', 'Cantrip', 'Composition', 'Illusion', 'Visual'], 'prerequisites' => '',
+        'benefit' => '[one-action] Composition cantrip: create an imaginary 10-ft wall adjacent to you; creatures who fail their Will save treat it as a solid barrier for 1 round.'],
+      ['id' => 'quickened-casting-bard', 'name' => 'Quickened Casting', 'level' => 6, 'traits' => ['Bard', 'Concentrate', 'Metamagic'], 'prerequisites' => '',
+        'benefit' => 'Once per day, reduce the casting time of your next 1-action or 2-action occult spell by 1 action (minimum 1 action). If you used a 10th-level slot, this feat cannot apply to it.'],
+      // Level 8 class feats
+      ['id' => 'eclectic-skill', 'name' => 'Eclectic Skill', 'level' => 8, 'traits' => ['Bard'], 'prerequisites' => 'Polymath muse',
+        'benefit' => 'Treat all skills as if you were trained in them (use Versatile Performance for skill checks you are not trained in). Additionally, your untrained improvisation reduces DCs for all non-Lore skills.'],
+      ['id' => 'inspire-defense', 'name' => 'Inspire Defense', 'level' => 8, 'traits' => ['Bard', 'Cantrip', 'Composition', 'Enchantment', 'Mental'], 'prerequisites' => '',
+        'benefit' => '[free action] Composition cantrip: all allies in 60-ft emanation gain a +1 status bonus to AC and saving throws while you Sustain the Cantrip.'],
+      ['id' => 'soothing-ballad', 'name' => 'Soothing Ballad', 'level' => 8, 'traits' => ['Bard', 'Composition', 'Emotion', 'Enchantment', 'Healing', 'Mental'], 'prerequisites' => 'Maestro muse',
+        'benefit' => '[two-actions] Focus spell: all allies in 30-ft emanation gain healing equal to 1d8 + Charisma modifier and the effects of soothe\'s counteract attempt (vs fear effects). Heightened (+1): healing increases by 1d8.'],
+      ['id' => 'unusual-composition', 'name' => 'Unusual Composition', 'level' => 8, 'traits' => ['Bard', 'Concentrate', 'Metamagic'], 'prerequisites' => '',
+        'benefit' => 'Your next action is to cast a composition that normally requires a visual component: you can replace the visual trigger with an auditory trigger or vice versa.'],
+      // Level 10 class feats
+      ['id' => 'eclectic-polymath', 'name' => 'Eclectic Polymath', 'level' => 10, 'traits' => ['Bard'], 'prerequisites' => 'Esoteric Polymath',
+        'benefit' => 'When casting the signature spell granted by Esoteric Polymath, you do not need to cast it spontaneously; it functions as if prepared at any rank you have.'],
+      ['id' => 'inspire-magnificence', 'name' => 'Inspire Magnificence', 'level' => 10, 'traits' => ['Bard', 'Cantrip', 'Composition', 'Enchantment', 'Mental'], 'prerequisites' => 'Enigma muse',
+        'benefit' => '[free action] Composition cantrip: all allies in 60-ft emanation gain a +2 status bonus to skill checks and saves against magic while you Sustain. On a critical success to Sustain, the bonus becomes +3.'],
+      ['id' => 'polymath-greater', 'name' => 'Greater Polymath', 'level' => 10, 'traits' => ['Bard'], 'prerequisites' => 'Versatile Performance',
+        'benefit' => 'Versatile Performance now lets you substitute Performance for any skill check (not just Diplomacy, Deception, and Intimidation).'],
+      // Level 12 class feats
+      ['id' => 'allegro', 'name' => 'Allegro', 'level' => 12, 'traits' => ['Bard', 'Cantrip', 'Composition', 'Enchantment', 'Mental'], 'prerequisites' => '',
+        'benefit' => '[free action] Composition cantrip: one ally in 60-ft emanation gains a +1 status bonus to Reflex saves and gains the ability to Step as a free action once per turn for as long as you Sustain the Cantrip.'],
+      ['id' => 'shared-assault', 'name' => 'Shared Assault', 'level' => 12, 'traits' => ['Bard'], 'prerequisites' => '',
+        'benefit' => 'While Inspire Courage or Inspire Defense is active, when you critically succeed on an occult spell attack against an enemy, that enemy is flat-footed to the next Strike from an ally that benefits from your composition.'],
+      ['id' => 'studious-capacity', 'name' => 'Studious Capacity', 'level' => 12, 'traits' => ['Bard'], 'prerequisites' => 'Enigma muse',
+        'benefit' => 'Add 2 additional occult cantrips to your repertoire and increase your spell repertoire known by 1 for your highest available spell rank.'],
+      // Level 14 class feats
+      ['id' => 'deep-lore', 'name' => 'Deep Lore', 'level' => 14, 'traits' => ['Bard'], 'prerequisites' => 'Bardic Lore',
+        'benefit' => 'Bardic Lore now also lets you identify spells, creatures, and magic items using Occultism as if you had the highest available lore specialization, and you gain a +2 circumstance bonus to all Lore checks.'],
+      ['id' => 'eternal-composition', 'name' => 'Eternal Composition', 'level' => 14, 'traits' => ['Bard'], 'prerequisites' => 'Harmonize',
+        'benefit' => 'You may have three compositions active simultaneously (instead of two). You can Sustain all active compositions with a single Sustain action.'],
+      ['id' => 'melodic-casting', 'name' => 'Melodic Casting', 'level' => 14, 'traits' => ['Bard', 'Concentrate', 'Metamagic'], 'prerequisites' => 'Melodious Spell',
+        'benefit' => 'The next two spells you cast this turn can each benefit from the Melodious Spell effect without using separate Metamagic actions.'],
+      // Level 16 class feats
+      ['id' => 'fatal-aria', 'name' => 'Fatal Aria', 'level' => 16, 'traits' => ['Bard', 'Composition', 'Death', 'Emotion', 'Enchantment', 'Mental'], 'prerequisites' => '',
+        'benefit' => '[two-actions] Focus spell: target one creature in 30 feet; Will save vs class DC. Critical failure: the creature dies. Failure: the creature is reduced to 0 HP and dying 1. Success: frightened 2. Critical success: unaffected. Frequency: once per day.'],
+      ['id' => 'perfect-encore', 'name' => 'Perfect Encore', 'level' => 16, 'traits' => ['Bard', 'Concentrate', 'Metamagic'], 'prerequisites' => 'Maestro muse',
+        'benefit' => 'When casting a composition spell that is not a cantrip, spend 1 Focus Point to double its effect (as if you spent 2 Focus Points). The composition is cast once and uses one spell slot.'],
+      // Level 18 class feats
+      ['id' => 'pied-piper', 'name' => 'Pied Piper', 'level' => 18, 'traits' => ['Bard', 'Composition', 'Emotion', 'Enchantment', 'Mental', 'Move'], 'prerequisites' => '',
+        'benefit' => '[two-actions] Focus spell: all creatures in 30 feet must attempt a Will save vs your class DC. Failure: they must use their next action to move toward you (or follow you if adjacent). They repeat the save each turn. Critical success ends the effect for that creature.'],
+      ['id' => 'polymath-apex', 'name' => 'Polymath Apex', 'level' => 18, 'traits' => ['Bard'], 'prerequisites' => 'Eclectic Skill',
+        'benefit' => 'When using Versatile Performance as a substitute skill, treat your proficiency rank for that skill as Expert (or your Performance proficiency rank, whichever is higher).'],
+      // Level 20 class feats
+      ['id' => 'symphony-of-the-muse', 'name' => 'Symphony of the Muse', 'level' => 20, 'traits' => ['Bard', 'Concentrate', 'Metamagic'], 'prerequisites' => 'Harmonize',
+        'benefit' => 'Cast a composition spell as a free action. This composition does not use up your one-composition-per-turn limit.'],
+      ['id' => 'true-facets', 'name' => 'True Facets', 'level' => 20, 'traits' => ['Bard'], 'prerequisites' => '',
+        'benefit' => 'Choose a second muse at 20th level. You gain all the muse\'s granted feat and bonus spell, and access to that muse\'s feat prerequisites for future feats.'],
+    ],
+    'witch' => [
+      // Basic Lessons (L2+)
+      ['id' => 'lesson-of-dreams',      'name' => 'Basic Lesson: Dreams',      'level' => 2, 'traits' => ['Witch'], 'prerequisites' => '', 'lesson_tier' => 'basic', 'lesson' => 'dreams',
+        'benefit' => 'You commune with dream spirits. You learn the veil-of-dreams hex. Your familiar learns sleep.'],
+      ['id' => 'lesson-of-elements',    'name' => 'Basic Lesson: Elements',    'level' => 2, 'traits' => ['Witch'], 'prerequisites' => '', 'lesson_tier' => 'basic', 'lesson' => 'elements',
+        'benefit' => 'You call on raw elemental power. You learn the elemental-betrayal hex. Your familiar learns your choice of burning hands, gust of wind, hydraulic push, or pummeling rubble.'],
+      ['id' => 'lesson-of-life',        'name' => 'Basic Lesson: Life',        'level' => 2, 'traits' => ['Witch'], 'prerequisites' => '', 'lesson_tier' => 'basic', 'lesson' => 'life',
+        'benefit' => 'You connect with life energy. You learn the life-boost hex. Your familiar learns spirit link.'],
+      ['id' => 'lesson-of-protection',  'name' => 'Basic Lesson: Protection',  'level' => 2, 'traits' => ['Witch'], 'prerequisites' => '', 'lesson_tier' => 'basic', 'lesson' => 'protection',
+        'benefit' => 'You conjure wards against harm. You learn the blood-ward hex. Your familiar learns mage armor.'],
+      ['id' => 'lesson-of-vengeance',   'name' => 'Basic Lesson: Vengeance',   'level' => 2, 'traits' => ['Witch'], 'prerequisites' => '', 'lesson_tier' => 'basic', 'lesson' => 'vengeance',
+        'benefit' => 'You call upon retribution. You learn the needle-of-vengeance hex. Your familiar learns phantom pain.'],
+      // Greater Lessons (L6+)
+      ['id' => 'lesson-of-mischief',    'name' => 'Greater Lesson: Mischief',  'level' => 6, 'traits' => ['Witch'], 'prerequisites' => '', 'lesson_tier' => 'greater', 'lesson' => 'mischief',
+        'benefit' => 'You dabble in chaos. You learn the deceiver\'s-cloak hex. Your familiar learns mad monkeys.'],
+      ['id' => 'lesson-of-shadow',      'name' => 'Greater Lesson: Shadow',    'level' => 6, 'traits' => ['Witch'], 'prerequisites' => '', 'lesson_tier' => 'greater', 'lesson' => 'shadow',
+        'benefit' => 'You command shadow and darkness. You learn the malicious-shadow hex. Your familiar learns chilling darkness.'],
+      ['id' => 'lesson-of-snow',        'name' => 'Greater Lesson: Snow',      'level' => 6, 'traits' => ['Witch'], 'prerequisites' => '', 'lesson_tier' => 'greater', 'lesson' => 'snow',
+        'benefit' => 'You channel winter\'s fury. You learn the personal-blizzard hex. Your familiar learns wall of wind.'],
+      // Major Lessons (L10+)
+      ['id' => 'lesson-of-death',       'name' => 'Major Lesson: Death',       'level' => 10, 'traits' => ['Witch', 'Uncommon'], 'prerequisites' => '', 'lesson_tier' => 'major', 'lesson' => 'death',
+        'benefit' => 'You peer into death itself. You learn the curse-of-death hex. Your familiar learns raise dead.'],
+      ['id' => 'lesson-of-renewal',     'name' => 'Major Lesson: Renewal',     'level' => 10, 'traits' => ['Witch'], 'prerequisites' => '', 'lesson_tier' => 'major', 'lesson' => 'renewal',
+        'benefit' => 'You channel renewal and rebirth. You learn the restorative-moment hex. Your familiar learns field of life.'],
+    ],
+    'alchemist' => [
+      // Level 1 class feats
+      ['id' => 'alchemical-familiar', 'name' => 'Alchemical Familiar', 'level' => 1, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => 'You create an alchemical familiar from a base creature using your alchemy skills. It uses INT modifier for Perception, Acrobatics, and Stealth. It counts as an alchemical item for the purpose of infused reagents.'],
+      ['id' => 'alchemical-savant', 'name' => 'Alchemical Savant', 'level' => 1, 'traits' => ['Alchemist', 'Concentrate', 'Manipulate'], 'prerequisites' => 'trained in Crafting',
+        'benefit' => 'Identify a held alchemical item as a 1-action (concentrate, manipulate) activity instead of the normal process.'],
+      ['id' => 'far-lobber', 'name' => 'Far Lobber', 'level' => 1, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => 'Your alchemical bomb range increment becomes 30 feet (default 20 ft).'],
+      ['id' => 'quick-bomber', 'name' => 'Quick Bomber', 'level' => 1, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => '[1-action] Interact to draw a bomb then Strike with it as one combined action.'],
+      // Level 2 class feats
+      ['id' => 'poison-resistance', 'name' => 'Poison Resistance', 'level' => 2, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => 'Gain poison resistance equal to half your level and a +1 status bonus to saving throws against poison.'],
+      ['id' => 'revivifying-mutagen', 'name' => 'Revivifying Mutagen', 'level' => 2, 'traits' => ['Alchemist', 'Concentrate', 'Manipulate'], 'prerequisites' => 'research field: mutagenist',
+        'benefit' => '[1-action] While under a mutagen, end its duration to regain 1d6 HP per 2 item levels of the mutagen (minimum 1d6).'],
+      ['id' => 'smoke-bomb', 'name' => 'Smoke Bomb', 'level' => 2, 'traits' => ['Alchemist', 'Additive 1'], 'prerequisites' => '', 'additive_level' => 1,
+        'benefit' => '[free-action] Trigger: Quick Alchemy to create a bomb of at least 1st level, at least 1 level below advanced alchemy level; frequency once/round. The bomb also creates a cloud of smoke in a 10-foot burst around its detonation point. All creatures in the smoke are concealed until the start of your next turn.'],
+      ['id' => 'calculated-splash', 'name' => 'Calculated Splash', 'level' => 2, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => 'Your bomb splash damage equals your Intelligence modifier (minimum 0) instead of the normal amount.'],
+      // Level 4 class feats
+      ['id' => 'efficient-alchemy', 'name' => 'Efficient Alchemy', 'level' => 4, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => 'When spending downtime to Craft alchemical items, produce twice as many in one batch without additional time and without reducing the number of items produced.'],
+      ['id' => 'enduring-alchemy', 'name' => 'Enduring Alchemy', 'level' => 4, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => 'Quick Alchemy tools and elixirs remain potent until the end of your next turn (instead of the start of your next turn).'],
+      ['id' => 'combine-elixirs', 'name' => 'Combine Elixirs', 'level' => 4, 'traits' => ['Alchemist', 'Additive 2'], 'prerequisites' => '', 'additive_level' => 2,
+        'benefit' => '[free-action] Trigger: Quick Alchemy to create an elixir at least 2 levels below advanced alchemy level; frequency once/round. Add the effects of a second elixir of the same or lower level from your formula book. Consuming the combined elixir grants the effects of both.'],
+      ['id' => 'debilitating-bomb', 'name' => 'Debilitating Bomb', 'level' => 4, 'traits' => ['Alchemist', 'Additive 2'], 'prerequisites' => '', 'additive_level' => 2,
+        'benefit' => '[free-action] Trigger: Quick Alchemy bomb at least 2 levels below advanced alchemy level; frequency once/round. On a hit, the target is also afflicted with one of: dazzled, deafened, flat-footed, or –5-foot speed penalty until the start of your next turn (your choice).'],
+      ['id' => 'directional-bombs', 'name' => 'Directional Bombs', 'level' => 4, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => 'You can direct bomb splash as a 15-foot cone away from you instead of affecting all adjacent squares.'],
+      ['id' => 'feral-mutagen', 'name' => 'Feral Mutagen', 'level' => 4, 'traits' => ['Alchemist'], 'prerequisites' => 'access to bestial mutagen',
+        'benefit' => 'While under a bestial mutagen: gain the mutagen\'s item bonus to Intimidation; claws and jaws gain the deadly d10 trait.'],
+      ['id' => 'sticky-bomb', 'name' => 'Sticky Bomb', 'level' => 4, 'traits' => ['Alchemist', 'Additive 2'], 'prerequisites' => '', 'additive_level' => 2,
+        'benefit' => '[free-action] Trigger: Quick Alchemy bomb at least 2 levels below advanced alchemy level; frequency once/round. A direct hit also deals persistent damage of the bomb\'s main damage type equal to the bomb\'s item level.'],
+      // Level 6 class feats
+      ['id' => 'elastic-mutagen', 'name' => 'Elastic Mutagen', 'level' => 6, 'traits' => ['Alchemist'], 'prerequisites' => 'access to quicksilver mutagen',
+        'benefit' => 'While under a quicksilver mutagen: you can Step up to 10 feet and can squeeze through spaces as though one size smaller.'],
+      ['id' => 'expanded-splash', 'name' => 'Expanded Splash', 'level' => 6, 'traits' => ['Alchemist'], 'prerequisites' => 'Calculated Splash',
+        'benefit' => 'Add your Intelligence modifier to splash damage; splash damage affects all creatures within 10 feet of the target instead of 5.'],
+      // Level 8 class feats
+      ['id' => 'greater-debilitating-bomb', 'name' => 'Greater Debilitating Bomb', 'level' => 8, 'traits' => ['Alchemist'], 'prerequisites' => 'Debilitating Bomb',
+        'benefit' => 'Add to the Debilitating Bomb options: clumsy 1, enfeebled 1, stupefied 1, or –10-foot speed penalty until the start of your next turn.'],
+      ['id' => 'merciful-elixir', 'name' => 'Merciful Elixir', 'level' => 8, 'traits' => ['Alchemist', 'Additive 2'], 'prerequisites' => '', 'additive_level' => 2,
+        'benefit' => '[free-action] Trigger: Quick Alchemy to create an elixir of life at least 2 levels below advanced alchemy level; frequency once/round. The elixir can also counteract one fear effect or one poison effect of the creature\'s choice when consumed.'],
+      ['id' => 'potent-poisoner', 'name' => 'Potent Poisoner', 'level' => 8, 'traits' => ['Alchemist'], 'prerequisites' => 'Powerful Alchemy',
+        'benefit' => 'When crafting poison items, you can increase their DC by up to 4 (maximum: your class DC).'],
+      // Level 10 class feats
+      ['id' => 'extend-elixir', 'name' => 'Extend Elixir', 'level' => 10, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => 'When you drink one of your own infused elixirs (with the elixir and infused traits, and a duration of at least 1 minute), its duration is doubled.'],
+      ['id' => 'invincible-mutagen', 'name' => 'Invincible Mutagen', 'level' => 10, 'traits' => ['Alchemist'], 'prerequisites' => 'access to juggernaut mutagen',
+        'benefit' => 'While under a juggernaut mutagen, gain physical damage resistance equal to your Intelligence modifier.'],
+      ['id' => 'uncanny-bombs', 'name' => 'Uncanny Bombs', 'level' => 10, 'traits' => ['Alchemist'], 'prerequisites' => 'Far Lobber',
+        'benefit' => 'Bomb range increment increases to 60 feet; cover circumstance bonus to AC is reduced by 1 against your bombs; you automatically succeed at the flat check to target a concealed creature with a bomb.'],
+      // Level 12 class feats
+      ['id' => 'glib-mutagen', 'name' => 'Glib Mutagen', 'level' => 12, 'traits' => ['Alchemist'], 'prerequisites' => 'access to silvertongue mutagen',
+        'benefit' => 'While under a silvertongue mutagen: ignore circumstance penalties to Deception, Diplomacy, Intimidation, and Performance checks; your lies become more convincing.'],
+      ['id' => 'greater-merciful-elixir', 'name' => 'Greater Merciful Elixir', 'level' => 12, 'traits' => ['Alchemist'], 'prerequisites' => 'Merciful Elixir',
+        'benefit' => 'The Merciful Elixir can now also counteract: blinded, deafened, sickened, or slowed.'],
+      ['id' => 'true-debilitating-bomb', 'name' => 'True Debilitating Bomb', 'level' => 12, 'traits' => ['Alchemist'], 'prerequisites' => 'Greater Debilitating Bomb',
+        'benefit' => 'Debilitating Bomb options now include: enfeebled 2, stupefied 2, and –15-foot speed penalty until end of target\'s next turn.'],
+      // Level 14 class feats
+      ['id' => 'eternal-elixir', 'name' => 'Eternal Elixir', 'level' => 14, 'traits' => ['Alchemist'], 'prerequisites' => 'Extend Elixir',
+        'benefit' => 'Once per day, consume one of your own infused elixirs of a level no more than half your level: make its duration indefinite (until your next daily preparations). Dismissing the effect is a free action.'],
+      ['id' => 'exploitive-bomb', 'name' => 'Exploitive Bomb', 'level' => 14, 'traits' => ['Alchemist', 'Additive 2'], 'prerequisites' => '', 'additive_level' => 2,
+        'benefit' => '[free-action] Trigger: Quick Alchemy bomb at least 2 levels below advanced alchemy level; frequency once/round. The bomb reduces the target\'s resistance to its damage type by an amount equal to the bomb\'s item level until the start of your next turn.'],
+      ['id' => 'genius-mutagen', 'name' => 'Genius Mutagen', 'level' => 14, 'traits' => ['Alchemist'], 'prerequisites' => 'access to cognitive mutagen',
+        'benefit' => 'While under a cognitive mutagen: add the mutagen\'s item bonus to Deception, Diplomacy, Intimidation, Medicine, Nature, Performance, Religion, and Survival checks.'],
+      ['id' => 'persistent-mutagen', 'name' => 'Persistent Mutagen', 'level' => 14, 'traits' => ['Alchemist'], 'prerequisites' => 'Extend Elixir',
+        'benefit' => 'Once per day, when consuming one of your own infused mutagens, retain its effects until your next daily preparations.'],
+      // Level 16 class feats
+      ['id' => 'improbable-elixirs', 'name' => 'Improbable Elixirs', 'level' => 16, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => 'Select a number of potions of 9th level or lower equal to your Intelligence modifier (minimum 1); gain the formulas to craft them as alchemical elixirs (substituting alchemy for the usual magical process).'],
+      ['id' => 'mindblank-mutagen', 'name' => 'Mindblank Mutagen', 'level' => 16, 'traits' => ['Alchemist'], 'prerequisites' => 'access to serene mutagen',
+        'benefit' => 'While under a serene mutagen: detection, revelation, and scrying effects of 9th level or lower detect nothing from you, as if you were under a mind blank effect.'],
+      ['id' => 'miracle-worker', 'name' => 'Miracle Worker', 'level' => 16, 'traits' => ['Alchemist'], 'prerequisites' => '', 'frequency' => 'once per 10 minutes',
+        'benefit' => 'Administer a true elixir of life to a creature that has been dead for 2 rounds or fewer; the creature returns to life at 1 HP. This uses up the elixir.'],
+      // Level 18 class feats
+      ['id' => 'perfect-debilitation', 'name' => 'Perfect Debilitation', 'level' => 18, 'traits' => ['Alchemist'], 'prerequisites' => 'True Debilitating Bomb',
+        'benefit' => 'Debilitating Bomb conditions can only be avoided on a critical save success (instead of a success or critical success).'],
+      ['id' => 'craft-philosophers-stone', 'name' => "Craft Philosopher's Stone", 'level' => 18, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => "Gain the formula for the philosopher's stone and add it to your formula book."],
+      // Level 20 class feats
+      ['id' => 'mega-bomb', 'name' => 'Mega Bomb', 'level' => 20, 'traits' => ['Alchemist', 'Additive 3'], 'prerequisites' => 'Expanded Splash', 'additive_level' => 3,
+        'benefit' => '[1-action] Requirement: hold an infused bomb of at least 3rd level, at least 3 levels below advanced alchemy level. Throw (Interact action) as part of this activity; bomb affects all creatures within 30 feet of the detonation point (full damage + splash, not just splash). Combine the bomb\'s full damage and the additive\'s effects.'],
+      ['id' => 'perfect-mutagen', 'name' => 'Perfect Mutagen', 'level' => 20, 'traits' => ['Alchemist'], 'prerequisites' => '',
+        'benefit' => 'While under one of your own crafted mutagens, you do not suffer its drawback.'],
+    ],
+    // ── Barbarian Class Feats (PF2e CRB ch03) ────────────────────────────────
+    'barbarian' => [
+      // Level 1 class feats
+      ['id' => 'acute-vision', 'name' => 'Acute Vision', 'level' => 1, 'traits' => ['Barbarian'], 'prerequisites' => '',
+        'benefit' => 'While raging, you gain darkvision.'],
+      ['id' => 'moment-of-clarity', 'name' => 'Moment of Clarity', 'level' => 1, 'traits' => ['Barbarian', 'Concentrate', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[one-action] You briefly quell your rage to act clearly. You can use an action that has the concentrate trait (even if concentrate is normally blocked while raging).'],
+      ['id' => 'raging-intimidation', 'name' => 'Raging Intimidation', 'level' => 1, 'traits' => ['Barbarian'], 'prerequisites' => '',
+        'benefit' => 'Demoralize and Scare to Death (if you have it) gain the rage trait and can be used while raging. You gain Intimidating Glare as a free bonus feat.'],
+      ['id' => 'raging-thrower', 'name' => 'Raging Thrower', 'level' => 1, 'traits' => ['Barbarian'], 'prerequisites' => '',
+        'benefit' => 'Thrown weapon attacks gain the +2 rage melee damage bonus. For Giant Instinct, thrown oversized weapons deal 6 additional damage.'],
+      ['id' => 'sudden-charge', 'name' => 'Sudden Charge', 'level' => 1, 'traits' => ['Barbarian', 'Flourish', 'Open'], 'prerequisites' => '',
+        'benefit' => '[two-actions] Stride twice and make a melee Strike at the end. You can ignore difficult terrain when Striding this way.'],
+      // Level 2 class feats
+      ['id' => 'acute-scent', 'name' => 'Acute Scent', 'level' => 2, 'traits' => ['Barbarian'], 'prerequisites' => 'Acute Vision',
+        'benefit' => 'While raging, imprecise scent to a range of 30 feet.'],
+      ['id' => 'furious-finish', 'name' => 'Furious Finish', 'level' => 2, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[one-action] Expend all remaining rounds of Rage duration (minimum 1). Deal maximum weapon damage dice on this Strike. Rage ends immediately after.'],
+      ['id' => 'no-escape', 'name' => 'No Escape', 'level' => 2, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[reaction] Trigger: adjacent enemy moves away from you. Stride to remain adjacent to the triggering enemy (not a free action; this is a reaction Stride).'],
+      ['id' => 'second-wind', 'name' => 'Second Wind', 'level' => 2, 'traits' => ['Barbarian'], 'prerequisites' => '',
+        'benefit' => '[one-action] Once per day, recover HP = Barbarian level. If you are dying, stabilize at 0 HP instead and regain 1 HP.'],
+      ['id' => 'shake-it-off', 'name' => 'Shake It Off', 'level' => 2, 'traits' => ['Barbarian', 'Concentrate', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[one-action] Reduce the value of one condition (persistent damage, frightened, sickened, or slowed) by 1. Reduce persistent damage by 1 additional point if Juggernaut is active.'],
+      // Level 4 class feats
+      ['id' => 'fast-movement', 'name' => 'Fast Movement', 'level' => 4, 'traits' => ['Barbarian'], 'prerequisites' => '',
+        'benefit' => 'Speed increases by 10 feet while raging.'],
+      ['id' => 'raging-athlete', 'name' => 'Raging Athlete', 'level' => 4, 'traits' => ['Barbarian'], 'prerequisites' => '',
+        'benefit' => 'While raging: Athletics checks benefit from your rage proficiency; you can Climb at your land speed; you can High Jump and Long Jump as if you had rolled 10 on Athletics; and difficult terrain does not reduce jumping distance.'],
+      ['id' => 'swipe', 'name' => 'Swipe', 'level' => 4, 'traits' => ['Barbarian', 'Flourish'], 'prerequisites' => '',
+        'benefit' => '[two-actions] Make a melee Strike against up to two adjacent foes (each counts as its own Strike for MAP). Apply the same damage roll to both targets.'],
+      ['id' => 'wounded-rage', 'name' => 'Wounded Rage', 'level' => 4, 'traits' => ['Barbarian'], 'prerequisites' => '',
+        'benefit' => '[reaction] Trigger: You take damage. Enter a Rage immediately as a reaction (1/day).'],
+      // Level 6 class feats
+      ['id' => 'animal-skin', 'name' => 'Animal Skin', 'level' => 6, 'traits' => ['Barbarian', 'Morph', 'Primal', 'Rage', 'Transmutation'], 'prerequisites' => 'Animal Instinct',
+        'benefit' => 'While raging: your skin hardens; you gain a +2 item bonus to AC if unarmored (or +1 if in light armor).'],
+      ['id' => 'attack-of-opportunity-barbarian', 'name' => 'Attack of Opportunity', 'level' => 6, 'traits' => ['Barbarian'], 'prerequisites' => '',
+        'benefit' => '[reaction] Trigger: enemy within reach makes a manipulate action, moves, or makes a ranged attack. Make a melee Strike against it (MAP applies). If the Strike hits and disrupts a manipulate action, the action is disrupted on a hit (not just critical hit).'],
+      ['id' => 'brutal-bully', 'name' => 'Brutal Bully', 'level' => 6, 'traits' => ['Barbarian'], 'prerequisites' => '',
+        'benefit' => 'While raging, when you successfully Grapple, Shove, or Trip a foe, you deal your Rage melee damage bonus to that foe as bludgeoning damage.'],
+      ['id' => 'cleave', 'name' => 'Cleave', 'level' => 6, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[reaction] Trigger: you kill or critically hit a foe. Make a melee Strike against an adjacent enemy (MAP applies).'],
+      ['id' => 'dragons-rage-breath', 'name' => "Dragon's Rage Breath", 'level' => 6, 'traits' => ['Barbarian', 'Arcane', 'Evocation', 'Rage'], 'prerequisites' => 'Dragon Instinct',
+        'benefit' => '[two-actions] Exhale a 30-foot cone of energy matching your dragon type (Reflex save vs class DC). Deal 1d6/level damage (half on success, double on critical failure). Once per rage.'],
+      ['id' => 'spirits-interference', 'name' => "Spirit's Interference", 'level' => 6, 'traits' => ['Barbarian', 'Divine', 'Necromancy', 'Rage'], 'prerequisites' => 'Spirit Instinct',
+        'benefit' => 'While raging, a spirit shield protects you: each time you would take physical damage, roll 1d4; on a 1 the spirit fails and damage is normal, otherwise reduce damage by the roll.'],
+      // Level 8 class feats
+      ['id' => 'animal-rage', 'name' => 'Animal Rage', 'level' => 8, 'traits' => ['Barbarian', 'Concentrate', 'Polymorph', 'Primal', 'Rage', 'Transmutation'], 'prerequisites' => 'Animal Instinct',
+        'benefit' => '[two-actions] Fully transform into your instinct animal (as a 4th-rank animal form). You gain the animal\'s unarmed attacks, speed, and senses. You can use your Rage action\'s effects while transformed. Duration: sustained or 1 minute.'],
+      ['id' => 'spirits-wrath', 'name' => "Spirit's Wrath", 'level' => 8, 'traits' => ['Barbarian', 'Divine', 'Necromancy', 'Rage'], 'prerequisites' => 'Spirit Instinct',
+        'benefit' => '[two-actions] Call a spirit to torment a foe. Target: one enemy within 30 feet. Effect: 4d8 negative or positive damage (your choice), Fortitude save vs class DC (half on success, double on critical failure). Once per rage.'],
+      ['id' => 'giant-footprint', 'name' => 'Giant Footprint', 'level' => 8, 'traits' => ['Barbarian'], 'prerequisites' => 'Giant Instinct',
+        'benefit' => 'While using an oversized weapon while raging, your reach increases by 5 feet. If you are Medium, your reach becomes 10 feet (or 15 feet with a reach weapon).'],
+      ['id' => 'renewed-vigor', 'name' => 'Renewed Vigor', 'level' => 8, 'traits' => ['Barbarian', 'Concentrate', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[one-action] Gain temp HP = half your level + CON modifier (duration until rage ends). This replaces any existing temp HP granted by Rage.'],
+      ['id' => 'share-the-pain', 'name' => 'Share the Pain', 'level' => 8, 'traits' => ['Barbarian', 'Concentrate', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[reaction] Trigger: hit by an enemy\'s melee Strike. The triggering attacker takes damage equal to your Rage melee damage bonus (bludgeoning, regardless of weapon type).'],
+      ['id' => 'sudden-leap', 'name' => 'Sudden Leap', 'level' => 8, 'traits' => ['Barbarian', 'Flourish'], 'prerequisites' => '',
+        'benefit' => '[two-actions] Leap (High Jump or Long Jump) and Strike at any point during the jump. If you jumped over an enemy, you can choose that enemy as the target. The leap does not provoke reactions.'],
+      // Level 10 class feats
+      ['id' => 'awesome-blow', 'name' => 'Awesome Blow', 'level' => 10, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[reaction] Trigger: you critically hit an enemy with a melee Strike while raging. The target must attempt a Fortitude save vs your class DC or be pushed 10 feet and knocked prone (critical failure: 20 feet and prone; success: only 5 feet).'],
+      ['id' => 'giant-stature', 'name' => 'Giant Stature', 'level' => 10, 'traits' => ['Barbarian', 'Polymorph', 'Primal', 'Rage', 'Transmutation'], 'prerequisites' => 'Giant Instinct',
+        'benefit' => 'While raging with an oversized weapon, your size becomes Large (increasing reach and space). Your oversized weapon grows with you.'],
+      ['id' => 'knockback', 'name' => 'Knockback', 'level' => 10, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[one-action] After a successful melee Strike while raging, attempt a Shove against the same target as a free action (no MAP).'],
+      ['id' => 'terrifying-howl', 'name' => 'Terrifying Howl', 'level' => 10, 'traits' => ['Barbarian', 'Auditory', 'Rage'], 'prerequisites' => 'Raging Intimidation',
+        'benefit' => '[one-action] Attempt to Demoralize all enemies within 30 feet (single check; each enemy rolls separately). On a success, frightened 1 (frightened 2 on critical success).'],
+      // Level 12 class feats
+      ['id' => 'dragons-rage-wings', 'name' => "Dragon's Rage Wings", 'level' => 12, 'traits' => ['Barbarian', 'Morph', 'Primal', 'Rage', 'Transmutation'], 'prerequisites' => 'Dragon Instinct',
+        'benefit' => 'While raging, sprout wings; gain fly speed equal to land speed. Wings retract when rage ends.'],
+      ['id' => 'invulnerable-juggernaut', 'name' => 'Invulnerable Juggernaut', 'level' => 12, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => 'Juggernaut',
+        'benefit' => 'While raging, gain 2 damage resistance (stacks with Raging Resistance) vs all physical damage types.'],
+      ['id' => 'predator-instinct', 'name' => 'Predator Instinct', 'level' => 12, 'traits' => ['Barbarian'], 'prerequisites' => 'Animal Instinct',
+        'benefit' => 'Your animal unarmed attacks deal 1d10 damage (upgrading from 1d6/1d4) and gain the Deadly d8 trait.'],
+      ['id' => 'ravager', 'name' => 'Ravager', 'level' => 12, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => 'Critical hits while raging inflict the critical specialization effect of your weapon without needing to have the weapon group mastery. If you already qualify, you may apply an additional effect.'],
+      // Level 14 class feats
+      ['id' => 'come-and-get-me', 'name' => 'Come and Get Me', 'level' => 14, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[one-action] Until the start of your next turn, enemies that hit you are flat-footed to your next Strike; and when you Strike an enemy that hit you this way, you deal additional damage equal to your Rage melee bonus. You take a –2 AC penalty while this is active.'],
+      ['id' => 'aura-of-fury', 'name' => 'Aura of Fury', 'level' => 14, 'traits' => ['Barbarian', 'Aura', 'Rage'], 'prerequisites' => '',
+        'benefit' => 'While raging, allies within 10 feet gain a +1 status bonus to damage rolls (they need not be raging).'],
+      ['id' => 'spirits-rage', 'name' => "Spirit's Rage", 'level' => 14, 'traits' => ['Barbarian', 'Divine', 'Necromancy', 'Rage'], 'prerequisites' => 'Spirit\'s Wrath',
+        'benefit' => 'Spirit\'s Wrath loses the once-per-rage restriction and can be used multiple times per rage.'],
+      ['id' => 'vengeful-strike', 'name' => 'Vengeful Strike', 'level' => 14, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[reaction] Trigger: ally within 60 feet is critically hit. Make a melee Strike against the triggering enemy if it is within your reach (MAP applies).'],
+      // Level 16 class feats
+      ['id' => 'whirlwind-strike', 'name' => 'Whirlwind Strike', 'level' => 16, 'traits' => ['Barbarian', 'Flourish', 'Open'], 'prerequisites' => '',
+        'benefit' => '[three-actions] Make one melee Strike against every adjacent creature. Each counts as its own Strike for MAP. Apply the same damage roll to all targets struck.'],
+      ['id' => 'collateral-damage', 'name' => 'Collateral Damage', 'level' => 16, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => 'When you deal damage with a melee Strike while raging, one adjacent creature other than the target takes the damage of your Rage melee bonus (bludgeoning).'],
+      ['id' => 'great-cleave', 'name' => 'Great Cleave', 'level' => 16, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => 'Cleave',
+        'benefit' => 'Cleave can trigger repeatedly: after using Cleave, if that Strike kills or critically hits a foe, you can use Cleave again against another adjacent foe (this can chain until you miss or there are no new adjacent foes).'],
+      // Level 18 class feats
+      ['id' => 'accurate-swing', 'name' => 'Accurate Swing', 'level' => 18, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => 'While raging, your Swipe attack gains the Sweep trait, and you gain a +1 circumstance bonus on Swipe attacks.'],
+      ['id' => 'impaling-strike', 'name' => 'Impaling Strike', 'level' => 18, 'traits' => ['Barbarian', 'Rage'], 'prerequisites' => '',
+        'benefit' => '[two-actions] Make a melee Strike. On a hit, impale the target: it is immobilized and takes 1d8 persistent bleed damage. The target can break free with a DC 20 Athletics check or Escape (it must break or pull the weapon free first). Counts as 2 attacks for MAP.'],
+      // Level 20 class feats
+      ['id' => 'awaken-the-inner-monolith', 'name' => 'Awaken the Inner Monolith', 'level' => 20, 'traits' => ['Barbarian', 'Polymorph', 'Primal', 'Rage', 'Transmutation'], 'prerequisites' => 'Giant Instinct',
+        'benefit' => 'While raging with Giant Stature active, your size becomes Huge for the duration (increasing reach and space further). Your oversized weapon grows with you.'],
+      ['id' => 'apex-of-fury', 'name' => 'Apex of Fury', 'level' => 20, 'traits' => ['Barbarian'], 'prerequisites' => '',
+        'benefit' => 'You can use Rage an unlimited number of times per day. The 1-minute cooldown (if you still have it) is removed entirely.'],
+      ['id' => 'true-beast', 'name' => 'True Beast', 'level' => 20, 'traits' => ['Barbarian', 'Polymorph', 'Primal', 'Rage', 'Transmutation'], 'prerequisites' => 'Animal Instinct',
+        'benefit' => 'While raging, you can enter true beast form: full animal transformation (Medium or Large) with enhanced attacks. Your instinct unarmed attacks deal 2d6 base damage and gain the Deadly d10 trait.'],
+    ],
+    // ── Cleric Class Feats (PF2e CRB ch03) ────────────────────────────────────
+    'cleric' => [
+      // Level 1 class feats
+      ['id' => 'healing-hands', 'name' => 'Healing Hands', 'level' => 1, 'traits' => ['Cleric'], 'prerequisites' => 'Healing Font',
+        'benefit' => 'When you cast the heal spell using Divine Font slots or regular slots, the target regains additional HP equal to your level. On a 3-action cast (area heal), each target in the burst gains the bonus.'],
+      ['id' => 'holy-castigation', 'name' => 'Holy Castigation', 'level' => 1, 'traits' => ['Cleric'], 'prerequisites' => 'Healing Font',
+        'benefit' => 'Combine the power of positive energy with divine punishment. When you cast heal, the spell also deals 1d6 damage to any undead in its area (or to an undead target). This is not subject to the harm resistance undead normally have.'],
+      ['id' => 'harming-hands', 'name' => 'Harming Hands', 'level' => 1, 'traits' => ['Cleric'], 'prerequisites' => 'Harmful Font',
+        'benefit' => 'When you cast the harm spell using Divine Font slots or regular slots, it deals additional damage equal to your level. On a 3-action cast, each target in the burst takes the bonus damage.'],
+      ['id' => 'deadly-simplicity', 'name' => 'Deadly Simplicity', 'level' => 1, 'traits' => ['Cleric'], 'prerequisites' => "deity's favored weapon is a simple weapon",
+        'benefit' => "Your deity's favored weapon gains the deadly d6 trait (if it already has a deadly trait, increase the deadly die by one step: d6→d8→d10→d12)."],
+      ['id' => 'domain-initiate', 'name' => 'Domain Initiate', 'level' => 1, 'traits' => ['Cleric'], 'prerequisites' => '',
+        'benefit' => 'Select one domain from your deity\'s list that you don\'t already have a domain spell from. You gain the domain\'s initial domain spell as a focus spell, and your focus pool increases by 1 (max 3).'],
+      ['id' => 'reach-spell-cleric', 'name' => 'Reach Spell', 'level' => 1, 'traits' => ['Cleric', 'Concentrate', 'Metamagic'], 'prerequisites' => '',
+        'benefit' => 'If the next action is Cast a Spell with a range, increase that spell\'s range by 30 feet. Touch spells become 30-foot range.'],
+      ['id' => 'widen-spell-cleric', 'name' => 'Widen Spell', 'level' => 1, 'traits' => ['Cleric', 'Manipulate', 'Metamagic'], 'prerequisites' => '',
+        'benefit' => 'If the next action is Cast a Spell with a burst/cone/line area (no duration), add 5 ft to a burst radius ≥10 ft, or 5–10 ft to a cone/line.'],
+      // Level 2 class feats
+      ['id' => 'cantrip-expansion-cleric', 'name' => 'Cantrip Expansion', 'level' => 2, 'traits' => ['Cleric'], 'prerequisites' => '',
+        'benefit' => 'Prepare two additional cantrips each day.'],
+      ['id' => 'communal-healing', 'name' => 'Communal Healing', 'level' => 2, 'traits' => ['Cleric', 'Healing', 'Positive'], 'prerequisites' => 'Healing Font',
+        'benefit' => 'When you cast heal targeting a single living creature (not yourself), you regain HP equal to the spell\'s lowest damage die (minimum 1d6 spell rank → 1d4 hp).'],
+      ['id' => 'emblazon-armament', 'name' => 'Emblazon Armament', 'level' => 2, 'traits' => ['Cleric', 'Exploration'], 'prerequisites' => '',
+        'benefit' => 'Spend 10 minutes to emblazon a symbol of your deity on a weapon or shield. The weapon gains the Holy or Unholy trait (matching your deity). The shield grants its bonus to saves vs. evil/good effects (per deity). One item at a time; new use suppresses old.'],
+      ['id' => 'sap-life', 'name' => 'Sap Life', 'level' => 2, 'traits' => ['Cleric'], 'prerequisites' => 'Harmful Font',
+        'benefit' => 'When you cast the harm spell and damage at least one creature, you regain HP equal to the spell\'s level.'],
+      // Level 4 class feats
+      ['id' => 'advanced-domain', 'name' => 'Advanced Domain', 'level' => 4, 'traits' => ['Cleric'], 'prerequisites' => 'Domain Initiate',
+        'benefit' => 'Select a domain you have an initial domain spell for. Gain the advanced version of that domain spell as a focus spell. Your focus pool increases by 1 (max 3).'],
+      ['id' => 'channel-smite', 'name' => 'Channel Smite', 'level' => 4, 'traits' => ['Cleric', 'Divine', 'Necromancy'], 'prerequisites' => 'Healing Font or Harmful Font',
+        'benefit' => '[two-actions] Make a melee Strike. If it hits, expend a Divine Font slot to channel the spell through the attack. The target takes the spell\'s damage in addition to the weapon damage (no attack roll for the spell portion). Applies the higher of the weapon\'s or spell\'s save DC.'],
+      ['id' => 'raise-symbol', 'name' => 'Raise Symbol', 'level' => 4, 'traits' => ['Cleric'], 'prerequisites' => '',
+        'benefit' => '[one-action] Hold your religious symbol aloft. Gain a +2 circumstance bonus to spell attack rolls and saving throws against spells from your deity\'s opposed alignment until the start of your next turn.'],
+      ['id' => 'steady-spellcasting-cleric', 'name' => 'Steady Spellcasting', 'level' => 4, 'traits' => ['Cleric'], 'prerequisites' => '',
+        'benefit' => 'Roll DC 15 flat check when a reaction would disrupt a spell you are casting; on a success, the spell is not disrupted.'],
+      // Level 6 class feats
+      ['id' => 'divine-weapon', 'name' => 'Divine Weapon', 'level' => 6, 'traits' => ['Cleric'], 'prerequisites' => 'Warpriest doctrine',
+        'benefit' => 'After casting a spell from your Divine Font, the next Strike with your deity\'s favored weapon before the start of your next turn deals 1d4 extra damage of a type matching the spell (positive→fire or radiant; negative→cold or void).'],
+      ['id' => 'selective-energy', 'name' => 'Selective Energy', 'level' => 6, 'traits' => ['Cleric'], 'prerequisites' => 'Healing Font or Harmful Font',
+        'benefit' => 'When you cast heal or harm as a burst, exclude a number of targets up to your Wisdom modifier (minimum 1). Those targets are unaffected by the spell.'],
+      ['id' => 'versatile-font', 'name' => 'Versatile Font', 'level' => 6, 'traits' => ['Cleric'], 'prerequisites' => 'deity allows both heal and harm; Healing Font or Harmful Font',
+        'benefit' => 'You can prepare both heal and harm spells using your Divine Font bonus slots. Half (rounded up) must match your default font type.'],
+      // Level 8 class feats
+      ['id' => 'align-armament', 'name' => 'Align Armament', 'level' => 8, 'traits' => ['Cleric', 'Divine', 'Evocation'], 'prerequisites' => '',
+        'benefit' => '[one-action] Imbue one held weapon with your deity\'s alignment trait (holy or unholy) for 1 minute. The weapon deals 1d6 extra damage of that alignment type vs. creatures of the opposing alignment.'],
+      ['id' => 'castigating-weapon', 'name' => 'Castigating Weapon', 'level' => 8, 'traits' => ['Cleric'], 'prerequisites' => 'Holy Castigation',
+        'benefit' => 'When you hit an undead creature with your deity\'s favored weapon, it takes additional positive damage equal to your Wisdom modifier (minimum 1).'],
+      ['id' => 'heroic-recovery', 'name' => 'Heroic Recovery', 'level' => 8, 'traits' => ['Cleric', 'Healing', 'Positive'], 'prerequisites' => 'Healing Font',
+        'benefit' => 'When you cast a heal spell of 3rd level or higher on a creature at 0 HP, it can attempt a recovery check as a free action before standing up from unconscious.'],
+      // Level 10 class feats
+      ['id' => 'replenishing-strike', 'name' => 'Replenishing Strike', 'level' => 10, 'traits' => ['Cleric'], 'prerequisites' => 'Warpriest doctrine',
+        'benefit' => 'When you kill an enemy with a melee Strike while your Divine Font is active, regain 1 Divine Font slot (max 1 per day total). This ability recharges at daily preparations.'],
+      ['id' => 'shared-replenishment', 'name' => 'Shared Replenishment', 'level' => 10, 'traits' => ['Cleric', 'Healing'], 'prerequisites' => 'Communal Healing',
+        'benefit' => 'When Communal Healing triggers, the healing passes to the ally you healed, not just to yourself. Your ally regains the additional HP instead.'],
+      // Level 12 class feats
+      ['id' => 'divine-rebuttal', 'name' => 'Divine Rebuttal', 'level' => 12, 'traits' => ['Cleric'], 'prerequisites' => '',
+        'benefit' => '[reaction] Trigger: you critically succeed on a saving throw against a magical effect. Counteract the triggering spell as a free action (your divine spell DC vs. the spell\'s DC). Frequency: once per 10 minutes.'],
+      ['id' => 'echoing-channel', 'name' => 'Echoing Channel', 'level' => 12, 'traits' => ['Cleric', 'Metamagic'], 'prerequisites' => 'Channel Smite',
+        'benefit' => 'When you use Channel Smite, create a secondary 5-foot burst centered on the target that deals half the spell\'s damage to all creatures in the burst (basic save vs. your divine DC).'],
+      // Level 14 class feats
+      ['id' => 'emblazon-energy', 'name' => 'Emblazon Energy', 'level' => 14, 'traits' => ['Cleric'], 'prerequisites' => 'Emblazon Armament',
+        'benefit' => 'Your emblazoned weapon also deals 1d4 persistent fire (Holy) or void (Unholy) damage on a critical hit, in addition to its normal effects.'],
+      ['id' => 'use-elixir', 'name' => 'Use Elixir', 'level' => 14, 'traits' => ['Cleric', 'Manipulate'], 'prerequisites' => '',
+        'benefit' => '[one-action] Use a held potion or elixir on a willing adjacent creature as a 1-action Interact instead of the normal 2-action process.'],
+      // Level 16 class feats
+      ['id' => 'avatar-s-audience', 'name' => "Avatar's Audience", 'level' => 16, 'traits' => ['Cleric'], 'prerequisites' => '',
+        'benefit' => 'Once per day, spend 1 minute in prayer to receive a brief divine vision from your deity equivalent to contact other plane (automatic success; no save required; deity can answer up to 6 yes/no questions).'],
+      ['id' => 'extended-channel', 'name' => 'Extended Channel', 'level' => 16, 'traits' => ['Cleric', 'Metamagic'], 'prerequisites' => 'Healing Font or Harmful Font',
+        'benefit' => 'When casting heal or harm using a 3-action version (burst), the burst radius increases from 30 to 60 feet.'],
+      // Level 18 class feats
+      ['id' => 'swift-banishment', 'name' => 'Swift Banishment', 'level' => 18, 'traits' => ['Cleric'], 'prerequisites' => '',
+        'benefit' => '[free action] Trigger: you critically hit a creature with a Strike. You can cast a prepared banishment spell targeting the creature as a free action; expend a spell slot of the appropriate level.'],
+      // Level 20 class feats
+      ['id' => 'avatar', 'name' => 'Avatar', 'level' => 20, 'traits' => ['Cleric', 'Divine', 'Morph', 'Transmutation'], 'prerequisites' => '',
+        'benefit' => 'Spend 1 Focus Point to transform into an avatar of your deity for 1 minute. You grow to Large size, sprout divine wings (fly speed 60 ft), gain a +2 status bonus to AC, and gain access to two divine strikes aligned with your deity. This uses all your remaining Focus Points when activated. Frequency: once per day.'],
+      ['id' => 'miracle', 'name' => 'Miracle', 'level' => 20, 'traits' => ['Cleric'], 'prerequisites' => '',
+        'benefit' => 'Once per day, petition your deity to duplicate the effects of any divine spell of 9th rank or lower (even one you haven\'t prepared) without expending a spell slot. Your deity grants the miracle if it aligns with their portfolio; otherwise the request fails harmlessly.'],
+    ],
+    // ── Druid Class Feats (PF2e CRB ch03) ────────────────────────────────────
+    'druid' => [
+      // Level 1 class feats
+      ['id' => 'animal-companion-druid', 'name' => 'Animal Companion', 'level' => 1, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'You gain the service of a young animal companion. See the animal companions rules. Animal Order druids receive this feat for free at level 1.'],
+      ['id' => 'leshy-familiar-druid', 'name' => 'Leshy Familiar', 'level' => 1, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'You gain a leshy as a familiar with the standard familiar rules. Leaf Order druids receive this for free. A leshy familiar can regain the plant trait and gains +1 Hit Point per your level.'],
+      ['id' => 'reach-spell-druid', 'name' => 'Reach Spell', 'level' => 1, 'traits' => ['Concentrate', 'Druid', 'Metamagic'], 'prerequisites' => '',
+        'benefit' => 'If the next action you use is to Cast a Spell that has a range, increase that spell\'s range by 30 feet. If the spell has a range of touch, it gains a range of 30 feet.'],
+      ['id' => 'widen-spell-druid', 'name' => 'Widen Spell', 'level' => 1, 'traits' => ['Druid', 'Manipulate', 'Metamagic'], 'prerequisites' => '',
+        'benefit' => 'If the next action you use is to Cast a Spell with a burst/cone/line area, increase the area by 5 feet (burst radius ≥ 10 ft) or 5–10 feet (cone/line).'],
+      ['id' => 'order-explorer', 'name' => 'Order Explorer', 'level' => 1, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'You join a second druidic order, gaining access to its 1st-level order feats. You gain the Focus Point(s) of that order but do not gain its order spell. Violating that order\'s anathema removes its feats but not your main primal connection.'],
+      ['id' => 'storm-born', 'name' => 'Storm Born', 'level' => 1, 'traits' => ['Druid'], 'prerequisites' => 'Storm Order',
+        'benefit' => 'You don\'t take penalties from natural weather conditions and are not buffeted or blinded by wind. Creatures don\'t gain circumstance bonuses to AC against your ranged attacks in weather conditions.'],
+      ['id' => 'wild-shape-druid', 'name' => 'Wild Shape', 'level' => 1, 'traits' => ['Druid'], 'prerequisites' => 'Wild Order',
+        'benefit' => 'You gain the wild shape order spell. Wild Order druids gain +1 Focus Point and can cast wild shape once per hour without expending a spell slot.'],
+      // Level 2 class feats
+      ['id' => 'familiar-druid', 'name' => 'Familiar', 'level' => 2, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'You gain a familiar using the standard familiar rules.'],
+      ['id' => 'goodberry', 'name' => 'Goodberry', 'level' => 2, 'traits' => ['Druid'], 'prerequisites' => 'Leaf Order',
+        'benefit' => 'You gain the goodberry order spell. You can call upon the bounty of nature to create a magical berry that restores vitality and can sustain a creature.'],
+      ['id' => 'heal-animal', 'name' => 'Heal Animal', 'level' => 2, 'traits' => ['Druid'], 'prerequisites' => 'Animal Order',
+        'benefit' => 'You gain the heal animal order spell, healing your animal companion or other animals with focused primal energy.'],
+      ['id' => 'tempest-surge', 'name' => 'Tempest Surge', 'level' => 2, 'traits' => ['Druid'], 'prerequisites' => 'Storm Order',
+        'benefit' => 'You gain the tempest surge order spell; surround a foe with a tiny storm that buffets and crackles with lightning.'],
+      ['id' => 'steady-spellcasting-druid', 'name' => 'Steady Spellcasting', 'level' => 2, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'If a reaction would disrupt your spellcasting, attempt a DC 15 flat check. On a success the spell is not disrupted.'],
+      // Level 4 class feats
+      ['id' => 'call-of-the-wild', 'name' => 'Call of the Wild', 'level' => 4, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'You can spend 10 minutes to call a creature with the animal, elemental, or plant trait to serve you for 24 hours (as summon animal). The creature obeys commands and departs after the duration.'],
+      ['id' => 'enhanced-familiar-druid', 'name' => 'Enhanced Familiar', 'level' => 4, 'traits' => ['Druid'], 'prerequisites' => 'A familiar',
+        'benefit' => 'You infuse your familiar with more primal energy. Your familiar gains 2 additional familiar abilities.'],
+      ['id' => 'ferocious-shape', 'name' => 'Ferocious Shape', 'level' => 4, 'traits' => ['Druid'], 'prerequisites' => 'Wild Shape',
+        'benefit' => 'You can take the form of a Large animal. Your wild shape forms include Large forms such as tigers, bears, and dire wolves.'],
+      ['id' => 'soaring-shape', 'name' => 'Soaring Shape', 'level' => 4, 'traits' => ['Druid'], 'prerequisites' => 'Wild Shape',
+        'benefit' => 'You gain the ability to take winged forms, granting a fly speed. Your wild shape forms now include birds, bats, and pterosaurs.'],
+      ['id' => 'wind-caller', 'name' => 'Wind Caller', 'level' => 4, 'traits' => ['Druid'], 'prerequisites' => 'Storm Order',
+        'benefit' => 'You gain the stormwind flight order spell; conjure winds to soar through the air.'],
+      // Level 6 class feats
+      ['id' => 'current-spell', 'name' => 'Current Spell', 'level' => 6, 'traits' => ['Druid', 'Metamagic'], 'prerequisites' => '',
+        'benefit' => 'If the next action you take is to Cast a Spell with an electricity or cold trait, increase the spell\'s range by 30 feet; if the spell has a range of touch, it gains a range of 30 feet.'],
+      ['id' => 'green-empathy', 'name' => 'Green Empathy', 'level' => 6, 'traits' => ['Druid'], 'prerequisites' => 'Leaf Order',
+        'benefit' => 'You can use Wild Empathy on plant creatures as well as animals. Mindless plants are immune.'],
+      ['id' => 'insect-shape', 'name' => 'Insect Shape', 'level' => 6, 'traits' => ['Druid'], 'prerequisites' => 'Wild Shape',
+        'benefit' => 'You can take Tiny insect forms. Your wild shape forms now include ants, scorpions, spiders, and similar Tiny vermin.'],
+      ['id' => 'mature-animal-companion-druid', 'name' => 'Mature Animal Companion', 'level' => 6, 'traits' => ['Druid'], 'prerequisites' => 'Animal Companion',
+        'benefit' => 'Your animal companion grows up, gaining the mature template.'],
+      ['id' => 'storm-retribution', 'name' => 'Storm Retribution', 'level' => 6, 'traits' => ['Druid'], 'prerequisites' => 'Storm Order, Tempest Surge',
+        'benefit' => 'Trigger: a creature deals damage to you with a melee attack. Use tempest surge against the creature as a reaction, expending 1 Focus Point.'],
+      // Level 8 class feats
+      ['id' => 'aerial-form', 'name' => 'Aerial Form', 'level' => 8, 'traits' => ['Druid'], 'prerequisites' => 'Soaring Shape',
+        'benefit' => 'Your aerial wild shape forms are more powerful. You gain an additional aerial form with improved statistics and speed.'],
+      ['id' => 'deadly-simplicity-druid', 'name' => 'Timeless Nature', 'level' => 8, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'Nature ages you more slowly. You no longer take aging penalties to your ability scores and can\'t die of old age.'],
+      ['id' => 'thousand-faces', 'name' => 'Thousand Faces', 'level' => 8, 'traits' => ['Druid'], 'prerequisites' => 'Wild Shape',
+        'benefit' => 'You can use wild shape to take the form of any Small or Medium humanoid in addition to your animal forms.'],
+      ['id' => 'woodland-stride', 'name' => 'Woodland Stride', 'level' => 8, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'You move through undergrowth and natural difficult terrain without any penalty to your Speed and don\'t trigger hazards from natural plants.'],
+      // Level 10 class feats
+      ['id' => 'overwhelming-energy-druid', 'name' => 'Overwhelming Energy', 'level' => 10, 'traits' => ['Druid', 'Metamagic'], 'prerequisites' => '',
+        'benefit' => 'Your primal energy overwhelms resistances. If the next action you take is to Cast a Spell that deals acid, cold, electricity, fire, or sonic damage, the spell ignores up to 10 points of resistance to its damage type.'],
+      ['id' => 'plant-shape', 'name' => 'Plant Shape', 'level' => 10, 'traits' => ['Druid'], 'prerequisites' => 'Wild Shape',
+        'benefit' => 'You can take the form of plant creatures when using wild shape. You can transform into any small or medium plant creature.'],
+      ['id' => 'primal-focus', 'name' => 'Primal Focus', 'level' => 10, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'You can refocus twice in a single day (normally you can only refocus once to restore 1 Focus Point). Each refocus still restores only 1 Focus Point.'],
+      ['id' => 'specialized-companion-druid', 'name' => 'Specialized Companion', 'level' => 10, 'traits' => ['Druid'], 'prerequisites' => 'Mature Animal Companion',
+        'benefit' => 'Your animal companion gains one specialization from: bully, defender, racer, scout, or tracker.'],
+      // Level 12 class feats
+      ['id' => 'elemental-shape', 'name' => 'Elemental Shape', 'level' => 12, 'traits' => ['Druid'], 'prerequisites' => 'Wild Shape',
+        'benefit' => 'You can take the form of elemental beings. You can transform into Small, Medium, or Large earth, fire, air, or water elementals using wild shape.'],
+      ['id' => 'pristine-weapon', 'name' => 'Pristine Weapon', 'level' => 12, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'The weapons you wield are treated as cold iron and silver for the purposes of overcoming damage resistance, as if they had those material properties.'],
+      ['id' => 'storm-order-resilience', 'name' => 'Storm Order Resilience', 'level' => 12, 'traits' => ['Druid'], 'prerequisites' => 'Storm Order',
+        'benefit' => 'You gain resistance 10 to electricity. You gain the swim speed 30 ft if you don\'t already have it.'],
+      // Level 14 class feats
+      ['id' => 'dragon-shape', 'name' => 'Dragon Shape', 'level' => 14, 'traits' => ['Druid'], 'prerequisites' => 'Elemental Shape or Ferocious Shape',
+        'benefit' => 'You can take the form of a dragon using wild shape. You transform into a Large dragon gaining a powerful bite and claws, breath weapon, and flight speed.'],
+      ['id' => 'true-shapeshifter', 'name' => 'True Shapeshifter', 'level' => 14, 'traits' => ['Concentrate', 'Druid'], 'prerequisites' => 'Wild Shape, Thousand Faces',
+        'benefit' => 'Once per day as a single action, you can change into a different wild shape form without needing to dismiss and re-cast the spell.'],
+      // Level 16 class feats
+      ['id' => 'monstrosity-shape', 'name' => 'Monstrosity Shape', 'level' => 16, 'traits' => ['Druid'], 'prerequisites' => 'Wild Shape',
+        'benefit' => 'You can take the forms of legendary creatures. You can transform into a Gargantuan form, gaining immense size and power.'],
+      ['id' => 'primal-wellspring', 'name' => 'Primal Wellspring', 'level' => 16, 'traits' => ['Druid'], 'prerequisites' => 'Primal Focus',
+        'benefit' => 'You can refocus three times per day. Each refocus restores 1 Focus Point.'],
+      // Level 18 class feats
+      ['id' => 'invoke-disaster', 'name' => 'Invoke Disaster', 'level' => 18, 'traits' => ['Druid'], 'prerequisites' => 'Storm Order',
+        'benefit' => 'You gain the invoke disaster order spell. Call down the full fury of a natural disaster on your foes.'],
+      ['id' => 'perfect-form-control', 'name' => 'Perfect Form Control', 'level' => 18, 'traits' => ['Druid'], 'prerequisites' => 'Wild Shape, Wisdom +4 modifier',
+        'benefit' => 'When using wild shape, you retain the ability to cast spells if the form allows it. You ignore the –2 spell level penalty from metamagic applied to wild shape.'],
+      // Level 20 class feats
+      ['id' => 'natures-aegis', 'name' => "Nature's Aegis", 'level' => 20, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'The natural world protects you. You gain regeneration 5 (deactivated by fire or acid). Increase your resistance to physical damage from natural sources (animals, plants, elementals) by 10.'],
+      ['id' => 'leyline-conduit', 'name' => 'Leyline Conduit', 'level' => 20, 'traits' => ['Druid'], 'prerequisites' => '',
+        'benefit' => 'Once per day, you can attune to nearby ley lines. For 10 minutes you can cast any primal spell you have prepared as if you had one additional spell slot at the highest spell level you can cast.'],
+    ],
+    'sorcerer' => [
+      // Level 1 class feats
+      ['id' => 'dangerous-sorcery', 'name' => 'Dangerous Sorcery', 'level' => 1, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'Your legacy of magical power grants you great destructive force. When you Cast a Spell from your spell slots, if the spell deals damage and doesn\'t have a duration, add a bonus to the damage equal to the spell\'s rank.'],
+      ['id' => 'familiar-sorcerer', 'name' => 'Familiar', 'level' => 1, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'You make a pact with a creature that serves you and assists your spellcasting. You gain a familiar.'],
+      ['id' => 'reach-spell-sorcerer', 'name' => 'Reach Spell', 'level' => 1, 'traits' => ['Concentrate', 'Metamagic', 'Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'If the next action you use is to Cast a Spell that has a range, increase that spell\'s range by 30 feet. As is standard for increasing spell ranges, if the spell normally has a range of touch, you extend its range to 30 feet.'],
+      ['id' => 'widen-spell-sorcerer', 'name' => 'Widen Spell', 'level' => 1, 'traits' => ['Manipulate', 'Metamagic', 'Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'If the next action you use is to Cast a Spell that has an area of a burst, cone, or line and doesn\'t have a duration, increase the area of that spell. Add 5 feet to the radius of a burst (≥ 10 ft radius) or 5–10 feet to the length of a cone or line.'],
+      // Level 2 class feats
+      ['id' => 'cantrip-expansion-sorcerer', 'name' => 'Cantrip Expansion', 'level' => 2, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'A greater understanding of your magic broadens your range of simple spells. Add 2 additional cantrips to your spell repertoire from your bloodline\'s spell list.'],
+      ['id' => 'enhanced-familiar-sorcerer', 'name' => 'Enhanced Familiar', 'level' => 2, 'traits' => ['Sorcerer'], 'prerequisites' => 'Familiar',
+        'benefit' => 'You infuse your familiar with additional magical energy. Your familiar gains 2 additional familiar abilities.'],
+      ['id' => 'steady-spellcasting-sorcerer', 'name' => 'Steady Spellcasting', 'level' => 2, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'If a reaction would disrupt your spellcasting action, attempt a DC 15 flat check. On a success, the action is not disrupted.'],
+      // Level 4 class feats
+      ['id' => 'arcane-evolution', 'name' => 'Arcane Evolution', 'level' => 4, 'traits' => ['Sorcerer'], 'prerequisites' => 'Arcane bloodline',
+        'benefit' => 'You have adapted your bloodline magic to function as an arcane tradition. You gain one additional spell in your repertoire of any level you can cast (chosen from the arcane list). Each time you gain a spell slot of a new rank, you add one arcane spell of that rank to your repertoire.'],
+      ['id' => 'bespell-weapon', 'name' => 'Bespell Weapon', 'level' => 4, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'After you use an action to Cast a Spell (not a cantrip), the next Strike you make before the end of your turn deals an extra 1d6 damage of a type matching the spell\'s school. Evocation: force; Necromancy: negative; Transmutation: your choice of acid/cold/electricity/fire/sonic; other schools: force.'],
+      ['id' => 'crossblooded-evolution', 'name' => 'Crossblooded Evolution', 'level' => 4, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'You add one spell from a bloodline other than your own to your spell repertoire. This spell must be on your bloodline\'s tradition\'s spell list. You don\'t gain the other bloodline\'s blood magic or granted spells; you gain only this one spell.'],
+      // Level 6 class feats
+      ['id' => 'bloodline-breadth', 'name' => 'Bloodline Breadth', 'level' => 6, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'Your magical heritage encompasses an even wider range of bloodline spells. Add 1 spell of each level you can cast from your bloodline\'s granted spell list to your spell repertoire (this adds 1 spell per spell rank, not one total).'],
+      ['id' => 'instinctive-obfuscation', 'name' => 'Instinctive Obfuscation', 'level' => 6, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'As a reaction (trigger: a creature targets you with a spell), you automatically attempt to Misdirect the spell toward a different target within range, using Deception against the caster\'s Perception DC.'],
+      // Level 8 class feats
+      ['id' => 'greater-bloodline', 'name' => 'Greater Bloodline', 'level' => 8, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'Your bloodline grows even more powerful. You gain an additional bloodline spell of the highest rank you can currently cast and add it to your repertoire; this spell gains the blood magic benefit whenever you cast it.'],
+      // Level 10 class feats
+      ['id' => 'overwhelming-energy', 'name' => 'Overwhelming Energy', 'level' => 10, 'traits' => ['Manipulate', 'Metamagic', 'Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'Your primal power overwhelms resistances. If the next action you take is to Cast a Spell that deals acid, cold, electricity, fire, or sonic damage, the spell ignores up to 10 points of resistance to its damage type.'],
+      // Level 12 class feats
+      ['id' => 'quickened-casting-sorcerer', 'name' => 'Quickened Casting', 'level' => 12, 'traits' => ['Concentrate', 'Metamagic', 'Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'Once per day, if your next action is to Cast a Spell of 3rd level or lower, reduce the number of actions to cast it by 1 (minimum 1 action). You can\'t use this with a spell that already has a reduced casting time.'],
+      // Level 14 class feats
+      ['id' => 'greater-mental-evolution', 'name' => 'Greater Mental Evolution', 'level' => 14, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'You gain one 6th- or lower-level mental spell from any tradition in your spell repertoire. You can cast this spell once per day as a bloodline spell, using your bloodline tradition.'],
+      // Level 16 class feats
+      ['id' => 'bloodline-resistance', 'name' => 'Bloodline Resistance', 'level' => 16, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'Your bloodline magic protects your mind and body. You gain resistance 10 to the damage type associated with your bloodline\'s blood magic effect.'],
+      // Level 18 class feats
+      ['id' => 'true-blood', 'name' => 'True Blood', 'level' => 18, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'Your bloodline magic has reached its full potential. When you cast a bloodline spell, the blood magic effect automatically triggers and can apply both to you and to the spell\'s target simultaneously (rather than choosing one).'],
+      // Level 20 class feats
+      ['id' => 'bloodline-conduit', 'name' => 'Bloodline Conduit', 'level' => 20, 'traits' => ['Sorcerer'], 'prerequisites' => '',
+        'benefit' => 'Once per day, you can channel raw bloodline power directly. Gain 1 additional 10th-level spell slot. You can use this slot to heighten any spell in your repertoire to 10th level; you don\'t need a 10th-level version of that spell.'],
+    ],
+  ];
+
+  public const GENERAL_FEATS = [
+    ['id' => 'adopted-ancestry', 'name' => 'Adopted Ancestry', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'benefit' => 'You were raised by or have deep ties to an ancestry other than your own. Choose a common ancestry. You can select ancestry feats from that ancestry as if it were your own.'],
+    ['id' => 'armor-proficiency', 'name' => 'Armor Proficiency', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'repeatable' => TRUE, 'repeatable_max' => 3,
+      'benefit' => 'You become trained in light armor. If you were already trained in light armor, you become trained in medium armor. If you were trained in both, you become trained in heavy armor.'],
+    ['id' => 'breath-control', 'name' => 'Breath Control', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'benefit' => 'You have incredible breath control. You can hold your breath for 25× as long as usual (typically 25 minutes). You gain a +1 circumstance bonus to saving throws against inhaled threats.'],
+    ['id' => 'canny-acumen', 'name' => 'Canny Acumen', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'benefit' => 'Your avoidance or observation is beyond the norm. Choose Fortitude saves, Reflex saves, Will saves, or Perception. You become an expert in your choice.'],
+    ['id' => 'diehard', 'name' => 'Diehard', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'benefit' => 'It takes more to kill you than most. You die from the dying condition at dying 5, rather than dying 4.'],
+    ['id' => 'fast-recovery', 'name' => 'Fast Recovery', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => 'Constitution 14',
+      'benefit' => 'Your body quickly recovers from maladies. You regain twice as many Hit Points from resting. Each time you succeed at a Fortitude save against an ongoing disease or poison, reduce its stage by 2 instead of 1.'],
+    ['id' => 'feather-step', 'name' => 'Feather Step', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => 'Dexterity 14',
+      'benefit' => 'You step carefully and nimbly. You can Step into difficult terrain.'],
+    ['id' => 'fleet', 'name' => 'Fleet', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'benefit' => 'You move more quickly on foot. Your Speed increases by 5 feet.'],
+    ['id' => 'incredible-initiative', 'name' => 'Incredible Initiative', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'benefit' => 'You react more quickly than others can. You gain a +2 circumstance bonus to initiative rolls.'],
+    ['id' => 'ride', 'name' => 'Ride', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'benefit' => 'When you Command an Animal mount to move, you automatically succeed instead of making a check. You do not take the -2 circumstance penalty to attacks while mounted.'],
+    ['id' => 'shield-block', 'name' => 'Shield Block', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'benefit' => 'You snap your shield in place to ward off a blow. Your shield prevents you from taking an amount of damage equal to the shield\'s Hardness. Both you and the shield take any remaining damage.'],
+    ['id' => 'toughness', 'name' => 'Toughness', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'benefit' => 'You can withstand more punishment than most. Increase your maximum Hit Points by your level. The DC of recovery checks is equal to 9 + your dying condition value.'],
+    ['id' => 'weapon-proficiency', 'name' => 'Weapon Proficiency', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'repeatable' => TRUE, 'repeatable_max' => 3,
+      'benefit' => 'You become trained in all simple weapons. If you were already trained in simple weapons, you become trained in all martial weapons. If you were trained in both, choose one advanced weapon to become trained in.'],
+    // ── APG General Feats ────────────────────────────────────────────────────
+    ['id' => 'hireling-manager', 'name' => 'Hireling Manager', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'source_book' => 'apg',
+      'benefit' => 'You are skilled at leading underlings. Your hirelings gain a +2 circumstance bonus to all skill checks they make while working for you.'],
+    ['id' => 'improvised-repair', 'name' => 'Improvised Repair', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'source_book' => 'apg',
+      'actions' => 3,
+      'benefit' => 'You quickly patch a broken non-magical item so it can be used. The item functions as a shoddy version of itself until it takes damage again. This repair lasts only until the item is damaged; the shoddy state is distinct (functional but fragile, imposing the standard shoddy item penalties).'],
+    ['id' => 'keen-follower', 'name' => 'Keen Follower', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'source_book' => 'apg',
+      'benefit' => 'You are particularly good at following more skilled allies. When you use Follow the Expert, if your ally is an expert in the skill you are following, the circumstance bonus you gain increases to +3. If they are a master, it increases to +4.'],
+    ['id' => 'pick-up-the-pace', 'name' => 'Pick Up the Pace', 'level' => 3, 'traits' => ['General'],
+      'prerequisites' => 'Constitution 14',
+      'source_book' => 'apg',
+      'benefit' => 'You can keep up a grueling pace for longer. You can Hustle for an additional 20 minutes before you must rest. The total duration is capped at the maximum solo Hustle duration of the member with the highest Constitution modifier.'],
+    ['id' => 'prescient-planner', 'name' => 'Prescient Planner', 'level' => 3, 'traits' => ['General'],
+      'prerequisites' => '',
+      'source_book' => 'apg',
+      'benefit' => 'You always seem to have exactly what you need. Once per shopping opportunity, you can retroactively declare you purchased an adventuring gear item before your adventure. The item must be: common rarity, level ≤ half your character level, within encumbrance limits, and not a weapon, armor, alchemical, or magic item. You must pay the listed price.'],
+    ['id' => 'skitter', 'name' => 'Skitter', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'source_book' => 'apg',
+      'benefit' => 'You scurry along the ground at surprising speed. You can Crawl at up to half your Speed (instead of the default 5 feet for Crawling).'],
+    ['id' => 'thorough-search', 'name' => 'Thorough Search', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'source_book' => 'apg',
+      'benefit' => 'You take more care when you Search. If you take double the normal time to Search an area, you gain a +2 circumstance bonus to your Seek checks.'],
+    ['id' => 'prescient-consumable', 'name' => 'Prescient Consumable', 'level' => 7, 'traits' => ['General'],
+      'prerequisites' => 'Prescient Planner',
+      'source_book' => 'apg',
+      'benefit' => 'Your uncanny preparation extends to consumables. You can use Prescient Planner to retroactively declare you purchased a consumable item, following the same constraints (common rarity, level ≤ half character level, within encumbrance, pay the price).'],
+    ['id' => 'supertaster', 'name' => 'Supertaster', 'level' => 1, 'traits' => ['General'],
+      'prerequisites' => '',
+      'source_book' => 'apg',
+      'benefit' => 'Your refined palate detects contamination. When you eat or drink something near a poison, the GM makes a secret Perception check for you. On a success you notice something is wrong without identifying the specific poison. You also gain a +2 circumstance bonus to Recall Knowledge checks when taste is a relevant factor (GM discretion).'],
+    ['id' => 'a-home-in-every-port', 'name' => 'A Home in Every Port', 'level' => 1, 'traits' => ['General', 'Downtime'],
+      'prerequisites' => '',
+      'source_book' => 'apg',
+      'benefit' => 'You have contacts everywhere. When you spend a day of downtime in a settlement, you can secure comfortable lodging for yourself and up to 6 additional characters (7 total) at no cost for up to 24 hours.'],
+    ['id' => 'caravan-leader', 'name' => 'Caravan Leader', 'level' => 7, 'traits' => ['General'],
+      'prerequisites' => 'Pick Up the Pace',
+      'source_book' => 'apg',
+      'benefit' => 'You can push an entire group as hard as you push yourself. When you use the Hustle exploration activity, all members of your group can Hustle for the same duration as the member with the longest solo Hustle limit, plus an additional 20 minutes.'],
+    ['id' => 'incredible-scout', 'name' => 'Incredible Scout', 'level' => 7, 'traits' => ['General'],
+      'prerequisites' => '',
+      'source_book' => 'apg',
+      'benefit' => 'You are an exceptional pathfinder. When you use the Scout exploration activity, the initiative bonus you provide to your allies increases from +1 to +2.'],
+    ['id' => 'true-perception', 'name' => 'True Perception', 'level' => 19, 'traits' => ['General'],
+      'prerequisites' => 'Legendary in Perception',
+      'source_book' => 'apg',
+      'benefit' => 'You have the powerful ability to perceive true reality. You constantly have the effects of true seeing, using your Perception modifier for the counteract check when relevant.'],
+  ];
+
+  public const SKILL_FEATS = [
+    ['id' => 'assurance', 'name' => 'Assurance', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Any',
+      'assurance_per_skill' => TRUE,
+      'benefit' => 'You can forgo rolling a skill check to instead receive a result of 10 + your proficiency bonus (don\'t apply any other modifiers). Choose a skill you are trained in when you select this feat.'],
+    ['id' => 'bargain-hunter', 'name' => 'Bargain Hunter', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Diplomacy',
+      'benefit' => 'You can use Diplomacy to Earn Income by wheeling and dealing. When in a settlement, you spend 1 extra day of downtime to haggle and get a 10% discount on an item.'],
+    ['id' => 'cat-fall', 'name' => 'Cat Fall', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Acrobatics',
+      'benefit' => 'Your catlike reflexes allow you to treat falls shorter by 10 feet. If you are an expert in Acrobatics, treat them as 25 feet shorter; master, 50 feet shorter.'],
+    ['id' => 'charming-liar', 'name' => 'Charming Liar', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Deception',
+      'benefit' => 'Your charm makes your lies more convincing. When you successfully Lie, the target\'s attitude toward you improves by one step as if you had used Diplomacy to Make an Impression.'],
+    ['id' => 'combat-climber', 'name' => 'Combat Climber', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Athletics',
+      'benefit' => 'Your climbing skills prepare you for combat. You don\'t need a free hand to Climb, and you aren\'t flat-footed while Climbing.'],
+    ['id' => 'courtly-graces', 'name' => 'Courtly Graces', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Society',
+      'benefit' => 'You were raised among the nobility or studied court etiquette. You can use Society to Make an Impression on a noble and to Gather Information in a court setting.'],
+    ['id' => 'experienced-smuggler', 'name' => 'Experienced Smuggler', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Stealth',
+      'benefit' => 'You know just how to hide your contraband. When Concealing an Object, your Stealth DC is increased by 2. When the GM rolls your Stealth check, they use a secret check.'],
+    ['id' => 'experienced-tracker', 'name' => 'Experienced Tracker', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Survival',
+      'benefit' => 'Tracking is second nature to you. You can track while moving at full Speed, and you don\'t need to attempt a new check every hour while tracking.'],
+    ['id' => 'fascinating-performance', 'name' => 'Fascinating Performance', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Performance',
+      'benefit' => 'When you Perform, compare your result to the Will DC of one observer. If you succeed, the target is fascinated for 1 round. This is an emotion and mental effect.'],
+    ['id' => 'forager', 'name' => 'Forager', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Survival',
+      'benefit' => 'You know how to provide for yourself in the wild. You can use Survival to Subsist and find food in the wild, providing for up to 4 more creatures.'],
+    ['id' => 'group-impression', 'name' => 'Group Impression', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Diplomacy',
+      'benefit' => 'When you Make an Impression, you can compare your Diplomacy check result to the Will DCs of up to 4 targets instead of 1. It takes you 1 minute to Make an Impression on this many people.'],
+    ['id' => 'hefty-hauler', 'name' => 'Hefty Hauler', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Athletics',
+      'benefit' => 'You can carry more than most. Increase your maximum and encumbered Bulk limits by 2.'],
+    ['id' => 'hobnobber', 'name' => 'Hobnobber', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Diplomacy',
+      'benefit' => 'You are skilled at learning information through conversation. Gathering Information normally takes about half a day; you can do it in about 2 hours. If you are an expert or better, you can do it even faster.'],
+    ['id' => 'intimidating-glare', 'name' => 'Intimidating Glare', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Intimidation',
+      'benefit' => 'You can Demoralize with a mere glare. When Demoralizing, you can target a creature that doesn\'t share a language with you or that can\'t hear you. You do not take the -4 circumstance penalty for not sharing a language.'],
+    ['id' => 'lengthy-diversion', 'name' => 'Lengthy Diversion', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Deception',
+      'benefit' => 'When you Create a Diversion, you continue to remain hidden after the end of your turn. This lasts for 1 minute or until you do anything except Step or use the Hide or the Sneak action.'],
+    ['id' => 'lie-to-me', 'name' => 'Lie to Me', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Deception',
+      'benefit' => 'You can use Deception instead of Perception to detect someone\'s dishonesty. Your Deception DC is used as the DC for the check.'],
+    ['id' => 'multilingual', 'name' => 'Multilingual', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Society',
+      'benefit' => 'You easily pick up new languages. You learn two new languages of your choice. You must be trained in Society.'],
+    ['id' => 'natural-medicine', 'name' => 'Natural Medicine', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Nature',
+      'benefit' => 'You can apply natural remedies to heal. You can use Nature instead of Medicine to Treat Wounds in wilderness environments. If you are in wilderness and using fresh ingredients, you gain a +2 circumstance bonus.'],
+    ['id' => 'oddity-identification', 'name' => 'Oddity Identification', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Occultism',
+      'benefit' => 'You have a sense for the bizarre. You gain a +2 circumstance bonus to Occultism checks to Identify Magic with the mental, possession, prediction, or scrying traits.'],
+    ['id' => 'pickpocket', 'name' => 'Pickpocket', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Thievery',
+      'benefit' => 'You can Steal or Palm an Object that\'s closely guarded without taking the -5 penalty. You are also more difficult to detect when pickpocketing.'],
+    ['id' => 'quick-identification', 'name' => 'Quick Identification', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Arcana',
+      'benefit' => 'You can Identify Magic swiftly. You can Identify Magic in a single action instead of 10 minutes if the item or effect is common and you are trained in the appropriate tradition\'s skill.'],
+    ['id' => 'quick-jump', 'name' => 'Quick Jump', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Athletics',
+      'benefit' => 'You can use High Jump and Long Jump as a single action instead of 2 actions. If you do, you don\'t perform the initial Stride.'],
+    ['id' => 'rapid-mantel', 'name' => 'Rapid Mantel', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Athletics',
+      'benefit' => 'You easily pull yourself onto ledges. When you Grab an Edge and succeed, you can pull yourself up as a free action instead of a Climb action.'],
+    ['id' => 'read-lips', 'name' => 'Read Lips', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Society',
+      'benefit' => 'You can read lips of someone you can see speaking a language you know. This requires a Society check against a standard DC for the language. In combat, this is harder (secret check by the GM).'],
+    ['id' => 'recognize-spell', 'name' => 'Recognize Spell', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Arcana',
+      'benefit' => 'If you are trained in the appropriate tradition\'s skill, you can use a reaction to attempt to Recognize a Spell when someone casts it. You use Arcana for arcane, Nature for primal, Occultism for occult, or Religion for divine.'],
+    ['id' => 'sign-language', 'name' => 'Sign Language', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Society',
+      'benefit' => 'You know sign language and can communicate silently so long as you and any creatures you communicate with have a free hand. Sign language isn\'t a language itself but lets you use any language you know in signed form.'],
+    ['id' => 'snare-crafting', 'name' => 'Snare Crafting', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Crafting',
+      'benefit' => 'You can use the Craft activity to create snares. When you select this feat, you add the formulas for four common snares to your formula book.'],
+    ['id' => 'specialty-crafting', 'name' => 'Specialty Crafting', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Crafting',
+      'benefit' => 'Choose a specialty from alchemy, artistry, bookmaking, glassmaking, leatherworking, pottery, shipbuilding, stonemasonry, tailoring, and woodworking. You gain a +1 circumstance bonus to Craft checks for items of that type.'],
+    ['id' => 'steady-balance', 'name' => 'Steady Balance', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Acrobatics',
+      'benefit' => 'You can keep your balance easily. Whenever you roll a success on an Acrobatics check to Balance, you get a critical success instead. You\'re not flat-footed while Balancing on narrow surfaces.'],
+    ['id' => 'streetwise', 'name' => 'Streetwise', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Society',
+      'benefit' => 'You know about life on the streets and feel the pulse of your local settlement. You can use Society to Gather Information and to Recall Knowledge about local history, rumors, and organizations in settlements of your size or smaller.'],
+    ['id' => 'student-of-the-canon', 'name' => 'Student of the Canon', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Religion',
+      'benefit' => 'You studied religious texts extensively. When you Recall Knowledge about religions, religious history, divine effects, or related topics using Religion, you get a critical success on a success, and on a critical failure you get a failure instead.'],
+    ['id' => 'subtle-theft', 'name' => 'Subtle Theft', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Thievery',
+      'benefit' => 'When you successfully Steal or Palm an Object, observers take a -2 circumstance penalty to their Perception DC to detect the theft.'],
+    ['id' => 'survey-wildlife', 'name' => 'Survey Wildlife', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Survival',
+      'benefit' => 'You can study an area to find what creatures live there. You can spend 10 minutes in any outdoor area to learn about the creatures living there, gaining a +2 circumstance bonus to Recall Knowledge about local wildlife.'],
+    ['id' => 'terrain-expertise', 'name' => 'Terrain Expertise', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Survival',
+      'benefit' => 'Choose a specific type of terrain (aquatic, arctic, desert, forest, mountain, plains, sky, swamp, or underground). You gain a +1 circumstance bonus to Survival checks in that terrain.'],
+    ['id' => 'titan-wrestler', 'name' => 'Titan Wrestler', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Athletics',
+      'benefit' => 'You can attempt to Disarm, Grapple, Shove, or Trip creatures up to two sizes larger than you, or up to three sizes larger than you if you are a master in Athletics.'],
+    ['id' => 'train-animal', 'name' => 'Train Animal', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Nature',
+      'benefit' => 'You spend time teaching an animal to do certain things. Choose a young or companion animal. You can spend a week of downtime trying to train the animal to perform a trick, using a Nature check against a DC determined by the GM.'],
+    ['id' => 'trick-magic-item', 'name' => 'Trick Magic Item', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Arcana',
+      'benefit' => 'You examine a magic item. You can try to Activate a magic item that normally requires a tradition or belief. If you succeed at a check using the relevant skill, you can use the item as if you could normally use it.'],
+    ['id' => 'underwater-marauder', 'name' => 'Underwater Marauder', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Athletics',
+      'benefit' => 'You\'ve learned to fight underwater. You don\'t take the normal penalties for using bludgeoning or slashing melee weapons underwater or for attacking with ranged weapons underwater.'],
+    ['id' => 'virtuosic-performer', 'name' => 'Virtuosic Performer', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Performance',
+      'benefit' => 'You have exceptional talent in one type of performance. Choose a performance type such as dancing, singing, or acting. You gain a +1 circumstance bonus to Performance checks for that type.'],
+    ['id' => 'battle-medicine', 'name' => 'Battle Medicine', 'level' => 1, 'traits' => ['General', 'Healing', 'Manipulate', 'Skill'], 'skill' => 'Medicine',
+      'prerequisites' => 'Trained in Medicine',
+      'benefit' => 'You can patch up wounds in the heat of combat. Spend 1 action to attempt a Medicine check using the Treat Wounds DC for your proficiency rank. The target regains HP as with Treat Wounds but does not lose the wounded condition. The target is immune to your Battle Medicine for 1 day.'],
+    // ── APG Skill Feats ──────────────────────────────────────────────────────
+    // Acrobatics
+    ['id' => 'acrobatic-performer', 'name' => 'Acrobatic Performer', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Acrobatics',
+      'source_book' => 'apg',
+      'benefit' => 'Your physical artistry is a performance unto itself. You can use Acrobatics instead of Performance to Perform for an audience.'],
+    ['id' => 'aerobatics-mastery', 'name' => 'Aerobatics Mastery', 'level' => 7, 'traits' => ['General', 'Skill'], 'skill' => 'Acrobatics',
+      'prerequisites' => 'Expert in Acrobatics',
+      'source_book' => 'apg',
+      'benefit' => 'You gain a +2 circumstance bonus to Maneuver in Flight checks. At Master rank: performing 2 maneuvers costs 1 action (DC +5). At Legendary rank: performing 3 maneuvers costs 1 action (DC +10).'],
+    // Athletics
+    ['id' => 'lead-climber', 'name' => 'Lead Climber', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Athletics',
+      'source_book' => 'apg',
+      'benefit' => 'You use your own body as an anchor to protect those climbing behind you. If an ally within reach critically fails a Climb check while you are climbing above them, you can attempt an Athletics check to catch them, converting their critical failure to a regular failure. If both of you critically fail, you both fall.'],
+    ['id' => 'water-sprint', 'name' => 'Water Sprint', 'level' => 7, 'traits' => ['General', 'Skill'], 'skill' => 'Athletics',
+      'prerequisites' => 'Master in Athletics',
+      'source_book' => 'apg',
+      'benefit' => 'You can run across water surfaces during a Stride. You must end your movement on solid ground or fall in. At Master rank, you must move in a straight line. At Legendary rank, you can move in any path.'],
+    // Crafting
+    ['id' => 'crafters-appraisal', 'name' => "Crafter's Appraisal", 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Crafting',
+      'source_book' => 'apg',
+      'benefit' => 'You can use your crafting expertise to assess magic items. You can use Crafting instead of Arcana, Nature, Occultism, or Religion to Identify Magic on a magic item (but only magic items, not other magical effects).'],
+    ['id' => 'improvise-tool', 'name' => 'Improvise Tool', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Crafting',
+      'source_book' => 'apg',
+      'benefit' => 'You can make do without the proper tools. You can perform the Repair activity without a repair kit, and you can Craft basic mundane items from the improvised tools list without a crafter\'s book, as long as you have the raw materials.'],
+    ['id' => 'rapid-affixture', 'name' => 'Rapid Affixture', 'level' => 7, 'traits' => ['General', 'Skill'], 'skill' => 'Crafting',
+      'prerequisites' => 'Expert in Crafting',
+      'source_book' => 'apg',
+      'benefit' => 'You affix talismans with impressive speed. At Expert, affixing a talisman takes 1 minute instead of 10. At Master, it takes 3 actions. At Legendary, it takes 1 action.'],
+    // Deception
+    ['id' => 'doublespeak', 'name' => 'Doublespeak', 'level' => 7, 'traits' => ['General', 'Skill'], 'skill' => 'Deception',
+      'prerequisites' => 'Master in Deception',
+      'source_book' => 'apg',
+      'benefit' => 'You can hide messages within normal conversation. Long-term allies understand your hidden messages automatically. Others must succeed at a Perception check against your Deception DC to notice the message; a critical success lets them decode it. You can embed hidden messages in any conversation you hold.'],
+    // Diplomacy
+    ['id' => 'bon-mot', 'name' => 'Bon Mot', 'level' => 1, 'traits' => ['General', 'Skill', 'Auditory', 'Linguistic', 'Mental'], 'skill' => 'Diplomacy',
+      'source_book' => 'apg',
+      'actions' => 1,
+      'benefit' => 'You make a witty quip that rattles a foe. Attempt a Diplomacy check against the target\'s Will DC. Critical Success: the target takes a –3 status penalty to Perception and Will saves until the end of its next turn. Success: –2 status penalty instead. The penalty ends if the target uses a verbal or concentrate action. Critical Failure: you are flat-footed against the target\'s next attack this turn.'],
+    ['id' => 'no-cause-for-alarm', 'name' => 'No Cause for Alarm', 'level' => 3, 'traits' => ['General', 'Skill', 'Auditory', 'Emotion', 'Linguistic', 'Mental'], 'skill' => 'Diplomacy',
+      'prerequisites' => 'Expert in Diplomacy',
+      'source_book' => 'apg',
+      'actions' => 3,
+      'benefit' => 'You reassure those nearby. Attempt a Diplomacy check against the Will DC of each creature within a 10-foot emanation that is frightened. On a success, reduce their frightened condition by 1 (crit success: by 2). Each creature that was targeted gains a 1-hour immunity to this feat.'],
+    // Intimidation
+    ['id' => 'terrifying-resistance', 'name' => 'Terrifying Resistance', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Intimidation',
+      'source_book' => 'apg',
+      'benefit' => 'Your intimidating presence steels your defenses. When you successfully Demoralize a creature, you gain a +1 circumstance bonus to saves against spells cast by that creature for 24 hours.'],
+    // Lore (Warfare)
+    ['id' => 'battle-assessment', 'name' => 'Battle Assessment', 'level' => 1, 'traits' => ['General', 'Skill', 'Secret'], 'skill' => 'Lore (Warfare)',
+      'source_book' => 'apg',
+      'benefit' => 'You can assess a foe\'s offensive capabilities. Attempt a Lore (Warfare) Recall Knowledge check against a creature you can see. On a success, the GM tells you either the creature\'s highest attack bonus or its highest damage modifier.'],
+    // Medicine
+    ['id' => 'continual-recovery', 'name' => 'Continual Recovery', 'level' => 2, 'traits' => ['General', 'Skill'], 'skill' => 'Medicine',
+      'prerequisites' => 'Expert in Medicine',
+      'source_book' => 'apg',
+      'benefit' => 'You keep up a regimen that aids swift recovery. When you use Battle Medicine on a patient, the immunity to Battle Medicine for that patient is reduced to 10 minutes instead of 1 day. This is compatible with the standard 1-hour Treat Wounds cooldown.'],
+    ['id' => 'robust-recovery', 'name' => 'Robust Recovery', 'level' => 2, 'traits' => ['General', 'Skill'], 'skill' => 'Medicine',
+      'prerequisites' => 'Expert in Medicine',
+      'source_book' => 'apg',
+      'benefit' => 'Your medical care prevents complications. When you critically succeed at a Treat Wounds check, the patient gains temporary HP equal to the amount healed and your next Treat Wounds check on that patient restores the maximum possible HP.'],
+    ['id' => 'ward-medic', 'name' => 'Ward Medic', 'level' => 4, 'traits' => ['General', 'Skill'], 'skill' => 'Medicine',
+      'prerequisites' => 'Master in Medicine',
+      'source_book' => 'apg',
+      'benefit' => 'You can treat multiple patients at once. When you use Treat Wounds, you can treat up to 4 patients simultaneously, each requiring a healer\'s toolkit or equivalent.'],
+    ['id' => 'godless-healing', 'name' => 'Godless Healing', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Medicine',
+      'prerequisites' => 'No deity',
+      'source_book' => 'apg',
+      'benefit' => 'Your healing is entirely secular. You can use Battle Medicine without any religious component. The amount healed is identical to standard Battle Medicine.'],
+    // Multi-skill
+    ['id' => 'group-aid', 'name' => 'Group Aid', 'level' => 2, 'traits' => ['General', 'Skill'], 'skill' => 'Any',
+      'source_book' => 'apg',
+      'benefit' => 'You aid many allies at once. When you Aid, you can prepare on your prior turn to Aid up to 4 creatures simultaneously. You make one check; on a success, all qualifying targets gain your circumstance bonus to skill checks that turn.'],
+    ['id' => 'fascinating-spellcaster', 'name' => 'Fascinating Spellcaster', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Performance',
+      'prerequisites' => 'Fascinating Performance, ability to cast spells',
+      'source_book' => 'apg',
+      'benefit' => 'You can use magic to fascinate. When you cast a spell to Fascinate a target, use the spell\'s level to set the Fascinate DC; targets must succeed at a Perception check against a DC equal to 10 + your spell DC to avoid being fascinated.'],
+    ['id' => 'recognize-spell-apg', 'name' => 'Recognize Spell (APG Expansion)', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Arcana',
+      'source_book' => 'apg',
+      'benefit' => 'APG expansion of Recognize Spell: you can identify spells from traditions other than your primary at a –2 penalty. You can also recognize ritual preparations during casting by succeeding at the appropriate tradition skill check.'],
+    ['id' => 'scare-to-death', 'name' => 'Scare to Death', 'level' => 15, 'traits' => ['General', 'Skill', 'Death', 'Emotion', 'Fear', 'Mental', 'Uncommon'], 'skill' => 'Intimidation',
+      'prerequisites' => 'Legendary in Intimidation',
+      'source_book' => 'apg',
+      'uncommon' => TRUE,
+      'benefit' => 'You terrify a creature so thoroughly it might die. Once per day, attempt an Intimidation check against a creature that is frightened 4 or more. The creature makes a Fortitude save against your Intimidation DC. On a failure it takes massive death-threat damage and becomes unconscious. On a critical failure, the creature dies. On a success, the creature is unaffected.'],
+    ['id' => 'shameless-request', 'name' => 'Shameless Request', 'level' => 7, 'traits' => ['General', 'Skill'], 'skill' => 'Diplomacy',
+      'prerequisites' => 'Master in Diplomacy',
+      'source_book' => 'apg',
+      'benefit' => 'You have no shame in asking for favors. When you use Request, you reduce the minimum attitude requirement by one step (so even a hostile creature can potentially agree). The usual risk of failure still applies.'],
+    ['id' => 'trick-magic-item-apg', 'name' => 'Trick Magic Item (APG Clarification)', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Arcana',
+      'source_book' => 'apg',
+      'benefit' => 'APG clarification: the skill used for Trick Magic Item is tied to the tradition — Arcana for arcane items, Nature for primal, Occultism for occult, Religion for divine.'],
+    // Nature
+    ['id' => 'bonded-animal', 'name' => 'Bonded Animal', 'level' => 2, 'traits' => ['General', 'Skill', 'Downtime'], 'skill' => 'Nature',
+      'prerequisites' => 'Expert in Nature',
+      'source_book' => 'apg',
+      'benefit' => 'You form a deep bond with one specific non-combat animal. Spend a week with the animal; it gains the trained condition and can follow complex commands. You may have only one bonded animal at a time.'],
+    ['id' => 'train-animal-apg', 'name' => 'Train Animal (APG)', 'level' => 2, 'traits' => ['General', 'Skill', 'Downtime'], 'skill' => 'Nature',
+      'prerequisites' => 'Bonded Animal',
+      'source_book' => 'apg',
+      'benefit' => 'You teach your bonded animal new tricks. Spend one week of downtime per trick; attempt a Nature check against a DC set by the GM. On a success, the animal learns the trick.'],
+    // Occultism
+    ['id' => 'bizarre-magic', 'name' => 'Bizarre Magic', 'level' => 7, 'traits' => ['General', 'Skill'], 'skill' => 'Occultism',
+      'prerequisites' => 'Master in Occultism',
+      'source_book' => 'apg',
+      'benefit' => 'Your occult spells are deeply unsettling. When you critically succeed at a spell attack roll with an occult spell, you impose the flat-footed condition on the target instead of the normal critical specialization effect.'],
+    ['id' => 'chronoskimmer', 'name' => 'Chronoskimmer', 'level' => 7, 'traits' => ['General', 'Skill', 'Uncommon'], 'skill' => 'Occultism',
+      'prerequisites' => 'Master in Occultism',
+      'source_book' => 'apg',
+      'uncommon' => TRUE,
+      'benefit' => 'Once per day you can reach briefly into the past. Attempt an Occultism check to recall an event that occurred within 10 feet of you during the last day. The GM sets the DC and describes what you perceive based on your degree of success.'],
+    ['id' => 'tap-inner-magic', 'name' => 'Tap Inner Magic', 'level' => 7, 'traits' => ['General', 'Skill', 'Uncommon'], 'skill' => 'Occultism',
+      'prerequisites' => 'Master in Occultism',
+      'source_book' => 'apg',
+      'uncommon' => TRUE,
+      'benefit' => 'Once per day you can manifest inner power. Use Occultism to cast one spell from the Tap Inner Magic list without expending a spell slot. The spell level is determined by your Occultism proficiency rank.'],
+    ['id' => 'undead-empathy', 'name' => 'Undead Empathy', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Occultism',
+      'source_book' => 'apg',
+      'benefit' => 'You can sway the unfeeling. You can use Occultism instead of Diplomacy to shift the attitude of undead creatures, using the same mechanics as Make an Impression and Request.'],
+    // Performance
+    ['id' => 'virtuosic-performer-apg', 'name' => 'Virtuosic Performer (APG Expansion)', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Performance',
+      'source_book' => 'apg',
+      'benefit' => 'APG expansion: when you specialize in one instrument or performance type, you gain an additional +1 circumstance bonus beyond the base trained bonus. This stacks with the existing Virtuosic Performer feat if you already have it.'],
+    // Religion
+    ['id' => 'divine-guidance', 'name' => 'Divine Guidance', 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Religion',
+      'source_book' => 'apg',
+      'benefit' => 'Once per day, you can attempt a Religion Recall Knowledge check to receive a divine omen about your current situation. On a success, you receive a single-word vague guidance from your deity. On a critical success, the guidance is clearer and more specific.'],
+    ['id' => 'pilgrims-token', 'name' => "Pilgrim's Token", 'level' => 1, 'traits' => ['General', 'Skill'], 'skill' => 'Religion',
+      'source_book' => 'apg',
+      'benefit' => 'You carry a token of faith. Once per day, you can invoke the token to grant one ally a +1 status bonus to one faith-relevant check (GM discretion on what counts as faith-relevant).'],
+    // Society
+    ['id' => 'foil-senses', 'name' => 'Foil Senses', 'level' => 7, 'traits' => ['General', 'Skill'], 'skill' => 'Society',
+      'prerequisites' => 'Master in Society or Stealth',
+      'source_book' => 'apg',
+      'benefit' => 'You can conceal items from all sensory checks, not just visual inspection. When concealing an object, you use a Society or Stealth check against all relevant sensory DCs (vision, scent, tremorsense, etc.) instead of only Perception.'],
+    ['id' => 'unmistakable-lore', 'name' => 'Unmistakable Lore', 'level' => 2, 'traits' => ['General', 'Skill'], 'skill' => 'Lore',
+      'prerequisites' => 'Expert in the relevant Lore skill',
+      'source_book' => 'apg',
+      'benefit' => 'When you critically succeed at a Lore skill check, the GM provides the maximum possible information about the subject with certainty — no ambiguity or partial results.'],
+    ['id' => 'untrained-improvisation-apg', 'name' => 'Untrained Improvisation (APG Clarification)', 'level' => 1, 'traits' => ['General'], 'skill' => 'Any',
+      'source_book' => 'apg',
+      'benefit' => 'APG clarification: Untrained Improvisation applies to all trained-only skill checks except Society-based checks (Society remains the standard for civilization-based knowledge and requires training).'],
+    // Stealth
+    ['id' => 'sense-allies', 'name' => 'Sense Allies', 'level' => 7, 'traits' => ['General', 'Skill'], 'skill' => 'Stealth',
+      'prerequisites' => 'Master in Stealth',
+      'source_book' => 'apg',
+      'benefit' => 'You maintain a heightened awareness of your allies even when you cannot see them. While Hidden or Undetected, you can sense the position and status of allies within 60 feet as if you had a precise sense, regardless of line of sight.'],
+    // Survival
+    ['id' => 'legendary-survivalist', 'name' => 'Legendary Survivalist', 'level' => 15, 'traits' => ['General', 'Skill'], 'skill' => 'Survival',
+      'prerequisites' => 'Legendary in Survival',
+      'source_book' => 'apg',
+      'benefit' => 'You can construct a shelter that protects any number of creatures from the environment. Over 1 hour, using scavenged materials, you build a shelter for up to 8 creatures. The shelter provides full protection against environmental hazards (cold, heat, precipitation). The structure is permanent until destroyed.'],
+    // Thievery
+    ['id' => 'sticky-fingers', 'name' => 'Sticky Fingers', 'level' => 1, 'traits' => ['General', 'Skill', 'Uncommon'], 'skill' => 'Thievery',
+      'source_book' => 'apg',
+      'uncommon' => TRUE,
+      'benefit' => 'Your thievery is so smooth targets don\'t notice the loss. After a successful Steal, the target doesn\'t notice the item is missing until they actively reach for it or take an inventory action.'],
+
+    // ── Secrets of Magic: Magus class feats ──────────────────────────────
+    'magus' => [
+      ['id' => 'raise-a-tome', 'name' => 'Raise a Tome', 'level' => 1, 'traits' => ['Magus'],
+        'source_book' => 'som',
+        'benefit' => 'You wield your spellbook as an improvised weapon and a focus for your magic. While your spellbook is in your hand, gain a +1 circumstance bonus to AC and Recall Knowledge checks related to magic.'],
+      ['id' => 'runic-impression', 'name' => 'Runic Impression', 'level' => 1, 'traits' => ['Magus', 'Arcane'],
+        'source_book' => 'som',
+        'benefit' => 'You inscribe a weapon rune into your mind instead of onto a weapon. Choose a weapon property rune you could etch; for the rest of the day that rune applies to your weapon, but only for Spellstrike actions.'],
+      ['id' => 'spellstrike-cache', 'name' => 'Spellstrike Cache', 'level' => 1, 'traits' => ['Magus'],
+        'source_book' => 'som',
+        'benefit' => 'You cache a spell inside your weapon between battles. During your daily preparations you can cast a spell into your weapon; the Spellstrike is automatically charged and the spell is held until you use it or rest.'],
+      ['id' => 'expanding-spellstrike', 'name' => 'Expanding Spellstrike', 'level' => 2, 'traits' => ['Magus'],
+        'source_book' => 'som',
+        'benefit' => 'The pool of spells you can deliver via Spellstrike expands. You can use Spellstrike with any spell that has the attack trait, not only touch spells.'],
+      ['id' => 'hasted-assault', 'name' => 'Hasted Assault', 'level' => 4, 'traits' => ['Magus'],
+        'source_book' => 'som',
+        'benefit' => 'You move with uncommon speed during Spellstrike combos. When you use Spellstrike, you can move up to 10 feet before the Strike portion without spending an action.'],
+      ['id' => 'cascade-countermeasure', 'name' => 'Cascade Countermeasure', 'level' => 4, 'traits' => ['Magus', 'Arcane', 'Abjuration'],
+        'source_book' => 'som',
+        'benefit' => 'The Arcane Cascade stance also dampens incoming magic. While in Arcane Cascade, you gain a +1 circumstance bonus to saves against spells.'],
+    ],
+
+    // ── Secrets of Magic: Summoner class feats ───────────────────────────
+    'summoner' => [
+      ['id' => 'tandem-movement', 'name' => 'Tandem Movement', 'level' => 1, 'traits' => ['Summoner'],
+        'source_book' => 'som',
+        'benefit' => 'You and your eidolon move as one. When you use the Stride action and your eidolon is adjacent to you, your eidolon can also Stride as a free action, moving the same distance in the same direction.'],
+      ['id' => 'eidolon-boost', 'name' => 'Eidolon Boost', 'level' => 1, 'traits' => ['Summoner', 'Concentrate'],
+        'source_book' => 'som',
+        'benefit' => 'You channel resonance into your eidolon for a brief burst of power. Your eidolon\'s next Strike deals an extra die of its damage. This benefit lasts until the end of the current turn.'],
+      ['id' => 'reinforce-eidolon', 'name' => 'Reinforce Eidolon', 'level' => 1, 'traits' => ['Summoner', 'Concentrate'],
+        'source_book' => 'som',
+        'benefit' => 'You bolster your eidolon\'s defenses. Your eidolon gains a +1 circumstance bonus to AC until the start of your next turn.'],
+      ['id' => 'boost-eidolons-strikes', 'name' => 'Boost Eidolon\'s Strikes', 'level' => 2, 'traits' => ['Summoner', 'Concentrate'],
+        'source_book' => 'som',
+        'benefit' => 'Frequency: once per round. Your eidolon\'s Strikes deal an extra 1d6 damage for the rest of this turn.'],
+      ['id' => 'share-senses', 'name' => 'Share Senses', 'level' => 4, 'traits' => ['Summoner', 'Concentrate', 'Scrying'],
+        'source_book' => 'som',
+        'benefit' => 'You project your senses into your eidolon. Until the start of your next turn, you perceive through your eidolon\'s senses rather than your own, and you can use reactions based on what your eidolon senses.'],
+      ['id' => 'evolutions', 'name' => 'Evolutions', 'level' => 4, 'traits' => ['Summoner'],
+        'source_book' => 'som',
+        'benefit' => 'You grant your eidolon a new evolution. Choose one of your eidolon\'s evolution options and apply it immediately.'],
+    ],
+  ];
+
+  /**
+   * Kobold Draconic Exemplar lookup table.
+   *
+   * Kobold players choose one entry at character creation. The chosen
+   * dragon type drives resistance (Dragonscaled), breath weapon shape, and
+   * other kobold abilities that reference the exemplar.
+   *
+   * Key: dragon type id. Value: mechanical properties.
+   */
+  public const KOBOLD_DRACONIC_EXEMPLAR_TABLE = [
+    'black'   => ['name' => 'Black Dragon',   'damage_type' => 'acid',        'breath_shape' => 'line',       'save' => 'reflex'],
+    'blue'    => ['name' => 'Blue Dragon',    'damage_type' => 'electricity', 'breath_shape' => 'line',       'save' => 'reflex'],
+    'brass'   => ['name' => 'Brass Dragon',   'damage_type' => 'fire',        'breath_shape' => 'line',       'save' => 'reflex'],
+    'bronze'  => ['name' => 'Bronze Dragon',  'damage_type' => 'electricity', 'breath_shape' => 'line',       'save' => 'reflex'],
+    'copper'  => ['name' => 'Copper Dragon',  'damage_type' => 'acid',        'breath_shape' => 'line',       'save' => 'reflex'],
+    'gold'    => ['name' => 'Gold Dragon',    'damage_type' => 'fire',        'breath_shape' => 'cone',       'save' => 'reflex'],
+    'green'   => ['name' => 'Green Dragon',   'damage_type' => 'poison',      'breath_shape' => 'cone',       'save' => 'fortitude'],
+    'red'     => ['name' => 'Red Dragon',     'damage_type' => 'fire',        'breath_shape' => 'cone',       'save' => 'reflex'],
+    'silver'  => ['name' => 'Silver Dragon',  'damage_type' => 'cold',        'breath_shape' => 'cone',       'save' => 'reflex'],
+    'white'   => ['name' => 'White Dragon',   'damage_type' => 'cold',        'breath_shape' => 'cone',       'save' => 'reflex'],
+  ];
+
+  /**
+   * APG Versatile Heritages.
+   *
+   * Versatile heritages occupy the heritage slot; the character has no normal
+   * ancestry heritage abilities. They gain access to the versatile heritage
+   * feat list PLUS their original ancestry feat list.
+   *
+   * Rules:
+   * - All versatile heritages have the Uncommon trait (require GM approval).
+   * - Sense upgrade: if the character's ancestry already grants low-light
+   *   vision and the versatile heritage would also grant it, the heritage
+   *   upgrades that to darkvision instead.
+   * - Each character's versatile heritage feat list is independent.
+   */
+  public const VERSATILE_HERITAGES = [
+    'aasimar' => [
+      'id' => 'aasimar', 'name' => 'Aasimar',
+      'traits' => ['Aasimar', 'Uncommon'],
+      'benefit' => 'Celestial heritage; low-light vision (upgrade rule applies)',
+      'vision' => 'low-light vision',
+      'vision_upgrade_if_already_low_light' => 'darkvision',
+      'ancestry_feats' => [
+        [
+          'id' => 'lawbringer', 'name' => 'Lawbringer', 'level' => 1,
+          'traits' => ['Aasimar'],
+          'benefit' => 'When you succeed on a save against an emotion effect, treat it as a critical success.',
+          'special' => ['save_success_upgrade' => ['effect_type' => 'emotion', 'success_to_crit' => TRUE]],
+        ],
+      ],
+    ],
+    'changeling' => [
+      'id' => 'changeling', 'name' => 'Changeling',
+      'traits' => ['Changeling', 'Uncommon'],
+      'benefit' => 'Hag heritage; low-light vision (upgrade rule applies)',
+      'vision' => 'low-light vision',
+      'vision_upgrade_if_already_low_light' => 'darkvision',
+      'ancestry_feats' => [
+        [
+          'id' => 'slag-may', 'name' => 'Slag May', 'level' => 1,
+          'traits' => ['Changeling'],
+          'benefit' => 'You grow a cold iron claw unarmed attack.',
+          'unarmed_attack' => [
+            'name' => 'claw', 'damage' => '1d6', 'type' => 'slashing',
+            'group' => 'brawling',
+            'traits' => ['unarmed', 'grapple'],
+            'material' => 'cold iron',
+          ],
+        ],
+      ],
+    ],
+    'dhampir' => [
+      'id' => 'dhampir', 'name' => 'Dhampir',
+      'traits' => ['Dhampir', 'Uncommon'],
+      'benefit' => 'Vampire heritage; negative healing; low-light vision (upgrade rule applies)',
+      'vision' => 'low-light vision',
+      'vision_upgrade_if_already_low_light' => 'darkvision',
+      'special' => [
+        // Same negative healing semantics as Grave Orc.
+        'negative_healing'      => TRUE,
+        'positive_damage_heals' => FALSE,
+        'negative_damage_heals' => TRUE,
+        'undead_energy_rules'   => TRUE,
+      ],
+      'ancestry_feats' => [
+        [
+          'id' => 'dhampir-fangs', 'name' => 'Dhampir Fangs', 'level' => 1,
+          'traits' => ['Dhampir'],
+          'benefit' => 'You grow fangs, usable as an unarmed attack.',
+          'unarmed_attack' => [
+            'name' => 'fangs', 'damage' => '1d6', 'type' => 'piercing',
+            'group' => 'brawling',
+            'traits' => ['unarmed', 'grapple'],
+          ],
+        ],
+      ],
+    ],
+    'duskwalker' => [
+      'id' => 'duskwalker', 'name' => 'Duskwalker',
+      'traits' => ['Duskwalker', 'Uncommon'],
+      'benefit' => 'Psychopomp heritage; immune to becoming undead; low-light vision (upgrade rule applies)',
+      'vision' => 'low-light vision',
+      'vision_upgrade_if_already_low_light' => 'darkvision',
+      'special' => [
+        'immune_to_becoming_undead' => TRUE,
+        // Detects haunts without Searching (still must meet other requirements).
+        'passive_haunt_detection' => TRUE,
+      ],
+      'ancestry_feats' => [],
+    ],
+    'tiefling' => [
+      'id' => 'tiefling', 'name' => 'Tiefling',
+      'traits' => ['Tiefling', 'Uncommon'],
+      'benefit' => 'Fiend heritage; low-light vision (upgrade rule applies)',
+      'vision' => 'low-light vision',
+      'vision_upgrade_if_already_low_light' => 'darkvision',
+      'ancestry_feats' => [],
+    ],
+  ];
+
+  public static function resolveWeaponProficiencyGrant(array $character_data, ?int $owned_weapon_proficiency_count = NULL): array {
+    $class_value = $character_data['class'] ?? $character_data['basicInfo']['class'] ?? $character_data['basic_info']['class'] ?? '';
+    if (is_array($class_value)) {
+      $class_value = $class_value['id'] ?? $class_value['machine_name'] ?? $class_value['name'] ?? '';
+    }
+    $class_id = strtolower(trim((string) $class_value));
+    $class_data = self::CLASSES[$class_id] ?? [];
+    $weapon_text = strtolower(trim((string) ($class_data['weapons'] ?? '')));
+    $proficiencies = is_array($class_data['proficiencies'] ?? NULL)
+      ? array_change_key_case($class_data['proficiencies'], CASE_LOWER)
+      : [];
+
+    $has_simple = str_contains($weapon_text, 'simple') || array_key_exists('simple_weapons', $proficiencies);
+    $has_martial = str_contains($weapon_text, 'martial') || array_key_exists('martial_weapons', $proficiencies);
+    $has_advanced_all = str_contains($weapon_text, 'advanced weapons') || array_key_exists('advanced_weapons', $proficiencies);
+
+    $prior_count = $owned_weapon_proficiency_count ?? self::countOwnedFeatInstances($character_data, 'weapon-proficiency');
+    for ($i = 0; $i < $prior_count; $i++) {
+      if (!$has_simple) {
+        $has_simple = TRUE;
+        continue;
+      }
+      if (!$has_martial) {
+        $has_martial = TRUE;
+      }
+    }
+
+    $state = [
+      'mode' => 'advanced_choice',
+      'granted_target' => NULL,
+      'owned_advanced_weapon_ids' => self::getOwnedWeaponProficiencyAdvancedWeaponIds($character_data),
+    ];
+
+    if (!$has_simple) {
+      $state['mode'] = 'category_upgrade';
+      $state['granted_target'] = 'simple';
+      return $state;
+    }
+    if (!$has_martial) {
+      $state['mode'] = 'category_upgrade';
+      $state['granted_target'] = 'martial';
+      return $state;
+    }
+    if ($has_advanced_all) {
+      $state['mode'] = 'no_upgrade';
+    }
+
+    return $state;
+  }
+
+  private static function countOwnedFeatInstances(array $character_data, string $feat_id): int {
+    $count = 0;
+    foreach ($character_data['feats'] ?? [] as $feat) {
+      if (($feat['id'] ?? '') === $feat_id) {
+        $count++;
+      }
+    }
+    foreach (($character_data['features']['feats'] ?? []) as $feat) {
+      if (($feat['id'] ?? '') === $feat_id) {
+        $count++;
+      }
+    }
+    return $count;
+  }
+
+  private static function getOwnedWeaponProficiencyAdvancedWeaponIds(array $character_data): array {
+    $owned_ids = [];
+
+    $selection_entry = $character_data['feat_selections']['weapon-proficiency'] ?? NULL;
+    if (is_array($selection_entry)) {
+      $selected_weapon_id = trim((string) ($selection_entry['selected_weapon_id'] ?? ''));
+      if ($selected_weapon_id !== '') {
+        $owned_ids[] = $selected_weapon_id;
+      }
+    }
+
+    foreach (($character_data['features']['feats'] ?? []) as $feat) {
+      if (($feat['id'] ?? '') !== 'weapon-proficiency') {
+        continue;
+      }
+      $selected_weapon_id = trim((string) (($feat['feat_params']['selected_weapon_id'] ?? '')));
+      if ($selected_weapon_id !== '') {
+        $owned_ids[] = $selected_weapon_id;
+      }
+    }
+
+    return array_values(array_unique($owned_ids));
+  }
+
+  public static function getAncestryBoostConfig(string $ancestry_machine_id, string $heritage_id = ''): array {
+    $canonical = CharacterRulesUtility::resolveAncestryCanonicalName($ancestry_machine_id);
+    if ($canonical === '') {
+      return [
+        'canonical' => '',
+        'fixed_boosts' => [],
+        'free_boosts' => 0,
+        'flaw' => '',
+      ];
+    }
+
+    $ancestry = self::ANCESTRIES[$canonical] ?? [];
+    $fixed_boosts = [];
+    $free_boosts = 0;
+
+    foreach (($ancestry['boosts'] ?? []) as $boost) {
+      $boost = trim((string) $boost);
+      if ($boost === '') {
+        continue;
+      }
+      if (strcasecmp($boost, 'Free') === 0) {
+        $free_boosts++;
+      }
+      else {
+        $fixed_boosts[] = $boost;
+      }
+    }
+
+    $heritage = self::getHeritageDefinition($canonical, $heritage_id);
+    if ($heritage !== NULL) {
+      foreach (($heritage['ability_boosts'] ?? []) as $boost) {
+        $boost = trim((string) $boost);
+        if ($boost === '') {
+          continue;
+        }
+        if (strcasecmp($boost, 'Free') === 0) {
+          $free_boosts++;
+        }
+        else {
+          $fixed_boosts[] = $boost;
+        }
+      }
+
+      $free_boosts += max(0, (int) ($heritage['extra_free_boosts'] ?? 0));
+      $free_boosts += max(0, (int) (($heritage['special']['extra_free_boosts'] ?? 0)));
+    }
+
+    return [
+      'canonical' => $canonical,
+      'fixed_boosts' => array_values($fixed_boosts),
+      'free_boosts' => $free_boosts,
+      'flaw' => (string) ($ancestry['flaw'] ?? ''),
+    ];
+  }
+
+  public static function getAncestryTraits(string $ancestry_machine_id): array {
+    $canonical = CharacterRulesUtility::resolveAncestryCanonicalName($ancestry_machine_id);
+    if ($canonical === '') {
+      return [];
+    }
+    return self::ANCESTRIES[$canonical]['traits'] ?? [];
+  }
 
 }

@@ -107,9 +107,49 @@ services:
       - '@file_system'
       - '@dungeoncrawler_content.generated_image_repository'
 
-  dungeoncrawler_content.character_manager:
-    class: Drupal\dungeoncrawler_content\Service\CharacterManager
-    arguments: ['@database', '@current_user', '@uuid', '@dungeoncrawler_content.inventory_management', '@dungeoncrawler_content.deity_catalog', '@dungeoncrawler_content.name_generator', '@dungeoncrawler_content.feat_library', '@dungeoncrawler_content.spell_catalog']
+  dungeoncrawler_content.character_quick_play_builder:
+    class: Drupal\dungeoncrawler_content\Service\CharacterQuickPlayBuilder
+    arguments:
+      - '@dungeoncrawler_content.feat_library'
+      - '@dungeoncrawler_content.spell_catalog'
+      - '@dungeoncrawler_content.name_generator'
+
+  dungeoncrawler_content.character_repository:
+    class: Drupal\dungeoncrawler_content\Service\CharacterRepository
+    arguments: ['@database', '@current_user']
+
+  dungeoncrawler_content.character_builder:
+    class: Drupal\dungeoncrawler_content\Service\CharacterBuilder
+    arguments:
+      - '@dungeoncrawler_content.deity_catalog'
+      - '@dungeoncrawler_content.character_canonicalizer'
+      - '@dungeoncrawler_content.character_completion'
+
+  dungeoncrawler_content.character_canonicalizer:
+    class: Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.deity_catalog'
+      - '@dungeoncrawler_content.feat_library'
+      - '@dungeoncrawler_content.spell_catalog'
+      - '@dungeoncrawler_content.character_quick_play_builder'
+
+  dungeoncrawler_content.character_completion:
+    class: Drupal\dungeoncrawler_content\Service\CharacterCompletionService
+    arguments:
+      - '@dungeoncrawler_content.character_canonicalizer'
+      - '@dungeoncrawler_content.character_quick_play_builder'
+
+  dungeoncrawler_content.character_creation:
+    class: Drupal\dungeoncrawler_content\Service\CharacterCreationService
+    arguments:
+      - '@database'
+      - '@current_user'
+      - '@dungeoncrawler_content.character_builder'
+      - '@dungeoncrawler_content.character_quick_play_builder'
+      - '@dungeoncrawler_content.character_repository'
+      - '@dungeoncrawler_content.actor_command_processor'
+      - '@dungeoncrawler_content.inventory_management'
 
   dungeoncrawler_content.name_generator:
     class: Drupal\dungeoncrawler_content\Service\NameGeneratorService
@@ -441,6 +481,7 @@ services:
       - '@dungeoncrawler_content.native_room_position_resolver'
       - '@dungeoncrawler_content.native_h3_scope'
       - '@dungeoncrawler_content.movement_resolver'
+      - '@dungeoncrawler_content.connector_definition_service'
 
   dungeoncrawler_content.native_h3_district_loader:
     class: Drupal\dungeoncrawler_content\Service\NativeH3DistrictLoader
@@ -452,18 +493,12 @@ services:
       - '@dungeoncrawler_content.campaign_runtime_state_store'
       - '@logger.factory'
 
-  dungeoncrawler_content.actor_runtime_state_store:
-    class: Drupal\dungeoncrawler_content\Service\ActorRuntimeStateStore
-    arguments:
-      - '@database'
-
   dungeoncrawler_content.summoned_creature:
     class: Drupal\dungeoncrawler_content\Service\SummonedCreatureService
     arguments:
       - '@database'
       - '@dungeoncrawler_content.canonical_definitions'
       - '@dungeoncrawler_content.combat_encounter_store'
-      - '@dungeoncrawler_content.actor_runtime_state_store'
       - '@dungeoncrawler_content.relationship_manager'
       - '@dungeoncrawler_content.actor_command_processor'
       - '@current_user'
@@ -474,17 +509,11 @@ services:
     arguments:
       - '@database'
       - '@dungeoncrawler_content.combat_encounter_store'
-      - '@dungeoncrawler_content.actor_runtime_state_store'
 
   dungeoncrawler_content.dismantled_item:
     class: Drupal\dungeoncrawler_content\Service\DismantledItemService
     arguments:
       - '@database'
-
-  dungeoncrawler_content.actor_runtime_mutation_service:
-    class: Drupal\dungeoncrawler_content\Service\ActorRuntimeMutationService
-    arguments:
-      - '@dungeoncrawler_content.actor_runtime_state_store'
 
   dungeoncrawler_content.room_runtime_state_store:
     class: Drupal\dungeoncrawler_content\Service\RoomRuntimeStateStore
@@ -511,7 +540,6 @@ services:
 
   dungeoncrawler_content.ability_score_tracker:
     class: Drupal\dungeoncrawler_content\Service\AbilityScoreTracker
-    arguments: ['@dungeoncrawler_content.character_manager']
 
   dungeoncrawler_content.character_creation_gm:
     class: Drupal\dungeoncrawler_content\Service\CharacterCreationGmService
@@ -520,7 +548,9 @@ services:
       - '@current_user'
       - '@datetime.time'
       - '@uuid'
-      - '@dungeoncrawler_content.character_manager'
+      - '@dungeoncrawler_content.character_repository'
+      - '@dungeoncrawler_content.character_canonicalizer'
+      - '@dungeoncrawler_content.actor_command_processor'
       - '@dungeoncrawler_content.ability_score_tracker'
       - '@dungeoncrawler_content.institution_membership'
       - '@dungeoncrawler_content.faction_generation'
@@ -556,7 +586,8 @@ services:
     class: Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror
     arguments:
       - '@database'
-      - '@dungeoncrawler_content.character_manager'
+      - '@dungeoncrawler_content.character_repository'
+      - '@dungeoncrawler_content.actor_command_processor'
       - '@dungeoncrawler_content.canonical_definitions'
 
   dungeoncrawler_content.actor_document_validator:
@@ -568,7 +599,8 @@ services:
   dungeoncrawler_content.character_creation_validation:
     class: Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService
     arguments:
-      - '@dungeoncrawler_content.character_manager'
+      - '@dungeoncrawler_content.spell_catalog'
+      - '@dungeoncrawler_content.deity_catalog'
       - '@dungeoncrawler_content.schema_loader'
       - '@database'
       - '@dungeoncrawler_content.ability_score_tracker'
@@ -581,7 +613,6 @@ services:
   dungeoncrawler_content.character_wizard_hardening:
     class: Drupal\dungeoncrawler_content\Service\CharacterWizardHardeningService
     arguments:
-      - '@dungeoncrawler_content.character_manager'
       - '@database'
       - '@dungeoncrawler_content.campaign_character_runtime_resolver'
       - '@datetime.time'
@@ -829,6 +860,35 @@ services:
       - '@queue'
       - '@dungeoncrawler_content.inventory_management'
       - '@dungeoncrawler_content.connector_definition_service'
+
+  dungeoncrawler_content.forest_cave_district_provisioner:
+    class: Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictProvisioner
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.published_district_copy'
+      - '@dungeoncrawler_content.forest_cave_population'
+      - '@dungeoncrawler_content.connector_definition_service'
+
+  dungeoncrawler_content.district_actor_population:
+    class: Drupal\dungeoncrawler_content\Service\Generation\DistrictActorPopulationService
+    arguments:
+      - '@dungeoncrawler_content.canonical_definitions'
+      - '@dungeoncrawler_content.canonical_definition_generation'
+
+  dungeoncrawler_content.forest_cave_population:
+    class: Drupal\dungeoncrawler_content\Service\Generation\ForestCavePopulationService
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.district_actor_population'
+      - '@dungeoncrawler_content.actor_command_processor'
+
+  dungeoncrawler_content.forest_cave_district_queue:
+    class: Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue
+    arguments:
+      - '@database'
+      - '@queue'
+      - '@lock'
+      - '@dungeoncrawler_content.forest_cave_district_provisioner'
 
   dungeoncrawler_content.runtime_canonical_room:
     class: Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalRoomService
@@ -1108,13 +1168,14 @@ services:
     class: Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService
     arguments:
       - '@database'
-      - '@dungeoncrawler_content.character_manager'
+      - '@dungeoncrawler_content.character_repository'
       - '@dungeoncrawler_content.institution_membership'
       - '@dungeoncrawler_content.follower_subsystem'
       - '@datetime.time'
       - '@dungeoncrawler_content.campaign_membership'
       - '@dungeoncrawler_content.actor_command_processor'
       - '@current_user'
+      - '@dungeoncrawler_content.forest_cave_district_queue'
 
   dungeoncrawler_content.player_agent_runtime_adapter:
     class: Drupal\dungeoncrawler_content\Service\PlayerAgentRuntimeAdapter
@@ -1608,6 +1669,7 @@ services:
       - '@dungeoncrawler_content.cached_actor_placement'
       - '@dungeoncrawler_content.dismantled_item'
       - '@dungeoncrawler_content.gm_spell_adjudication'
+      - '@?dungeoncrawler_content.forest_cave_district_queue'
 
   dungeoncrawler_content.encounter_intent_router:
     class: Drupal\dungeoncrawler_content\Service\EncounterIntentRouter
@@ -2315,6 +2377,7 @@ services:
       - '@dungeoncrawler_content.storyline_realization_service'
       - '@dungeoncrawler_content.storyline_institution_realization'
       - '@dungeoncrawler_content.published_district_copy'
+      - '@dungeoncrawler_content.forest_cave_district_queue'
 
   dungeoncrawler_content.room_state_service:
     class: Drupal\dungeoncrawler_content\Service\RoomStateService
@@ -2722,10 +2785,8 @@ services:
       - '@dungeoncrawler_content.runtime_graph_assembler'
       - '@dungeoncrawler_content.campaign_runtime_state_store'
       - '@dungeoncrawler_content.campaign_runtime_mutation_service'
-      - '@dungeoncrawler_content.actor_runtime_state_store'
       - '@dungeoncrawler_content.room_runtime_state_store'
       - '@dungeoncrawler_content.connection_runtime_state_store'
-      - '@dungeoncrawler_content.actor_runtime_mutation_service'
       - '@dungeoncrawler_content.room_runtime_mutation_service'
       - '@dungeoncrawler_content.connection_runtime_mutation_service'
       - '@dungeoncrawler_content.encounter_state'
@@ -2753,7 +2814,6 @@ services:
       - '@dungeoncrawler_content.dungeon_payload_state_persistence'
       - '@dungeoncrawler_content.runtime_graph_assembler'
       - '@dungeoncrawler_content.campaign_runtime_state_store'
-      - '@dungeoncrawler_content.actor_runtime_state_store'
       - '@dungeoncrawler_content.room_runtime_state_store'
       - '@dungeoncrawler_content.connection_runtime_state_store'
       - '@logger.factory'
@@ -2764,7 +2824,6 @@ services:
       - '@dungeoncrawler_content.runtime_bootstrap'
       - '@dungeoncrawler_content.runtime_graph_assembler'
       - '@dungeoncrawler_content.campaign_runtime_state_store'
-      - '@dungeoncrawler_content.actor_runtime_state_store'
       - '@dungeoncrawler_content.campaign_character_runtime_sync'
       - '@dungeoncrawler_content.room_runtime_state_store'
       - '@logger.factory'
@@ -2930,13 +2989,18 @@ services:
   dungeoncrawler_content.gun_gears_controller:
     class: Drupal\dungeoncrawler_content\Controller\GunGearsController
     arguments:
-      - '@dungeoncrawler_content.character_manager'
+      - '@dungeoncrawler_content.character_repository'
+      - '@dungeoncrawler_content.character_canonicalizer'
+      - '@dungeoncrawler_content.actor_command_processor'
       - '@dungeoncrawler_content.equipment_catalog'
+      - '@dungeoncrawler_content.follower_subsystem'
 
   dungeoncrawler_content.som_controller:
     class: Drupal\dungeoncrawler_content\Controller\SomController
     arguments:
-      - '@dungeoncrawler_content.character_manager'
+      - '@dungeoncrawler_content.character_repository'
+      - '@dungeoncrawler_content.character_canonicalizer'
+      - '@dungeoncrawler_content.actor_command_processor'
       - '@dungeoncrawler_content.follower_subsystem'
       - '@dungeoncrawler_content.number_generation'
       - '@dungeoncrawler_content.stance_runtime_service'

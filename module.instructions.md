@@ -53,7 +53,7 @@
 
 | Subsystem | Responsibility | Primary entry points |
 |---|---|---|
-| Hexmap shell and rendering | Render map/room/actor visual state and handle map-level interactions | `js/hexmap-v2.js`, `js/hexmap.js`, `js/v2/GameShell.js`, `js/v2/canvas/` |
+| Hexmap shell and rendering | Render map/room/actor visual state and handle map-level interactions | `js/hexmap-v2.js`, `js/hexmap.deprecated.js`, `js/v2/GameShell.js`, `js/v2/canvas/` |
 | Action rail and panel interaction | Drive action bar tabs/buttons/panels and context-sensitive action UX | `js/v2/panels/`, `js/v2/systems/EncounterSystem.js`, `js/v2/contracts/` |
 | Coordinator client bridge | Translate UI actions into server-authoritative coordinator/action API calls | `js/game-coordinator/GameCoordinator.js`, `js/game-coordinator/GameCoordinatorApi.js`, `js/v2/systems/` |
 | Client state and event bus | Maintain client runtime state and propagate game UI events consistently | `js/v2/GameEventBus.js`, `js/StateManager.js`, `js/v2/services/`, `js/v2/utils/` |

@@ -10,7 +10,7 @@
         <button
           type="button"
           class="dc-btn dc-btn-danger"
-          onclick="if (confirm('Permanently delete all archived storylines and drafts? This cannot be undone.')) { window.location.href='{{ delete_all_url|e('js') }}'; }"
+          onclick="window.location.href='{{ delete_all_url|e('js') }}';"
         >
           ☠️ Delete All Archived
         </button>
@@ -25,13 +25,13 @@
       <div class="storyline-drafts__table-wrap">
         <table class="storyline-drafts__table">
           <thead>
-            <tr><th>Draft</th><th>Latest</th><th>Versions</th><th>Created</th><th>Archived</th><th>Actions</th></tr>
+            <tr><th>Draft</th><th>Last save</th><th>Active snapshots</th><th>Created</th><th>Archived</th><th>Actions</th></tr>
           </thead>
           <tbody>
             {% for draft in drafts %}
               <tr>
                 <td>{{ draft.title }}</td>
-                <td>Revision {{ draft.revision }}</td>
+                <td>Save {{ draft.revision }}</td>
                 <td>{{ draft.revision_count }}</td>
                 <td>{{ draft.created }}</td>
                 <td>{{ draft.archived_at }}</td>
@@ -43,7 +43,6 @@
                     href="{{ draft.delete_url }}"
                     class="dc-btn dc-btn-danger dc-btn--sm"
                     title="Permanently delete this draft"
-                    onclick="return confirm('Permanently delete draft {{ draft.title|e('js') }} and all its saved revisions?');"
                   >
                     ☠️ Delete Forever
                   </a>
@@ -92,7 +91,6 @@
                     href="{{ storyline.delete_url }}"
                     class="dc-btn dc-btn-danger dc-btn--sm"
                     title="Permanently delete this storyline"
-                    onclick="return confirm('Permanently delete storyline {{ storyline.name|e('js') }}? This cannot be undone.');"
                   >
                     ☠️ Delete Forever
                   </a>

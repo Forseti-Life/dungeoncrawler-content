@@ -15,10 +15,13 @@ use Drupal\dungeoncrawler_content\Form\CharacterCreationStepForm;
 use Drupal\dungeoncrawler_content\Service\AbilityScoreTracker;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
 use Drupal\dungeoncrawler_content\Service\CampaignSubjectRegistryService;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer;
+use Drupal\dungeoncrawler_content\Service\DeityService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService;
 use Drupal\dungeoncrawler_content\Service\Validation\CharacterCreationInput;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\CharacterPortraitGenerationService;
 use Drupal\dungeoncrawler_content\Service\CharacterWizardHardeningService;
 use Drupal\dungeoncrawler_content\Service\FactionGenerationService;
@@ -27,10 +30,22 @@ use Drupal\dungeoncrawler_content\Service\ImageGenerationIntegrationService;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
 use Drupal\dungeoncrawler_content\Service\InstitutionNormalizationService;
 use Drupal\dungeoncrawler_content\Service\SchemaLoader;
+use Drupal\dungeoncrawler_content\Service\SpellCatalogService;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Drupal\Tests\UnitTestCase;
+
+class CharacterManager {
+  public function getSpellsByTradition(string $tradition, int $rank): array { return []; }
+  public function resolveClassTradition(string $class, array $character_data = []): ?string { return NULL; }
+  public function getDeityDomainsForInput(string $input): array { return []; }
+  public function loadCharacter(int $id): ?object { return NULL; }
+  public function extractHotColumnsFromData(array $data): array { return []; }
+  public function canonicalizeCharacterData(array $data): array { return $data; }
+  public function commitPreparedActorWrite(string $uuid, int $version, string $type, array $fields): array { return []; }
+  public function createPreparedActor(string $type, array $fields): array { return []; }
+}
 
 /**
  * @group dungeoncrawler_content
@@ -263,9 +278,10 @@ class CharacterCreationStepFormTest extends UnitTestCase {
     $method->invokeArgs($form, $arguments);
 
     $this->assertArrayHasKey('class_default_loadout', $form_array);
-    $this->assertSame('html_tag', $form_array['class_default_loadout']['apply']['#type']);
-    $this->assertSame('button', $form_array['class_default_loadout']['apply']['#attributes']['type']);
-    $this->assertSame('fighter_default', $form_array['class_default_loadout']['apply']['#attributes']['data-step7-loadout-apply']);
+    $apply = $form_array['class_default_loadout']['actions']['apply'];
+    $this->assertSame('html_tag', $apply['#type']);
+    $this->assertSame('button', $apply['#attributes']['type']);
+    $this->assertSame('fighter_default', $apply['#attributes']['data-step7-loadout-apply']);
 
     $presets = $form_array['#attached']['drupalSettings']['characterStep7']['presets'] ?? [];
     $this->assertArrayHasKey('fighter_default', $presets);
@@ -975,6 +991,19 @@ class CharacterCreationStepFormTest extends UnitTestCase {
     $character_manager->method('loadCharacter')
       ->with(1016)
       ->willReturn($record);
+    $character_manager->method('canonicalizeCharacterData')
+      ->willReturnCallback(static function (array $data): array {
+        $basic = $data['basicInfo'] ?? [];
+        return $data + [
+          'name' => $basic['name'] ?? '',
+          'level' => $basic['level'] ?? 1,
+          'experience_points' => $basic['experiencePoints'] ?? 0,
+          'ancestry' => $basic['ancestry'] ?? '',
+          'heritage' => $basic['heritage'] ?? '',
+          'background' => $basic['background'] ?? '',
+          'class' => $basic['class'] ?? '',
+        ];
+      });
 
     $form = $this->buildFormObject($character_manager);
     $ref = new \ReflectionProperty($form, 'currentUser');
@@ -1060,7 +1089,6 @@ class CharacterCreationStepFormTest extends UnitTestCase {
     $current_user = $this->createMock(AccountProxyInterface::class);
 
     $wizard_hardening = new CharacterWizardHardeningService(
-      $character_manager,
       $database,
       $runtime_resolver,
       $time,
@@ -1075,8 +1103,15 @@ class CharacterCreationStepFormTest extends UnitTestCase {
     $feat_library ??= $this->createMock(FeatLibraryService::class);
     $schema_loader = $this->createMock(SchemaLoader::class);
     $image_generation = $this->createMock(ImageGenerationIntegrationService::class);
+    $validation_spell_catalog = $this->createMock(SpellCatalogService::class);
+    $validation_spell_catalog->method('getSpellsByTradition')
+      ->willReturnCallback(fn(...$args) => $character_manager->getSpellsByTradition(...$args));
+    $validation_deity_catalog = $this->createMock(DeityService::class);
+    $validation_deity_catalog->method('getDomainsForInput')
+      ->willReturnCallback(fn(string $input) => $character_manager->getDeityDomainsForInput($input));
     $rules = new CharacterCreationValidationService(
-      $character_manager, $schema_loader, $database, $ability_score_tracker,
+      $validation_spell_catalog, $validation_deity_catalog,
+      $schema_loader, $database, $ability_score_tracker,
       $image_generation, $feat_library, $campaign_subject_registry,
       $institution_normalization, $faction_generation,
     );
@@ -1084,8 +1119,29 @@ class CharacterCreationStepFormTest extends UnitTestCase {
     $container->set('dungeoncrawler_content.character_creation_validation', $rules);
     \Drupal::setContainer($container);
 
+    $character_repository = $this->createMock(CharacterRepository::class);
+    $character_repository->method('loadCharacter')
+      ->willReturnCallback(fn(int $id) => $character_manager->loadCharacter($id));
+    $character_repository->method('extractHotColumnsFromData')
+      ->willReturnCallback(fn(array $data) => $character_manager->extractHotColumnsFromData($data));
+    $character_canonicalizer = $this->createMock(CharacterCanonicalizer::class);
+    $character_canonicalizer->method('canonicalizeCharacterData')
+      ->willReturnCallback(fn(array $data) => $character_manager->canonicalizeCharacterData($data));
+    $actor_commands = $this->createMock(ActorCommandProcessor::class);
+    $actor_commands->method('commitPrepared')
+      ->willReturnCallback(fn(string $uuid, int $revision, string $type, array $fields) =>
+        ['committed' => $character_manager->commitPreparedActorWrite($uuid, $revision, $type, $fields), 'actor_row_id' => 0]
+      );
+    $actor_commands->method('createPrepared')
+      ->willReturnCallback(fn(string $type, array $fields) =>
+        $character_manager->createPreparedActor($type, $fields)
+      );
+
     $form = new CharacterCreationStepForm(
-      $character_manager,
+      $character_repository,
+      $character_canonicalizer,
+      $this->createMock(SpellCatalogService::class),
+      $actor_commands,
       $schema_loader,
       $database,
       $uuid,
@@ -1127,17 +1183,34 @@ class CharacterCreationStepFormTest extends UnitTestCase {
     });
     $database->method('schema')->willReturn($schema);
 
-    if ($table_exists) {
-      $database->method('select')
-        ->willReturnCallback(static function (string $table, string $alias) use ($rows): object {
-          return new class($table, $alias, $rows) {
+    $database->method('select')
+      ->willReturnCallback(static function (string $table, string $alias) use ($table_exists, $rows): object {
+        if ($table === 'dungeoncrawler_content_registry') {
+          $items = [
+            ['id' => 'staff', 'name' => 'Staff', 'type' => 'weapon', 'tags' => ['weapon'], 'price' => ['gp' => 0.2]],
+            ['id' => 'longsword', 'name' => 'Longsword', 'type' => 'weapon', 'tags' => ['weapon'], 'price' => ['gp' => 1]],
+            ['id' => 'leather', 'name' => 'Leather Armor', 'type' => 'armor', 'tags' => ['armor'], 'price' => ['gp' => 2]],
+            ['id' => 'chain_mail', 'name' => 'Chain Mail', 'type' => 'armor', 'tags' => ['armor'], 'price' => ['gp' => 6]],
+            ['id' => 'wooden_shield', 'name' => 'Wooden Shield', 'type' => 'shield', 'tags' => ['shield'], 'price' => ['gp' => 1]],
+          ];
+          $rows = array_map(static fn(array $item): object => (object) [
+            'content_id' => $item['id'],
+            'name' => $item['name'],
+            'tags' => json_encode($item['tags'], JSON_THROW_ON_ERROR),
+            'schema_data' => json_encode([
+              'item_type' => $item['type'],
+              'price' => $item['price'],
+            ], JSON_THROW_ON_ERROR),
+          ], $items);
+        }
+        elseif (!$table_exists) {
+          $rows = [];
+        }
+
+        return new class($rows) {
             private array $conditions = [];
 
-            public function __construct(
-              private string $table,
-              private string $alias,
-              private array $rows,
-            ) {}
+            public function __construct(private array $rows) {}
 
             public function fields(string $table_alias, array $fields = []): static {
               return $this;
@@ -1154,6 +1227,19 @@ class CharacterCreationStepFormTest extends UnitTestCase {
 
             public function execute(): object {
               $rows = $this->rows;
+              if ($rows !== [] && is_object($rows[0])) {
+                return new class($rows) implements \IteratorAggregate {
+                  public function __construct(private array $rows) {}
+
+                  public function fetchAll(int $mode): array {
+                    return $this->rows;
+                  }
+
+                  public function getIterator(): \Traversable {
+                    return new \ArrayIterator($this->rows);
+                  }
+                };
+              }
               foreach ($this->conditions as [$field, $value, $operator]) {
                 $rows = array_values(array_filter($rows, static function (array $row) use ($field, $value, $operator): bool {
                   $candidate = $row[$field] ?? NULL;
@@ -1170,17 +1256,20 @@ class CharacterCreationStepFormTest extends UnitTestCase {
                 return strcmp($left_key, $right_key);
               });
 
-              return new class($rows) {
+              return new class($rows) implements \IteratorAggregate {
                 public function __construct(private array $rows) {}
 
                 public function fetchAll(int $mode): array {
                   return $this->rows;
                 }
+
+                public function getIterator(): \Traversable {
+                  return new \ArrayIterator($this->rows);
+                }
               };
             }
           };
-        });
-    }
+      });
 
     return $database;
   }

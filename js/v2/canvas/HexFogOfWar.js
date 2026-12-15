@@ -158,7 +158,7 @@ export class HexFogOfWar {
       if (!data) return;
       if (visibleSet.has(`${data.q}_${data.r}`)) return;
 
-      const pos = hexCanvas.axialToPixel(data.q, data.r, hexSize);
+      const pos = hexCanvas.hexVisualPosition(data.q, data.r, hexSize);
       overlay.beginFill(0x020617, 0.72);
       overlay.lineStyle(0, 0x000000, 0);
       for (let i = 0; i < 6; i++) {

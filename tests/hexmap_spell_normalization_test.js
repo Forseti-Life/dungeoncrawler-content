@@ -61,7 +61,7 @@ function extractFunctionSource(source, signature) {
   throw new Error(`Could not find closing brace for: ${signature}`);
 }
 
-const sourcePath = path.resolve(__dirname, '../js/hexmap.js');
+const sourcePath = path.resolve(__dirname, '../js/v2/utils/spell-utils.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
 const getSpellRankNumberSource = extractFunctionSource(source, 'function getSpellRankNumber(rankKey) {');
 const formatOrdinalRankSource = extractFunctionSource(source, 'function formatOrdinalRank(rank) {');

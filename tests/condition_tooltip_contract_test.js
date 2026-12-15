@@ -23,7 +23,6 @@ function assert(condition, message) {
 }
 
 const v2Source = fs.readFileSync(path.resolve(__dirname, '../js/v2/panels/CharacterPanel.js'), 'utf8');
-const legacySource = fs.readFileSync(path.resolve(__dirname, '../js/hexmap.js'), 'utf8');
 
 console.log('\n=== Condition tooltip contract ===');
 
@@ -34,15 +33,6 @@ assert(
     && v2Source.includes('data-tooltip-enabled="true"')
     && v2Source.includes('.map((condition) => this.renderConditionTooltipEntry(condition, conditionTooltips))'),
   'v2 character panel renders conditions as tooltip-enabled entries and uses projected condition tooltip metadata'
-);
-
-assert(
-  legacySource.includes('function buildConditionTooltipModel(condition, projectedTooltips = {})')
-    && legacySource.includes('if (projected && typeof projected === \'object\')')
-    && legacySource.includes('state?.effectiveState?.sources?.condition_tooltips')
-    && legacySource.includes('data-tooltip-enabled="true"')
-    && legacySource.includes('.map((condition) => renderConditionTooltipEntry(condition, conditionTooltips))'),
-  'legacy character sheet renders conditions as tooltip-enabled entries and uses projected condition tooltip metadata'
 );
 
 console.log('\n=================================');

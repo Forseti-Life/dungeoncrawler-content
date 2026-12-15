@@ -95,7 +95,8 @@ class CharacterCreationValidationService {
   ];
 
   public function __construct(
-    protected CharacterManager $characterManager,
+    protected SpellCatalogService $spellCatalog,
+    protected DeityService $deityCatalog,
     protected SchemaLoader $schemaLoader,
     protected Connection $database,
     protected AbilityScoreTracker $abilityScoreTracker,
@@ -217,7 +218,7 @@ class CharacterCreationValidationService {
             $this->validateNaturalPerformerSelection($form_state);
           }
 
-          $ancestry_boost_config = CharacterManager::getAncestryBoostConfig($ancestry_val, $submitted_heritage);
+          $ancestry_boost_config = CharacterRulesCatalog::getAncestryBoostConfig($ancestry_val, $submitted_heritage);
           $ancestry_boosts = self::normalizeList($form_state->getValue('ancestry_boosts', []));
           $free_boost_count = (int) ($ancestry_boost_config['free_boosts'] ?? 0);
           $fixed_boosts = array_values(array_filter(array_map(
@@ -345,7 +346,7 @@ class CharacterCreationValidationService {
         }
         elseif ($class_val === 'fighter') {
           $fighter_group = trim((string) $form_state->getValue('subclass', ''));
-          if ($fighter_group === '' || !array_key_exists($fighter_group, CharacterManager::getWeaponGroupOptions())) {
+          if ($fighter_group === '' || !array_key_exists($fighter_group, EquipmentCatalogService::getWeaponGroupOptions())) {
             $form_state->setErrorByName('subclass', $this->t('Select a valid weapon group for your Fighter.'));
           }
         }
@@ -739,7 +740,7 @@ class CharacterCreationValidationService {
     }
 
     $selected_ancestry_boosts = self::normalizeList($form_state->getValue('ancestry_boosts', $character_data['ancestry_boosts'] ?? []));
-    $ancestry_boost_config = CharacterManager::getAncestryBoostConfig($selected_ancestry, $selected_heritage);
+    $ancestry_boost_config = CharacterRulesCatalog::getAncestryBoostConfig($selected_ancestry, $selected_heritage);
     $ancestry_free_boosts_total = (int) ($ancestry_boost_config['free_boosts'] ?? 0);
     $ancestry_fixed_boosts = array_values(array_filter(array_map(
       fn(string $boost): ?string => $this->abilityScoreTracker->normalizeAbilityKey($boost),
@@ -1364,7 +1365,7 @@ class CharacterCreationValidationService {
       ];
     }
     elseif ($selected_class === 'fighter') {
-      $weapon_groups = CharacterManager::getWeaponGroupOptions();
+      $weapon_groups = EquipmentCatalogService::getWeaponGroupOptions();
       $form['class_dynamic']['fighter_weapon_group_section'] = [
         '#markup' => '<div class="section-instructions fighter-weapon-group-section">'
           . '<h3>' . $this->t('Choose Weapon Group') . '</h3>'
@@ -1494,7 +1495,7 @@ class CharacterCreationValidationService {
       ];
       $bloodline_options = [];
       $bloodline_cards = [];
-      foreach (CharacterManager::SORCERER_BLOODLINES as $bl_id => $bl) {
+      foreach (CharacterRulesCatalog::SORCERER_BLOODLINES as $bl_id => $bl) {
         $bloodline_options[$bl_id] = $bl['label'];
         $bloodline_cards[$bl_id] = $this->buildOptionCardData(
           $bl['description'] ?? '',
@@ -1525,7 +1526,7 @@ class CharacterCreationValidationService {
       ];
       $patron_options = [];
       $patron_cards = [];
-      foreach (CharacterManager::WITCH_PATRONS as $p_id => $p) {
+      foreach (CharacterRulesCatalog::WITCH_PATRONS as $p_id => $p) {
         $patron_options[$p_id] = $p['label'];
         $patron_cards[$p_id] = $this->buildOptionCardData(
           $p['description'] ?? '',
@@ -1556,7 +1557,7 @@ class CharacterCreationValidationService {
       ];
       $school_options = [];
       $school_cards = [];
-      foreach (CharacterManager::ARCANE_SCHOOLS as $school_id => $school) {
+      foreach (CharacterRulesCatalog::ARCANE_SCHOOLS as $school_id => $school) {
         $school_options[$school_id] = $school['name'];
         $school_cards[$school_id] = $this->buildOptionCardData(
           $school['description'] ?? '',
@@ -1608,7 +1609,7 @@ class CharacterCreationValidationService {
     // first, then fall back to character_data saved values.
     $subclass_value = (string) ($form_state->getValue('subclass') ?: ($character_data['subclass'] ?? ''));
     $resolve_data = array_merge($character_data, $subclass_value ? ['subclass' => $subclass_value] : []);
-    $tradition = $this->characterManager->resolveClassTradition($selected_class, $resolve_data);
+    $tradition = SpellCatalogService::resolveClassTradition($selected_class, $resolve_data);
     if ($tradition && SpellcastingTables::isCaster($selected_class)) {
       $tradition_label = ucfirst($tradition);
       $class_label = ucfirst($selected_class);
@@ -1644,7 +1645,7 @@ class CharacterCreationValidationService {
       $form_state->set('first_spell_limit', $max_first);
       $form_state->set('first_spell_school_minimum', $school_first);
       $form_state->set('first_spell_school_ids', $school_first > 0 ? array_column(array_filter(
-        $this->characterManager->getSpellsByTradition($tradition, 1),
+        $this->spellCatalog->getSpellsByTradition($tradition, 1),
         static fn(array $spell): bool => strtolower((string) ($spell['school'] ?? '')) === $subclass_value,
       ), 'id') : []);
 
@@ -1656,7 +1657,7 @@ class CharacterCreationValidationService {
       ];
 
       // --- Cantrip Selection ---
-      $cantrips = $this->characterManager->getSpellsByTradition($tradition, 0);
+      $cantrips = $this->spellCatalog->getSpellsByTradition($tradition, 0);
       $cantrip_options = [];
       $cantrip_cards = [];
       foreach ($cantrips as $cantrip) {
@@ -1683,7 +1684,7 @@ class CharacterCreationValidationService {
         '#type' => 'checkboxes',
         '#title' => $this->t('Choose @count Cantrips', ['@count' => $num_cantrips]),
         '#options' => $cantrip_options,
-        '#default_value' => CharacterManager::getSelectedCantripIds($character_data),
+        '#default_value' => SpellCatalogService::getSelectedCantripIds($character_data),
         '#required' => FALSE,
         '#description' => $this->t('Select exactly @count cantrips from the @tradition spell list.', ['@count' => $num_cantrips, '@tradition' => $tradition_label]),
         '#selection_count' => $num_cantrips,
@@ -1691,7 +1692,7 @@ class CharacterCreationValidationService {
       $this->attachOptionCardSettings($form['class_dynamic'], 'cantrips', $cantrip_cards, 'multiple');
 
       // --- 1st Level Spell Selection ---
-      $first_level_spells = $this->characterManager->getSpellsByTradition($tradition, 1);
+      $first_level_spells = $this->spellCatalog->getSpellsByTradition($tradition, 1);
       $spell_options = [];
       $spell_cards = [];
       foreach ($first_level_spells as $spell) {
@@ -1718,7 +1719,7 @@ class CharacterCreationValidationService {
         '#type' => 'checkboxes',
         '#title' => $first_label,
         '#options' => $spell_options,
-        '#default_value' => CharacterManager::getSelectedFirstLevelSpellIds($character_data),
+        '#default_value' => SpellCatalogService::getSelectedFirstLevelSpellIds($character_data),
         '#required' => FALSE,
         '#description' => $this->t('Select exactly @count 1st-level @tradition spells.', ['@count' => $max_first, '@tradition' => $tradition_label]),
         '#selection_count' => $max_first,
@@ -1739,7 +1740,7 @@ class CharacterCreationValidationService {
         $this->buildStaffNexusSelectionSection($form['class_dynamic'], $form_state, $character_data, $tradition);
       }
     }
-    elseif (array_key_exists($selected_class, CharacterManager::CLASS_TRADITIONS) && !$tradition) {
+    elseif (array_key_exists($selected_class, CharacterRulesCatalog::CLASS_TRADITIONS) && !$tradition) {
       $tradition_source = match ($selected_class) {
         'sorcerer' => 'bloodline',
         'witch' => 'patron',
@@ -2405,7 +2406,7 @@ class CharacterCreationValidationService {
       return NULL;
     }
 
-    $ids = CharacterManager::getDefaultEquipmentLoadoutIdsForClass($class_id, array_keys($catalog_by_id));
+    $ids = EquipmentCatalogService::getDefaultEquipmentLoadoutIdsForClass($class_id, array_keys($catalog_by_id));
     if ($ids === []) {
       return NULL;
     }
@@ -2914,14 +2915,14 @@ class CharacterCreationValidationService {
 
   public function getStaffNexusSpellOptions(FormStateInterface|CharacterCreationInput $form_state, array $character_data, string $tradition): array {
     $selected_cantrip_ids = self::normalizeList(
-      $form_state->getValue('cantrips', CharacterManager::getSelectedCantripIds($character_data))
+      $form_state->getValue('cantrips', SpellCatalogService::getSelectedCantripIds($character_data))
     );
     $selected_spell_ids = self::normalizeList(
-      $form_state->getValue('spells_first', CharacterManager::getSelectedFirstLevelSpellIds($character_data))
+      $form_state->getValue('spells_first', SpellCatalogService::getSelectedFirstLevelSpellIds($character_data))
     );
 
     $cantrip_labels = [];
-    foreach ($this->characterManager->getSpellsByTradition($tradition, 0) as $spell) {
+    foreach ($this->spellCatalog->getSpellsByTradition($tradition, 0) as $spell) {
       $spell_id = (string) ($spell['id'] ?? '');
       if ($spell_id === '' || !in_array($spell_id, $selected_cantrip_ids, TRUE)) {
         continue;
@@ -2930,7 +2931,7 @@ class CharacterCreationValidationService {
     }
 
     $spell_labels = [];
-    foreach ($this->characterManager->getSpellsByTradition($tradition, 1) as $spell) {
+    foreach ($this->spellCatalog->getSpellsByTradition($tradition, 1) as $spell) {
       $spell_id = (string) ($spell['id'] ?? '');
       if ($spell_id === '' || !in_array($spell_id, $selected_spell_ids, TRUE)) {
         continue;
@@ -3660,7 +3661,7 @@ class CharacterCreationValidationService {
 
     $cantrip_options = [];
     $cantrip_cards = [];
-    foreach ($this->characterManager->getSpellsByTradition('primal', 0) as $cantrip) {
+    foreach ($this->spellCatalog->getSpellsByTradition('primal', 0) as $cantrip) {
       $cantrip_options[$cantrip['id']] = $cantrip['name'];
       $tags = ['Cantrip', 'Primal'];
       if (!empty($cantrip['school'])) {
@@ -3722,7 +3723,7 @@ class CharacterCreationValidationService {
 
     $cantrip_options = [];
     $cantrip_cards = [];
-    foreach ($this->characterManager->getSpellsByTradition('primal', 0) as $cantrip) {
+    foreach ($this->spellCatalog->getSpellsByTradition('primal', 0) as $cantrip) {
       $cantrip_options[$cantrip['id']] = $cantrip['name'];
       $tags = ['Cantrip', 'Primal'];
       if (!empty($cantrip['school'])) {
@@ -4577,7 +4578,7 @@ class CharacterCreationValidationService {
     );
 
     $domain_options = [];
-    foreach ($this->characterManager->getDeityDomainsForInput($selected_deity) as $domain) {
+    foreach ($this->deityCatalog->getDomainsForInput($selected_deity) as $domain) {
       $domain_options[$domain] = ucwords(str_replace('-', ' ', $domain));
     }
 
@@ -4619,7 +4620,7 @@ class CharacterCreationValidationService {
       ];
     }
 
-    $grant_state = CharacterManager::resolveWeaponProficiencyGrant($character_data, 0);
+    $grant_state = CharacterRulesCatalog::resolveWeaponProficiencyGrant($character_data, 0);
     $container['feat_selections']['weapon-proficiency'] = [
       '#type' => 'container',
       '#attributes' => ['class' => ['feat-selection-section']],
@@ -4708,7 +4709,7 @@ class CharacterCreationValidationService {
 
     $species_options = [];
     $species_cards = [];
-    foreach (CharacterManager::ANIMAL_COMPANIONS['species'] ?? [] as $species_id => $species) {
+    foreach (AnimalCompanionService::ANIMAL_COMPANIONS['species'] ?? [] as $species_id => $species) {
       $species_options[$species_id] = $species['name'] ?? ucfirst((string) $species_id);
       $species_cards[$species_id] = $this->buildOptionCardData(
         $species['description'] ?? '',
@@ -4926,7 +4927,7 @@ class CharacterCreationValidationService {
     }
 
     $selected_cantrip_cards = [];
-    foreach ($this->characterManager->getSpellsByTradition($tradition, 0) as $spell) {
+    foreach ($this->spellCatalog->getSpellsByTradition($tradition, 0) as $spell) {
       $spell_id = (string) ($spell['id'] ?? '');
       if (!array_key_exists($spell_id, $options['cantrips'])) {
         continue;
@@ -4942,7 +4943,7 @@ class CharacterCreationValidationService {
       );
     }
     $selected_spell_cards = [];
-    foreach ($this->characterManager->getSpellsByTradition($tradition, 1) as $spell) {
+    foreach ($this->spellCatalog->getSpellsByTradition($tradition, 1) as $spell) {
       $spell_id = (string) ($spell['id'] ?? '');
       if (!array_key_exists($spell_id, $options['spells'])) {
         continue;
@@ -5000,7 +5001,7 @@ class CharacterCreationValidationService {
     }
     $valid_cantrip_ids = array_map(
       static fn(array $spell): string => (string) ($spell['id'] ?? ''),
-      $this->characterManager->getSpellsByTradition('primal', 0)
+      $this->spellCatalog->getSpellsByTradition('primal', 0)
     );
     if (!in_array($selected_cantrip, $valid_cantrip_ids, TRUE)) {
       $form_state->setErrorByName(
@@ -5021,7 +5022,7 @@ class CharacterCreationValidationService {
     }
     $valid_cantrip_ids = array_map(
       static fn(array $spell): string => (string) ($spell['id'] ?? ''),
-      $this->characterManager->getSpellsByTradition('primal', 0)
+      $this->spellCatalog->getSpellsByTradition('primal', 0)
     );
     if (!in_array($selected_cantrip, $valid_cantrip_ids, TRUE)) {
       $form_state->setErrorByName(
@@ -5353,7 +5354,7 @@ class CharacterCreationValidationService {
       ['feat_selections', $source_feat_id, 'selected_companion_species'],
       ''
     )));
-    if ($selected_species === '' || !isset(CharacterManager::ANIMAL_COMPANIONS['species'][$selected_species])) {
+    if ($selected_species === '' || !isset(AnimalCompanionService::ANIMAL_COMPANIONS['species'][$selected_species])) {
       $form_state->setErrorByName(
         'feat_selections][' . $source_feat_id . '][selected_companion_species',
         $this->t('Choose a valid animal companion species.')
@@ -5415,7 +5416,7 @@ class CharacterCreationValidationService {
   }
 
   public function validateWeaponProficiencySelection(CharacterCreationInput $form_state, array $character_data): void {
-    $grant_state = CharacterManager::resolveWeaponProficiencyGrant($character_data, 0);
+    $grant_state = CharacterRulesCatalog::resolveWeaponProficiencyGrant($character_data, 0);
     if (($grant_state['mode'] ?? '') === 'no_upgrade') {
       $form_state->setErrorByName(
         'general_feat',
@@ -5443,7 +5444,7 @@ class CharacterCreationValidationService {
     string $selected_deity,
     string $feat_id = 'domain-initiate'
   ): void {
-    $valid_domains = $this->characterManager->getDeityDomainsForInput($selected_deity);
+    $valid_domains = $this->deityCatalog->getDomainsForInput($selected_deity);
     if ($valid_domains === []) {
       $form_state->setErrorByName(
         'deity',
@@ -5508,7 +5509,7 @@ class CharacterCreationValidationService {
 
   public function getEldritchTricksterDedicationOptions(): array {
     $options = [];
-    foreach (CharacterManager::getSpellcastingMulticlassDedicationOptions() as $dedication) {
+    foreach (SpellCatalogService::getSpellcastingMulticlassDedicationOptions() as $dedication) {
       $dedication_id = (string) ($dedication['id'] ?? '');
       $dedication_name = (string) ($dedication['name'] ?? '');
       if ($dedication_id !== '' && $dedication_name !== '') {
@@ -5661,7 +5662,7 @@ class CharacterCreationValidationService {
 
     $cantrip_options = [];
     $cantrip_cards = [];
-    foreach ($this->characterManager->getSpellsByTradition($selected_tradition, 0) as $cantrip) {
+    foreach ($this->spellCatalog->getSpellsByTradition($selected_tradition, 0) as $cantrip) {
       $cantrip_options[$cantrip['id']] = $cantrip['name'];
       $tags = ['Cantrip', ucfirst($selected_tradition)];
       if (!empty($cantrip['school'])) {
@@ -5698,7 +5699,7 @@ class CharacterCreationValidationService {
 
   public function validateAdaptedCantripSelection(CharacterCreationInput $form_state, array $character_data): void {
     $selected_class = trim((string) ($character_data['class'] ?? ''));
-    $native_tradition = $this->characterManager->resolveClassTradition($selected_class, $character_data);
+    $native_tradition = SpellCatalogService::resolveClassTradition($selected_class, $character_data);
     if ($native_tradition === NULL) {
       $form_state->setErrorByName('class', $this->t('Adapted Cantrip requires a class with a spellcasting tradition.'));
       return;
@@ -5726,7 +5727,7 @@ class CharacterCreationValidationService {
 
     $valid_cantrip_ids = array_map(
       static fn(array $spell): string => (string) ($spell['id'] ?? ''),
-      $this->characterManager->getSpellsByTradition($selected_tradition, 0)
+      $this->spellCatalog->getSpellsByTradition($selected_tradition, 0)
     );
     if (!in_array($selected_cantrip, $valid_cantrip_ids, TRUE)) {
       $form_state->setErrorByName(
@@ -5791,7 +5792,7 @@ class CharacterCreationValidationService {
     if ($feat_id === 'armor-proficiency' && $this->resolveArmorProficiencyTarget($character_data) === NULL) {
       $reasons[] = 'No additional armor proficiency tier is available.';
     }
-    if ($feat_id === 'weapon-proficiency' && (CharacterManager::resolveWeaponProficiencyGrant($character_data, 0)['mode'] ?? '') === 'no_upgrade') {
+    if ($feat_id === 'weapon-proficiency' && (CharacterRulesCatalog::resolveWeaponProficiencyGrant($character_data, 0)['mode'] ?? '') === 'no_upgrade') {
       $reasons[] = 'No additional weapon proficiency benefit is available.';
     }
 
@@ -5859,7 +5860,7 @@ class CharacterCreationValidationService {
     $trained_skills = array_values(array_unique(array_filter($trained_skills)));
 
     if ($normalized === 'spellcasting class feature') {
-      return $class_id !== '' && $this->characterManager->resolveClassTradition($class_id, $character_data) !== NULL;
+      return $class_id !== '' && SpellCatalogService::resolveClassTradition($class_id, $character_data) !== NULL;
     }
     if (in_array($normalized, ['paladin', 'redeemer', 'liberator'], TRUE)) {
       return $class_id === 'champion' && $subclass === $normalized;
@@ -6078,10 +6079,10 @@ class CharacterCreationValidationService {
     }
     $character_data['cantrips'] = array_key_exists('cantrips', $character_data)
       ? self::normalizeList($character_data['cantrips'])
-      : CharacterManager::getSelectedCantripIds($character_data);
+      : SpellCatalogService::getSelectedCantripIds($character_data);
     $character_data['spells_first'] = array_key_exists('spells_first', $character_data)
       ? self::normalizeList($character_data['spells_first'])
-      : CharacterManager::getSelectedFirstLevelSpellIds($character_data);
+      : SpellCatalogService::getSelectedFirstLevelSpellIds($character_data);
     $equipment_ids = $character_data['gm_equipment_ids']
       ?? array_column($character_data['inventory']['carried'] ?? [], 'id');
     foreach ($this->getEquipmentCatalog() as $group => $items) {

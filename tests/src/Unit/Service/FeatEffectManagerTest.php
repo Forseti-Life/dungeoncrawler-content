@@ -2,7 +2,6 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\Tests\UnitTestCase;
 use Drupal\dungeoncrawler_content\Service\FeatEffectManager;
 
@@ -6922,7 +6921,7 @@ class FeatEffectManagerTest extends UnitTestCase {
       'nymph' => ['damage_type' => 'mental'],
     ];
 
-    $this->assertSame(array_keys(CharacterManager::SORCERER_BLOODLINES), array_keys($expected_damage_types));
+    $this->assertSame(array_keys(\Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog::SORCERER_BLOODLINES), array_keys($expected_damage_types));
 
     foreach ($expected_damage_types as $bloodline => $expectation) {
       $character = $this->buildLeveledCharacterWithFeatParams('bloodline-resistance', [], array_merge([

@@ -263,6 +263,7 @@
           "items": {
             "type": "string",
             "enum": [
+              "content_actors",
               "content_conflicts",
               "content_decisions",
               "narrative_beat_inciting_incident",
@@ -825,7 +826,7 @@
               "target_type": {
                 "enum": [
                   "room",
-                  "dungeon",
+                  "district",
                   "location",
                   "world"
                 ]

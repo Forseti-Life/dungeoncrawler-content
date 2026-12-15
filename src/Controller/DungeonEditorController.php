@@ -8,6 +8,7 @@ use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Cache\CacheBackendInterface;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorFindingsInterface;
+use Drupal\dungeoncrawler_content\Service\EditorGm\DistrictInstantiationService;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -28,6 +29,7 @@ class DungeonEditorController extends ControllerBase {
     protected DungeonEditorService $dungeonEditor,
     protected CsrfTokenGenerator $csrfToken,
     protected CacheBackendInterface $loadProgressCache,
+    protected ?DistrictInstantiationService $districtInstantiation = NULL,
   ) {}
 
   /**
@@ -38,6 +40,9 @@ class DungeonEditorController extends ControllerBase {
       $container->get('dungeoncrawler_content.dungeon_editor'),
       $container->get('csrf_token'),
       $container->get('cache.default'),
+      $container->has('dungeoncrawler_content.district_instantiation')
+        ? $container->get('dungeoncrawler_content.district_instantiation')
+        : NULL,
     );
   }
 
@@ -62,6 +67,7 @@ class DungeonEditorController extends ControllerBase {
     $back_url = Url::fromRoute('dungeoncrawler_content.dungeon_management')->toString();
     $back_label = 'Back to Dungeon Manager';
     $selected_storyline_draft_id = trim((string) $request->query->get('storyline_draft_id', ''));
+    $active_storyline_draft_id = $selected_storyline_draft_id;
     if ($dungeon_id !== NULL) {
       $storylines = $this->dungeonEditor->storylineParents($dungeon_id);
       $requested = $selected_storyline_draft_id;
@@ -73,6 +79,7 @@ class DungeonEditorController extends ControllerBase {
         $parent = $editing !== [] ? [$editing[0]] : ($storylines !== [] ? [$storylines[0]] : []);
       }
       if (count($parent) === 1) {
+        $active_storyline_draft_id = (string) $parent[0]['draft_id'];
         $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], [
           'query' => ['draft_id' => (string) $parent[0]['draft_id']],
         ])->toString();
@@ -96,7 +103,7 @@ class DungeonEditorController extends ControllerBase {
       '#cache' => ['max-age' => 0],
       '#dungeons' => $dungeons,
       '#selected_dungeon_id' => $dungeon_id,
-      '#story_scoped' => $selected_storyline_draft_id !== '',
+      '#story_scoped' => $active_storyline_draft_id !== '',
       '#back_url' => $back_url,
       '#back_label' => $back_label,
       '#attached' => [
@@ -106,7 +113,7 @@ class DungeonEditorController extends ControllerBase {
             'dungeonEditor' => [
               'dungeons' => $dungeons,
               'selectedDungeonId' => $dungeon_id,
-              'selectedStorylineDraftId' => $selected_storyline_draft_id,
+              'selectedStorylineDraftId' => $active_storyline_draft_id,
               'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
               'urls' => [
                 'create' => Url::fromRoute('dungeoncrawler_content.dungeon_editor_draft_create')->toString(),
@@ -131,6 +138,7 @@ class DungeonEditorController extends ControllerBase {
                   ])->toString(),
                 ),
                 'gm' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_gm_describe'),
+                'worldEditor' => Url::fromRoute('dungeoncrawler_content.world_management')->toString(),
                 'roomEditor' => str_replace('placeholder-room', '{room_id}', Url::fromRoute('dungeoncrawler_content.room_editor_edit', ['room_id' => 'placeholder-room'])->toString()),
               ],
             ],
@@ -143,10 +151,17 @@ class DungeonEditorController extends ControllerBase {
   /**
    * Renders the shared geographic district management surface.
    */
-  public function worldManagement(): array {
+  public function worldManagement(Request $request): array {
+    $storyline_draft_id = trim((string) $request->query->get('storyline_draft_id', ''));
     return [
       '#theme' => 'world_editor',
       '#cache' => ['max-age' => 0],
+      '#back_url' => $storyline_draft_id !== ''
+        ? Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], [
+          'query' => ['draft_id' => $storyline_draft_id],
+        ])->toString()
+        : Url::fromRoute('dungeoncrawler_content.storyline_management')->toString(),
+      '#back_label' => $storyline_draft_id !== '' ? 'Back to Storyline Editor' : 'Back to Storylines',
       '#attached' => [
         'library' => ['dungeoncrawler_content/world-management'],
         'drupalSettings' => [
@@ -193,6 +208,26 @@ class DungeonEditorController extends ControllerBase {
           if (!is_string($body['h3_cell']) || !is_string($body['map_context_id'] ?? NULL)
             || !is_string($body['name'] ?? NULL) || !is_string($world_id) || !is_int($level_id)) {
             throw new \InvalidArgumentException('district_location_invalid');
+          }
+          if (array_key_exists('storyline_draft_id', $body)) {
+            if ($this->districtInstantiation === NULL
+              || !is_string($body['storyline_draft_id'] ?? NULL)
+              || !is_int($body['expected_storyline_revision'] ?? NULL)
+              || !is_string($body['chapter_id'] ?? NULL)
+              || !is_string($body['purpose'] ?? NULL)) {
+              throw new \InvalidArgumentException('district_storyline_binding_invalid');
+            }
+            return new JsonResponse(['data' => $this->districtInstantiation->createAndAttach(
+              $body['h3_cell'],
+              $body['map_context_id'],
+              $body['name'],
+              $world_id,
+              $level_id,
+              $body['storyline_draft_id'],
+              $body['expected_storyline_revision'],
+              $body['chapter_id'],
+              $body['purpose'],
+            )], 201);
           }
           return new JsonResponse(['data' => $this->dungeonEditor->createLocatedDistrictDraft(
             $body['h3_cell'], $body['map_context_id'], $body['name'], $world_id, $level_id,

@@ -17,6 +17,14 @@ use Drupal\Tests\UnitTestCase;
  */
 class CraftingServiceTest extends UnitTestCase {
 
+  public function testCraftingRulesAreOwnedByCraftingService(): void {
+    $this->assertNotEmpty(CraftingService::FORMULA_PRICE_TABLE);
+    $this->assertNotEmpty(CraftingService::CRAFTING_DAILY_INCOME_TABLE);
+    $this->assertSame(1300, CraftingService::formulaPrice(5));
+    $this->assertSame(20, CraftingService::craftingDC(3, 'uncommon'));
+    $this->assertSame('master', CraftingService::craftingMinRank('rare'));
+  }
+
   public function testCraftingCurrencyUsesCampaignActorForBoundAndMarkedRows(): void {
     foreach (['bound', 'marked'] as $kind) {
       [$service, $db] = $this->craftingFixture($kind);

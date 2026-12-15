@@ -10,6 +10,110 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 class FollowerSubsystemService {
 
+  /**
+   * Construct Companion rules (Guns and Gears — Inventor class, Construct Innovation).
+   *
+   * Extends the companion framework with construct-specific traits, advancement,
+   * and action rules. Scoped to the owning Inventor character only.
+   *
+   * Key differences from animal companions:
+   *   - No daily bonding ritual required (construct is always active).
+   *   - Immune to mental, poison, disease, and death effects.
+   *   - Advancement follows Inventor class features, not Ranger/Druid milestones.
+   *   - Commanded with a free action (Inventive Interface), not Command an Animal.
+   *   - Repair rather than Recovery — Inventor uses Crafting to repair at 0 HP.
+   */
+  public const CONSTRUCT_COMPANION = [
+
+    // ── Command Rules ─────────────────────────────────────────────────────────
+    'command_rules' => [
+      'action'          => 'Inventive Interface',
+      'action_cost'     => 'free',
+      'action_traits'   => ['Manipulate'],
+      'success_effect'  => 'Construct Companion takes 2 actions on its turn.',
+      'no_command_effect' => 'If Inventive Interface is not used, the companion Strides and then Strikes, or takes any 1 action it took last turn.',
+      'owner_class'     => 'inventor',
+      'owner_innovation' => 'construct',
+    ],
+
+    // ── Base Stats ────────────────────────────────────────────────────────────
+    'base_stats' => [
+      'size'         => 'Medium',
+      'speed'        => 25,
+      'hp_formula'   => '4 * inventor_level',
+      'ac_formula'   => '15 + inventor_level',
+      'attack_bonus' => 'inventor_level + Intelligence modifier',
+      'damage_dice'  => '1d8',
+      'damage_type'  => 'bludgeoning',
+      'saves_formula' => 'inventor_level',
+    ],
+
+    // ── Construct Traits ──────────────────────────────────────────────────────
+    'traits' => [
+      'Construct',
+      'Mindless',
+    ],
+    'immunities' => [
+      'bleed', 'death_effects', 'diseased', 'doomed', 'drained', 'fatigued',
+      'healing', 'mental', 'nonlethal_attacks', 'paralyzed', 'poison',
+      'sickened', 'unconscious',
+    ],
+
+    // ── Advancement Track ─────────────────────────────────────────────────────
+    'advancement' => [
+      'level_1' => [
+        'label'       => 'Base',
+        'description' => 'Starting level for all construct companions. Uses base stats above.',
+        'hp_bonus'    => 0,
+        'ac_bonus'    => 0,
+        'attack_bonus' => 0,
+      ],
+      'level_4' => [
+        'label'       => 'Upgraded',
+        'description' => 'Unlocked by Inventor L4 Breakthrough Innovation.',
+        'hp_bonus'    => 20,
+        'ac_bonus'    => 2,
+        'attack_bonus' => 2,
+        'new_mod_slot' => TRUE,
+        'new_mod_note' => 'Companion gains 1 additional modification slot.',
+      ],
+      'level_8' => [
+        'label'       => 'Advanced',
+        'description' => 'Unlocked by Inventor L8 Improved Companion.',
+        'hp_bonus'    => 40,
+        'ac_bonus'    => 4,
+        'attack_bonus' => 4,
+        'new_mod_slot' => TRUE,
+      ],
+      'level_16' => [
+        'label'       => 'Masterwork',
+        'description' => 'Unlocked by Inventor L16 Construct Paragon.',
+        'hp_bonus'    => 60,
+        'ac_bonus'    => 6,
+        'attack_bonus' => 6,
+        'additional_action' => TRUE,
+        'additional_action_note' => 'Masterwork companions can take one additional action each turn.',
+      ],
+    ],
+
+    // ── Death / Repair Rules ──────────────────────────────────────────────────
+    'death_rules' => [
+      'at_0_hp'       => 'Companion is disabled (not dead). Cannot act.',
+      'permanent_death' => 'Permanently destroyed only if explicitly scrapped or subjected to anti-construct effects (GM discretion).',
+      'repair_skill'  => 'Crafting',
+      'repair_dc'     => '15',
+      'repair_time'   => '1 hour per 10 HP restored',
+      'daily_repair_note' => 'During daily preparations, restore companion to full HP without a check.',
+    ],
+
+    // ── Modification Slots ────────────────────────────────────────────────────
+    'modification_slots' => [
+      'starting' => 2,
+      'note'     => 'Each modification slot can hold one construct modification (e.g., Weapon Attachment, Armor Plating, Speed Boosters).',
+    ],
+
+  ];
+
   public const FOLLOWER_KIND_FAMILIAR = 'familiar';
   public const FOLLOWER_KIND_ANIMAL_COMPANION = 'animal_companion';
   public const FOLLOWER_KIND_CONSTRUCT_COMPANION = 'construct_companion';
@@ -835,8 +939,8 @@ class FollowerSubsystemService {
 
     $owner_level = max(1, (int) ($char_data['basicInfo']['level'] ?? $char_data['level'] ?? 1));
     $advancement_id = (string) ($construct['advancement'] ?? 'level_1');
-    $advancement = CharacterManager::CONSTRUCT_COMPANION['advancement'][$advancement_id] ?? CharacterManager::CONSTRUCT_COMPANION['advancement']['level_1'];
-    $base_stats = CharacterManager::CONSTRUCT_COMPANION['base_stats'];
+    $advancement = self::CONSTRUCT_COMPANION['advancement'][$advancement_id] ?? self::CONSTRUCT_COMPANION['advancement']['level_1'];
+    $base_stats = self::CONSTRUCT_COMPANION['base_stats'];
     $int_mod = (int) (
       $char_data['abilities']['intelligence']['modifier']
       ?? $char_data['abilityScores']['intelligence']['modifier']
@@ -892,7 +996,7 @@ class FollowerSubsystemService {
           'speed' => $speed,
           'attackBonus' => $attack_bonus,
         ],
-        'traits' => array_values(CharacterManager::CONSTRUCT_COMPANION['traits'] ?? ['Construct']),
+        'traits' => array_values(self::CONSTRUCT_COMPANION['traits'] ?? ['Construct']),
         'attacks' => [
           [
             'name' => 'Construct Strike',
@@ -927,7 +1031,7 @@ class FollowerSubsystemService {
     }
 
     $eidolon_type = strtolower(trim((string) ($eidolon['type'] ?? '')));
-    $template = is_array(CharacterManager::EIDOLONS['types'][$eidolon_type] ?? NULL) ? CharacterManager::EIDOLONS['types'][$eidolon_type] : [];
+    $template = is_array(SummonerRuntimeService::EIDOLONS['types'][$eidolon_type] ?? NULL) ? SummonerRuntimeService::EIDOLONS['types'][$eidolon_type] : [];
     if ($eidolon_type === '' || $template === []) {
       throw new \RuntimeException('Eidolon follower contract requires a valid eidolon type template.');
     }
@@ -972,7 +1076,7 @@ class FollowerSubsystemService {
         'details' => array_values(array_filter([
           $eidolon_type !== '' ? 'Type: ' . $this->humanizeName($eidolon_type) : '',
           $dismissed ? 'State: Dismissed' : 'State: Manifested',
-          isset(CharacterManager::EIDOLONS['shared_hp_rule']) ? 'HP Rule: Shared pool with summoner' : '',
+          isset(SummonerRuntimeService::EIDOLONS['shared_hp_rule']) ? 'HP Rule: Shared pool with summoner' : '',
         ])),
       ],
       'actor' => [
@@ -1000,7 +1104,7 @@ class FollowerSubsystemService {
           'owner_character_id' => $owner_character_id,
           'eidolon_type' => $eidolon_type,
           'eidolon_dismissed' => $dismissed,
-          'shared_hp_rule' => (string) (CharacterManager::EIDOLONS['shared_hp_rule'] ?? ''),
+          'shared_hp_rule' => (string) (SummonerRuntimeService::EIDOLONS['shared_hp_rule'] ?? ''),
           'bond_contract' => $bond_contract,
         ],
         'spawn_policy' => 'owner_follower',

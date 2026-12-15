@@ -13,7 +13,9 @@ use Drupal\dungeoncrawler_content\Service\ActorCatalogService;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\CharacterWizardHardeningService;
 use Drupal\dungeoncrawler_content\Service\FactionGenerationService;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
@@ -28,13 +30,14 @@ use PHPUnit\Framework\TestCase;
 class CharacterCreationGmServiceTest extends TestCase {
 
   private function service(?CharacterCreationStepForm $form = NULL, ?object $record = NULL, ?FactionGenerationService $factions = NULL, ?FeatLibraryService $feats = NULL, ?StateValidationService $validation = NULL): CharacterCreationGmService {
-    $manager = $this->createMock(CharacterManager::class);
-    $manager->method('loadCharacter')->willReturn($record ?? (object) [
+    $repository = $this->createMock(CharacterRepository::class);
+    $repository->method('loadCharacter')->willReturn($record ?? (object) [
       'id' => 77, 'uid' => 7, 'version' => 3, 'campaign_id' => 0, 'status' => 0,
       'lifecycle_state' => 'draft_library',
       'character_data' => json_encode(['name' => 'Original Hero', 'step' => 6, 'wizard_complete' => FALSE]),
     ]);
-    $manager->method('canonicalizeCharacterData')->willReturnArgument(0);
+    $canonicalizer = $this->createMock(CharacterCanonicalizer::class);
+    $canonicalizer->method('canonicalizeCharacterData')->willReturnArgument(0);
     $account = $this->createMock(AccountProxyInterface::class);
     $account->method('id')->willReturn(7);
     $account->method('hasPermission')->willReturn(FALSE);
@@ -48,7 +51,8 @@ class CharacterCreationGmServiceTest extends TestCase {
     return new CharacterCreationGmService(
       $this->createMock(Connection::class), $account,
       $this->createMock(TimeInterface::class), $this->createMock(UuidInterface::class),
-      $manager, new AbilityScoreTracker($manager), $this->createMock(InstitutionMembershipService::class),
+      $repository, $canonicalizer, $this->createMock(ActorCommandProcessor::class),
+      new AbilityScoreTracker(), $this->createMock(InstitutionMembershipService::class),
       $factions ?? $this->createMock(FactionGenerationService::class), $resolver,
       $this->createMock(CharacterWizardHardeningService::class),
       $validation ?? $this->createMock(StateValidationService::class),

@@ -55,7 +55,7 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
       'actor_sheet_workflow' => [
         'inspect_tool' => 'inspect_storyline_actor_sheets',
         'build_tool' => 'build_storyline_actor_sheets',
-        'source_of_truth' => 'Native library actor rows through CharacterCreationGmService and CharacterManager',
+        'source_of_truth' => 'Native library actor rows through CharacterCreationGmService and ActorCommandProcessor',
         'existing_character_context_required' => FALSE,
         'whole_roster_is_supported' => TRUE,
         'role_driven_native_choices_are_supported' => TRUE,
@@ -85,7 +85,7 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
           'inspect_warning_tool' => 'inspect_storyline_warnings',
           'warning_decision_tool' => 'decide_storyline_warning',
           'review_url' => $status['warning_review_url'] ?? NULL,
-          'instructions' => 'Refresh status to inspect current child-object findings. For a missing room image, generate only when the author explicitly requests an image, using the linked room ID and current revision. Explain other findings and use their owning editor or draft tools. Never invent social ties for creatures. The Review warnings link allows the author to accept or reopen individual current warnings. For a chat request to accept or reopen a warning, inspect warning IDs first and ask the author to explicitly include its exact ID and decision. Acceptance does not fix a finding or waive errors and is separate from deferring optional progress checks.',
+          'instructions' => 'Refresh status to inspect current child-object findings. For a missing room image, generate only when the author explicitly requests an image, using the linked room ID and current revision. Explain other findings and use their owning editor or draft tools. Never invent social ties for creatures. The Review warnings link allows the author to accept or reopen individual current warnings. For a chat request, interpret the author’s answer against the warning decision the agent actually offered, then inspect the warning ID before deciding it; do not depend on one keyword or phrase. Acceptance does not fix a finding or waive errors. Scene, task, objective and district validation errors cannot be accepted as warnings and must move to their owning repair route or be explained plainly.',
         ],
         'optional_progress_checks' => [
           'path' => '/process_flow/narrative_architecture/deferred_checks',
@@ -101,10 +101,13 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
           // Work the draft has moved past is closed first; what remains is current.
           'closed_work' => $this->work->closeSupersededWork($context->draftId),
           'active_work' => $this->work->activeWork($context->draftId),
-          'instructions' => 'Large or multi-scene edits start with short work-unit instructions, not a complete operation payload. The client automatically continues checkpointed batches. Resume active_work before planning the same edits again. If its revision conflicts, explicitly stop the saved work before planning against the newer draft; completed edits remain saved. Plan work units only for findings whose route is draft_operation; the route on a finding overrides the route on its stage. dungeon_editor findings need a room or site built: use route_to_editor to send the author to the Dungeon Editor on that site, never work units, remediation or new draft rows. Never ask the author to divide the technical workload.',
+          'instructions' => 'Large or multi-scene edits start with short work-unit instructions, not a complete operation payload. The client automatically continues checkpointed batches. Resume active_work before planning the same edits again. If its revision conflicts, explicitly stop the saved work before planning against the newer draft; completed edits remain saved. Plan work units only for findings whose route is draft_operation; the route on a finding overrides the route on its stage. dungeon_editor findings need a district built or a reusable room placed in it: use route_to_editor to send the author to the District Editor on that district, never work units, remediation or new draft rows. Never ask the author to divide the technical workload.',
         ],
         'next_step_contract' => [
           'maximum_items' => 1,
+          'maximum_active_questions' => 1,
+          'maximum_operations_per_checkpoint' => StorylineGmWorkService::MAX_OPERATIONS,
+          'maximum_checkpoints_per_plan' => StorylineGmWorkService::MAX_STEPS,
           'one_creative_decision_or_bounded_action' => TRUE,
           'technical_batching_is_agent_owned' => TRUE,
           'completed_work_must_not_be_reproposed' => TRUE,
@@ -138,6 +141,7 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
         'warning_count' => count((array) ($validation['warnings'] ?? [])),
         'errors' => array_values((array) ($validation['errors'] ?? [])),
         'warnings' => array_values((array) ($validation['warnings'] ?? [])),
+        'pending_publication' => array_values((array) ($validation['pending_publication'] ?? [])),
         'stages' => array_values(array_filter((array) ($validation['stages'] ?? []), 'is_array')),
       ],
       'narrative_analysis' => is_array($validation['analysis'] ?? NULL) ? $validation['analysis'] : [],

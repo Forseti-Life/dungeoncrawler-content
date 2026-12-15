@@ -2,12 +2,12 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
-use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\SelectInterface;
 use Drupal\Core\Database\StatementInterface;
-use Drupal\Core\Session\AccountProxyInterface;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterDocumentNormalizer;
+use Drupal\dungeoncrawler_content\Service\DowntimeEconomyRules;
+use Drupal\dungeoncrawler_content\Service\SpellCatalogService;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -91,13 +91,9 @@ class CharacterManagerSpellCatalogTest extends UnitTestCase {
     $schema->method('tableExists')->with('dungeoncrawler_content_registry')->willReturn(TRUE);
     $database->method('schema')->willReturn($schema);
 
-    $manager = new CharacterManager(
-      $database,
-      $this->createMock(AccountProxyInterface::class),
-      $this->createMock(UuidInterface::class),
-    );
+    $spell_catalog = new SpellCatalogService($database);
 
-    $spells = $manager->getSpellsByTradition('arcane', 0);
+    $spells = $spell_catalog->getSpellsByTradition('arcane', 0);
 
     $this->assertCount(2, $spells);
     $this->assertSame(['detect-magic', 'shield'], array_column($spells, 'id'));
@@ -156,13 +152,9 @@ class CharacterManagerSpellCatalogTest extends UnitTestCase {
     $schema->method('tableExists')->with('dungeoncrawler_content_registry')->willReturn(TRUE);
     $database->method('schema')->willReturn($schema);
 
-    $manager = new CharacterManager(
-      $database,
-      $this->createMock(AccountProxyInterface::class),
-      $this->createMock(UuidInterface::class),
-    );
+    $spell_catalog = new SpellCatalogService($database);
 
-    $spells = $manager->getSpellsByTradition('arcane', 0);
+    $spells = $spell_catalog->getSpellsByTradition('arcane', 0);
 
     $this->assertCount(1, $spells);
     $this->assertStringContainsString('Critical Success:', $spells[0]['description']);
@@ -174,7 +166,7 @@ class CharacterManagerSpellCatalogTest extends UnitTestCase {
    * @covers ::normalizePersistentCharacterPayload
    */
   public function testNormalizePersistentCharacterPayloadHardensFeatSelectionsAndSpellResources(): void {
-    $payload = CharacterManager::normalizePersistentCharacterPayload([
+    $payload = CharacterDocumentNormalizer::normalizePersistentCharacterPayload([
       'basicInfo' => [
         'class' => 'wizard',
       ],
@@ -230,7 +222,7 @@ class CharacterManagerSpellCatalogTest extends UnitTestCase {
    * @covers ::normalizePersistentCharacterPayload
    */
   public function testNormalizePersistentCharacterPayloadRepairsLegacySpellUsageFromCanonicalResources(): void {
-    $payload = CharacterManager::normalizePersistentCharacterPayload([
+    $payload = CharacterDocumentNormalizer::normalizePersistentCharacterPayload([
       'spells' => [
         'slots' => ['first' => 2, 'second' => 1],
         'slots_used' => ['first' => 0, 'second' => 1],
@@ -254,7 +246,7 @@ class CharacterManagerSpellCatalogTest extends UnitTestCase {
    * @covers ::currencyDenominationsToGoldValue
    */
   public function testNormalizeCurrencyDenominationsConvertsFractionalGoldToWholeBuckets(): void {
-    $currency = CharacterManager::normalizeCurrencyDenominations(['gp' => 0.04]);
+    $currency = DowntimeEconomyRules::normalizeCurrencyDenominations(['gp' => 0.04]);
 
     $this->assertSame([
       'cp' => 4,
@@ -262,7 +254,7 @@ class CharacterManagerSpellCatalogTest extends UnitTestCase {
       'gp' => 0,
       'pp' => 0,
     ], $currency);
-    $this->assertSame(0.04, CharacterManager::currencyDenominationsToGoldValue($currency));
+    $this->assertSame(0.04, DowntimeEconomyRules::currencyDenominationsToGoldValue($currency));
   }
 
 }

@@ -22,22 +22,22 @@ function assert(condition, message) {
   }
 }
 
-const hexmapSource = fs.readFileSync(path.resolve(__dirname, '../js/hexmap.js'), 'utf8');
+const encounterSystemSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/systems/EncounterSystem.js'), 'utf8');
 const turnManagementSource = fs.readFileSync(path.resolve(__dirname, '../js/ecs/systems/TurnManagementSystem.js'), 'utf8');
 const encounterPhaseSource = fs.readFileSync(path.resolve(__dirname, '../js/game-coordinator/phases/EncounterPhaseHandler.js'), 'utf8');
 const coordinatorSource = fs.readFileSync(path.resolve(__dirname, '../js/game-coordinator/GameCoordinator.js'), 'utf8');
 
 console.log('\n=== Action rail turn synchronization ===');
 assert(
-  hexmapSource.includes('const result = await coordinator.api?.endTurn?.(actorRef, coordinator.phaseManager?.stateVersion);')
-    && hexmapSource.includes('coordinator.applyAuthoritativeUpdate?.(result);')
-    && hexmapSource.includes('coordinator.getActiveHandler?.()?._syncTurnManagement?.(result);'),
-  'End Turn uses the coordinator action path before falling back to raw combat API'
+  encounterSystemSource.includes('const result = await this._sendCoordinatorActionWithResync(coordinator, actionType, actorRef, {')
+    && encounterSystemSource.includes('coordinator.applyAuthoritativeUpdate?.(result);')
+    && encounterSystemSource.includes('this.announceGameState(result?.game_state);'),
+  'End Turn uses the coordinator action path and applies authoritative state'
 );
 assert(
-  hexmapSource.includes('hexmap.gameCoordinator?.applyAuthoritativeUpdate?.(data);')
-    && hexmapSource.includes('hexmap.gameCoordinator?.getActiveHandler?.()?._syncTurnManagement?.(data);'),
-  'Search applies returned coordinator game_state to clocks, actions, and turn UI'
+  encounterSystemSource.includes("await this._sendCoordinatorActionWithResync(coordinator, 'search', actorRef, {")
+    && encounterSystemSource.includes('this._refreshSystemLogView();'),
+  'Search uses the coordinator action path and refreshes v2 presentation'
 );
 assert(
   encounterPhaseSource.includes('const participants = initiativeOrder.map((entry, index) => {')

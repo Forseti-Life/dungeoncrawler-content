@@ -298,6 +298,9 @@ class EditorSuiteService {
    * Deep link into the editor that owns one subject.
    */
   public function editorUrl(string $kind, string $id): string {
+    if ($kind === 'world') {
+      return $this->route('dungeoncrawler_content.world_management');
+    }
     $surface = match ($kind) {
       'room' => self::SURFACES[self::SURFACE_ROOM],
       'dungeon' => self::SURFACES[self::SURFACE_DUNGEON],

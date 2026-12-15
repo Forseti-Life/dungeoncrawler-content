@@ -317,6 +317,69 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
     }
   }
 
+  public function testDistrictActorAnchorsUsePinnedSnapshotsAndScopedH3(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaigns} (id INTEGER, uid INTEGER)');
+    $db->insert('dc_campaigns')->fields(['id' => 4, 'uid' => 9])->execute();
+    $payload = [
+      'actor_id' => 'keeper', 'version' => '1.0.0', 'actor_type' => 'npc', 'display_name' => 'Keeper',
+      'state_data' => ['name' => 'Keeper', 'level' => 1, 'hp_current' => 12, 'max_hp' => 12, 'ac' => 14],
+    ];
+    $snapshot = $this->snapshot($payload);
+    $snapshot['family'] = $snapshot['placeable']['family'] = 'actor';
+    $snapshot['definition_id'] = $snapshot['placeable']['definition_id'] = 'keeper';
+    $actor = [
+      'instance_id' => 'keeper-placement',
+      'definition_ref' => ['family' => 'actor', 'definition_id' => 'keeper', 'version' => '1.0.0'],
+      'anchor' => TRUE,
+      'anchor_hex' => ['q' => 1, 'r' => 2, 'h3_index_res14' => '8e754e64b8ae8df'],
+      'definition_snapshot' => $snapshot,
+      'actor_quest_defaults_snapshot' => ['schema_version' => 'actor-quest-defaults-v1', 'actor_id' => 'keeper', 'quests' => []],
+    ];
+    $authority = $this->createMock(ActorCommandProcessor::class);
+    $authority->expects($this->once())->method('createPrepared')
+      ->with('actor.campaign.instantiate', $this->callback(function (array $fields): bool {
+        $state = json_decode($fields['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('keeper', $state['content_id']);
+        $this->assertSame('keeper-placement', $state['_spawn']['placement_instance_id']);
+        $this->assertSame('8e754e64b8ae8df', $fields['position_h3']);
+        $this->assertSame('world-a', $fields['position_world_id']);
+        $this->assertSame(-1, $fields['position_level_id']);
+        $this->assertSame(12, $fields['hp_current']);
+        return TRUE;
+      }), $this->callback(static fn($principal): bool => (int) $principal->id() === 9), TRUE)
+      ->willReturn(['actor_row_id' => 42]);
+    $container = new ContainerBuilder();
+    $container->set('dungeoncrawler_content.actor_command_processor', $authority);
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    \Drupal::setContainer($container);
+    $transaction = $db->startTransaction();
+    try {
+      $projection = new CanonicalRoomProjectionService($db);
+      $district = [
+        'district_id' => 'district-a', 'world_id' => 'world-a', 'level_id' => -1,
+        'hexes' => [
+          ['q' => 1, 'r' => 2, 'h3_index_res14' => '8e754e64b8ae8df', 'objects' => [$actor]],
+          ['q' => 2, 'r' => 2, 'h3_index_res14' => '8e754e64b8ae8d7', 'objects' => [array_replace($actor, ['anchor' => FALSE])]],
+        ],
+      ];
+      $projection->instantiateDistrictActors(4, $district);
+      $district['hexes'][0]['objects'][0]['anchor'] = FALSE;
+      try {
+        $projection->instantiateDistrictActors(4, $district);
+        $this->fail('Actor footprints require exactly one anchor.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('district_actor_anchor_missing:district-a', $exception->getMessage());
+      }
+    }
+    finally {
+      $transaction->rollBack();
+      $previous ? \Drupal::setContainer($previous) : \Drupal::unsetContainer();
+    }
+  }
+
   public function testActorProjectionLocksCampaignBeforeWritingRoom(): void {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);

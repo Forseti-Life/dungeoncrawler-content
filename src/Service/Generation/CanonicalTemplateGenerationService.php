@@ -39,12 +39,11 @@ final class CanonicalTemplateGenerationService {
       'source' => 'runtime_generated',
       'tags' => $this->tags(array_merge((array) ($request['tags'] ?? []), [$request['theme'] ?? '', 'runtime_generated', 'gen-evidence'])),
       'template_id' => $this->slug($this->firstNonEmpty([$request['template_id'] ?? '', $request['name'] ?? '', $request['prompt'] ?? '', 'generated-storyline']), $seed, 96),
-      'entry_dungeon_id' => $this->slug($this->firstNonEmpty([$request['entry_dungeon_id'] ?? '', 'onboarding']), $seed, 96),
-      'entry_room_id' => $this->slug($this->firstNonEmpty([$request['entry_room_id'] ?? '', 'tal-briefing-room']), $seed, 96),
+      'entry_district_id' => $this->slug($this->firstNonEmpty([$request['entry_district_id'] ?? '', 'onboarding']), $seed, 96),
       'first_quest_id' => $this->slug($this->firstNonEmpty([$request['first_quest_id'] ?? '', 'generated-quest-' . bin2hex(random_bytes(12))]), $seed, 80),
       'speaker_npc_id' => $this->slug($this->firstNonEmpty([$request['speaker_npc_id'] ?? '', $request['quest_giver_id'] ?? '', 'r7-quest-giver']), $seed, 96),
       'speaker_name' => trim((string) ($request['speaker_name'] ?? $request['quest_giver_name'] ?? 'Model-Named Guide')) ?: 'Model-Named Guide',
-      'lead_location_id' => $this->slug($this->firstNonEmpty([$request['lead_location_id'] ?? '', $request['location_id'] ?? '', $request['entry_room_id'] ?? '', 'tal-briefing-room']), $seed, 96),
+      'lead_location_id' => trim((string) ($request['lead_location_id'] ?? $request['location_id'] ?? '')),
       'seed' => $seed,
     ];
 
@@ -100,6 +99,16 @@ final class CanonicalTemplateGenerationService {
       throw $this->nonconforming('/quest_templates', 'At least one quest template is required.');
     }
     $storyline = $this->buildStorylineDefinition($compact, $quest_templates[0], $input, $generated_by, $bootstrap);
+    foreach ((array) ($storyline['asset_references'] ?? []) as $asset) {
+      if (strtolower(trim((string) ($asset['asset_type'] ?? ''))) === 'room') {
+        throw $this->nonconforming('/asset_references', 'New runtime storylines must not reference room assets.');
+      }
+    }
+    foreach ((array) ($storyline['metadata']['generated_outline']['dungeons'] ?? []) as $district) {
+      if (array_key_exists('rooms', $district) || array_key_exists('entrance_room_id', $district)) {
+        throw $this->nonconforming('/metadata/generated_outline/dungeons', 'New runtime storylines must not contain room topology.');
+      }
+    }
     $storyline_template = $storyline;
     $storyline_template['schema_version'] = 'storyline-template-v1';
     $this->assertValid('storyline_template', $storyline_template);
@@ -122,12 +131,10 @@ final class CanonicalTemplateGenerationService {
     $template_id = $this->slug((string) ($compact['template_id'] ?? $input['template_id']), (int) $input['seed'], 96);
     $name = trim((string) ($compact['name'] ?? $input['name'] ?? 'Runtime Generated Storyline')) ?: 'Runtime Generated Storyline';
     $goal = trim((string) ($compact['goal'] ?? $input['prompt']));
-    $entry_dungeon_id = $this->slug((string) $input['entry_dungeon_id'], (int) $input['seed'], 96);
-    $entry_room_id = $this->slug((string) $input['entry_room_id'], (int) $input['seed'], 96);
+    $entry_dungeon_id = $this->slug((string) $input['entry_district_id'], (int) $input['seed'], 96);
     $speaker_npc_id = $this->slug((string) $input['speaker_npc_id'], (int) $input['seed'], 96);
     $speaker_name = trim((string) ($compact['quest_giver_name'] ?? $input['speaker_name'])) ?: 'Model-Named Guide';
     $quest_id = (string) $quest_template['template_id'];
-    $lead_location_id = $this->slug((string) ($compact['lead_location_id'] ?? $input['lead_location_id']), (int) $input['seed'], 96);
     $synopsis = trim((string) ($compact['synopsis'] ?? 'Pursue the generated storyline goal: ' . $goal));
 
     $outline = [
@@ -136,52 +143,36 @@ final class CanonicalTemplateGenerationService {
       'entry_point' => [
         'primary_quest_giver_id' => $speaker_npc_id,
         'primary_quest_giver_name' => $speaker_name,
-        'primary_dungeon_id' => $entry_dungeon_id,
+        'primary_district_id' => $entry_dungeon_id,
         'primary_chapter_id' => $entry_dungeon_id,
-        'primary_scene_id' => $entry_room_id,
-        'primary_location_id' => $entry_room_id,
+        'primary_location_id' => NULL,
         'broker_id' => $speaker_npc_id,
         'broker_name' => $speaker_name,
         'introduction_path' => 'direct',
-        'detail_summary' => trim((string) ($compact['lead_text'] ?? $speaker_name . ' gives the party a direct lead into ' . $entry_room_id . '.')),
+        'detail_summary' => trim((string) ($compact['lead_text'] ?? $speaker_name . ' gives the party a direct lead into ' . $entry_dungeon_id . '.')),
       ],
       'entry_dungeon' => [
-        'dungeon_id' => $entry_dungeon_id,
+        'district_id' => $entry_dungeon_id,
         'name' => trim((string) ($compact['entry_dungeon_name'] ?? 'Generated Entry Dungeon')),
         'style' => trim((string) ($input['theme'] ?: 'runtime generated')),
-        'entrance_room_id' => $entry_room_id,
-        'lead_location_id' => $lead_location_id,
-        'lead_location_hint' => 'Follow the generated lead to ' . str_replace('_', ' ', $entry_room_id) . '.',
+        'location_targets' => [],
       ],
       'dungeons' => [[
-        'dungeon_id' => $entry_dungeon_id,
+        'district_id' => $entry_dungeon_id,
         'name' => trim((string) ($compact['entry_dungeon_name'] ?? 'Generated Entry Dungeon')),
         'dungeon_style' => trim((string) ($input['theme'] ?: 'runtime generated')),
         'style' => trim((string) ($input['theme'] ?: 'runtime generated')),
         'goal_alignment' => $goal,
         'boss_id' => $speaker_npc_id,
-        'entrance_room_id' => $entry_room_id,
-        'room_count' => 1,
-        'rooms' => [[
-          'room_id' => $entry_room_id,
-          'name' => 'Generated Opening Scene',
-          'summary' => $synopsis,
-          'room_role' => 'entrance',
-          'style' => trim((string) ($input['theme'] ?: 'runtime generated')),
-          'quest_template_id' => $quest_id,
-          'npc_ids' => [$speaker_npc_id],
-          'item_ids' => [],
-          'encounter_connector' => ['mode' => 'none', 'plan' => []],
-          'treasure_connector' => ['mode' => 'none', 'plan' => []],
-        ]],
+        'location_targets' => [],
       ]],
       'progression_connectors' => [[
         'connector_id' => 'r7-bootstrap-handoff',
         'source_type' => 'npc',
         'source_id' => $speaker_npc_id,
         'mechanism' => 'npc_direction',
-        'target_dungeon_id' => $entry_dungeon_id,
-        'target_room_id' => $entry_room_id,
+        'target_district_id' => $entry_dungeon_id,
+        'target_h3_index_res14' => NULL,
         'narrative' => trim((string) ($compact['lead_text'] ?? $speaker_name . ' points the party toward the first objective.')),
       ]],
       'bootstrap_handoff' => [
@@ -213,26 +204,26 @@ final class CanonicalTemplateGenerationService {
         'summary' => $synopsis,
         'order' => 1,
         'quest_ids' => [$quest_id],
-        'asset_references' => [['asset_type' => 'room', 'asset_id' => $entry_room_id, 'asset_role' => 'entrance', 'source_scope' => 'storyline', 'notes' => 'Runtime-generated opening room.', 'link_data' => []]],
+        'asset_references' => [['asset_type' => 'district', 'asset_id' => $entry_dungeon_id, 'asset_role' => 'entry-district', 'source_scope' => 'storyline', 'notes' => 'Runtime-generated entry district.', 'link_data' => []]],
         'gates' => [],
         'scenes' => [[
-          'scene_id' => $entry_room_id,
+          'scene_id' => $entry_dungeon_id,
           'name' => 'Generated Opening Scene',
           'summary' => $synopsis,
           'order' => 1,
           'quest_ids' => [$quest_id],
-          'asset_references' => [['asset_type' => 'room', 'asset_id' => $entry_room_id, 'asset_role' => 'entrance', 'source_scope' => 'storyline', 'notes' => 'Runtime-generated opening room.', 'link_data' => []]],
+          'asset_references' => [['asset_type' => 'district', 'asset_id' => $entry_dungeon_id, 'asset_role' => 'entry-district', 'source_scope' => 'storyline', 'notes' => 'Runtime-generated entry district.', 'link_data' => []]],
           'gates' => [],
         ]],
       ]],
-      'linked_quests' => [$quest_id => ['quest_id' => $quest_id, 'chapter_id' => $entry_dungeon_id, 'scene_id' => $entry_room_id, 'status' => 'offered']],
+      'linked_quests' => [$quest_id => ['quest_id' => $quest_id, 'chapter_id' => $entry_dungeon_id, 'scene_id' => $entry_dungeon_id, 'status' => 'offered']],
       'questline' => [
         'primary_quest_id' => $quest_id,
         'ordered_quest_ids' => [$quest_id],
         'quest_nodes' => [[
           'quest_id' => $quest_id,
           'chapter_id' => $entry_dungeon_id,
-          'scene_id' => $entry_room_id,
+          'scene_id' => $entry_dungeon_id,
           'status' => 'offered',
           'unlocks_after' => [],
           'unlocks_to' => [],
@@ -240,10 +231,8 @@ final class CanonicalTemplateGenerationService {
         ]],
       ],
       'asset_references' => [
-        ['asset_type' => 'dungeon', 'asset_id' => $entry_dungeon_id, 'asset_role' => 'entry-dungeon', 'chapter_id' => $entry_dungeon_id, 'scene_id' => $entry_room_id, 'source_scope' => 'storyline', 'notes' => 'Canonical entry dungeon for runtime-generated storyline.', 'link_data' => []],
-        ['asset_type' => 'room', 'asset_id' => $lead_location_id, 'asset_role' => 'lead-location', 'chapter_id' => $entry_dungeon_id, 'scene_id' => $entry_room_id, 'source_scope' => 'storyline', 'notes' => 'Runtime-generated lead location.', 'link_data' => []],
-        ['asset_type' => 'room', 'asset_id' => $entry_room_id, 'asset_role' => 'entrance', 'chapter_id' => $entry_dungeon_id, 'scene_id' => $entry_room_id, 'source_scope' => 'storyline', 'notes' => 'Runtime-generated storyline entry.', 'link_data' => []],
-        ['asset_type' => 'npc', 'asset_id' => $speaker_npc_id, 'asset_role' => 'quest-giver', 'chapter_id' => $entry_dungeon_id, 'scene_id' => $entry_room_id, 'source_scope' => 'storyline', 'notes' => 'Runtime-generated quest giver.', 'link_data' => []],
+        ['asset_type' => 'district', 'asset_id' => $entry_dungeon_id, 'asset_role' => 'entry-district', 'chapter_id' => $entry_dungeon_id, 'scene_id' => $entry_dungeon_id, 'source_scope' => 'storyline', 'notes' => 'Canonical entry district for runtime-generated storyline.', 'link_data' => []],
+        ['asset_type' => 'npc', 'asset_id' => $speaker_npc_id, 'asset_role' => 'quest-giver', 'chapter_id' => $entry_dungeon_id, 'scene_id' => $entry_dungeon_id, 'source_scope' => 'storyline', 'notes' => 'Runtime-generated quest giver.', 'link_data' => []],
       ],
       'contacts' => [
         [
@@ -255,7 +244,7 @@ final class CanonicalTemplateGenerationService {
         'attitude' => 'friendly',
         'availability' => 'available',
         'notes' => 'Runtime-generated storyline quest giver.',
-        'relationship_state' => ['points_to_room_id' => $entry_room_id],
+        'relationship_state' => ['district_id' => $entry_dungeon_id],
         'introduces_to' => [],
         ],
         [
@@ -267,7 +256,7 @@ final class CanonicalTemplateGenerationService {
         'attitude' => 'friendly',
         'availability' => 'available',
         'notes' => 'Runtime-generated storyline contact.',
-        'relationship_state' => ['points_to_room_id' => $entry_room_id],
+        'relationship_state' => ['district_id' => $entry_dungeon_id],
         'introduces_to' => [],
         ],
       ],
@@ -294,7 +283,7 @@ final class CanonicalTemplateGenerationService {
             'next_step' => 'Travel to the generated lead location.',
             'depends_on' => [],
             'completion_criteria' => ['kind' => 'flag', 'metric' => 'lead_followed', 'description' => 'The party follows the generated lead.', 'required_value' => TRUE],
-            'location_id' => (string) $input['entry_room_id'],
+            'district_id' => (string) $input['entry_district_id'],
           ]],
         ]];
       }
@@ -312,8 +301,8 @@ final class CanonicalTemplateGenerationService {
         'estimated_duration_minutes' => max(5, (int) ($template['estimated_duration_minutes'] ?? 30)),
         'storyline_template_id' => (string) $input['template_id'],
         'entry_point_actor_id' => (string) $input['speaker_npc_id'],
-        'entry_point_location_id' => (string) $input['entry_room_id'],
-        'objectives_schema' => $this->normalizeObjectivePhases($objectives, (string) $input['entry_room_id']),
+        'entry_point_district_id' => (string) $input['entry_district_id'],
+        'objectives_schema' => $this->normalizeObjectivePhases($objectives, (string) $input['entry_district_id']),
         'rewards_schema' => is_array($template['rewards_schema'] ?? NULL) ? $template['rewards_schema'] : ['xp' => 80],
         'story_impact' => is_array($template['story_impact'] ?? NULL) ? $template['story_impact'] : [],
         'metadata' => ['runtime_generated' => TRUE, 'generated_by' => $generated_by],

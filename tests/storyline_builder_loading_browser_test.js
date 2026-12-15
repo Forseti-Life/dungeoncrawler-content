@@ -371,8 +371,20 @@ async function main() {
         return route.fulfill({ json: { data: { revision: revisionNumber } } });
       }
       if (pathname === '/create') {
+        const request = route.request().postDataJSON();
+        assert.equal(request.storyline_draft_id, 'fixture');
+        assert.equal(request.expected_storyline_revision, revisionNumber);
+        savedPayload.objects.dungeons.generation_specs.push({
+          dungeon_id: 'new',
+          chapter_id: 'fixture-story-chapter',
+          purpose: request.purpose,
+        });
+        revisionNumber += 1;
         districtRows.push({ dungeon_id: 'new', name: 'New district', h3_cell: 'r10-new', map_context_id: 'world', status: 'draft' });
-        return route.fulfill({ json: { data: { dungeon: { dungeon_id: 'new', name: 'New district' } } } });
+        return route.fulfill({ json: { data: {
+          district: { dungeon_id: 'new', dungeon: { dungeon_id: 'new', name: 'New district' } },
+          storyline: { draft_id: 'fixture', result_revision: revisionNumber },
+        } } });
       }
       throw new Error(`Unexpected world fixture request: ${pathname}`);
     });
@@ -409,16 +421,12 @@ async function main() {
       await map.locator('[data-world-map]').getByRole('button', { name: 'r10-new', exact: true }).click();
       await map.locator('[data-world-selection]').filter({ hasText: 'r10-new' }).waitFor();
       await map.locator('[data-world-name]').fill('New district');
+      const districtOpened = map.waitForURL('**/district/new**');
       await map.locator('[data-world-create]').click();
-      await map.locator('[data-world-status]').filter({ hasText: 'created as a draft' }).waitFor();
-      conflict = true;
-      await map.getByRole('button', { name: 'Add to storyline' }).click();
-      await map.locator('[data-world-storyline-status]').filter({ hasText: 'storyline_draft_revision_conflict' }).waitFor();
-      assert.equal(revisionNumber, 4);
-      conflict = false;
-      await map.getByRole('button', { name: 'Add to storyline' }).click();
-      await map.locator('[data-world-storyline-status]').filter({ hasText: 'New district added' }).waitFor();
+      await districtOpened;
       assert.equal(savedPayload.objects.dungeons.generation_specs.at(-1).dungeon_id, 'new');
+      await map.goto('http://world.test/?context=world&storyline_draft_id=fixture');
+      await map.locator('[data-world-selection]').filter({ hasText: 'r10-existing' }).waitFor();
       await map.locator('[data-world-storyline]').selectOption('template:published-story');
       await map.locator('[data-world-selection]').filter({ hasText: 'r10-existing' }).waitFor();
       assert.equal(await map.locator('[data-world-storyline-districts] a').count(), 4);

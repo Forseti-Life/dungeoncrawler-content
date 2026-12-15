@@ -1,6 +1,13 @@
 /**
  * @file
- * Hex map rendering with PixiJS + ECS architecture.
+ * @deprecated Legacy hex map implementation.
+ *
+ * This file is retained temporarily for compatibility and reference only.
+ * Production hex map behavior is implemented by hexmap-v2.js and js/v2/.
+ * Scheduled for deletion in a future release after remaining compatibility
+ * tests and references have been migrated.
+ * Do not add features, fix behavior, or extract new subsystems here; make all
+ * changes in the v2 implementation.
  */
 
 // Import ECS modules

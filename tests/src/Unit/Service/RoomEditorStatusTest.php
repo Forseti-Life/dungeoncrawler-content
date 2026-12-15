@@ -96,6 +96,101 @@ class RoomEditorStatusTest extends TestCase {
     $this->assertSame(1, H3SpatialHelper::h3GridDistance($first, $second));
   }
 
+  public function testNewRoomUsesReusableDistrictSizedLocalFootprint(): void {
+    $room = (new \ReflectionMethod(RoomEditorService::class, 'blankRoom'))
+      ->invoke($this->service());
+
+    $this->assertCount(2401, $room['hexes']);
+    $this->assertArrayNotHasKey('h3_index', $room['hexes'][0]);
+    $this->assertArrayNotHasKey('h3_index_res14', $room['hexes'][0]);
+    $this->assertContains(
+      $room['entry_ports'][0]['hex'],
+      array_map(
+        static fn(array $hex): array => ['q' => $hex['q'], 'r' => $hex['r']],
+        $room['hexes'],
+      ),
+    );
+  }
+
+  public function testTrimToRoomKeepsAuthoredHexesAndAValidConnectedMinimum(): void {
+    $room = [
+      'hexes' => [],
+      'entry_ports' => [[
+        'port_id' => 'entry-1',
+        'hex' => ['q' => -2, 'r' => 0],
+      ]],
+      'exit_ports' => [],
+      'placements' => [],
+    ];
+    for ($q = -2; $q <= 2; $q++) {
+      for ($r = max(-2, -$q - 2); $r <= min(2, -$q + 2); $r++) {
+        $room['hexes'][] = [
+          'q' => $q,
+          'r' => $r,
+          'terrain_type' => $q === 1 && $r === 0 ? 'water_shallow' : 'stone_floor',
+          'elevation_ft' => 0,
+          'lighting' => 'bright_light',
+        ];
+      }
+    }
+
+    $trimmed = (new \ReflectionMethod(RoomEditorService::class, 'trimRoomToAuthoredHexes'))
+      ->invoke($this->service(), $room);
+    $keys = array_map(
+      static fn(array $hex): string => $hex['q'] . ':' . $hex['r'],
+      $trimmed['hexes'],
+    );
+
+    $this->assertGreaterThanOrEqual(16, count($keys));
+    $this->assertLessThan(count($room['hexes']), count($keys));
+    $this->assertContains('1:0', $keys);
+    $this->assertContains('-2:0', $keys);
+  }
+
+  public function testCompoundHexPropertiesUseNestedChanges(): void {
+    $room = $this->draft([])['room'];
+    $method = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+    $result = $method->invoke($this->service(), $room, 'set_hex_properties', [
+      'hex' => ['q' => 0, 'r' => 0],
+      'changes' => [
+        'terrain_type' => 'water_shallow',
+        'elevation_ft' => -10,
+        'lighting' => 'dim_light',
+      ],
+    ], '11111111-1111-4111-8111-111111111111');
+
+    $this->assertSame('water_shallow', $result['hexes'][0]['terrain_type']);
+    $this->assertSame(-10, $result['hexes'][0]['elevation_ft']);
+    $this->assertSame('dim_light', $result['hexes'][0]['lighting']);
+  }
+
+  public function testElevationCommandsEnforceTheVisualContractRange(): void {
+    $room = $this->draft([])['room'];
+    $mutate = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+    $service = $this->service();
+
+    foreach ([-21, 21] as $elevation) {
+      try {
+        $mutate->invoke($service, $room, 'set_hex_elevation', [
+          'hex' => ['q' => 0, 'r' => 0],
+          'elevation_ft' => $elevation,
+        ], '11111111-1111-4111-8111-111111111111');
+        $this->fail('Out-of-range elevation should be rejected.');
+      }
+      catch (\InvalidArgumentException $exception) {
+        $this->assertSame('hex_elevation_invalid', $exception->getMessage());
+      }
+    }
+
+    foreach ([-20, 20] as $elevation) {
+      $result = $mutate->invoke($service, $room, 'set_hex_elevation', [
+        'hex' => ['q' => 0, 'r' => 0],
+        'elevation_ft' => $elevation,
+      ], '11111111-1111-4111-8111-111111111111');
+      $this->assertSame($elevation, $result['hexes'][0]['elevation_ft']);
+    }
+  }
+
   private function service(): RoomEditorService {
     return new RoomEditorService(
       $this->createMock(Connection::class),

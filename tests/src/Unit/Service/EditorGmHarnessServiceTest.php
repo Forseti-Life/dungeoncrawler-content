@@ -14,6 +14,36 @@ use Psr\Log\NullLogger;
  */
 class EditorGmHarnessServiceTest extends UnitTestCase {
 
+  public function testEditorConversationRestoreDropsLargeExecutionSnapshots(): void {
+    $controller = (new \ReflectionClass(EditorGmController::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod(EditorGmController::class, 'compactEditorConversation');
+    $compact = $method->invoke($controller, [[
+      'id' => 1,
+      'speaker' => 'Game Master Agent',
+      'speaker_type' => 'gm',
+      'message' => 'Saved.',
+      'message_type' => 'dialogue',
+      'created' => 1,
+      'metadata' => [
+        'editor_gm_role' => 'assistant',
+        'editor_gm_response' => [
+          'tool_calls' => [['tool' => 'apply_storyline_draft_operations']],
+          'tool_result' => [
+            'assistant_response' => 'Saved.',
+            'next_steps' => ['Continue.'],
+            'context_snapshot' => ['storyline' => str_repeat('x', 10000)],
+            'validation' => ['findings' => str_repeat('y', 10000)],
+          ],
+        ],
+      ],
+    ]]);
+
+    $this->assertSame('Saved.', $compact[0]['metadata']['editor_gm_response']['tool_result']['assistant_response']);
+    $this->assertArrayNotHasKey('context_snapshot', $compact[0]['metadata']['editor_gm_response']['tool_result']);
+    $this->assertArrayNotHasKey('validation', $compact[0]['metadata']['editor_gm_response']['tool_result']);
+    $this->assertLessThan(2000, strlen(json_encode($compact, JSON_THROW_ON_ERROR)));
+  }
+
   /**
    * @dataProvider roomRenameDraftProvider
    */
@@ -1663,7 +1693,8 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     $this->assertNotNull($summary);
     $this->assertStringContainsString('Applied Draft Updates', $summary['answer']);
     $this->assertStringContainsString("Updated process_flow → chapters → 0 → scenes → 1 'Aftermath'", $summary['answer']);
-    $this->assertStringContainsString('Revision 5 is at 0% completion with 0 validation error(s) and 0 warning(s).', $summary['answer']);
+    $this->assertStringContainsString('The active draft is at 0% completion with 0 validation error(s) and 0 warning(s).', $summary['answer']);
+    $this->assertStringNotContainsString('Revision 5', $summary['answer']);
 
     $definition_summary = $manager->synthesizeDeterministicMutationResponse(
       'create_canonical_definition',

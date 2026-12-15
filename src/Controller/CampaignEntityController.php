@@ -8,7 +8,6 @@ use Drupal\Core\Database\Transaction;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Access\CampaignAccessCheck;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
-use Drupal\dungeoncrawler_content\Service\ActorRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\HazardService;
@@ -31,7 +30,6 @@ class CampaignEntityController extends ControllerBase {
   private CampaignRuntimeStateStore $runtimeStateStore;
   private NativeHexMovementService $nativeMovement;
   private RoomStateService $roomState;
-  private ActorRuntimeStateStore $actorRuntimeState;
   protected $currentUser;
 
   public function __construct(
@@ -44,7 +42,7 @@ class CampaignEntityController extends ControllerBase {
     NativeHexMovementService $native_movement,
     RoomStateService $room_state,
     private ?ActorCommandProcessor $actorCommands = NULL,
-    ?ActorRuntimeStateStore $actor_runtime_state = NULL,
+    private ?\Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue $forestCaveDistrictQueue = NULL,
   ) {
     $this->database = $database;
     $this->campaignAccessCheck = $campaign_access_check;
@@ -54,8 +52,6 @@ class CampaignEntityController extends ControllerBase {
     $this->currentUser = $current_user;
     $this->nativeMovement = $native_movement;
     $this->roomState = $room_state;
-    $this->actorRuntimeState = $actor_runtime_state
-      ?? \Drupal::service('dungeoncrawler_content.actor_runtime_state_store');
   }
 
   public static function create(ContainerInterface $container) {
@@ -69,7 +65,9 @@ class CampaignEntityController extends ControllerBase {
       $container->get('dungeoncrawler_content.native_hex_movement'),
       $container->get('dungeoncrawler_content.room_state_service'),
       $container->get('dungeoncrawler_content.actor_command_processor'),
-      $container->get('dungeoncrawler_content.actor_runtime_state_store'),
+      $container->has('dungeoncrawler_content.forest_cave_district_queue')
+        ? $container->get('dungeoncrawler_content.forest_cave_district_queue')
+        : NULL,
     );
   }
 
@@ -324,7 +322,7 @@ class CampaignEntityController extends ControllerBase {
   /**
    * POST /api/campaign/{campaignId}/entity/{instanceId}/move
    *
-   * Native movement body: actorId, startH3, targetH3.
+   * Native movement body: moveId, actorId, targetH3.
    * The server validates the loaded H3 route and returns an ordered H3 path.
    */
   public function moveEntity(int $campaign_id, string $instance_id, Request $request): JsonResponse {
@@ -551,15 +549,21 @@ class CampaignEntityController extends ControllerBase {
           throw new \RuntimeException('Actor placement update failed.');
         }
         if ($target_h3 !== NULL) {
-          $this->actorRuntimeState->updateActorPlacement(
-            $campaign_id,
-            $instance_id,
-            $native_position + [
-              'h3_index_res14' => $target_h3,
-              'q' => (int) ($native_position['local_hex']['q'] ?? 0),
-              'r' => (int) ($native_position['local_hex']['r'] ?? 0),
-            ],
-          );
+          if (strtolower(trim((string) ($entity['type'] ?? ''))) === 'pc' && $this->forestCaveDistrictQueue !== NULL) {
+            $world_id = (string) ($authoritative_position['world_id'] ?? '');
+            $level_id = (int) ($authoritative_position['level_id'] ?? 0);
+            if ($world_id === (string) ($native_position['world_id'] ?? '')
+              && $level_id === (int) ($native_position['level_id'] ?? 0)) {
+              $this->forestCaveDistrictQueue->confirmedPlayerMovement(
+                $campaign_id, $world_id, $level_id, array_values(array_unique(array_merge([$start_h3], $response_path, [$target_h3]))),
+              );
+            }
+            else {
+              $this->forestCaveDistrictQueue->confirmedPlayerMovement(
+                $campaign_id, (string) $native_position['world_id'], (int) $native_position['level_id'], [$target_h3],
+              );
+            }
+          }
         }
       }
       catch (\Throwable $exception) {

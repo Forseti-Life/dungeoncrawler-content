@@ -36,6 +36,9 @@
     { label: 'Storyline Manager'|t, url: path('dungeoncrawler_content.storyline_management') }
   ],
 } %}
+  {% block header_actions %}
+    <button type="button" class="room-editor__button room-editor__button--primary character-setup-page__header-action" data-room-editor-action="new-room">{{ 'New Room'|t }}</button>
+  {% endblock %}
   {% block gm %}
     {% include '@dungeoncrawler_content/editor-gm-agent.html.twig' with {
       surface: 'room-editor',
@@ -81,8 +84,6 @@
               </select>
             </div>
             <button type="button" class="room-editor__button" data-room-editor-action="load-history">{{ 'Open'|t }}</button>
-            <button type="button" class="room-editor__button" data-room-editor-action="new-room">{{ 'New Room'|t }}</button>
-
             <span class="room-editor__spacer"></span>
             <button type="button" class="room-editor__button" data-room-editor-action="undo" disabled title="{{ 'Undo (Ctrl/Cmd+Z)'|t }}">{{ 'Undo'|t }}</button>
             <button type="button" class="room-editor__button" data-room-editor-action="redo" disabled title="{{ 'Redo (Ctrl/Cmd+Y)'|t }}">{{ 'Redo'|t }}</button>
@@ -93,6 +94,7 @@
               <option value="publication">{{ 'Publication'|t }}</option>
             </select>
             <button type="button" class="room-editor__button" data-room-editor-action="validate">{{ 'Validate'|t }}</button>
+            <button type="button" class="room-editor__button" data-room-editor-action="trim-to-room" title="{{ 'Remove untouched district template hexes outside the authored room while retaining a connected, valid footprint'|t }}">{{ 'Trim to room'|t }}</button>
             <button type="button" class="room-editor__button" data-room-editor-action="save">{{ 'Save'|t }}</button>
           </div>
 
@@ -279,7 +281,7 @@
               <button type="button" data-room-editor-tool="terrain" aria-pressed="false">{{ 'Terrain'|t }}</button>
               <select data-room-editor-terrain-value hidden aria-label="{{ 'Terrain type to apply'|t }}"></select>
               <button type="button" data-room-editor-tool="elevation" aria-pressed="false">{{ 'Elevation'|t }}</button>
-              <input type="number" data-room-editor-elevation-value hidden min="-50" max="200" value="0" aria-label="{{ 'Elevation to apply (ft)'|t }}">
+              <input type="number" data-room-editor-elevation-value hidden min="-20" max="20" value="0" aria-label="{{ 'Elevation to apply (ft)'|t }}">
               <button type="button" data-room-editor-tool="place" aria-pressed="false">{{ 'Place'|t }}</button>
               <button type="button" data-room-editor-tool="entry_port" aria-pressed="false">{{ 'Entry Port'|t }}</button>
               <button type="button" data-room-editor-tool="exit_port" aria-pressed="false">{{ 'Exit Port'|t }}</button>

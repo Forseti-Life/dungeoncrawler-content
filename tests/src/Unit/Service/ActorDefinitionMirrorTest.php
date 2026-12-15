@@ -3,7 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -16,14 +16,14 @@ class ActorDefinitionMirrorTest extends UnitTestCase {
   public function testCanonicalStateDropsNativeAliasesAndProficiencyMetadata(): void {
     $mirror = (new \ReflectionClass(ActorDefinitionMirror::class))
       ->newInstanceWithoutConstructor();
-    $actors = $this->createMock(CharacterManager::class);
-    $actors->method('extractHotColumnsFromData')->willReturn([
+    $characters = $this->createMock(CharacterRepository::class);
+    $characters->method('extractHotColumnsFromData')->willReturn([
       'experience_points' => 0,
       'hp_current' => 10,
       'hp_max' => 10,
       'armor_class' => 10,
     ]);
-    (new \ReflectionProperty($mirror, 'actors'))->setValue($mirror, $actors);
+    (new \ReflectionProperty($mirror, 'characterRepository'))->setValue($mirror, $characters);
     $project = new \ReflectionMethod($mirror, 'definitionState');
     $project->setAccessible(TRUE);
 
@@ -78,14 +78,14 @@ class ActorDefinitionMirrorTest extends UnitTestCase {
   public function testCanonicalStateNormalizesNativeAbilityScoreObjects(): void {
     $mirror = (new \ReflectionClass(ActorDefinitionMirror::class))
       ->newInstanceWithoutConstructor();
-    $actors = $this->createMock(CharacterManager::class);
-    $actors->method('extractHotColumnsFromData')->willReturn([
+    $characters = $this->createMock(CharacterRepository::class);
+    $characters->method('extractHotColumnsFromData')->willReturn([
       'experience_points' => 0,
       'hp_current' => 10,
       'hp_max' => 10,
       'armor_class' => 10,
     ]);
-    (new \ReflectionProperty($mirror, 'actors'))->setValue($mirror, $actors);
+    (new \ReflectionProperty($mirror, 'characterRepository'))->setValue($mirror, $characters);
     $project = new \ReflectionMethod($mirror, 'definitionState');
     $project->setAccessible(TRUE);
 

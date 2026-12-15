@@ -1875,7 +1875,7 @@ class QuestTrackerService {
       ? $inventory['currency']
       : (is_array($state['currency'] ?? NULL) ? $state['currency'] : []);
 
-    $currency = CharacterManager::normalizeCurrencyDenominations(
+    $currency = DowntimeEconomyRules::normalizeCurrencyDenominations(
       $raw_currency,
       isset($state['gold']) ? (float) $state['gold'] : NULL
     );

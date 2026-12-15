@@ -199,14 +199,14 @@ class TerrainGeneratorService {
    *   Random seed
    *
    * @return int
-   *   Elevation in feet (-50 to 200)
+   *   Elevation in feet (-20 to 20)
    */
   protected function generateElevation(int $q, int $r, string $theme, int $seed): int {
     // Use Perlin-like noise based on coordinates and seed
     // For Phase 2, use simple pseudo-random based on hash
     $hash = abs(crc32(json_encode([$q, $r, $theme, $seed])));
 
-    // Scale to -50 to 200 feet
+    // Base elevations vary naturally, with occasional cliffs.
     // Most dungeons have slight variations (0-20 ft)
     $elevation = (($hash % 1000) / 1000) * 20 - 10;
 
@@ -215,7 +215,7 @@ class TerrainGeneratorService {
       $elevation += (($hash % 500) / 500) * 80 - 40;
     }
 
-    return (int) round($elevation);
+    return max(-20, min(20, (int) round($elevation)));
   }
 
   /**

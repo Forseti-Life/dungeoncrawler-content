@@ -27,7 +27,7 @@ final class SorcererRuntimeService {
       ?? ''
     )));
     if ($bloodline !== ''
-      && !isset(CharacterManager::SORCERER_BLOODLINES[$bloodline])) {
+      && !isset(CharacterRulesCatalog::SORCERER_BLOODLINES[$bloodline])) {
       throw new \RuntimeException(
         "Unsupported Sorcerer bloodline '{$bloodline}'."
       );
@@ -57,7 +57,7 @@ final class SorcererRuntimeService {
     string $bloodline
   ): array {
     $bloodline = strtolower(trim($bloodline));
-    $definition = CharacterManager::SORCERER_BLOODLINES[$bloodline] ?? NULL;
+    $definition = CharacterRulesCatalog::SORCERER_BLOODLINES[$bloodline] ?? NULL;
     if (!is_array($definition)) {
       throw new \RuntimeException(
         "Unsupported Sorcerer bloodline '{$bloodline}'."
@@ -174,7 +174,7 @@ final class SorcererRuntimeService {
   ): array {
     $character_data = $this->initialize($character_data);
     $bloodline = (string) $character_data['sorcerer_state']['bloodline'];
-    $definition = CharacterManager::SORCERER_BLOODLINES[$bloodline] ?? NULL;
+    $definition = CharacterRulesCatalog::SORCERER_BLOODLINES[$bloodline] ?? NULL;
     if (!is_array($definition)) {
       throw new \RuntimeException('Bloodline is required for blood magic.');
     }

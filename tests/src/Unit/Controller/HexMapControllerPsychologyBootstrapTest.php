@@ -6,11 +6,13 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\dungeoncrawler_content\Controller\HexMapController;
+use Drupal\dungeoncrawler_content\Service\ActorStateService;
+use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
-use Drupal\dungeoncrawler_content\Service\CharacterStateService;
+use Drupal\dungeoncrawler_content\Service\DungeonSnapshotRefresherService;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Drupal\dungeoncrawler_content\Service\GraphVersionService;
 use Drupal\dungeoncrawler_content\Service\MapVisualStateProjector;
 use Drupal\dungeoncrawler_content\Service\NavigationRuntimeService;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
@@ -18,6 +20,7 @@ use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
 use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
 use Drupal\dungeoncrawler_content\Service\RelationshipManagerService;
 use Drupal\dungeoncrawler_content\Service\RoomChatService;
+use Drupal\dungeoncrawler_content\Service\RuntimeGraphAssemblerService;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Drupal\Tests\UnitTestCase;
@@ -42,19 +45,22 @@ class HexMapControllerPsychologyBootstrapTest extends UnitTestCase {
     return new TestableHexMapController(
       $this->createMock(RequestStack::class),
       $this->createMock(Connection::class),
+      $this->createMock(CampaignAuthorizationService::class),
       $this->createMock(CampaignCharacterRuntimeResolverService::class),
       $this->createMock(CampaignCharacterRuntimeSyncService::class),
       $this->createMock(QuestTrackerService::class),
       $this->createMock(QuestGeneratorService::class),
       $this->createMock(GeneratedImageRepository::class),
       $this->createMock(MapVisualStateProjector::class),
+      $this->createMock(DungeonSnapshotRefresherService::class),
+      $this->createMock(GraphVersionService::class),
       $this->createMock(NavigationRuntimeService::class),
       $this->createMock(NavigationService::class),
       $this->createMock(StorylineManagerService::class),
       $this->createMock(RelationshipManagerService::class),
+      $this->createMock(RuntimeGraphAssemblerService::class),
       $this->createMock(StateValidationService::class),
-      $this->createMock(CharacterManager::class),
-      $this->createMock(CharacterStateService::class),
+      $this->createMock(ActorStateService::class),
     );
   }
 

@@ -6,7 +6,7 @@ namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Session\AccountProxyInterface;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\CharacterPortraitGenerationService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -21,7 +21,7 @@ final class StorylineActorPortraitController extends ControllerBase {
 
   public function __construct(
     private readonly StorylineAuthoringDraftService $drafts,
-    private readonly CharacterManager $characters,
+    private readonly CharacterRepository $characters,
     private readonly CharacterPortraitGenerationService $portraits,
     private readonly AccountProxyInterface $account,
   ) {}
@@ -29,7 +29,7 @@ final class StorylineActorPortraitController extends ControllerBase {
   public static function create(ContainerInterface $container): self {
     return new self(
       $container->get('dungeoncrawler_content.storyline_authoring_drafts'),
-      $container->get('dungeoncrawler_content.character_manager'),
+      $container->get('dungeoncrawler_content.character_repository'),
       $container->get('dungeoncrawler_content.character_portrait_generator'),
       $container->get('current_user'),
     );

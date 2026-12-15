@@ -3,7 +3,6 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\AbilityScoreTracker;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -21,7 +20,7 @@ class AbilityScoreTrackerTest extends UnitTestCase {
    * @covers ::calculateAbilityScores
    */
   public function testHumanAncestryAppliesTwoFreeBoosts(): void {
-    $tracker = new AbilityScoreTracker($this->createMock(CharacterManager::class));
+    $tracker = new AbilityScoreTracker();
 
     $result = $tracker->calculateAbilityScores([
       'ancestry' => 'human',
@@ -41,7 +40,7 @@ class AbilityScoreTrackerTest extends UnitTestCase {
    * @covers ::calculateAbilityScores
    */
   public function testFixedAncestryBoostCannotBeSelectedAgain(): void {
-    $tracker = new AbilityScoreTracker($this->createMock(CharacterManager::class));
+    $tracker = new AbilityScoreTracker();
 
     $result = $tracker->calculateAbilityScores([
       'ancestry' => 'dwarf',
@@ -60,7 +59,7 @@ class AbilityScoreTrackerTest extends UnitTestCase {
    * @covers ::calculateAbilityScores
    */
   public function testArrayKeyAbilityMetadataIsAccepted(): void {
-    $tracker = new AbilityScoreTracker($this->createMock(CharacterManager::class));
+    $tracker = new AbilityScoreTracker();
 
     $result = $tracker->calculateAbilityScores([
       'ancestry' => 'human',
@@ -83,7 +82,7 @@ class AbilityScoreTrackerTest extends UnitTestCase {
    * @covers ::calculateAbilityScores
    */
   public function testArraySelectedKeyAbilityIsAccepted(): void {
-    $tracker = new AbilityScoreTracker($this->createMock(CharacterManager::class));
+    $tracker = new AbilityScoreTracker();
 
     $result = $tracker->calculateAbilityScores([
       'ancestry' => 'human',

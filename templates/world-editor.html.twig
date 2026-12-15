@@ -1,9 +1,9 @@
 {% embed '@dungeoncrawler_content/editor-page-shell.html.twig' with {
   root_attribute: 'data-world-management',
   title: 'World Editor'|t,
-  intro: 'Explore fixed H3 cells and manage the districts assigned to them.'|t,
-  back_url: path('dungeoncrawler_content.dungeon_management'),
-  back_label: 'Back to Dungeon Manager'|t,
+  intro: 'Select an Absalom district cell for this storyline.'|t,
+  back_url: back_url,
+  back_label: back_label,
   hide_sidebar: true,
   panel_meta: 'Select a location and manage its districts on the map below.'|t,
 } %}
@@ -11,57 +11,49 @@
   {% block gm %}
     <section class="gm-storyline-wizard__assistant-panel gm-storyline-wizard__assistant-panel--primary world-editor__notice">
       <h3>{{ 'World authoring'|t }}</h3>
-      <p>{{ 'Use the map below to explore and manage districts. World-level Game Master Agent commands are not available yet.'|t }}</p>
+      <p>{{ 'Select an R10 district, then add it to this storyline. Existing districts return to the storyline; a new hex creates a district and opens its editor.'|t }}</p>
     </section>
   {% endblock %}
   {% block editor %}
     <div class="hexmap-container room-editor editor-page__editor world-editor">
       <header class="room-editor__header">
-        <div class="room-editor__header-row">
-          <label class="room-editor__field room-editor__field--inline">{{ 'Map context ID'|t }} <input type="text" data-world-context placeholder="{{ 'Geographic grouping'|t }}"></label>
-          <label class="room-editor__field room-editor__field--inline">{{ 'District'|t }} <select data-world-district><option value="">{{ 'Select a district'|t }}</option></select></label>
-          <button type="button" class="room-editor__button" data-world-show>{{ 'Show district and neighbors'|t }}</button>
-          <a class="room-editor__button" data-world-open hidden>{{ 'Open in District Editor'|t }}</a>
+        <div class="room-editor__header-row" hidden>
+          <input type="hidden" value="absalom" data-world-context>
+          <select data-world-district><option value="">{{ 'Select a district'|t }}</option></select>
+          <button type="button" data-world-show>{{ 'Show district and neighbors'|t }}</button>
+          <a data-world-open hidden>{{ 'Open in District Editor'|t }}</a>
         </div>
         <div class="room-editor__header-row" data-world-storyline-controls hidden>
           <label class="room-editor__field room-editor__field--inline">{{ 'Storyline'|t }} <select data-world-storyline><option value="">{{ 'Select a storyline'|t }}</option></select></label>
           <a class="room-editor__button" data-world-storyline-open hidden>{{ 'Open Storyline Editor'|t }}</a>
         </div>
         <p data-world-storyline-status role="status" aria-live="polite"></p>
-        <div class="room-editor__header-row">
-          <button type="button" class="room-editor__button" data-world-resolution-out>{{ 'Larger H3 cells'|t }}</button>
-          <label class="room-editor__field room-editor__field--inline">{{ 'H3 resolution'|t }}
-            <select data-world-resolution>
-              {% for resolution in 0..10 %}
-                <option value="{{ resolution }}"{% if resolution == 10 %} selected{% endif %}>{{ 'R@resolution'|t({'@resolution': resolution}) }}{% if resolution == 10 %} {{ '· districts'|t }}{% endif %}</option>
-              {% endfor %}
-            </select>
-          </label>
-          <button type="button" class="room-editor__button" data-world-resolution-in>{{ 'Smaller H3 cells'|t }}</button>
+        <div class="room-editor__header-row" hidden>
+          <button type="button" data-world-resolution-out>{{ 'Larger H3 cells'|t }}</button>
+          <select data-world-resolution><option value="10" selected>R10</option></select>
+          <button type="button" data-world-resolution-in>{{ 'Smaller H3 cells'|t }}</button>
         </div>
-        <div class="room-editor__header-row">
-          <label class="room-editor__field room-editor__field--inline">{{ 'New district name'|t }} <input type="text" maxlength="200" data-world-name></label>
-          <label class="room-editor__field room-editor__field--inline">{{ 'World ID'|t }} <input type="text" value="Forseti" required data-world-id></label>
-          <label class="room-editor__field room-editor__field--inline">{{ 'Level ID'|t }} <input type="number" step="1" value="0" required data-world-level></label>
-          <button type="button" class="room-editor__button room-editor__button--primary" data-world-create>{{ 'Create district in selected cell'|t }}</button>
-        </div>
-        <p class="room-editor__hint">{{ 'World ID and Level ID select the map layer and are also used for new districts. Level 0 is the baseline; negative and positive integers identify layers below and above it.'|t }}</p>
-        <p class="room-editor__hint">{{ 'Choose larger H3 cells to see distant districts. At R10, move the pointer over the map to load cells within 300 miles of a located district. Distance is measured between cell centers.'|t }}</p>
+        <p class="room-editor__hint">{{ 'Region: Absalom · Level 0 · R10 districts. A new district starts with every tactical hex as wall and no automatic stairs or elevation changes.'|t }}</p>
         <div class="room-editor__status" data-world-status role="status" aria-live="polite"></div>
       </header>
       <div class="world-editor__workspace">
+        <div class="world-editor__primary-action world-editor__primary-action--map">
+          <button type="button" class="room-editor__button room-editor__button--primary" data-world-create>{{ 'Add district to storyline'|t }}</button>
+          <input type="hidden" value="Forseti" data-world-id>
+          <input type="hidden" value="0" data-world-level>
+        </div>
         <section class="world-editor__map" aria-label="{{ 'District map'|t }}">
           <p data-world-selection>{{ 'Select a district or map cell.'|t }}</p>
-          <div data-world-map></div>
           <section class="world-editor__cell">
             <h3>{{ 'Districts in selected cell'|t }}</h3>
             <div data-world-cell-districts></div>
           </section>
-          <details class="world-editor__storylines">
+          <div data-world-map></div>
+          <details class="world-editor__storylines" hidden>
             <summary>{{ 'All located districts'|t }}</summary>
             <div data-world-all-districts aria-live="polite"></div>
           </details>
-          <details class="world-editor__storylines">
+          <details class="world-editor__storylines" hidden>
             <summary>{{ 'Districts by storyline'|t }}</summary>
             <div data-world-storyline-districts aria-live="polite"></div>
           </details>

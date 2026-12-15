@@ -75,10 +75,8 @@
               "required": [
                 "primary_quest_giver_id",
                 "primary_quest_giver_name",
-                "primary_dungeon_id",
+                "primary_district_id",
                 "primary_chapter_id",
-                "primary_scene_id",
-                "primary_location_id",
                 "broker_id",
                 "broker_name",
                 "introduction_path",
@@ -88,10 +86,9 @@
               "properties": {
                 "primary_quest_giver_id": {"type": "string"},
                 "primary_quest_giver_name": {"type": "string"},
-                "primary_dungeon_id": {"type": "string"},
+                "primary_district_id": {"type": "string"},
                 "primary_chapter_id": {"type": "string"},
-                "primary_scene_id": {"type": "string"},
-                "primary_location_id": {"type": "string"},
+                "primary_location_id": {"type": ["string", "null"]},
                 "broker_id": {"type": "string"},
                 "broker_name": {"type": "string"},
                 "introduction_path": {"type": "string", "enum": ["direct", "brokered"]},
@@ -100,15 +97,13 @@
             },
             "entry_dungeon": {
               "type": "object",
-              "required": ["dungeon_id", "name", "style", "entrance_room_id", "lead_location_id", "lead_location_hint"],
+              "required": ["district_id", "name", "style", "location_targets"],
               "additionalProperties": true,
               "properties": {
-                "dungeon_id": {"type": "string"},
+                "district_id": {"type": "string"},
                 "name": {"type": "string"},
                 "style": {"type": "string"},
-                "entrance_room_id": {"type": "string"},
-                "lead_location_id": {"type": "string"},
-                "lead_location_hint": {"type": "string"}
+                "location_targets": {"type": "array"}
               }
             },
             "big_boss": {
@@ -140,35 +135,14 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["dungeon_id", "name", "boss_id", "style", "room_count", "rooms"],
+                "required": ["district_id", "name", "boss_id", "style", "location_targets"],
                 "additionalProperties": true,
                 "properties": {
-                  "dungeon_id": {"type": "string"},
+                  "district_id": {"type": "string"},
                   "name": {"type": "string"},
                   "boss_id": {"type": "string"},
                   "style": {"type": "string"},
-                  "entrance_room_id": {"type": "string"},
-                  "boss_room_id": {"type": "string"},
-                  "room_count": {"type": "integer", "minimum": 1},
-                  "rooms": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "required": ["room_id", "name", "room_role", "style", "summary", "npc_ids", "item_ids", "encounter_connector", "treasure_connector"],
-                      "additionalProperties": true,
-                      "properties": {
-                        "room_id": {"type": "string"},
-                        "name": {"type": "string"},
-                        "room_role": {"type": "string"},
-                        "style": {"type": "string"},
-                        "summary": {"type": "string"},
-                        "npc_ids": {"type": "array", "items": {"type": "string"}},
-                        "item_ids": {"type": "array", "items": {"type": "string"}},
-                        "encounter_connector": {"type": "object", "additionalProperties": true},
-                        "treasure_connector": {"type": "object", "additionalProperties": true}
-                      }
-                    }
-                  }
+                  "location_targets": {"type": "array"}
                 }
               }
             },
@@ -176,7 +150,7 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["connector_id", "source_type", "source_id", "mechanism", "target_dungeon_id", "target_room_id", "narrative"],
+                  "required": ["connector_id", "source_type", "source_id", "mechanism", "target_district_id", "narrative"],
                 "additionalProperties": true,
                 "properties": {
                   "connector_id": {"type": "string"},
@@ -185,8 +159,8 @@
                   "mechanism": {"type": "string"},
                   "clue_item_id": {"type": "string"},
                   "from_location_id": {"type": "string"},
-                  "target_dungeon_id": {"type": "string"},
-                  "target_room_id": {"type": "string"},
+                  "target_district_id": {"type": "string"},
+                  "target_h3_index_res14": {"type": ["string", "null"]},
                   "goal": {"type": "string"},
                   "narrative": {"type": "string"}
                 }

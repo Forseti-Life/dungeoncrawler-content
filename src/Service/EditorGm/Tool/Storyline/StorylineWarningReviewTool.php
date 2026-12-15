@@ -23,7 +23,7 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
       $this->update ? 'decide_storyline_warning' : 'inspect_storyline_warnings',
       $this->update ? EditorGmToolDefinition::FAMILY_EXECUTION : EditorGmToolDefinition::FAMILY_VALIDATION,
       $this->update
-        ? 'Accept or reopen one current warning only when the author explicitly requests that exact decision. Never accept a warning merely to increase completion; errors cannot be accepted.'
+        ? 'Accept or reopen one inspected, current warning when the author semantically approves the pending decision. Use the exact revision and warning ID supplied by the server. Never accept an error, and never treat an unrelated negative answer as warning approval.'
         : 'Inspect current storyline warnings, their review IDs and existing decisions before proposing a correction or an author-directed review.',
       $this->update,
       'EditorWarningReview',
@@ -84,8 +84,11 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
       throw new \DomainException('storyline_draft_revision_conflict');
     }
     $this->review->save('storyline', $context->draftId, [$id => $decision === 'accept'], (int) $this->account->id());
+    $context->drafts->validateAndStoreDraft($context->draftId, 'editing');
     $status = $context->drafts->persistedDraftStatus($context->draftId);
-    $context->drafts->persistCurrentStatus($context->draftId, $status);
+    if ($status === NULL) {
+      throw new \UnexpectedValueException('storyline_validation_status_persist_failed');
+    }
     $context->invalidate();
     return [
       'warning_id' => $id,

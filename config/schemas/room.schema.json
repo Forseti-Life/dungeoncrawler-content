@@ -80,8 +80,8 @@
             "type": "integer",
             "default": 0,
             "description": "Relative elevation in feet. Used for PF2e elevation rules.",
-            "minimum": -50,
-            "maximum": 200
+            "minimum": -20,
+            "maximum": 20
           },
           "objects": {
             "type": "array",

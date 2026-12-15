@@ -1103,7 +1103,7 @@ class CharacterLevelingService {
       ]);
     }
     elseif ($tradition !== '') {
-      foreach ((array) (CharacterManager::SPELLS[$tradition] ?? []) as $rank => $entries) {
+      foreach ((array) (SpellCatalogService::SPELLS[$tradition] ?? []) as $rank => $entries) {
         foreach ((array) $entries as $entry) {
           if (!is_array($entry)) {
             continue;
@@ -1460,7 +1460,7 @@ class CharacterLevelingService {
       else {
         foreach ($traditions as $tradition) {
           foreach (
-            (array) (CharacterManager::SPELLS[$tradition] ?? [])
+            (array) (SpellCatalogService::SPELLS[$tradition] ?? [])
             as $entries
           ) {
             $catalog = array_merge($catalog, (array) $entries);
@@ -1600,10 +1600,10 @@ class CharacterLevelingService {
           'selected_bloodline',
           'Related bloodline',
           array_values(array_filter(
-            $optionsFromAssoc(CharacterManager::SORCERER_BLOODLINES),
+            $optionsFromAssoc(CharacterRulesCatalog::SORCERER_BLOODLINES),
             fn(array $option): bool => (
               ($option['id'] ?? '') !== $this->resolveSorcererBloodline($char_data)
-              && (CharacterManager::SORCERER_BLOODLINES[$option['id']]['tradition'] ?? '')
+              && (CharacterRulesCatalog::SORCERER_BLOODLINES[$option['id']]['tradition'] ?? '')
                 === $this->resolveSorcererTradition($char_data)
             )
           ))
@@ -1832,7 +1832,7 @@ class CharacterLevelingService {
       }
       return (int) ($entry['level'] ?? $entry['rank'] ?? 0);
     }
-    foreach (CharacterManager::SPELLS as $tradition_spells) {
+    foreach (SpellCatalogService::SPELLS as $tradition_spells) {
       foreach ($tradition_spells as $rank_key => $entries) {
         foreach ((array) $entries as $entry) {
           if (!is_array($entry)
@@ -2063,7 +2063,7 @@ class CharacterLevelingService {
   private function syncLegacyMirrors(array &$char_data): void {
     $char_data['level'] = (int) ($char_data['basicInfo']['level'] ?? $char_data['level'] ?? 1);
     $char_data['experiencePoints'] = (int) ($char_data['basicInfo']['experiencePoints'] ?? $char_data['experiencePoints'] ?? 0);
-    $char_data = CharacterManager::normalizePersistentCharacterPayload($char_data);
+    $char_data = CharacterDocumentNormalizer::normalizePersistentCharacterPayload($char_data);
   }
 
   /**
@@ -2247,7 +2247,7 @@ class CharacterLevelingService {
           ?? $char_data['basicInfo']['subclass']
           ?? ''
         )));
-        if (!array_key_exists($selected_group, CharacterManager::getWeaponGroupOptions())) {
+        if (!array_key_exists($selected_group, EquipmentCatalogService::getWeaponGroupOptions())) {
           throw new \InvalidArgumentException(
             'Fighter weapon group is required before applying weapon mastery.',
             422
@@ -3000,7 +3000,7 @@ class CharacterLevelingService {
         ?? $feat_params['selected_specialization']
         ?? ''
       )));
-      if (!isset(CharacterManager::ANIMAL_COMPANIONS['specializations'][$specialization])) {
+      if (!isset(AnimalCompanionService::ANIMAL_COMPANIONS['specializations'][$specialization])) {
         throw new \InvalidArgumentException(
           "Feat 'specialized-companion' requires a valid feat_params['specialization']",
           400
@@ -3168,7 +3168,7 @@ class CharacterLevelingService {
       $resources = $char_data['resources'];
     }
 
-    $normalized = CharacterManager::normalizeSpellcastingResources($spells, $resources, $class_name);
+    $normalized = SpellCatalogService::normalizeSpellcastingResources($spells, $resources, $class_name);
     $char_data['spells'] = $normalized['spells'];
     $char_data['resources'] = array_replace(is_array($char_data['resources'] ?? NULL) ? $char_data['resources'] : [], $normalized['resources']);
 
@@ -3198,7 +3198,7 @@ class CharacterLevelingService {
         (int) ($saved_focus['max'] ?? 0)
       );
     }
-    $normalized = CharacterManager::normalizeSpellcastingResources($char_data['spells'], $char_data['resources'], $class_name);
+    $normalized = SpellCatalogService::normalizeSpellcastingResources($char_data['spells'], $char_data['resources'], $class_name);
     $char_data['spells'] = $normalized['spells'];
     $char_data['resources'] = array_replace($char_data['resources'], $normalized['resources']);
   }
@@ -3540,14 +3540,14 @@ class CharacterLevelingService {
       $held = $this->multiclassArchetypeService->getHeldArchetypeIds($owned_feat_ids);
       // Include archetype feats from held dedications (no level filter here —
       // that check follows below using the feat's own level key).
-      foreach (CharacterManager::MULTICLASS_ARCHETYPES as $archetype) {
+      foreach (MulticlassArchetypeService::MULTICLASS_ARCHETYPES as $archetype) {
         if (!in_array($archetype['id'], $held, TRUE)) {
           continue;
         }
         $catalog = array_merge($catalog, $archetype['archetype_feats']);
       }
       // Also include dedication feats themselves so validateFeat finds them.
-      foreach (CharacterManager::MULTICLASS_ARCHETYPES as $archetype) {
+      foreach (MulticlassArchetypeService::MULTICLASS_ARCHETYPES as $archetype) {
         $catalog[] = $archetype['dedication'];
       }
     }
@@ -3671,7 +3671,7 @@ class CharacterLevelingService {
       }
     }
     if ($feat_id === 'weapon-proficiency') {
-      $grant_state = CharacterManager::resolveWeaponProficiencyGrant($char_data);
+      $grant_state = CharacterRulesCatalog::resolveWeaponProficiencyGrant($char_data);
       if (($grant_state['mode'] ?? '') === 'no_upgrade') {
         throw new \InvalidArgumentException(
           "Feat 'weapon-proficiency' does not grant an additional benefit for the character's current class",
@@ -3743,7 +3743,7 @@ class CharacterLevelingService {
     }
     if ($feat_id === 'advanced-school-spell') {
       $school_id = $this->resolveWizardSchoolId($char_data);
-      if ($school_id === NULL || $school_id === 'universalist' || !isset(CharacterManager::ARCANE_SCHOOLS[$school_id])) {
+      if ($school_id === NULL || $school_id === 'universalist' || !isset(CharacterRulesCatalog::ARCANE_SCHOOLS[$school_id])) {
         throw new \InvalidArgumentException(
           "Feat 'advanced-school-spell' requires a persisted specialist wizard school",
           400
@@ -3796,7 +3796,7 @@ class CharacterLevelingService {
         );
       }
       $selected_bloodline = strtolower(trim((string) ($feat_params['selected_bloodline'] ?? '')));
-      if ($selected_bloodline === '' || !isset(CharacterManager::SORCERER_BLOODLINES[$selected_bloodline])) {
+      if ($selected_bloodline === '' || !isset(CharacterRulesCatalog::SORCERER_BLOODLINES[$selected_bloodline])) {
         throw new \InvalidArgumentException(
           "Feat 'crossblooded-evolution' requires feat_params['selected_bloodline'] to be a valid sorcerer bloodline id",
           400
@@ -3808,7 +3808,7 @@ class CharacterLevelingService {
           400
         );
       }
-      if ((CharacterManager::SORCERER_BLOODLINES[$selected_bloodline]['tradition'] ?? NULL) !== $current_tradition) {
+      if ((CharacterRulesCatalog::SORCERER_BLOODLINES[$selected_bloodline]['tradition'] ?? NULL) !== $current_tradition) {
         throw new \InvalidArgumentException(
           "Feat 'crossblooded-evolution' requires the selected bloodline to share the character's bloodline tradition",
           400
@@ -4184,7 +4184,7 @@ class CharacterLevelingService {
       return NULL;
     }
 
-    return CharacterManager::SORCERER_BLOODLINES[$bloodline]['tradition'] ?? NULL;
+    return CharacterRulesCatalog::SORCERER_BLOODLINES[$bloodline]['tradition'] ?? NULL;
   }
 
   /**
@@ -4333,9 +4333,10 @@ class CharacterLevelingService {
       }
       return array_values(array_unique($valid_spell_ids));
     }
+    $spell_catalog = new SpellCatalogService($this->database);
     foreach ($traditions as $tradition) {
       for ($rank = $min_rank; $rank <= $max_rank; $rank++) {
-        foreach ($this->getCharacterManager()->getSpellsByTradition($tradition, $rank) as $spell) {
+        foreach ($spell_catalog->getSpellsByTradition($tradition, $rank) as $spell) {
           $spell_id = trim((string) ($spell['id'] ?? ''));
           if ($spell_id !== '') {
             $valid_spell_ids[] = $spell_id;
@@ -4391,15 +4392,6 @@ class CharacterLevelingService {
       'traits' => is_array($schema['traits'] ?? NULL) ? $schema['traits'] : [],
       'traditions' => is_array($schema['traditions'] ?? NULL) ? $schema['traditions'] : [],
     ];
-  }
-
-  /**
-   * Resolve the character manager service on demand.
-   */
-  private function getCharacterManager(): CharacterManager {
-    /** @var \Drupal\dungeoncrawler_content\Service\CharacterManager $character_manager */
-    $character_manager = \Drupal::service('dungeoncrawler_content.character_manager');
-    return $character_manager;
   }
 
   /**

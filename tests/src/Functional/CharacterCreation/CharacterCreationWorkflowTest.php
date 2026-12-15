@@ -3,7 +3,6 @@
 namespace Drupal\Tests\dungeoncrawler_content\Functional\CharacterCreation;
 
 use Drupal\Core\Url;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\Tests\BrowserTestBase;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 

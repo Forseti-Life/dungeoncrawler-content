@@ -22,7 +22,7 @@ class RoomEditorService {
   use CanonicalPublicationReplayTrait;
 
 
-  private const TERRAIN_TYPES = [
+  public const TERRAIN_TYPES = [
     'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand', 'snow',
     'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
     'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'stairs',
@@ -43,7 +43,7 @@ class RoomEditorService {
 
   private const MAX_PLACEMENTS = 2500;
 
-  private const LIGHTING_LEVELS = ['bright_light', 'dim_light', 'darkness', 'magical_darkness'];
+  public const LIGHTING_LEVELS = ['bright_light', 'dim_light', 'darkness', 'magical_darkness'];
 
   private const ROOM_TYPES = [
     'corridor', 'chamber', 'cavern', 'hall', 'shrine', 'vault', 'lair', 'nest',
@@ -1856,6 +1856,10 @@ class RoomEditorService {
         $room['hexes'][] = $hex;
         break;
 
+      case 'trim_to_room':
+        $room = $this->trimRoomToAuthoredHexes($room);
+        break;
+
       case 'set_district_footprint':
         $origin = $payload['h3_origin'] ?? NULL;
         $terrain = $payload['terrain_type'] ?? NULL;
@@ -2071,6 +2075,7 @@ class RoomEditorService {
 
       case 'set_hex_terrain':
       case 'set_hex_elevation':
+      case 'set_hex_properties':
         $q = (int) ($payload['hex']['q'] ?? PHP_INT_MAX);
         $r = (int) ($payload['hex']['r'] ?? PHP_INT_MAX);
         $index = $this->findHexIndex($room, $q, $r);
@@ -2089,12 +2094,18 @@ class RoomEditorService {
             $room['hexes'][$index]['floor_bottom_elevation_ft'] ??= $room['hexes'][$index]['elevation_ft'];
           }
         }
-        else {
+        elseif ($type === 'set_hex_elevation') {
           if (!isset($payload['elevation_ft'])
             || !is_int($payload['elevation_ft'])
-            || $payload['elevation_ft'] < -50
-            || $payload['elevation_ft'] > 200) {
+            || $payload['elevation_ft'] < -20
+            || $payload['elevation_ft'] > 20) {
             throw new \InvalidArgumentException('hex_elevation_invalid');
+          }
+          if (array_key_exists('floor_bottom_elevation_ft', $payload)
+            && (!is_int($payload['floor_bottom_elevation_ft'])
+              || $payload['floor_bottom_elevation_ft'] < -20
+              || $payload['floor_bottom_elevation_ft'] > 20)) {
+            throw new \InvalidArgumentException('hex_floor_bottom_elevation_invalid');
           }
           $room['hexes'][$index]['elevation_ft'] = $payload['elevation_ft'];
           if (!in_array($room['hexes'][$index]['terrain_type'], self::FLOORLESS_TERRAINS, TRUE)) {
@@ -2107,6 +2118,48 @@ class RoomEditorService {
             else {
               $room['hexes'][$index]['floor_bottom_elevation_ft'] = $payload['elevation_ft'];
             }
+            if (!is_int($room['hexes'][$index]['floor_bottom_elevation_ft'])
+              || $room['hexes'][$index]['floor_bottom_elevation_ft'] < -20
+              || $room['hexes'][$index]['floor_bottom_elevation_ft'] > 20) {
+              throw new \InvalidArgumentException('hex_floor_bottom_elevation_invalid');
+            }
+          }
+        }
+        else {
+          $changes = $payload['changes'] ?? NULL;
+          if (!is_array($changes) || $changes === [] || array_is_list($changes)) {
+            throw new \InvalidArgumentException('hex_properties_invalid');
+          }
+          $unknown = array_diff(array_keys($changes), ['terrain_type', 'elevation_ft', 'lighting']);
+          if ($unknown !== []) {
+            throw new \InvalidArgumentException('hex_property_unsupported:' . reset($unknown));
+          }
+          if (array_key_exists('terrain_type', $changes)) {
+            if (!is_string($changes['terrain_type']) || !in_array($changes['terrain_type'], self::TERRAIN_TYPES, TRUE)) {
+              throw new \InvalidArgumentException('terrain_type_invalid');
+            }
+            $room['hexes'][$index]['terrain_type'] = $changes['terrain_type'];
+            if (in_array($changes['terrain_type'], self::FLOORLESS_TERRAINS, TRUE)) {
+              unset($room['hexes'][$index]['floor_bottom_elevation_ft']);
+            }
+          }
+          if (array_key_exists('elevation_ft', $changes)) {
+            if (!is_int($changes['elevation_ft']) || $changes['elevation_ft'] < -20 || $changes['elevation_ft'] > 20) {
+              throw new \InvalidArgumentException('hex_elevation_invalid');
+            }
+            $room['hexes'][$index]['elevation_ft'] = $changes['elevation_ft'];
+            if (!in_array($room['hexes'][$index]['terrain_type'], self::FLOORLESS_TERRAINS, TRUE)) {
+              $room['hexes'][$index]['floor_bottom_elevation_ft'] = $changes['elevation_ft'];
+            }
+            else {
+              unset($room['hexes'][$index]['floor_bottom_elevation_ft']);
+            }
+          }
+          if (array_key_exists('lighting', $changes)) {
+            if (!is_string($changes['lighting']) || !in_array($changes['lighting'], self::LIGHTING_LEVELS, TRUE)) {
+              throw new \InvalidArgumentException('hex_lighting_invalid');
+            }
+            $room['hexes'][$index]['lighting'] = $changes['lighting'];
           }
         }
         break;
@@ -2138,6 +2191,10 @@ class RoomEditorService {
         if ($this->findPlacementIndex($room, $instance_id) !== NULL) {
           throw new \DomainException('instance_id_already_exists');
         }
+        $placement_elevation = $payload['elevation_ft'] ?? 0;
+        if (!is_int($placement_elevation) || $placement_elevation < -20 || $placement_elevation > 20) {
+          throw new \InvalidArgumentException('placement_elevation_invalid');
+        }
         $candidate = [
           'schema_version' => 'room-placement-v1',
           'instance_id' => $instance_id,
@@ -2150,7 +2207,7 @@ class RoomEditorService {
           'anchor_hex' => ['q' => $q, 'r' => $r],
           'footprint' => $this->definitionFootprint($definition),
           'facing' => max(0, min(5, (int) ($payload['facing'] ?? 0))),
-          'elevation_ft' => max(-50, min(200, (int) ($payload['elevation_ft'] ?? 0))),
+          'elevation_ft' => $placement_elevation,
           'state_defaults' => [],
           'overrides' => is_array($payload['overrides'] ?? NULL) ? $payload['overrides'] : [],
         ];
@@ -2529,8 +2586,8 @@ class RoomEditorService {
       if (!in_array($hex['terrain_type'] ?? NULL, self::TERRAIN_TYPES, TRUE)) {
         $errors[] = $this->finding('terrain_type_invalid', "/hexes/{$index}/terrain_type", 'Hex terrain type is not canonical.');
       }
-      if (!is_int($hex['elevation_ft'] ?? NULL) || $hex['elevation_ft'] < -50 || $hex['elevation_ft'] > 200) {
-        $errors[] = $this->finding('hex_elevation_invalid', "/hexes/{$index}/elevation_ft", 'Hex elevation must be an integer from -50 through 200 feet.');
+      if (!is_int($hex['elevation_ft'] ?? NULL) || $hex['elevation_ft'] < -20 || $hex['elevation_ft'] > 20) {
+        $errors[] = $this->finding('hex_elevation_invalid', "/hexes/{$index}/elevation_ft", 'Hex elevation must be an integer from -20 through 20 feet.');
       }
       if (isset($hex['lighting']) && !in_array($hex['lighting'], self::LIGHTING_LEVELS, TRUE)) {
         $errors[] = $this->finding('hex_lighting_invalid', "/hexes/{$index}/lighting", 'Hex lighting is not canonical.');
@@ -2556,8 +2613,8 @@ class RoomEditorService {
       if (!is_int($placement['facing'] ?? NULL) || $placement['facing'] < 0 || $placement['facing'] > 5) {
         $errors[] = $this->finding('placement_facing_invalid', "/placements/{$index}/facing", 'Placement facing must be an integer from 0 through 5.');
       }
-      if (!is_int($placement['elevation_ft'] ?? NULL) || $placement['elevation_ft'] < -50 || $placement['elevation_ft'] > 200) {
-        $errors[] = $this->finding('placement_elevation_invalid', "/placements/{$index}/elevation_ft", 'Placement elevation must be an integer from -50 through 200 feet.');
+      if (!is_int($placement['elevation_ft'] ?? NULL) || $placement['elevation_ft'] < -20 || $placement['elevation_ft'] > 20) {
+        $errors[] = $this->finding('placement_elevation_invalid', "/placements/{$index}/elevation_ft", 'Placement elevation must be an integer from -20 through 20 feet.');
       }
       if (!is_array($placement['footprint'] ?? NULL)
         || count($placement['footprint'] ?? []) < 1
@@ -2813,12 +2870,21 @@ class RoomEditorService {
   }
 
   private function blankRoom(): array {
+    $anchor = H3SpatialHelper::latLngToH3Index(0.0, 0.0, H3SpatialHelper::TACTICAL_RESOLUTION);
     $hexes = [];
-    for ($q = -2; $q <= 2; $q++) {
-      for ($r = max(-2, -$q - 2); $r <= min(2, -$q + 2); $r++) {
-        $hexes[] = ['q' => $q, 'r' => $r, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'];
-      }
+    foreach (H3SpatialHelper::districtTacticalCells($anchor) as $cell) {
+      $offset = H3SpatialHelper::h3CellOffset($anchor, $cell);
+      $hexes[] = [
+        'q' => (int) $offset['q'],
+        'r' => (int) $offset['r'],
+        'terrain_type' => 'stone_floor',
+        'elevation_ft' => 0,
+        'lighting' => 'bright_light',
+      ];
     }
+
+    usort($hexes, static fn(array $a, array $b): int => [$a['q'], $a['r']] <=> [$b['q'], $b['r']]);
+    $entry_hex = $hexes[0];
     return [
       'schema_version' => 'canonical-room-v1',
       'room_id' => 'new-room-' . substr($this->uuid->generate(), 0, 8),
@@ -2831,7 +2897,7 @@ class RoomEditorService {
       'lighting' => ['level' => 'bright_light', 'light_sources' => []],
       'entry_ports' => [[
         'port_id' => 'entry-1',
-        'hex' => ['q' => -2, 'r' => 0],
+        'hex' => ['q' => $entry_hex['q'], 'r' => $entry_hex['r']],
         'edge' => 3,
         'label' => 'Default entry',
         'arrival_facing' => 0,
@@ -2844,6 +2910,131 @@ class RoomEditorService {
       'gameplay_defaults' => ['safe_for_rest' => FALSE, 'visibility' => 'visible'],
       'metadata' => ['tags' => [], 'provenance' => ['source' => 'room_editor']],
     ];
+  }
+
+  /**
+   * Removes untouched template ground while retaining a valid, connected room.
+   */
+  private function trimRoomToAuthoredHexes(array $room): array {
+    $all = [];
+    foreach ((array) ($room['hexes'] ?? []) as $hex) {
+      if (is_array($hex) && is_int($hex['q'] ?? NULL) && is_int($hex['r'] ?? NULL)) {
+        $all[RoomPlacementTransformer::hexKey($hex)] = $hex;
+      }
+    }
+    if ($all === []) {
+      throw new \DomainException('room_trim_no_hexes');
+    }
+    $keep = [];
+    $mark = static function (array $hex) use (&$keep): void {
+      $keep[RoomPlacementTransformer::hexKey($hex)] = TRUE;
+    };
+    foreach ($all as $key => $hex) {
+      if (($hex['terrain_type'] ?? 'stone_floor') !== 'stone_floor'
+        || (int) ($hex['elevation_ft'] ?? 0) !== 0
+        || ($hex['lighting'] ?? 'bright_light') !== 'bright_light') {
+        $keep[$key] = TRUE;
+      }
+    }
+    foreach (array_merge((array) ($room['entry_ports'] ?? []), (array) ($room['exit_ports'] ?? [])) as $port) {
+      if (is_array($port['hex'] ?? NULL)) {
+        $mark($port['hex']);
+      }
+    }
+    foreach ((array) ($room['placements'] ?? []) as $placement) {
+      foreach (PlacementRules::placementHexes($placement) as $hex) {
+        $mark($hex);
+      }
+    }
+    if ($keep === []) {
+      $mark(reset($all));
+    }
+
+    $connected = [array_key_first($keep) => TRUE];
+    foreach (array_keys($keep) as $target) {
+      if (isset($connected[$target])) {
+        continue;
+      }
+      $path = $this->shortestRoomHexPath($target, $connected, $all);
+      if ($path === []) {
+        throw new \DomainException('room_trim_disconnected:' . $target);
+      }
+      foreach ($path as $key) {
+        $connected[$key] = TRUE;
+        $keep[$key] = TRUE;
+      }
+    }
+
+    $queue = new \SplQueue();
+    $seen = $keep;
+    foreach (array_keys($keep) as $key) {
+      $queue->enqueue($key);
+    }
+    while (count($keep) < 16 && !$queue->isEmpty()) {
+      $key = $queue->dequeue();
+      $hex = $all[$key] ?? NULL;
+      if (!is_array($hex)) {
+        continue;
+      }
+      for ($edge = 0; $edge < RoomPlacementTransformer::EDGE_COUNT; $edge++) {
+        $neighbor = RoomPlacementTransformer::neighbor($hex, $edge);
+        $neighbor_key = RoomPlacementTransformer::hexKey($neighbor);
+        if (!isset($all[$neighbor_key]) || isset($seen[$neighbor_key])) {
+          continue;
+        }
+        $seen[$neighbor_key] = TRUE;
+        $keep[$neighbor_key] = TRUE;
+        $queue->enqueue($neighbor_key);
+        if (count($keep) >= 16) {
+          break;
+        }
+      }
+    }
+    $room['hexes'] = array_values(array_filter(
+      (array) ($room['hexes'] ?? []),
+      static fn(array $hex): bool => isset($keep[RoomPlacementTransformer::hexKey($hex)]),
+    ));
+    return $room;
+  }
+
+  /**
+   * @return list<string>
+   */
+  private function shortestRoomHexPath(string $target, array $connected, array $all): array {
+    $queue = new \SplQueue();
+    $queue->enqueue($target);
+    $previous = [$target => NULL];
+    $found = NULL;
+    while (!$queue->isEmpty()) {
+      $key = $queue->dequeue();
+      if (isset($connected[$key])) {
+        $found = $key;
+        break;
+      }
+      $hex = $all[$key] ?? NULL;
+      if (!is_array($hex)) {
+        continue;
+      }
+      for ($edge = 0; $edge < RoomPlacementTransformer::EDGE_COUNT; $edge++) {
+        $next = RoomPlacementTransformer::hexKey(RoomPlacementTransformer::neighbor($hex, $edge));
+        if (!isset($all[$next]) || array_key_exists($next, $previous)) {
+          continue;
+        }
+        $previous[$next] = $key;
+        $queue->enqueue($next);
+      }
+    }
+    if ($found === NULL) {
+      return [];
+    }
+    $path = [];
+    for ($key = $target; $key !== NULL; $key = $previous[$key]) {
+      $path[] = $key;
+      if ($key === $found) {
+        break;
+      }
+    }
+    return array_reverse($path);
   }
 
   private function normalizeLegacyRoom(array $row): array {
@@ -2956,6 +3147,18 @@ class RoomEditorService {
    * Returns the currently published canonical aggregate for one room.
    */
   public function publishedRoom(string $room_id): ?array {
+    $version_id = $this->publishedRoomVersionId($room_id);
+    if ($version_id === NULL) {
+      return NULL;
+    }
+    $room = $this->loadPublishedPayload($version_id);
+    if ($room === NULL || ($room['room_id'] ?? NULL) !== $room_id) {
+      throw new \RuntimeException('published_room_version_mismatch:' . $room_id);
+    }
+    return $room;
+  }
+
+  public function publishedRoomVersionId(string $room_id): ?string {
     if ($room_id === '') {
       throw new \InvalidArgumentException('room_id_required');
     }
@@ -2975,11 +3178,7 @@ class RoomEditorService {
     if ($version_id === NULL || $version_id === '') {
       return NULL;
     }
-    $room = $this->loadPublishedPayload((string) $version_id);
-    if ($room === NULL || ($room['room_id'] ?? NULL) !== $room_id) {
-      throw new \RuntimeException('published_room_version_mismatch:' . $room_id);
-    }
-    return $room;
+    return (string) $version_id;
   }
 
   /**
@@ -3196,11 +3395,15 @@ class RoomEditorService {
     if (!is_array($hex) || !isset($hex['q'], $hex['r'])) {
       throw new \InvalidArgumentException('hex_invalid');
     }
+    $elevation = $hex['elevation_ft'] ?? 0;
+    if (!is_int($elevation) || $elevation < -20 || $elevation > 20) {
+      throw new \InvalidArgumentException('hex_elevation_invalid');
+    }
     $normalized = [
       'q' => max(-1000, min(1000, (int) $hex['q'])),
       'r' => max(-1000, min(1000, (int) $hex['r'])),
       'terrain_type' => (string) ($hex['terrain_type'] ?? 'stone_floor'),
-      'elevation_ft' => max(-50, min(200, (int) ($hex['elevation_ft'] ?? 0))),
+      'elevation_ft' => $elevation,
       'lighting' => (string) ($hex['lighting'] ?? 'bright_light'),
     ];
     foreach ([
@@ -3510,6 +3713,10 @@ class RoomEditorService {
       $q = $item['anchor_hex']['q'];
       $r = $item['anchor_hex']['r'];
       $facing = max(0, min(5, (int) ($item['facing'] ?? 0)));
+      $elevation = $item['elevation_ft'] ?? 0;
+      if (!is_int($elevation) || $elevation < -20 || $elevation > 20) {
+        throw new \InvalidArgumentException('bulk_item_elevation_invalid');
+      }
       $candidate = [
         'definition_ref' => $definitions[$cache_key],
         'anchor_hex' => ['q' => $q, 'r' => $r],
@@ -3533,7 +3740,7 @@ class RoomEditorService {
           'anchor_hex' => ['q' => $q, 'r' => $r],
           'footprint' => $candidate['footprint'],
           'facing' => $facing,
-          'elevation_ft' => max(-50, min(200, (int) ($item['elevation_ft'] ?? 0))),
+          'elevation_ft' => $elevation,
           'state_defaults' => [],
           'overrides' => is_array($item['overrides'] ?? NULL) ? $item['overrides'] : [],
         ];

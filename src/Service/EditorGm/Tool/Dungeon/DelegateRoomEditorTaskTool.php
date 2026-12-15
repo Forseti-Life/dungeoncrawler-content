@@ -16,13 +16,13 @@ final class DelegateRoomEditorTaskTool implements EditorGmToolInterface {
     return new EditorGmToolDefinition(
       'delegate_room_editor_task',
       EditorGmToolDefinition::FAMILY_EXECUTION,
-      'Delegate one authorized room creation, edit and publication to the Room Editor GM. The Dungeon GM receives the published room result; it does not edit room data.',
+      'Delegate one authorized room creation, room edit, actor placement, item placement, obstacle placement, or publication to the Room Editor GM. Search the catalog first and pass exact definition IDs in the task. The District GM receives the published room result; it never mutates room contents directly.',
       TRUE,
       'EditorGmHarnessService cross-surface delegation to RoomEditorGmService',
       [
         EditorGmToolDefinition::argument('room_id', 'string', FALSE, 'Existing room ID or authoritative missing room ID. Omit for a newly named room; the Room Editor GM assigns its canonical identity.'),
         EditorGmToolDefinition::argument('name', 'string', TRUE, 'Human-readable room name used only if the room does not exist.'),
-        EditorGmToolDefinition::argument('task', 'string', TRUE, 'Complete authorized creation/edit/publication request for the Room Editor GM, including predecessor room and placement/link intent.'),
+        EditorGmToolDefinition::argument('task', 'string', TRUE, 'Complete authorized creation/edit/publication request, including exact room IDs, catalog definition IDs, actor/item/object placement intent, predecessor room, and placement/link intent.'),
       ],
     );
   }

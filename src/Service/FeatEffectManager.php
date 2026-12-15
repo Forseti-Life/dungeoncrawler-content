@@ -931,7 +931,7 @@ class FeatEffectManager {
 
         case 'advanced-school-spell':
           $school_id = $this->resolveWizardSchoolId($character_data);
-          $school_data = $school_id !== '' ? (CharacterManager::ARCANE_SCHOOLS[$school_id] ?? NULL) : NULL;
+          $school_data = $school_id !== '' ? (CharacterRulesCatalog::ARCANE_SCHOOLS[$school_id] ?? NULL) : NULL;
           $advanced_focus_spell = is_array($school_data)
             ? (string) ($school_data['focus_spells'][1] ?? $school_data['school_spells'][1] ?? '')
             : '';
@@ -1023,7 +1023,7 @@ class FeatEffectManager {
 
         case 'universal-versatility':
           $school_ids = array_values(array_filter(
-            array_keys(CharacterManager::ARCANE_SCHOOLS),
+            array_keys(CharacterRulesCatalog::ARCANE_SCHOOLS),
             static fn(string $school_id): bool => $school_id !== 'universalist'
           ));
           $effects['feat_overrides']['universal-versatility'] = [
@@ -3650,7 +3650,7 @@ class FeatEffectManager {
 
         case 'weapon-proficiency':
           $prior_weapon_proficiency_count = count(array_keys($effects['applied_feats'], 'weapon-proficiency', TRUE));
-          $grant_state = CharacterManager::resolveWeaponProficiencyGrant($character_data, $prior_weapon_proficiency_count);
+          $grant_state = CharacterRulesCatalog::resolveWeaponProficiencyGrant($character_data, $prior_weapon_proficiency_count);
           if (($grant_state['mode'] ?? '') === 'category_upgrade') {
             $granted_target = (string) ($grant_state['granted_target'] ?? 'martial');
             $this->addProficiencyGrant($effects, 'weapon', $granted_target, 'trained');
@@ -4051,7 +4051,7 @@ class FeatEffectManager {
           $selected_bloodline = $selected_bloodline !== NULL ? strtolower(trim($selected_bloodline)) : NULL;
           $selected_bloodline_metadata = $this->resolveSorcererBloodlineMetadataForId($selected_bloodline);
           $bloodline_label = $selected_bloodline_metadata['label'] ?? NULL;
-          if ($selected_spell === NULL || $selected_spell === '' || $selected_bloodline === NULL || !isset(CharacterManager::SORCERER_BLOODLINES[$selected_bloodline])) {
+          if ($selected_spell === NULL || $selected_spell === '' || $selected_bloodline === NULL || !isset(CharacterRulesCatalog::SORCERER_BLOODLINES[$selected_bloodline])) {
             $this->addSelectionGrant(
               $effects,
               'crossblooded-evolution',
@@ -5719,10 +5719,10 @@ class FeatEffectManager {
           $crafting_specialty = $this->resolveFeatSelectionValue($character_data, 'specialty-crafting', ['specialty', 'selected_specialty']);
           $this->addSelectionGrant($effects, 'specialty-crafting', 'specialty_crafting_choice', 1, 'Select a crafting specialty.');
           $crafting_rank_str = strtolower((string) ($character_data['skills']['Crafting'] ?? $character_data['skills']['crafting'] ?? 'trained'));
-          $crafting_rank_int = CharacterManager::PROFICIENCY_RANK_ORDER[$crafting_rank_str] ?? 1;
-          $crafting_bonus = ($crafting_rank_int >= CharacterManager::PROFICIENCY_RANK_ORDER['master']) ? 2 : 1;
+          $crafting_rank_int = CraftingService::PROFICIENCY_RANK_ORDER[$crafting_rank_str] ?? 1;
+          $crafting_bonus = ($crafting_rank_int >= CraftingService::PROFICIENCY_RANK_ORDER['master']) ? 2 : 1;
           $this->addConditionalSkillModifier($effects, 'Crafting', $crafting_bonus, 'Specialty Crafting circumstance bonus (rank-scaled)');
-          if ($crafting_rank_int < CharacterManager::PROFICIENCY_RANK_ORDER['master']) {
+          if ($crafting_rank_int < CraftingService::PROFICIENCY_RANK_ORDER['master']) {
             $effects['feat_overrides']['specialty-crafting_master_tier_pending'] = TRUE;
           }
           $effects['conditional_modifiers']['skills'][] = [
@@ -5767,10 +5767,10 @@ class FeatEffectManager {
           $performance_specialty = $this->resolveFeatSelectionValue($character_data, 'virtuosic-performer', ['specialty', 'selected_specialty']);
           $this->addSelectionGrant($effects, 'virtuosic-performer', 'performance_specialty_choice', 1, 'Select a favored performance specialty.');
           $perf_rank_str = strtolower((string) ($character_data['skills']['Performance'] ?? $character_data['skills']['performance'] ?? 'trained'));
-          $perf_rank_int = CharacterManager::PROFICIENCY_RANK_ORDER[$perf_rank_str] ?? 1;
-          $perf_bonus = ($perf_rank_int >= CharacterManager::PROFICIENCY_RANK_ORDER['master']) ? 2 : 1;
+          $perf_rank_int = CraftingService::PROFICIENCY_RANK_ORDER[$perf_rank_str] ?? 1;
+          $perf_bonus = ($perf_rank_int >= CraftingService::PROFICIENCY_RANK_ORDER['master']) ? 2 : 1;
           $this->addConditionalSkillModifier($effects, 'Performance', $perf_bonus, 'Virtuosic Performer circumstance bonus (rank-scaled)');
-          if ($perf_rank_int < CharacterManager::PROFICIENCY_RANK_ORDER['master']) {
+          if ($perf_rank_int < CraftingService::PROFICIENCY_RANK_ORDER['master']) {
             $effects['feat_overrides']['virtuosic-performer_master_tier_pending'] = TRUE;
           }
           $effects['notes'][] = 'Virtuosic Performer: +' . $perf_bonus . ' circumstance bonus applied'
@@ -6854,7 +6854,7 @@ class FeatEffectManager {
       ?? ''
     )));
 
-    if ($bloodline === '' || !isset(CharacterManager::SORCERER_BLOODLINES[$bloodline])) {
+    if ($bloodline === '' || !isset(CharacterRulesCatalog::SORCERER_BLOODLINES[$bloodline])) {
       return NULL;
     }
 
@@ -6921,7 +6921,7 @@ class FeatEffectManager {
       return NULL;
     }
 
-    $metadata = CharacterManager::SORCERER_BLOODLINES[$bloodline];
+    $metadata = CharacterRulesCatalog::SORCERER_BLOODLINES[$bloodline];
     $subtype = $this->resolveSorcererBloodlineSubtype($character_data, $metadata);
 
     return $this->resolveSorcererBloodlineMetadataForId($bloodline, $subtype);
@@ -6933,11 +6933,11 @@ class FeatEffectManager {
    * @return array<string,mixed>|null
    */
   private function resolveSorcererBloodlineMetadataForId(?string $bloodline, ?string $subtype = NULL): ?array {
-    if ($bloodline === NULL || !isset(CharacterManager::SORCERER_BLOODLINES[$bloodline])) {
+    if ($bloodline === NULL || !isset(CharacterRulesCatalog::SORCERER_BLOODLINES[$bloodline])) {
       return NULL;
     }
 
-    $metadata = CharacterManager::SORCERER_BLOODLINES[$bloodline];
+    $metadata = CharacterRulesCatalog::SORCERER_BLOODLINES[$bloodline];
     $granted_spells = (array) ($metadata['granted_spells'] ?? []);
 
     if ($subtype !== NULL && isset($metadata['granted_spells_by_subtype'][$subtype])) {
@@ -7352,7 +7352,7 @@ class FeatEffectManager {
   private function resolveEligibleImprobableElixirPotions(): array {
     $eligible = [];
 
-    foreach (CharacterManager::MAGICAL_GEAR_CATALOG as $item_id => $item) {
+    foreach (EquipmentCatalogService::MAGICAL_GEAR_CATALOG as $item_id => $item) {
       $type = strtolower((string) ($item['type'] ?? ''));
       $item_level = isset($item['level']) ? (int) $item['level'] : NULL;
       if ($type !== 'potion' || ($item_level !== NULL && $item_level > 9)) {
@@ -7367,7 +7367,7 @@ class FeatEffectManager {
         'converted_item_type' => 'elixir',
         'formula_source' => 'improbable-elixirs',
         'display_category' => 'alchemical_elixir_via_potion_formula',
-        'source_catalog' => 'character_manager_magic_gear',
+        'source_catalog' => 'equipment_catalog_magic_gear',
         'requires_catalog_level_confirmation' => FALSE,
       ];
     }
@@ -7458,7 +7458,7 @@ class FeatEffectManager {
    * @return array<string,array<string,string>>
    */
   private function resolveEldritchTricksterDedicationOptions(): array {
-    return CharacterManager::getSpellcastingMulticlassDedicationOptions();
+    return SpellCatalogService::getSpellcastingMulticlassDedicationOptions();
   }
 
   /**

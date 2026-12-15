@@ -87,6 +87,24 @@ class SensoryPerceptionServiceTest extends UnitTestCase {
     );
   }
 
+  public function testPhysicalChatAudienceIsNotLimitedByRoomLabel(): void {
+    $service = new SensoryPerceptionService();
+    $speaker = $this->sensoryChatActor('pc-1', 42, 0);
+    $listener = $this->sensoryChatActor('npc-near', 0, 1);
+    $listener['placement']['room_id'] = 'another-authoring-room';
+
+    $scope = $service->captureRoomChatScope(
+      'pc-1',
+      $speaker,
+      $this->sensoryChatRoom(),
+      [$speaker, $listener],
+    );
+
+    $this->assertContains('npc-near', $scope['audience_actor_ids']);
+    $this->assertSame('room-1', $scope['location_scope_id']);
+    $this->assertArrayNotHasKey('room_id', $scope);
+  }
+
   public function testRoomChatWithoutStoredScopeHardFails(): void {
     $this->expectException(\UnexpectedValueException::class);
     $this->expectExceptionMessage('room_chat_sensory_scope_missing');

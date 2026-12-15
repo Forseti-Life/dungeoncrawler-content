@@ -8,6 +8,8 @@ use Drupal\Core\Form\ConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Core\Url;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -20,12 +22,16 @@ class CharacterArchiveForm extends ConfirmFormBase {
   protected Connection $database;
   protected TimeInterface $time;
   protected AccountProxyInterface $currentUser;
+  protected CharacterRepository $characterRepository;
+  protected ActorCommandProcessor $actorCommands;
   protected ?object $character = NULL;
 
-  public function __construct(Connection $database, TimeInterface $time, AccountProxyInterface $current_user) {
+  public function __construct(Connection $database, TimeInterface $time, AccountProxyInterface $current_user, CharacterRepository $character_repository, ActorCommandProcessor $actor_commands) {
     $this->database = $database;
     $this->time = $time;
     $this->currentUser = $current_user;
+    $this->characterRepository = $character_repository;
+    $this->actorCommands = $actor_commands;
   }
 
   /**
@@ -36,6 +42,8 @@ class CharacterArchiveForm extends ConfirmFormBase {
       $container->get('database'),
       $container->get('datetime.time'),
       $container->get('current_user'),
+      $container->get('dungeoncrawler_content.character_repository'),
+      $container->get('dungeoncrawler_content.actor_command_processor'),
     );
   }
 
@@ -89,11 +97,7 @@ class CharacterArchiveForm extends ConfirmFormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state, ?int $character_id = NULL) {
-    $this->character = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'uuid', 'name', 'uid', 'status', 'campaign_id', 'lifecycle_state', 'version'])
-      ->condition('id', (int) $character_id)
-      ->execute()
-      ->fetchObject() ?: NULL;
+    $this->character = $this->characterRepository->loadCharacter((int) $character_id);
 
     if (!$this->character) {
       throw new NotFoundHttpException();
@@ -123,7 +127,7 @@ class CharacterArchiveForm extends ConfirmFormBase {
     }
 
     $campaign_id = (int) $this->character->campaign_id;
-    $receipt = \Drupal::service('dungeoncrawler_content.character_manager')->executeActorCommand([
+    $receipt = $this->actorCommands->execute([
       'contract_version' => 'actor-command-v1',
       'command_id' => \Drupal::service('uuid')->generate(),
       'target' => ['actor_uuid' => $this->character->uuid] + ($campaign_id > 0
@@ -132,7 +136,7 @@ class CharacterArchiveForm extends ConfirmFormBase {
       'type' => 'actor.archive',
       'base_revision' => (int) $this->character->version,
       'payload' => [],
-    ]);
+    ], $this->currentUser);
     if (empty($receipt['committed'])) {
       $this->messenger()->addError($this->t('%name was not archived: @reason', [
         '%name' => $this->character->name,

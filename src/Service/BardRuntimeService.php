@@ -9,6 +9,60 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 final class BardRuntimeService {
 
+  /**
+   * Bard APG composition focus spells (Advanced Player's Guide).
+   *
+   * These are composition spells granted by APG bard feats (e.g., Warrior Muse
+   * and associated feats). All cost 1 Focus Point and are composition spells.
+   * Song of Strength's circumstance bonus does not stack with other circumstance
+   * bonuses to Athletics.
+   */
+  public const BARD_FOCUS_SPELLS = [
+    'hymn-of-healing' => [
+      'id'          => 'hymn-of-healing',
+      'name'        => 'Hymn of Healing',
+      'type'        => 'composition',
+      'action_cost' => 2,
+      'fp_cost'     => 1,
+      'sustain'     => TRUE,
+      'traits'      => ['Composition', 'Focus', 'Healing', 'Occult'],
+      'healing'     => ['per_round' => '2 HP', 'heighten_scaling' => TRUE],
+      'description' => 'A sustained composition focus spell. Heals 2 HP per round while sustained. Scales with spell heightening (additional HP per rank above base).',
+    ],
+    'song-of-strength' => [
+      'id'          => 'song-of-strength',
+      'name'        => 'Song of Strength',
+      'type'        => 'composition',
+      'action_cost' => 2,
+      'fp_cost'     => 1,
+      'traits'      => ['Composition', 'Emotion', 'Enchantment', 'Focus', 'Mental', 'Occult'],
+      'bonus'       => [
+        'type'       => 'circumstance',
+        'stat'       => 'Athletics',
+        'value'      => 2,
+        'stacking'   => FALSE,
+        'stack_note' => 'Circumstance bonus — does not stack with other circumstance bonuses to Athletics.',
+      ],
+      'description' => 'Grants all allies in the area a +2 circumstance bonus to Athletics checks for the duration. Circumstance bonuses do not stack.',
+    ],
+    'gravity-weapon' => [
+      'id'          => 'gravity-weapon',
+      'name'        => 'Gravity Weapon',
+      'type'        => 'composition',
+      'action_cost' => 1,
+      'fp_cost'     => 1,
+      'traits'      => ['Composition', 'Focus', 'Occult', 'Transmutation'],
+      'bonus'       => [
+        'type'              => 'status',
+        'stat'              => 'weapon damage',
+        'value_source'      => 'number_of_weapon_damage_dice',
+        'value_note'        => 'Status bonus to damage = number of weapon damage dice (e.g., a 2d6 weapon grants +2). Doubles vs. Large or larger targets (+4 in that case).',
+        'doubles_vs_large'  => TRUE,
+      ],
+      'description' => 'A status bonus to damage equal to the weapon\'s damage dice count. Doubles against Large or larger targets. Damage-dice count sourced from the weapon\'s damage dice (a 2d6 weapon grants +2; vs. Large+ grants +4).',
+    ],
+  ];
+
   public const MUSES = ['enigma', 'maestro', 'polymath'];
 
   public function __construct(

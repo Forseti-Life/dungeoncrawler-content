@@ -30,6 +30,36 @@ use Drupal\Tests\UnitTestCase;
  */
 class StorylineGmGuidanceTest extends UnitTestCase {
 
+  public function testActorOptOutRemovesOnlyBlankUnreferencedPlaceholders(): void {
+    $this->assertTrue(EditorGmIntentParser::isNoActorRequiredDirective('None, no actor is required for this storyline.'));
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod(EditorGmIntentParser::class, 'storylineNoActorIntent');
+    $snapshot = [
+      'draft' => ['revision' => 25],
+      'storyline' => [
+        'process_flow' => [
+          'narrative_architecture' => ['deferred_checks' => ['content_conflicts']],
+        ],
+        'objects' => [
+          'actors' => ['generation_specs' => [[
+            'actor_id' => 'actor-1',
+            'contact_id' => 'contact-actor-1',
+            'attitude' => 'indifferent',
+            'chapter_id' => 'storyline-chapter',
+          ]]],
+        ],
+      ],
+    ];
+
+    $intent = $method->invoke($parser, 'No actor required.', $snapshot);
+    $this->assertSame('plan_storyline_draft_operations', $intent['tool_name']);
+    $this->assertSame('remove', $intent['arguments']['operations'][0]['type']);
+    $this->assertContains('content_actors', $intent['arguments']['operations'][1]['value']);
+
+    $snapshot['storyline']['objects']['actors']['generation_specs'][0]['role'] = 'quest giver';
+    $this->assertNull($method->invoke($parser, 'No actor required.', $snapshot));
+  }
+
   public function testDistrictTopologyGuidanceDoesNotRequireWalkingGateways(): void {
     $contract = CanonicalSiteTopologyContract::describe();
     $this->assertStringContainsString('does not by itself require a separate district', $contract['boundary_rule']);
@@ -68,6 +98,15 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $finalization = $result['authoring_workflow']['finalization']['instructions'];
     $this->assertStringContainsString('not an attested complete set of frozen linked objects', $finalization);
     $this->assertStringContainsString('completion percentage measures authoring', $finalization);
+    $this->assertSame(1, $result['authoring_workflow']['next_step_contract']['maximum_active_questions']);
+    $this->assertSame(
+      StorylineGmWorkService::MAX_OPERATIONS,
+      $result['authoring_workflow']['next_step_contract']['maximum_operations_per_checkpoint'],
+    );
+    $this->assertSame(
+      StorylineGmWorkService::MAX_STEPS,
+      $result['authoring_workflow']['next_step_contract']['maximum_checkpoints_per_plan'],
+    );
     $plan = $planner->execute(['expected_revision' => 1, 'scope' => 'quest_storyline_references'], $context);
     $this->assertTrue($plan['blocked']);
     $this->assertFalse($plan['has_changes']);
@@ -251,6 +290,7 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $parser = $this->parser($intent, function (string $prompt, array $options) {
       $this->assertStringContainsString('"bounded_work_step"', $prompt);
       $this->assertStringContainsString('ONE CHECKPOINTED STORYLINE WORK UNIT', $options['system_prompt']);
+      $this->assertStringContainsString('Use operation type "patch" only for rows inside a schema-declared collection.', $options['system_prompt']);
       // A work unit may only produce one reply shape, for one tool.
       $this->assertSame(['plan_storyline_draft_operations'], array_column(array_column($options['tools'], 'function'), 'name'));
       $this->assertSame(['type' => 'function', 'function' => ['name' => 'plan_storyline_draft_operations']], $options['tool_choice']);
@@ -288,6 +328,19 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $this->assertSame(2, $result['arguments']['step']);
     $this->assertSame(9, $result['arguments']['expected_revision']);
     $this->assertSame('advance', $result['arguments']['action']);
+    $apply_as_you_go = $parser->parse('Apply as you go', [
+      'authoring_workflow' => [
+        'bounded_work' => [
+          'active_work' => [
+            'job_id' => 'verified-job',
+            'expected_revision' => 9,
+            'step' => 2,
+          ],
+        ],
+      ],
+    ], new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL), 'Storyline Builder');
+    $this->assertSame('advance', $apply_as_you_go['arguments']['action']);
+    $this->assertSame('verified-job', $apply_as_you_go['arguments']['job_id']);
     $skip = $parser->parse('Skip this step of the saved work', [
       'authoring_workflow' => ['bounded_work' => ['active_work' => ['job_id' => 'verified-job', 'expected_revision' => 9, 'step' => 2]]],
     ], new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL), 'Storyline Builder');
@@ -460,7 +513,7 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     ], [
       'current_state' => ['missing_content' => ['An ending', 'A cast']],
     ], 'Storyline Builder');
-    $this->assertSame(['Develop the next missing story element: An ending.'], $result['next_steps']);
+    $this->assertSame(['What should be added for "An ending"?'], $result['next_steps']);
     $running = $management->synthesizeDeterministicMutationResponse('apply_storyline_work', [
       'work_progress' => ['step' => 2, 'total_steps' => 5, 'status' => 'running'],
     ], [], 'Storyline Builder');
@@ -491,12 +544,12 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $response = $management->synthesizeDeterministicMutationResponse('apply_storyline_draft_operations', [], [
       'current_state' => ['error_count' => 1, 'warning_count' => 0],
       'validation_summary' => [
-        'errors' => ['objects.rooms.generation_specs[0]: declared dungeon missing canonical contract'],
+        'errors' => ['objects.rooms.generation_specs[0]: declared district missing canonical contract'],
         'warnings' => [],
         'stages' => [[
-          'stage' => 'authored_room_dungeon_bindings',
+          'stage' => 'authored_room_district_bindings',
           'route' => 'dungeon_editor',
-          'errors' => ['objects.rooms.generation_specs[0]: declared dungeon missing canonical contract'],
+          'errors' => ['objects.rooms.generation_specs[0]: declared district missing canonical contract'],
           'warnings' => [],
         ]],
       ],
@@ -828,23 +881,227 @@ class StorylineGmGuidanceTest extends UnitTestCase {
    * Native status recommends one story action, not technical binding chores.
    */
   public function testNativeStatusOwnsHumanScaleGuidance(): void {
-    $this->assertSame(['Have the GM develop the first story character.'], StorylineAuthoringDraftService::recommendNextAuthoringAction([
-      'missing_content' => ['At least one actor binding', 'At least one dungeon binding', 'At least one room binding'],
+    $this->assertSame(['Who is the first story character?'], StorylineAuthoringDraftService::recommendNextAuthoringAction([
+      'missing_content' => ['At least one actor binding', 'At least one district binding', 'At least one room placed in a district'],
     ]));
     foreach ([
-      'At least one institution' => "Have the GM define the story's institutions.",
-      'Every institution has a cast member' => 'Have the GM tie a cast member to each institution.',
-      'Every new cast member is tied to an institution' => "Have the GM tie the cast to the story's institutions.",
+      'At least one institution' => 'Which institution shapes this story?',
+      'Every institution has a cast member' => 'Which cast member belongs to the next institution?',
+      'Every new cast member is tied to an institution' => 'Which institution should this cast member belong to?',
     ] as $missing => $step) {
       $this->assertSame([$step], StorylineAuthoringDraftService::recommendNextAuthoringAction([
         'missing_content' => [$missing, 'Every actor has a current character sheet'],
         'error_count' => 3,
       ]));
     }
-    $this->assertSame(['Have the GM address the next validation finding.'], StorylineAuthoringDraftService::recommendNextAuthoringAction([
+    $this->assertSame(['How should I address the next validation error shown in the worklist?'], StorylineAuthoringDraftService::recommendNextAuthoringAction([
       'error_count' => 28,
       'warning_count' => 10,
     ]));
+  }
+
+  public function testQuestionWorkflowUsesExistingMinimumContentList(): void {
+    $this->assertSame(
+      ['What is the central problem the heroes must solve?'],
+      StorylineAuthoringDraftService::recommendNextAuthoringAction([
+        'missing_content' => ['Description', 'Premise', 'Player hook'],
+      ]),
+    );
+    $this->assertSame(
+      ['What happens in this adventure? Answer in one short paragraph.'],
+      StorylineAuthoringDraftService::recommendNextAuthoringAction([
+        'missing_content' => ['Description', 'Player hook'],
+      ]),
+    );
+  }
+
+  public function testGenericGenerationCommandsAskTheSavedNextQuestion(): void {
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $snapshot = [
+      'current_state' => ['missing_content' => ['Premise', 'Description']],
+      'validation_summary' => ['error_count' => 2, 'warning_count' => 4],
+      'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
+    ];
+    $registry = new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL);
+    foreach (['generate', 'start', 'continue', 'next question'] as $utterance) {
+      $intent = $parser->parse($utterance, $snapshot, $registry, 'Storyline Builder');
+      $this->assertSame('direct_response', $intent['type']);
+      $this->assertSame('status', $intent['focus']);
+    }
+  }
+
+  public function testDistrictQuestionRoutesToWorldEditorSelection(): void {
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $intent = $parser->parse(
+      'Open the world map and select a district.',
+      [
+        'current_state' => ['missing_content' => ['At least one district binding']],
+        'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
+      ],
+      new EditorGmToolRegistry([new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Suite\RouteToEditorTool(
+        $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorSuite\EditorSuiteService::class),
+      )], [], NULL),
+      'Storyline Builder',
+    );
+    $this->assertSame('route_to_editor', $intent['tool_name']);
+    $this->assertSame(['kind' => 'world', 'id' => ''], $intent['arguments']);
+  }
+
+  public function testCurrentDescriptionQuestionAppliesNaturalAnswer(): void {
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $snapshot = [
+      'draft' => ['revision' => 3],
+      'current_state' => ['missing_content' => ['Description', 'Player hook']],
+      'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
+    ];
+    $intent = $parser->parse(
+      'Nothing happens in the adventure except the user gathering stones.',
+      $snapshot,
+      new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL),
+      'Storyline Builder',
+    );
+    $this->assertSame('plan_storyline_draft_operations', $intent['tool_name']);
+    $this->assertTrue($intent['answers_current_question']);
+    $this->assertSame([
+      [
+        'type' => 'set',
+        'path' => '/description',
+        'value' => 'Nothing happens in the adventure except the user gathering stones.',
+      ],
+    ], $intent['arguments']['operations']);
+    $this->assertSame(3, $intent['arguments']['expected_revision']);
+  }
+
+  public function testCurrentSceneQuestionCreatesAndLinksOpeningScene(): void {
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $snapshot = [
+      'draft' => ['revision' => 7],
+      'current_state' => ['missing_content' => ['At least one scene', 'At least one objective']],
+      'storyline' => ['process_flow' => ['tasks' => [[
+        'task_id' => 'available',
+        'chapter_id' => 'storyline-chapter',
+      ]]]],
+      'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
+    ];
+    $intent = $parser->parse(
+      'They wander through the district and collect stones.',
+      $snapshot,
+      new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL),
+      'Storyline Builder',
+    );
+    $this->assertSame('plan_storyline_draft_operations', $intent['tool_name']);
+    $this->assertTrue($intent['answers_current_question']);
+    $this->assertSame('append', $intent['arguments']['operations'][0]['type']);
+    $this->assertSame(
+      'They wander through the district and collect stones.',
+      $intent['arguments']['operations'][0]['value']['summary'],
+    );
+    $this->assertSame(
+      ['$draft_ref' => 'opening-scene.scene_id'],
+      $intent['arguments']['operations'][1]['value']['scene_id'],
+    );
+  }
+
+  public function testOptionalQuestionNamesTheElementAndDefersItDirectly(): void {
+    $state = [
+      'missing_content' => ['At least one branching decision', 'At least one district binding'],
+      'checklist' => [[
+        'id' => 'content_decisions',
+        'label' => 'At least one branching decision',
+        'complete' => FALSE,
+        'deferred' => FALSE,
+      ]],
+    ];
+    $this->assertSame(
+      ['Would you like to add a branching decision, or defer that check because it does not fit this story?'],
+      StorylineAuthoringDraftService::recommendNextAuthoringAction($state),
+    );
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $intent = $parser->parse(
+      'Defer it',
+      [
+        'draft' => ['revision' => 13],
+        'current_state' => $state,
+        'storyline' => ['process_flow' => ['narrative_architecture' => [
+          'deferred_checks' => ['content_conflicts'],
+        ]]],
+        'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
+      ],
+      new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL),
+      'Storyline Builder',
+    );
+    $this->assertTrue($intent['answers_current_question']);
+    $this->assertSame(
+      ['content_conflicts', 'content_decisions'],
+      $intent['arguments']['operations'][0]['value'],
+    );
+  }
+
+  public function testCollectionObjectiveQuestionCreatesItemAndCountedObjective(): void {
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $intent = $parser->parse(
+      'All 7 rocks must be collected and held in inventory.',
+      [
+        'draft' => ['revision' => 8],
+        'current_state' => ['missing_content' => ['At least one objective']],
+        'storyline' => ['process_flow' => ['tasks' => [[
+          'task_id' => 'available',
+          'chapter_id' => 'storyline-chapter',
+          'scene_id' => 'opening-scene',
+        ]]]],
+        'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
+      ],
+      new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL),
+      'Storyline Builder',
+    );
+    $this->assertTrue($intent['answers_current_question']);
+    $this->assertSame('/objects/items/generation_specs', $intent['arguments']['operations'][0]['path']);
+    $this->assertSame('collect', $intent['arguments']['operations'][1]['value']['type']);
+    $this->assertSame('7', $intent['arguments']['operations'][1]['value']['required']);
+    $this->assertSame(
+      ['$draft_ref' => 'quest-collectible.item_id'],
+      $intent['arguments']['operations'][1]['value']['item'],
+    );
+  }
+
+  public function testGenericGenerationStatusResponseIsQuestionFocused(): void {
+    $surface = $this->createMock(EditorGmSurfaceInterface::class);
+    $surface->method('id')->willReturn('storyline_builder');
+    $surface->method('label')->willReturn('Storyline Builder');
+    $harness = new EditorGmHarnessService(
+      [$surface],
+      $this->createMock(EditorGmIntentParser::class),
+    );
+    $respond = new \ReflectionMethod(EditorGmHarnessService::class, 'respondFromManagementContext');
+    $snapshot = [
+      'draft' => ['revision' => 3],
+      'current_state' => [
+        'revision' => 3,
+        'missing_content' => ['Premise', 'Description'],
+        'next_steps' => ['What is the central problem the heroes must solve?'],
+      ],
+      'validation_summary' => ['error_count' => 2, 'warning_count' => 4, 'errors' => [], 'warnings' => []],
+      'storyline' => [],
+    ];
+
+    $response = $respond->invoke(
+      $harness,
+      $surface,
+      $snapshot,
+      $snapshot['validation_summary'],
+      'generate',
+      'status',
+      'Question workflow.',
+    );
+    $this->assertSame(
+      ['What is the central problem the heroes must solve?'],
+      $response['tool_result']['next_steps'],
+    );
+    $this->assertStringContainsString(
+      "Current question\nWhat is the central problem the heroes must solve?",
+      $response['tool_result']['assistant_response'],
+    );
+    $this->assertStringContainsString('2 error(s), and 4 warning(s)', $response['tool_result']['assistant_response']);
   }
 
   public function testDungeonOwnedStorylineFindingRoutesToDungeonEditor(): void {
@@ -855,9 +1112,9 @@ class StorylineGmGuidanceTest extends UnitTestCase {
       'validation_summary' => [
         'error_count' => 2,
         'stages' => [[
-          'stage' => 'dungeon_room_validation',
+          'stage' => 'district_room_validation',
           'route' => 'dungeon_editor',
-          'errors' => [$message, 'Dungeon "district-central" is not validation-clean.'],
+          'errors' => [$message, 'District "district-central" is not validation-clean.'],
           'findings' => [
             [
               'severity' => 'error',
@@ -866,16 +1123,16 @@ class StorylineGmGuidanceTest extends UnitTestCase {
               'route' => 'draft_command',
               'guidance_route' => 'dungeon_editor',
               'source_owner' => 'DungeonEditorService',
-              'storyline_dungeon_id' => 'district-central',
-              'entity_type' => 'dungeon',
+              'storyline_district_id' => 'district-central',
+              'entity_type' => 'district',
               'entity_id' => 'district-central',
             ],
             [
               'severity' => 'error',
-              'code' => 'storyline_dungeon_invalid',
-              'message' => 'Dungeon "district-central" is not validation-clean.',
+              'code' => 'storyline_district_invalid',
+              'message' => 'District "district-central" is not validation-clean.',
               'route' => 'dungeon_editor',
-              'entity_type' => 'dungeon',
+              'entity_type' => 'district',
               'entity_id' => 'district-central',
             ],
           ],

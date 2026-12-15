@@ -7,7 +7,7 @@ namespace Drupal\dungeoncrawler_content\Service\Actor;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 
 /**
  * Writes canonical pc/npc actor definitions as library actor rows.
@@ -82,7 +82,8 @@ class ActorDefinitionMirror {
 
   public function __construct(
     protected Connection $database,
-    protected CharacterManager $actors,
+    protected CharacterRepository $characterRepository,
+    protected ActorCommandProcessor $actorCommands,
     protected CanonicalDefinitionService $definitions,
   ) {}
 
@@ -113,7 +114,7 @@ class ActorDefinitionMirror {
     }
 
     return ['definition_id' => $actor_id, 'definition_version' => $this->definitions->currentVersion('actor', $actor_id)]
-      + $this->actors->inspectActor($row['uuid'], $principal)
+      + $this->actorCommands->inspect($row['uuid'], $principal)
       + ['definition_paths' => array_keys(self::DEFINITION_PATHS)];
   }
 
@@ -143,7 +144,7 @@ class ActorDefinitionMirror {
       'base_revision' => $row['version'],
       'payload' => ['operations' => $operations],
     ];
-    $preview = $this->actors->previewActorCommand($command, $principal);
+    $preview = $this->actorCommands->preview($command, $principal);
     if (($preview['intent'] ?? NULL) !== 'preview') {
       return $preview;
     }
@@ -374,7 +375,7 @@ class ActorDefinitionMirror {
         array_flip(self::DEFINITION_STATE_KEYS)
       );
     }
-    $hot = $this->actors->extractHotColumnsFromData($stored);
+    $hot = $this->characterRepository->extractHotColumnsFromData($stored);
     $state = array_intersect_key(
       $stored,
       array_flip(self::DEFINITION_STATE_KEYS)
@@ -470,7 +471,7 @@ class ActorDefinitionMirror {
   }
 
   public function attachCharacterSheet(string $actor_id, int $character_id, string $role, array $provenance, AccountInterface $principal): array {
-    $record = $this->actors->loadCharacter($character_id);
+    $record = $this->characterRepository->loadCharacter($character_id);
     if (!$record || (int) $record->campaign_id !== 0 || (int) $record->status === 2
       || ((int) $record->uid !== (int) $principal->id() && !$principal->hasPermission('administer dungeoncrawler content'))) {
       throw new \InvalidArgumentException('storyline_actor_sheet_not_owned_library:' . $actor_id . ':' . $character_id);
@@ -495,7 +496,7 @@ class ActorDefinitionMirror {
         'generated_by' => array_intersect_key($provenance, array_flip(['tool', 'model', 'provider', 'prompt_hash', 'seed', 'generated_at'])),
       ],
     ];
-    return $this->actors->commitPreparedActorWrite((string) $record->uuid, (int) $record->version, 'actor.template.import', [
+    return $this->actorCommands->commitPrepared((string) $record->uuid, (int) $record->version, 'actor.template.import', [
       'instance_id' => $actor_id,
       'type' => $existing !== NULL ? $record->type : 'npc',
       'role' => $role,
@@ -506,7 +507,7 @@ class ActorDefinitionMirror {
   }
 
   public function restoreAttachedCharacterSheet(string $actor_id, int $character_id, AccountInterface $principal): array {
-    $record = $this->actors->loadCharacter($character_id);
+    $record = $this->characterRepository->loadCharacter($character_id);
     if (!$record || (int) $record->campaign_id !== 0
       || (string) $record->instance_id !== $actor_id
       || (string) $record->lifecycle_state !== 'canonical_template') {
@@ -521,7 +522,7 @@ class ActorDefinitionMirror {
     $stored['canonical_actor_version'] = $this->definitions->incrementPatch(
       (string) ($stored['canonical_actor_version'] ?? '1.0.0'),
     );
-    return $this->actors->commitPreparedActorWrite(
+    return $this->actorCommands->commitPrepared(
       (string) $record->uuid,
       (int) $record->version,
       'actor.template.import',
@@ -546,7 +547,7 @@ class ActorDefinitionMirror {
     }
     $existing = $this->libraryRow($actor_id);
     if ($existing === NULL) {
-      $receipt = $this->actors->createPreparedActor('actor.template.import', $values + ['instance_id' => $actor_id, 'campaign_id' => 0], $principal);
+      $receipt = $this->actorCommands->createPrepared('actor.template.import', $values + ['instance_id' => $actor_id, 'campaign_id' => 0], $principal);
       return ['status' => 'created', 'actor_uuid' => $receipt['target']['actor_uuid'], 'revision' => 0];
     }
     $current = $this->database->select('dc_campaign_characters', 'c')
@@ -562,7 +563,7 @@ class ActorDefinitionMirror {
     if ($same) {
       return ['status' => 'unchanged', 'actor_uuid' => $existing['uuid'], 'revision' => $existing['version']];
     }
-    $receipt = $this->actors->commitPreparedActorWrite($existing['uuid'], $existing['version'], 'actor.template.import', $values, $principal);
+    $receipt = $this->actorCommands->commitPrepared($existing['uuid'], $existing['version'], 'actor.template.import', $values, $principal);
 
     return ['status' => 'updated', 'actor_uuid' => $existing['uuid'], 'revision' => $receipt['new_revision']];
   }

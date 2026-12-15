@@ -33,10 +33,10 @@
 /* global PIXI */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261211-move-contract-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261215-hex-elevation-25d-1';
 import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261215-hex-elevation-25d-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -51,7 +51,12 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261208-validation-report-gm-2';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261215-room-finding-links-1';
+import {
+  TERRAIN_TYPES,
+  LIGHTING_LEVELS,
+  formatTerrainLabel,
+} from './terrainTypes.js?v=20261215-hex-properties-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -68,26 +73,6 @@ const FAMILY_COLORS = {
   trap: 0xa855f7,
   hazard: 0xf97316,
 };
-
-const TERRAIN_TYPES = [
-  'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand', 'snow',
-  'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
-  'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'stairs',
-  'noplatform', 'open_air', 'void', 'wall',
-];
-const TERRAIN_LABELS = {
-  stairs: 'Stairs (slope from adjacent elevations)',
-  stairs_up: 'Stairs (legacy; direction from elevation)',
-  stairs_down: 'Stairs (legacy; direction from elevation)',
-  noplatform: 'No platform (neither floor)',
-  open_air: 'Open Air (20+ ft fall)',
-};
-
-function formatTerrainLabel(value) {
-  return TERRAIN_LABELS[value] || String(value || '').replace(/_/g, ' ');
-}
-
-const LIGHTING_LEVELS = ['bright_light', 'dim_light', 'darkness', 'magical_darkness'];
 
 const ROOM_TYPES = [
   'corridor', 'chamber', 'cavern', 'hall', 'shrine', 'vault', 'lair', 'nest',
@@ -213,6 +198,9 @@ export class RoomEditorShell {
 
     this._busy = false;
     this._waitingOnGenerator = false;
+    this._hexMenu = null;
+    this._hexSaveQueue = [];
+    this._hexSaveRunning = false;
     this._dom = {};
     this._keydownHandler = null;
     this._stageClickHandler = null;
@@ -231,6 +219,21 @@ export class RoomEditorShell {
     this._dragState = null;
     this._districtContext = null;
     this._districtLoadSerial = 0;
+    this._pan = null;
+    this._suppressContextMenuUntil = 0;
+    this._panMove = (event) => this._onMapPanMove(event);
+    this._panEnd = (event) => this._onMapPanEnd(event);
+    this._panStart = (event) => this._onMapPanStart(event);
+    this._closeHexMenuOutside = (event) => {
+      if (this._hexMenu && !this._hexMenu.contains(event.target)) {
+        this._closeHexMenu();
+      }
+    };
+    this._closeHexMenuOutside = (event) => {
+      if (this._hexMenu && !this._hexMenu.contains(event.target)) {
+        this._closeHexMenu();
+      }
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -324,6 +327,14 @@ export class RoomEditorShell {
     this._stageMoveHandler = null;
     this._stageUpHandler = null;
     this._canvasLeaveDragHandler = null;
+    window.removeEventListener('pointermove', this._panMove);
+    window.removeEventListener('pointerup', this._panEnd, true);
+    window.removeEventListener('pointercancel', this._panEnd, true);
+    this._dom.canvasContainer?.removeEventListener('pointerdown', this._panStart, true);
+    document.removeEventListener('pointerdown', this._closeHexMenuOutside);
+    this._closeHexMenu();
+    document.removeEventListener('pointerdown', this._closeHexMenuOutside);
+    this._closeHexMenu();
     this._dragState = null;
     this._districtLoadSerial += 1;
     this._districtContext = null;
@@ -365,6 +376,7 @@ export class RoomEditorShell {
       loadRoomBtn: q('[data-room-editor-action="load-room"]'),
       loadHistoryBtn: q('[data-room-editor-action="load-history"]'),
       saveBtn: q('[data-room-editor-action="save"]'),
+      trimBtn: q('[data-room-editor-action="trim-to-room"]'),
       publishBtn: q('[data-room-editor-action="publish"]'),
       validateBtn: q('[data-room-editor-action="validate"]'),
       validateProfile: q('[data-room-editor-validate-profile]'),
@@ -560,6 +572,7 @@ export class RoomEditorShell {
     this._dom.undoBtn?.addEventListener('click', () => this.undo());
     this._dom.redoBtn?.addEventListener('click', () => this.redo());
     this._dom.saveBtn?.addEventListener('click', () => this.save());
+    this._dom.trimBtn?.addEventListener('click', () => this._sendCommand('trim_to_room', {}));
     this._dom.publishBtn?.addEventListener('click', () => this.publish());
     this._dom.validateBtn?.addEventListener('click', () => {
       this.validate(this._dom.validateProfile?.value || 'editing');
@@ -635,7 +648,15 @@ export class RoomEditorShell {
       batchRoomHexesAt: 800,
     });
     this.hexCanvas.init();
+    this._dom.canvasContainer?.addEventListener('pointerdown', this._panStart, true);
     this.bus.on('room:changed', () => this._renderPlacements());
+    this.bus.on('canvas:hex-contextmenu', ({ q, r, clientX, clientY }) => {
+      if (Date.now() >= this._suppressContextMenuUntil) {
+        this._openHexSelectionProperties([{ q, r }], clientX, clientY);
+      }
+    });
+    this._dom.canvasContainer?.addEventListener('pointerdown', this._panStart, true);
+    document.addEventListener('pointerdown', this._closeHexMenuOutside);
     this._bindCanvasResize();
 
     if (this.hexCanvas.app?.stage) {
@@ -657,6 +678,95 @@ export class RoomEditorShell {
       this.hexCanvas.app.view.addEventListener('mouseleave', this._canvasLeaveDragHandler);
     }
     this._logCanvasDiagnostics('init');
+  }
+
+  _onMapPanStart(event) {
+    if (!this.hexCanvas || ![0, 2].includes(event.button)) return;
+    const axial = this._clientPointToAxial(event.clientX, event.clientY);
+    if (!axial) return;
+    if (event.button === 0 && this._hexHasInteractiveContent(axial.q, axial.r)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const mode = event.button === 0 ? 'select' : 'pan';
+    this._pan = {
+      pointerId: event.pointerId,
+      button: event.button,
+      mode,
+      x: event.clientX,
+      y: event.clientY,
+      start: axial,
+      moved: false,
+      selected: new Map(),
+    };
+    if (mode === 'select') {
+      this._pan.selected.set(`${axial.q}:${axial.r}`, axial);
+      this.hexCanvas.renderMovementBandOverlay({ step: [axial] });
+    }
+    this._dom.canvasContainer?.setAttribute('data-panning', 'true');
+    window.addEventListener('pointermove', this._panMove);
+    window.addEventListener('pointerup', this._panEnd, true);
+    window.addEventListener('pointercancel', this._panEnd, true);
+  }
+
+  _onMapPanMove(event) {
+    if (!this._pan || event.pointerId !== this._pan.pointerId) return;
+    if (Math.hypot(event.clientX - this._pan.x, event.clientY - this._pan.y) > 2) {
+      this._pan.moved = true;
+    }
+    if (this._pan.mode === 'pan') {
+      this.hexCanvas.panBy(event.clientX - this._pan.x, event.clientY - this._pan.y);
+    } else {
+      const axial = this._clientPointToAxial(event.clientX, event.clientY);
+      if (axial) {
+        this._pan.selected.set(`${axial.q}:${axial.r}`, axial);
+        this.hexCanvas.renderMovementBandOverlay({ step: Array.from(this._pan.selected.values()) });
+      }
+    }
+    this._pan.x = event.clientX;
+    this._pan.y = event.clientY;
+  }
+
+  _onMapPanEnd(event) {
+    if (!this._pan || event.pointerId !== this._pan.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const gesture = this._pan;
+    this._pan = null;
+    this._dom.canvasContainer?.removeAttribute('data-panning');
+    window.removeEventListener('pointermove', this._panMove);
+    window.removeEventListener('pointerup', this._panEnd, true);
+    window.removeEventListener('pointercancel', this._panEnd, true);
+    if (gesture.mode === 'select') {
+      this._openHexSelectionProperties(Array.from(gesture.selected.values()), event.clientX, event.clientY);
+    } else if (gesture.button === 2 && !gesture.moved) {
+      this._suppressContextMenuUntil = Date.now() + 250;
+      this._openHexSelectionProperties([gesture.start], event.clientX, event.clientY);
+    } else {
+      this.hexCanvas?.clearMovementBandOverlay();
+    }
+  }
+
+  _hexHasInteractiveContent(q, r) {
+    const key = `${q}:${r}`;
+    for (const placement of this.draft?.room?.placements || []) {
+      const anchor = placement.anchor_hex || {};
+      for (const offset of placement.footprint || []) {
+        const rotated = transform.rotate(Number(offset.q || 0), Number(offset.r || 0), Number(placement.facing || 0));
+        if (`${Number(anchor.q || 0) + rotated.q}:${Number(anchor.r || 0) + rotated.r}` === key) {
+          return true;
+        }
+      }
+    }
+    for (const family of ['entry_ports', 'exit_ports']) {
+      if ((this.draft?.room?.[family] || []).some((port) => (
+        Number(port?.hex?.q) === Number(q) && Number(port?.hex?.r) === Number(r)
+      ))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   _bindCanvasResize() {
@@ -973,7 +1083,7 @@ export class RoomEditorShell {
     }
     const hexSize = Number(this.hexCanvas.config.hexSize || 32);
     const points = hexes
-      .map((hex) => this.hexCanvas.axialToPixel(Number(hex.q), Number(hex.r), hexSize))
+      .map((hex) => this.hexCanvas.hexVisualPosition(Number(hex.q), Number(hex.r), hexSize))
       .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
     if (points.length === 0) {
       this._logCanvasDiagnostics('fit-no-valid-points', { hexCount: hexes.length });
@@ -1127,6 +1237,11 @@ export class RoomEditorShell {
     return SOLID_FAMILIES.includes(String(family || ''));
   }
 
+  _hexVisualPosition(q, r, size = this.hexCanvas?.config?.hexSize) {
+    return this.hexCanvas?.hexVisualPosition(Number(q), Number(r), size)
+      || { x: 0, y: 0 };
+  }
+
   _placementPreview(placement, anchor, ignoredInstanceId = null) {
     const footprint = Array.isArray(placement.footprint) && placement.footprint.length
       ? placement.footprint : [{ q: 0, r: 0 }];
@@ -1238,6 +1353,7 @@ export class RoomEditorShell {
     if (!objectContainer) {
       return;
     }
+    objectContainer.sortableChildren = true;
     objectContainer.removeChildren();
     // A redraw replaces every token and marker; a drag in progress is handed
     // the replacement at the end, so what is dragged is what is on screen.
@@ -1257,12 +1373,17 @@ export class RoomEditorShell {
       const family = String(placement?.definition_ref?.family || '');
       const definitionId = String(placement?.definition_ref?.definition_id || '');
       const color = FAMILY_COLORS[family] ?? 0x94a3b8;
-      const pos = this.hexCanvas.axialToPixel(Number(placement.anchor_hex?.q), Number(placement.anchor_hex?.r), hexSize);
+      const pos = this._hexVisualPosition(
+        Number(placement.anchor_hex?.q),
+        Number(placement.anchor_hex?.r),
+        hexSize,
+      );
       const isSelected = placement.instance_id === selectedId;
 
       const token = new PIXI.Container();
       token.x = pos.x;
       token.y = pos.y;
+      token.zIndex = pos.y;
       token.eventMode = 'static';
       token.cursor = 'pointer';
 
@@ -1277,7 +1398,7 @@ export class RoomEditorShell {
             origin: placement.anchor_hex,
             rotation_steps: Number(placement.facing || 0),
           });
-          const point = this.hexCanvas.axialToPixel(hex.q, hex.r, hexSize);
+          const point = this._hexVisualPosition(hex.q, hex.r, hexSize);
           body.drawPolygon(this.hexCanvas.hexPolygonPoints(point.x - pos.x, point.y - pos.y, hexSize * 0.96));
         });
         body.endFill();
@@ -1362,11 +1483,12 @@ export class RoomEditorShell {
       ['exit', this.draft.room.exit_ports || [], 0x2563eb],
     ].forEach(([family, ports, color]) => {
       ports.forEach((port) => {
-        const position = this.hexCanvas.axialToPixel(Number(port.hex?.q), Number(port.hex?.r), hexSize);
-        const angle = (Math.PI / 3) * Number(port.edge || 0) - Math.PI / 2;
+        const position = this._hexVisualPosition(Number(port.hex?.q), Number(port.hex?.r), hexSize);
+        const angle = (Math.PI / 3) * Number(port.edge || 0) + Math.PI / 6;
         const marker = new PIXI.Container();
         marker.x = position.x + Math.cos(angle) * hexSize * 0.68;
         marker.y = position.y + Math.sin(angle) * hexSize * 0.68;
+        marker.zIndex = marker.y;
         marker.eventMode = 'static';
         marker.cursor = 'pointer';
 
@@ -1397,6 +1519,7 @@ export class RoomEditorShell {
         objectContainer.addChild(marker);
       });
     });
+    objectContainer.sortChildren?.();
 
     const drag = this._dragState;
     const dragged = drag?.kind === 'placement'
@@ -1574,6 +1697,10 @@ export class RoomEditorShell {
     if (!global) {
       return;
     }
+    const grabbedHex = this.hexCanvas.globalToAxial(global.x, global.y);
+    if (!grabbedHex) {
+      return;
+    }
     this._dragState = {
       kind: 'port',
       portId: String(port.port_id),
@@ -1584,6 +1711,8 @@ export class RoomEditorShell {
       originR: Number(port.hex?.r),
       currentQ: Number(port.hex?.q),
       currentR: Number(port.hex?.r),
+      grabQ: grabbedHex.q - Number(port.hex?.q),
+      grabR: grabbedHex.r - Number(port.hex?.r),
       moved: false,
       startX: global.x,
       startY: global.y,
@@ -1648,6 +1777,8 @@ export class RoomEditorShell {
     if (worldPoint) {
       dragState.token.x = worldPoint.x - dragState.grabX;
       dragState.token.y = worldPoint.y - dragState.grabY;
+      dragState.token.zIndex = dragState.token.y;
+      dragState.token.parent?.sortChildren?.();
     }
     const axial = this.hexCanvas.globalToAxial(global.x, global.y);
     if (!axial) {
@@ -1674,7 +1805,7 @@ export class RoomEditorShell {
       return;
     }
     const hexSize = this.hexCanvas.config.hexSize;
-    const angle = (Math.PI / 3) * dragState.edge - Math.PI / 2;
+    const angle = (Math.PI / 3) * dragState.edge + Math.PI / 6;
     const worldPoint = this.hexCanvas.globalToWorldPoint(global.x, global.y);
     if (worldPoint) {
       // Keep the marker offset from the hex center along its (unchanged)
@@ -1683,6 +1814,8 @@ export class RoomEditorShell {
       // while dragging.
       dragState.marker.x = worldPoint.x + Math.cos(angle) * hexSize * 0.68;
       dragState.marker.y = worldPoint.y + Math.sin(angle) * hexSize * 0.68;
+      dragState.marker.zIndex = dragState.marker.y;
+      dragState.marker.parent?.sortChildren?.();
     }
     const axial = this.hexCanvas.globalToAxial(global.x, global.y);
     if (!axial) {
@@ -1692,9 +1825,11 @@ export class RoomEditorShell {
     this._hideObjectHover();
     dragState.currentQ = axial.q - dragState.grabQ;
     dragState.currentR = axial.r - dragState.grabR;
-    const valid = Boolean(this._findRoomHex(axial.q, axial.r));
+    const valid = Boolean(this._findRoomHex(dragState.currentQ, dragState.currentR));
     this.hexCanvas.renderMovementBandOverlay(
-      valid ? { step: [{ q: axial.q, r: axial.r }] } : { stride3: [{ q: axial.q, r: axial.r }] },
+      valid
+        ? { step: [{ q: dragState.currentQ, r: dragState.currentR }] }
+        : { stride3: [{ q: dragState.currentQ, r: dragState.currentR }] },
     );
   }
 
@@ -1714,8 +1849,8 @@ export class RoomEditorShell {
     if (global && this.hexCanvas && !clicked) {
       const axial = this.hexCanvas.globalToAxial(global.x, global.y);
       if (axial) {
-        dragState.currentQ = axial.q;
-        dragState.currentR = axial.r;
+        dragState.currentQ = axial.q - dragState.grabQ;
+        dragState.currentR = axial.r - dragState.grabR;
         dragState.moved = true;
       }
     }
@@ -1746,8 +1881,8 @@ export class RoomEditorShell {
     if (global && this.hexCanvas && !clicked) {
       const axial = this.hexCanvas.globalToAxial(global.x, global.y);
       if (axial) {
-        dragState.currentQ = axial.q;
-        dragState.currentR = axial.r;
+        dragState.currentQ = axial.q - dragState.grabQ;
+        dragState.currentR = axial.r - dragState.grabR;
         dragState.moved = true;
       }
     }
@@ -2811,11 +2946,149 @@ export class RoomEditorShell {
     if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom || rect.width === 0 || rect.height === 0) {
       return null;
     }
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
+    const screen = this.hexCanvas?.app?.renderer?.screen;
+    const scaleX = Number(screen?.width) > 0 ? Number(screen.width) / rect.width : 1;
+    const scaleY = Number(screen?.height) > 0 ? Number(screen.height) / rect.height : 1;
     const x = (clientX - rect.left) * scaleX;
     const y = (clientY - rect.top) * scaleY;
     return this.hexCanvas.globalToAxial(x, y);
+  }
+
+  _closeHexMenu() {
+    this._hexMenu?.remove();
+    this._hexMenu = null;
+    this.hexCanvas?.clearMovementBandOverlay();
+  }
+
+  _openHexProperties(q, r, clientX, clientY) {
+    this._openHexSelectionProperties([{ q: Number(q), r: Number(r) }], clientX, clientY);
+  }
+
+  _openHexSelectionProperties(selection, clientX, clientY) {
+    this._closeHexMenu();
+    const targets = Array.from(new Map(selection.map((axial) => {
+      const key = `${Number(axial.q)}:${Number(axial.r)}`;
+      return [key, { axial: { q: Number(axial.q), r: Number(axial.r) }, hex: this._findRoomHex(Number(axial.q), Number(axial.r)) }];
+    })).values()).filter((target) => target.hex);
+    if (!this.draft || targets.length === 0) {
+      this._setStatus('No room hexes in the selection.', 'warning');
+      return;
+    }
+    this.hexCanvas.renderMovementBandOverlay({
+      step: targets.map((target) => target.axial),
+    });
+    const hex = targets[0].hex;
+    const menu = makeEl('div', 'dungeon-editor__hex-menu');
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-label', `Edit ${targets.length} hex${targets.length === 1 ? '' : 'es'}`);
+    menu.appendChild(makeEl('strong', 'dungeon-editor__hex-menu-title',
+      targets.length === 1
+        ? `Hex (${targets[0].axial.q}, ${targets[0].axial.r})`
+        : `${targets.length} hexes selected`));
+    menu.appendChild(makeEl('small', null, this.draft.room?.name || this.draft.room_id || 'Room'));
+    const form = document.createElement('form');
+
+    const terrainLabel = makeEl('label', 'dungeon-editor__hex-menu-field');
+    terrainLabel.appendChild(makeEl('span', null, 'Terrain'));
+    const terrain = document.createElement('select');
+    TERRAIN_TYPES.forEach((value) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = formatTerrainLabel(value);
+      option.selected = value === hex.terrain_type;
+      terrain.appendChild(option);
+    });
+    terrainLabel.appendChild(terrain);
+
+    const elevationLabel = makeEl('label', 'dungeon-editor__hex-menu-field');
+    elevationLabel.appendChild(makeEl('span', null, 'Elevation (ft)'));
+    const elevation = document.createElement('input');
+    elevation.type = 'number';
+    elevation.min = '-20';
+    elevation.max = '20';
+    elevation.step = '1';
+    elevation.value = String(Number(hex.elevation_ft || 0));
+    elevationLabel.appendChild(elevation);
+
+    const lightingLabel = makeEl('label', 'dungeon-editor__hex-menu-field');
+    lightingLabel.appendChild(makeEl('span', null, 'Lighting'));
+    const lighting = document.createElement('select');
+    LIGHTING_LEVELS.forEach((value) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value.replace(/_/g, ' ');
+      option.selected = value === (hex.lighting || 'bright_light');
+      lighting.appendChild(option);
+    });
+    lightingLabel.appendChild(lighting);
+
+    const actions = makeEl('div', 'dungeon-editor__hex-menu-actions');
+    const cancel = makeEl('button', 'btn btn-secondary btn-sm', 'Cancel');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => this._closeHexMenu());
+    const save = makeEl('button', 'btn btn-primary btn-sm', 'Save hex');
+    save.type = 'submit';
+    actions.append(cancel, save);
+    form.append(terrainLabel, elevationLabel, lightingLabel, actions);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const elevationValue = Number(elevation.value);
+      if (!Number.isInteger(elevationValue) || elevationValue < -20 || elevationValue > 20) {
+        this._setStatus('Elevation must be a whole number from -20 to 20.', 'error');
+        return;
+      }
+      const pending = targets.flatMap((target) => {
+        const changes = {};
+        if (terrain.value !== target.hex.terrain_type) changes.terrain_type = terrain.value;
+        if (elevationValue !== Number(target.hex.elevation_ft || 0)) changes.elevation_ft = elevationValue;
+        if (lighting.value !== (target.hex.lighting || 'bright_light')) changes.lighting = lighting.value;
+        return Object.keys(changes).length === 0
+          ? []
+          : [{ payload: { hex: target.axial, changes }, axial: target.axial }];
+      });
+      if (pending.length === 0) {
+        this._closeHexMenu();
+        this._setStatus('No hex properties changed.', 'info');
+        return;
+      }
+      this._closeHexMenu();
+      pending.forEach(({ payload, axial }) => this._queueHexSave(payload, axial));
+    });
+    menu.appendChild(form);
+    document.body.appendChild(menu);
+    this._hexMenu = menu;
+    const width = 320;
+    const x = Number.isFinite(clientX) ? clientX : window.innerWidth / 2;
+    const y = Number.isFinite(clientY) ? clientY : window.innerHeight / 2;
+    menu.style.left = `${Math.max(8, Math.min(window.innerWidth - width - 8, x + 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(window.innerHeight - menu.offsetHeight - 8, y + 8))}px`;
+    terrain.focus();
+  }
+
+  _queueHexSave(payload, axial) {
+    this._hexSaveQueue.push({ payload, axial });
+    this._setStatus(`Saving hex (${axial.q}, ${axial.r}) in the background…`, 'info');
+    this._drainHexSaveQueue();
+  }
+
+  async _drainHexSaveQueue() {
+    if (this._hexSaveRunning || this._hexSaveQueue.length === 0) return;
+    if (this._busy) {
+      window.setTimeout(() => this._drainHexSaveQueue(), 100);
+      return;
+    }
+    this._hexSaveRunning = true;
+    const { payload, axial } = this._hexSaveQueue.shift();
+    try {
+      const result = await this._sendCommand('set_hex_properties', payload);
+      if (result) this._setStatus(`Hex (${axial.q}, ${axial.r}) updated.`, 'success');
+    } finally {
+      this._hexSaveRunning = false;
+      if (this._hexSaveQueue.length > 0) {
+        this._setStatus(`${this._hexSaveQueue.length} hex edit(s) still queued.`, 'info');
+        window.setTimeout(() => this._drainHexSaveQueue(), 0);
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -3043,7 +3316,12 @@ export class RoomEditorShell {
     terrainBtn.setAttribute('data-room-editor-inspector-action', 'apply-hex-terrain');
     wrapper.appendChild(terrainBtn);
 
-    wrapper.appendChild(this._labeledInput('hex-elevation', 'Elevation (ft)', 'number', hex.elevation_ft ?? 0));
+    const elevationField = this._labeledInput('hex-elevation', 'Elevation (ft)', 'number', hex.elevation_ft ?? 0);
+    const elevationInput = elevationField.querySelector('input');
+    elevationInput.min = '-20';
+    elevationInput.max = '20';
+    elevationInput.step = '1';
+    wrapper.appendChild(elevationField);
     const elevationBtn = document.createElement('button');
     elevationBtn.type = 'button';
     elevationBtn.className = 'room-editor__button';
@@ -4184,7 +4462,7 @@ export class RoomEditorShell {
 
   _setBusy(busy) {
     const controls = [
-      this._dom.newRoomBtn, this._dom.loadRoomBtn, this._dom.saveBtn, this._dom.publishBtn,
+      this._dom.newRoomBtn, this._dom.loadRoomBtn, this._dom.saveBtn, this._dom.trimBtn, this._dom.publishBtn,
       this._dom.historySelect, this._dom.loadHistoryBtn,
       this._dom.validateBtn, this._dom.roomSelect, this._dom.generateBtn, this._dom.defGenBtn,
     ];

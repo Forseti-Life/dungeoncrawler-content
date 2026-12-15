@@ -9,7 +9,7 @@ use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
 use Drupal\dungeoncrawler_content\Service\ActorStateService;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CharacterLevelingService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\DowntimeEconomyRules;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\MapVisualStateProjector;
 use Drupal\dungeoncrawler_content\Service\NavigationRuntimeService;
@@ -73,7 +73,6 @@ class HexMapController extends ControllerBase {
   protected RelationshipManagerService $relationshipManager;
   protected RuntimeGraphAssemblerService $runtimeGraphAssembler;
   protected StateValidationService $stateValidationService;
-  protected CharacterManager $characterManager;
   protected ActorStateService $actorStateService;
   protected ?H3ScopeBudget $h3ScopeBudget = NULL;
 
@@ -85,7 +84,7 @@ class HexMapController extends ControllerBase {
    * @var array<string, array|null>
    */
   protected array $roomContentsCache = [];
-  public function __construct(RequestStack $request_stack, Connection $database, CampaignAuthorizationService $campaign_authorization, CampaignCharacterRuntimeResolverService $campaign_character_runtime_resolver, CampaignCharacterRuntimeSyncService $campaign_character_runtime_sync, QuestTrackerService $quest_tracker, QuestGeneratorService $quest_generator, GeneratedImageRepository $image_repository, MapVisualStateProjector $map_visual_state_projector, DungeonSnapshotRefresherService $dungeon_snapshot_refresher, GraphVersionService $graph_version_service, NavigationRuntimeService $navigation_runtime, NavigationService $navigation_service, StorylineManagerService $storyline_manager, RelationshipManagerService $relationship_manager, RuntimeGraphAssemblerService $runtime_graph_assembler, StateValidationService $state_validation_service, CharacterManager $character_manager, ActorStateService $actor_state_service) {
+  public function __construct(RequestStack $request_stack, Connection $database, CampaignAuthorizationService $campaign_authorization, CampaignCharacterRuntimeResolverService $campaign_character_runtime_resolver, CampaignCharacterRuntimeSyncService $campaign_character_runtime_sync, QuestTrackerService $quest_tracker, QuestGeneratorService $quest_generator, GeneratedImageRepository $image_repository, MapVisualStateProjector $map_visual_state_projector, DungeonSnapshotRefresherService $dungeon_snapshot_refresher, GraphVersionService $graph_version_service, NavigationRuntimeService $navigation_runtime, NavigationService $navigation_service, StorylineManagerService $storyline_manager, RelationshipManagerService $relationship_manager, RuntimeGraphAssemblerService $runtime_graph_assembler, StateValidationService $state_validation_service, ActorStateService $actor_state_service) {
     $this->requestStack = $request_stack;
     $this->database = $database;
     $this->campaignAuthorization = $campaign_authorization;
@@ -103,7 +102,6 @@ class HexMapController extends ControllerBase {
     $this->relationshipManager = $relationship_manager;
     $this->runtimeGraphAssembler = $runtime_graph_assembler;
     $this->stateValidationService = $state_validation_service;
-    $this->characterManager = $character_manager;
     $this->actorStateService = $actor_state_service;
   }
 
@@ -129,7 +127,6 @@ class HexMapController extends ControllerBase {
       $container->get('dungeoncrawler_content.relationship_manager'),
       $container->get('dungeoncrawler_content.runtime_graph_assembler'),
       $container->get('dungeoncrawler_content.state_validation_service'),
-      $container->get('dungeoncrawler_content.character_manager'),
       $container->get('dungeoncrawler_content.actor_state_service'),
     );
   }
@@ -833,13 +830,16 @@ class HexMapController extends ControllerBase {
     $timings['load_dungeon_payload_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
 
     $stage_started_at = microtime(TRUE);
-    $dungeon_payload = $this->adjustBarCounterPlacements($dungeon_payload);
-    $dungeon_payload = $this->composeLongTableSegments($dungeon_payload);
-    $dungeon_payload = $this->adjustLongTableSegmentPlacements($dungeon_payload);
-    $dungeon_payload = $this->removeNorthernLongTableDuplicates($dungeon_payload);
-    $dungeon_payload = $this->injectRoomTemplateItemEntities($dungeon_payload, $launch_context);
-    $dungeon_payload = $this->injectRoomBarkeepEntity($dungeon_payload, $launch_context);
-    $dungeon_payload = $this->injectRoomNpcEntities($dungeon_payload, $launch_context);
+    $is_district = is_array($dungeon_payload['district'] ?? NULL);
+    if (!$is_district) {
+      $dungeon_payload = $this->adjustBarCounterPlacements($dungeon_payload);
+      $dungeon_payload = $this->composeLongTableSegments($dungeon_payload);
+      $dungeon_payload = $this->adjustLongTableSegmentPlacements($dungeon_payload);
+      $dungeon_payload = $this->removeNorthernLongTableDuplicates($dungeon_payload);
+      $dungeon_payload = $this->injectRoomTemplateItemEntities($dungeon_payload, $launch_context);
+      $dungeon_payload = $this->injectRoomBarkeepEntity($dungeon_payload, $launch_context);
+      $dungeon_payload = $this->injectRoomNpcEntities($dungeon_payload, $launch_context);
+    }
     $dungeon_payload = $this->ensurePayloadObjectOrientations($dungeon_payload);
     $timings['room_entity_injection_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
 
@@ -855,7 +855,9 @@ class HexMapController extends ControllerBase {
     $timings['persist_template_changes_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
 
     $stage_started_at = microtime(TRUE);
-    $dungeon_payload = $this->injectCampaignCharacterEntities($dungeon_payload, $launch_context);
+    $dungeon_payload = $is_district
+      ? $this->campaignCharacterRuntimeSync->syncDistrictActorProjection($dungeon_payload, (int) ($launch_context['campaign_id'] ?? 0))
+      : $this->injectCampaignCharacterEntities($dungeon_payload, $launch_context);
     $timings['inject_campaign_characters_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
 
     $stage_started_at = microtime(TRUE);
@@ -902,7 +904,7 @@ class HexMapController extends ControllerBase {
     $timings['ensure_npc_psychology_ms'] = 0.0;
 
     $stage_started_at = microtime(TRUE);
-    if (is_array($h3_scope)) {
+    if (is_array($h3_scope) && !$is_district) {
       $dungeon_payload = $this->applyNativeRoomState($dungeon_payload, (int) ($launch_context['campaign_id'] ?? 0), $h3_scope);
       $dungeon_payload = $this->campaignCharacterRuntimeSync->projectScopedNeighborActors(
         $dungeon_payload,
@@ -913,9 +915,37 @@ class HexMapController extends ControllerBase {
         \Drupal::service('dungeoncrawler_content.campaign_runtime_state_store'),
       );
     }
+    if ($is_district && is_array($h3_scope)) {
+      $district_id = (string) ($dungeon_payload['district']['district_id'] ?? '');
+      $state_row = $this->database->select('dc_campaign_district_states', 's')
+        ->fields('s', ['fog_state'])
+        ->condition('campaign_id', (int) ($launch_context['campaign_id'] ?? 0))
+        ->condition('room_id', $district_id)
+        ->range(0, 1)
+        ->execute()
+        ->fetchField();
+      if (!is_string($state_row) || $state_row === '') {
+        throw new \RuntimeException('district_visibility_state_missing:' . $district_id);
+      }
+      $state = json_decode($state_row, TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($state)) {
+        throw new \UnexpectedValueException('district_visibility_state_invalid:' . $district_id);
+      }
+      $dungeon_payload['district']['state'] = $state;
+      $cells = $h3_scope['cells_by_room'][$district_id] ?? NULL;
+      if (!is_array($cells) || $cells === []) {
+        throw new \UnexpectedValueException('district_native_scope_missing:' . $district_id);
+      }
+      $dungeon_payload['district']['hexes'] = array_values(array_filter(
+        $dungeon_payload['district']['hexes'],
+        static fn(array $hex): bool => isset($cells[(string) ($hex['h3_index_res14'] ?? '')]),
+      ));
+    }
     $visual_map_state = $this->mapVisualStateProjector->project($dungeon_payload, $launch_context, $launch_character, $h3_scope);
     if (is_array($h3_scope)) {
-      $dungeon_payload = $this->applyNativeH3CellScope($dungeon_payload, $h3_scope);
+      if (!$is_district) {
+        $dungeon_payload = $this->applyNativeH3CellScope($dungeon_payload, $h3_scope);
+      }
       $visual_map_state = $this->annotateNativeH3Chunks($visual_map_state, $h3_scope);
       $visual_map_state['map_meta']['h3_scope'] = [
         'h3_index_res14' => $h3_scope['h3_index_res14'],
@@ -1517,11 +1547,11 @@ class HexMapController extends ControllerBase {
 
     // Extract inventory
     $inventory = is_array($character_data['inventory'] ?? NULL) ? $character_data['inventory'] : [];
-    $inv_currency = CharacterManager::normalizeCurrencyDenominations(
+    $inv_currency = DowntimeEconomyRules::normalizeCurrencyDenominations(
       is_array($inventory['currency'] ?? NULL) ? $inventory['currency'] : [],
       isset($character_data['gold']) ? (float) $character_data['gold'] : NULL
     );
-    $gold = CharacterManager::currencyDenominationsToGoldValue($inv_currency);
+    $gold = DowntimeEconomyRules::currencyDenominationsToGoldValue($inv_currency);
 
     // Extract hero points
     $hero_points = $character_data['hero_points'] ?? 1;

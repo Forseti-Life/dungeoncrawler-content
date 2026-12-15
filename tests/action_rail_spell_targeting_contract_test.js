@@ -24,7 +24,6 @@ function assert(condition, message) {
 
 const panelSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/panels/ActionRailPanel.js'), 'utf8');
 const encounterSystemSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/systems/EncounterSystem.js'), 'utf8');
-const hexmapSource = fs.readFileSync(path.resolve(__dirname, '../js/hexmap.js'), 'utf8');
 const targetPickSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/shell/GameShellTargetPickController.js'), 'utf8');
 
 console.log('\n=== Action rail spell targeting contracts ===');
@@ -78,13 +77,6 @@ assert(
     && panelSource.includes('data-spell-area-direction')
     && encounterSystemSource.includes('direction: selectedAreaDirection || undefined,'),
   'area-variant spells expose and submit explicit shape and direction selections'
-);
-
-assert(
-  hexmapSource.includes("interactionType: 'clear_spell_terrain'")
-    && hexmapSource.includes("definitionId: 'spell-scatter-scree'")
-    && hexmapSource.includes('Cleared the scatter scree from this hex.'),
-  'adjacent map interaction clears one active scatter scree hex through the server'
 );
 
 assert(

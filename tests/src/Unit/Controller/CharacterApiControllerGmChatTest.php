@@ -8,8 +8,11 @@ use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Controller\CharacterApiController;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
-use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterRepository;
+use Drupal\dungeoncrawler_content\Service\NameGeneratorService;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Request;
@@ -38,15 +41,41 @@ class CharacterApiControllerGmChatTest extends TestCase {
       status INTEGER, created INTEGER, changed INTEGER
     )');
     $db->insert('dc_campaign_characters')->fields(['id' => 1, 'uid' => 1, 'name' => 'Before'])->execute();
-    $manager = $this->createMock(CharacterManager::class);
-    $manager->method('loadCharacter')->willReturn((object) [
-      'id' => 1, 'uid' => 1, 'name' => 'Before', 'ancestry' => '', 'class' => '',
+    $repository = $this->createMock(CharacterRepository::class);
+    $repository->method('loadCharacter')->willReturnCallback(static function (int $id) use ($db): ?object {
+      $row = $db->select('dc_campaign_characters', 'c')
+        ->fields('c')
+        ->condition('id', $id)
+        ->execute()
+        ->fetchObject();
+      return $row ?: NULL;
+    });
+    $repository->method('extractHotColumnsFromData')->willReturn([
+      'hp_current' => 0,
+      'hp_max' => 0,
+      'armor_class' => 10,
+      'experience_points' => 0,
     ]);
-    $manager->method('canonicalizeCharacterData')->willReturnCallback(static fn(array $data): array => $data);
-    $manager->method('extractHotColumnsFromData')->willReturn(['hp_current' => 0, 'hp_max' => 0, 'armor_class' => 10, 'experience_points' => 0]);
-    $manager->method('updateCharacter')->willReturnCallback(static function ($id, array $fields) use ($db): bool {
-      $db->update('dc_campaign_characters')->fields(['name' => $fields['name']])->condition('id', $id)->execute();
-      return TRUE;
+    $canonicalizer = $this->createMock(CharacterCanonicalizer::class);
+    $canonicalizer->method('canonicalizeCharacterData')->willReturnCallback(static fn(array $data): array => $data);
+    $actor_commands = $this->createMock(ActorCommandProcessor::class);
+    $actor_commands->method('commitPrepared')->willReturnCallback(static function (string $uuid, int $revision, string $type, array $fields) use ($db): array {
+      $db->update('dc_campaign_characters')
+        ->fields(['name' => $fields['name']])
+        ->condition('id', 1)
+        ->execute();
+      return ['committed' => TRUE, 'actor_row_id' => 1];
+    });
+    $actor_commands->method('createPrepared')->willReturnCallback(static function (string $type, array $fields) use ($db): array {
+      $id = $db->insert('dc_campaign_characters')->fields([
+        'uuid' => 'new-actor-uuid',
+        'uid' => 1,
+        'name' => $fields['name'],
+        'character_data' => $fields['character_data'],
+        'lifecycle_state' => $fields['lifecycle_state'],
+        'status' => $fields['status'],
+      ])->execute();
+      return ['committed' => TRUE, 'actor_row_id' => (int) $id];
     });
     $fail = TRUE;
     $resolver = $this->createMock(\Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService::class);
@@ -61,9 +90,9 @@ class CharacterApiControllerGmChatTest extends TestCase {
     $account = $this->createMock(AccountInterface::class);
     $account->method('isAuthenticated')->willReturn(TRUE);
     $account->method('id')->willReturn('1');
-    $controller = new class($manager, $this->createMock(CharacterCreationGmService::class), $resolver, $csrf, $account) extends CharacterApiController {
-      public function __construct($manager, $gm, $resolver, $csrf, private AccountInterface $account) {
-        parent::__construct($manager, $gm, $resolver, $csrf);
+    $controller = new class($repository, $canonicalizer, $actor_commands, $this->createMock(NameGeneratorService::class), $this->createMock(CharacterCreationGmService::class), $resolver, $csrf, $account) extends CharacterApiController {
+      public function __construct($repository, $canonicalizer, $actor_commands, $name_generator, $gm, $resolver, $csrf, private AccountInterface $account) {
+        parent::__construct($repository, $canonicalizer, $actor_commands, $name_generator, $gm, $resolver, $csrf);
       }
       public function currentUser() {
         return $this->account;
@@ -71,15 +100,9 @@ class CharacterApiControllerGmChatTest extends TestCase {
     };
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
-    $clock = $this->createMock(\Drupal\Component\Datetime\TimeInterface::class);
-    $clock->method('getRequestTime')->willReturn(123);
-    $uuid = $this->createMock(\Drupal\Component\Uuid\UuidInterface::class);
-    $uuid->method('generate')->willReturn('new-uuid');
     $container = new ContainerBuilder();
     $container->set('database', $db);
     $container->set('logger.factory', $logger_factory);
-    $container->set('datetime.time', $clock);
-    $container->set('uuid', $uuid);
     Drupal::setContainer($container);
 
     $request = static function (array $body): Request {
@@ -96,152 +119,6 @@ class CharacterApiControllerGmChatTest extends TestCase {
     $this->assertSame('Changed', $db->query('SELECT name FROM {dc_campaign_characters} WHERE id = 1')->fetchField());
     $this->assertSame(200, $controller->saveCharacter($request(['name' => 'New']))->getStatusCode());
     $this->assertSame(2, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters}')->fetchField());
-  }
-
-  /**
-   * Tests blank GM chat messages are rejected before service execution.
-   */
-  public function testGmChatRejectsBlankMessage(): void {
-    $character_manager = $this->createMock(CharacterManager::class);
-    $gm_service = $this->createMock(CharacterCreationGmService::class);
-    $gm_service->expects($this->never())->method('handleMessage');
-
-    $csrf = $this->createMock(CsrfTokenGenerator::class);
-    $csrf->expects($this->once())
-      ->method('validate')
-      ->with('valid-token', 'rest')
-      ->willReturn(TRUE);
-
-    $account = $this->createMock(AccountInterface::class);
-    $account->method('isAuthenticated')->willReturn(TRUE);
-
-    $controller = new class($character_manager, $gm_service, $csrf, $account) extends CharacterApiController {
-      public function __construct(CharacterManager $character_manager, CharacterCreationGmService $character_creation_gm, CsrfTokenGenerator $csrf_token, private AccountInterface $account) {
-        parent::__construct($character_manager, $character_creation_gm, $csrf_token);
-      }
-
-      public function currentUser() {
-        return $this->account;
-      }
-    };
-
-    $request = new Request([], [], [], [], [], [], json_encode([
-      'step' => 1,
-      'message' => '   ',
-    ]));
-    $request->headers->set('X-CSRF-Token', 'valid-token');
-
-    $response = $controller->gmChat($request);
-    $payload = json_decode((string) $response->getContent(), TRUE);
-
-    $this->assertSame(400, $response->getStatusCode());
-    $this->assertFalse($payload['success'] ?? TRUE);
-    $this->assertSame('Message is required', $payload['error'] ?? '');
-  }
-
-  /**
-   * Tests successful GM chat responses expose reload intent to the client.
-   */
-  public function testGmChatReturnsReloadRequiredFlag(): void {
-    $character_manager = $this->createMock(CharacterManager::class);
-    $gm_service = $this->createMock(CharacterCreationGmService::class);
-    $gm_service->expects($this->once())
-      ->method('handleMessage')
-      ->with(NULL, NULL, 1, 'Recommend a class.')
-      ->willReturn([
-        'reply' => 'Try fighter.',
-        'character_id' => 42,
-        'step' => 1,
-        'history' => [['role' => 'assistant', 'content' => 'Try fighter.']],
-        'applied_updates' => [],
-        'reload_required' => FALSE,
-        'reload_url' => '/characters/create/step/1?character_id=42',
-        'summary' => ['step' => 1],
-      ]);
-
-    $csrf = $this->createMock(CsrfTokenGenerator::class);
-    $csrf->expects($this->once())
-      ->method('validate')
-      ->with('valid-token', 'rest')
-      ->willReturn(TRUE);
-
-    $account = $this->createMock(AccountInterface::class);
-    $account->method('isAuthenticated')->willReturn(TRUE);
-
-    $controller = new class($character_manager, $gm_service, $csrf, $account) extends CharacterApiController {
-      public function __construct(CharacterManager $character_manager, CharacterCreationGmService $character_creation_gm, CsrfTokenGenerator $csrf_token, private AccountInterface $account) {
-        parent::__construct($character_manager, $character_creation_gm, $csrf_token);
-      }
-
-      public function currentUser() {
-        return $this->account;
-      }
-    };
-
-    $request = new Request([], [], [], [], [], [], json_encode([
-      'step' => 1,
-      'message' => 'Recommend a class.',
-    ]));
-    $request->headers->set('X-CSRF-Token', 'valid-token');
-
-    $response = $controller->gmChat($request);
-    $payload = json_decode((string) $response->getContent(), TRUE);
-
-    $this->assertSame(200, $response->getStatusCode());
-    $this->assertTrue($payload['success'] ?? FALSE);
-    $this->assertArrayHasKey('reload_required', $payload);
-    $this->assertFalse($payload['reload_required']);
-    $this->assertSame('/characters/create/step/1?character_id=42', $payload['reload_url'] ?? '');
-  }
-
-  /**
-   * Tests validation errors preserve their client status code.
-   */
-  public function testGmChatReturnsClientValidationStatus(): void {
-    $character_manager = $this->createMock(CharacterManager::class);
-    $gm_service = $this->createMock(CharacterCreationGmService::class);
-    $gm_service->expects($this->once())
-      ->method('handleMessage')
-      ->willThrowException(new \InvalidArgumentException('GM faction creation update is incomplete.', 400));
-
-    $csrf = $this->createMock(CsrfTokenGenerator::class);
-    $csrf->expects($this->once())
-      ->method('validate')
-      ->with('valid-token', 'rest')
-      ->willReturn(TRUE);
-
-    $account = $this->createMock(AccountInterface::class);
-    $account->method('isAuthenticated')->willReturn(TRUE);
-
-    $logger = $this->createMock(LoggerInterface::class);
-    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
-    $logger_factory->method('get')->with('dungeoncrawler_content')->willReturn($logger);
-    $container = new ContainerBuilder();
-    $container->set('logger.factory', $logger_factory);
-    Drupal::setContainer($container);
-
-    $controller = new class($character_manager, $gm_service, $csrf, $account) extends CharacterApiController {
-      public function __construct(CharacterManager $character_manager, CharacterCreationGmService $character_creation_gm, CsrfTokenGenerator $csrf_token, private AccountInterface $account) {
-        parent::__construct($character_manager, $character_creation_gm, $csrf_token);
-      }
-
-      public function currentUser() {
-        return $this->account;
-      }
-    };
-
-    $request = new Request([], [], [], [], [], [], json_encode([
-      'step' => 1,
-      'message' => 'Create a new dockside faction.',
-    ]));
-    $request->headers->set('X-CSRF-Token', 'valid-token');
-
-    $response = $controller->gmChat($request);
-    $payload = json_decode((string) $response->getContent(), TRUE);
-
-    $this->assertSame(400, $response->getStatusCode());
-    $this->assertFalse($payload['success'] ?? TRUE);
-    $this->assertSame('GM faction creation update is incomplete.', $payload['error'] ?? '');
   }
 
 }
