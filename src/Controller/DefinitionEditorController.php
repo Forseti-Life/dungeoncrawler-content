@@ -16,6 +16,7 @@ use Drupal\dungeoncrawler_content\Render\DefinitionEditorPage;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Canonical definition editor: family index, family lists and the JSON API.
@@ -46,7 +47,12 @@ final class DefinitionEditorController extends ControllerBase {
    * Actor definitions open on the shared actor character sheet.
    */
   public function show(string $family, string $definition_id): array|\Symfony\Component\HttpFoundation\RedirectResponse {
-    $this->definitions->definitionPayload($family, $definition_id);
+    try {
+      $this->definitions->definitionPayload($family, $definition_id);
+    }
+    catch (\OutOfBoundsException $exception) {
+      throw new NotFoundHttpException($exception->getMessage(), $exception);
+    }
     if ($family === 'actor') {
       return new \Symfony\Component\HttpFoundation\RedirectResponse(
         Url::fromRoute('dungeoncrawler_content.actor_view', ['actor_id' => $definition_id])->toString(),

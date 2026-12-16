@@ -6,6 +6,7 @@ use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
+use Drupal\dungeoncrawler_content\Controller\DefinitionEditorController;
 use Drupal\dungeoncrawler_content\Controller\EditorGmController;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionValidationException;
@@ -16,6 +17,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmHarnessService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationService;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -253,6 +255,20 @@ final class DefinitionEditorGmContractTest extends TestCase {
     $this->assertSame(409, $response->getStatusCode());
     $response = $method->invoke($controller, new \OutOfBoundsException('definition_not_found'));
     $this->assertSame(404, $response->getStatusCode());
+  }
+
+  /**
+   * A draft or deleted definition opens as 404, never a 500.
+   */
+  public function testMissingDefinitionEditorPageIsNotFound(): void {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('definitionPayload')->willThrowException(new \OutOfBoundsException('definition_not_found'));
+    $controller = new DefinitionEditorController(
+      $definitions,
+      $this->createMock(CsrfTokenGenerator::class),
+    );
+    $this->expectException(NotFoundHttpException::class);
+    $controller->show('item', 'draft-b67acd49-item-a-collectible-rock');
   }
 
   /**
