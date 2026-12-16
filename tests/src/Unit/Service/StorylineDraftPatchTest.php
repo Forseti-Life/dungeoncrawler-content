@@ -396,6 +396,75 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame([$item_warning => TRUE], $messages);
   }
 
+  public function testPendingItemBlocksItemsFrameworkFromFullCompletion(): void {
+    $item_id = 'draft-1-item-rocks';
+    [$service] = $this->fixture(static function (array $draft) use ($item_id): array {
+      $draft['payload']['objects']['actors']['generation_specs'] = [];
+      $draft['payload']['objects']['actors']['relationships'] = [];
+      $draft['payload']['objects']['items']['generation_specs'] = [[
+        'item_id' => $item_id,
+        'purpose' => 'A collectible rock. The quest requires 7.',
+      ]];
+      return $draft;
+    });
+    $state = $service->summarizeDraftState($service->getDraft('draft-1'), [
+      'valid' => FALSE,
+      'profile' => 'editing',
+      'error_count' => 0,
+      'warning_count' => 0,
+      'pending_publication' => [[
+        'entity_type' => 'item',
+        'entity_id' => $item_id,
+        'message' => 'A collectible rock. The quest requires 7 (item) is authored and pending canonical publication.',
+      ]],
+      'stages' => [],
+      'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
+    ]);
+    $stage = array_column($state['stages'], NULL, 'stage')[7];
+    $this->assertSame(67, $stage['completion_percent']);
+    $this->assertFalse($stage['complete']);
+    $this->assertSame(2, $stage['complete_checks']);
+    $this->assertSame(3, $stage['total_checks']);
+    $this->assertSame(0, $stage['metrics']['canonical_items']);
+    $this->assertSame(1, $stage['metrics']['pending_items']);
+    $check = array_column($state['checklist'], NULL, 'id')['content_items_canonical'];
+    $this->assertFalse($check['complete']);
+    $this->assertSame('0/1', $check['detail']);
+    $this->assertContains('Every item is created canonically and attached', $state['missing_content']);
+    $this->assertSame(50, $state['hierarchy']['group_completion_percent']['items']);
+    $this->assertFalse($state['hierarchy']['items'][0]['valid']);
+  }
+
+  public function testCanonicalItemCompletesItemsFramework(): void {
+    $item_id = 'draft-1-item-rocks';
+    [$service] = $this->fixture(static function (array $draft) use ($item_id): array {
+      $draft['payload']['objects']['actors']['generation_specs'] = [];
+      $draft['payload']['objects']['actors']['relationships'] = [];
+      $draft['payload']['objects']['items']['generation_specs'] = [[
+        'item_id' => $item_id,
+        'purpose' => 'A collectible rock. The quest requires 7.',
+      ]];
+      return $draft;
+    });
+    $state = $service->summarizeDraftState($service->getDraft('draft-1'), [
+      'valid' => FALSE,
+      'profile' => 'editing',
+      'error_count' => 0,
+      'warning_count' => 0,
+      'pending_publication' => [],
+      'stages' => [],
+      'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
+    ]);
+    $stage = array_column($state['stages'], NULL, 'stage')[7];
+    $this->assertSame(100, $stage['completion_percent']);
+    $this->assertTrue($stage['complete']);
+    $this->assertSame(3, $stage['complete_checks']);
+    $this->assertSame(1, $stage['metrics']['canonical_items']);
+    $this->assertSame(0, $stage['metrics']['pending_items']);
+    $this->assertTrue(array_column($state['checklist'], NULL, 'id')['content_items_canonical']['complete']);
+    $this->assertNotContains('Every item is created canonically and attached', $state['missing_content']);
+  }
+
   public function testSimpleTaskObjectiveBecomesOneKnownCompletionApproach(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'buildQuestlineFromTaskRows');
     $service = (new \ReflectionClass(StorylineAuthoringDraftService::class))->newInstanceWithoutConstructor();

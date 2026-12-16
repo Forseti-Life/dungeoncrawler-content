@@ -1553,6 +1553,13 @@ class StorylineAuthoringDraftService {
     }
     $blocking_errors = array_values(array_unique($blocking_errors));
     $warnings = array_values(array_unique($warnings));
+    $hierarchy = $this->draftHierarchyStatus(
+      $draft,
+      self::pendingPublicationItemIds(
+        $draft['payload'] ?? [],
+        ['pending_publication' => $pending_publication, 'stages' => $stage_summaries],
+      ),
+    );
     $validation = [
       'valid' => $blocking_errors === [],
       'profile' => $profile,
@@ -1661,6 +1668,47 @@ class StorylineAuthoringDraftService {
     return [$pending, $messages];
   }
 
+  /**
+   * Drafted item ids that still await canonical creation and attachment.
+   *
+   * @return array<string, true>
+   */
+  private static function pendingPublicationItemIds(array $payload, array $validation): array {
+    if (($validation['profile'] ?? '') === 'not_run') {
+      return [];
+    }
+    $entries = is_array($validation['pending_publication'] ?? NULL)
+      ? $validation['pending_publication']
+      : [];
+    $stage_map = [];
+    if (is_array($validation['stages'] ?? NULL)) {
+      foreach ($validation['stages'] as $stage) {
+        if (!is_array($stage)) {
+          continue;
+        }
+        $key = (string) ($stage['stage'] ?? '');
+        if ($key !== '') {
+          $stage_map[$key] = $stage;
+        }
+        $entries = array_merge($entries, is_array($stage['pending_publication'] ?? NULL) ? $stage['pending_publication'] : []);
+      }
+    }
+    if ($entries === [] && $stage_map !== []) {
+      [$derived] = self::draftPendingPublication($payload, $stage_map);
+      $entries = $derived;
+    }
+    $ids = [];
+    foreach ($entries as $entry) {
+      if (is_array($entry) && ($entry['entity_type'] ?? '') === 'item') {
+        $id = trim((string) ($entry['entity_id'] ?? ''));
+        if ($id !== '') {
+          $ids[$id] = TRUE;
+        }
+      }
+    }
+    return $ids;
+  }
+
   public function validateAndStoreDraft(string $draft_id, string $profile = 'publication'): array {
     $draft = $this->getDraft($draft_id);
     $validation = $this->validateDraft($draft_id, $profile);
@@ -1735,7 +1783,10 @@ class StorylineAuthoringDraftService {
       && (string) ($run['payload_hash'] ?? '') === (string) $draft['payload_hash']
       && is_array($run['validation'] ?? NULL)) {
       $validation = $run['validation'];
-      $live_hierarchy = $this->draftHierarchyStatus($projected);
+      $live_hierarchy = $this->draftHierarchyStatus(
+        $projected,
+        self::pendingPublicationItemIds($projected['payload'] ?? [], $validation),
+      );
       if (!$this->hierarchySnapshotMatches($validation['hierarchy'] ?? NULL, $live_hierarchy)) {
         $profile = in_array(($run['profile'] ?? ''), ['editing', 'publication'], TRUE) ? (string) $run['profile'] : 'editing';
         try {
@@ -2737,7 +2788,7 @@ class StorylineAuthoringDraftService {
    *
    * @return array<string, mixed>
    */
-  private function draftHierarchyStatus(array $draft): array {
+  private function draftHierarchyStatus(array $draft, array $pending_item_ids = []): array {
     $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
     $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
     $findings = [];
@@ -2841,12 +2892,22 @@ class StorylineAuthoringDraftService {
           static fn(string $field): bool => trim((string) ($entry[$field] ?? '')) !== '',
         )) === count($fields);
         $percent = $complete ? 100 : 0;
+        $pending = FALSE;
+        if ($type === 'items') {
+          $item_id = trim((string) ($entry['item_id'] ?? ''));
+          $pending = $item_id !== '' && isset($pending_item_ids[$item_id]);
+          if ($pending) {
+            $percent = $complete ? 50 : 0;
+            $complete = FALSE;
+          }
+        }
         $groups[$type][] = $percent;
         if ($type === 'items') {
           $item_statuses[] = [
             'item_id' => (string) ($entry['item_id'] ?? ''),
             'completion_percent' => $percent,
             'valid' => $complete,
+            'pending_publication' => $pending,
           ];
         }
         else {
@@ -3131,6 +3192,14 @@ class StorylineAuthoringDraftService {
         'adventure_requirements_complete' => $narrative['requirements_complete'],
         'progression_checks_deferred' => count($deferred),
       ];
+      $pending_item_ids = self::pendingPublicationItemIds($payload, $validation);
+      $pending_items_count = count(array_filter(
+        $rows($objects['items']['generation_specs'] ?? []),
+        static function (array $row) use ($pending_item_ids): bool {
+          $item_id = trim((string) ($row['item_id'] ?? ''));
+          return $item_id !== '' && isset($pending_item_ids[$item_id]);
+        },
+      ));
       $all_have = static function (array $records, array $fields): bool {
         if ($records === []) {
           return FALSE;
@@ -3242,6 +3311,13 @@ class StorylineAuthoringDraftService {
         sprintf('%d/%d', count($actor_rows) - $actors_without_sheet, count($actor_rows)),
       );
       $add(
+        'content_items_canonical',
+        'Every item is created canonically and attached',
+        $pending_items_count === 0,
+        'minimum_content',
+        sprintf('%d/%d', max(0, $counts['items'] - $pending_items_count), $counts['items']),
+      );
+      $add(
         'canonical_validation',
         'Canonical validation passes',
         ($validation['valid'] ?? FALSE) === TRUE,
@@ -3250,7 +3326,7 @@ class StorylineAuthoringDraftService {
       );
       $hierarchy = is_array($validation['hierarchy'] ?? NULL)
         ? $validation['hierarchy']
-        : $this->draftHierarchyStatus($draft);
+        : $this->draftHierarchyStatus($draft, $pending_item_ids);
       $world = is_array($validation['world'] ?? NULL)
         ? $validation['world']
         : $this->worldPlacementStatus($draft);
@@ -3312,6 +3388,7 @@ class StorylineAuthoringDraftService {
         7 => [
           $counts['items'] > 0,
           $all_have($rows($objects['items']['generation_specs'] ?? []), ['item_id', 'purpose']),
+          $counts['items'] > 0 && $pending_items_count === 0,
         ],
         8 => EditorDraftStatusProjection::validationChecks(($validation['valid'] ?? FALSE) === TRUE, $review),
         9 => [
@@ -3355,7 +3432,11 @@ class StorylineAuthoringDraftService {
           'placed' => count(array_filter((array) ($world['districts'] ?? []), static fn(array $row): bool => $row['placed'])),
           'canonical_mappings' => count(array_filter((array) ($world['districts'] ?? []), static fn(array $row): bool => $row['canonical_mapping'])),
         ],
-        7 => ['items' => $counts['items']],
+        7 => [
+          'items' => $counts['items'],
+          'canonical_items' => max(0, $counts['items'] - $pending_items_count),
+          'pending_items' => $pending_items_count,
+        ],
         8 => ['errors' => (int) ($validation['error_count'] ?? 0), 'warnings' => (int) ($validation['warning_count'] ?? 0)],
         9 => ['canonical_valid' => ($validation['valid'] ?? FALSE) === TRUE],
       ];
@@ -3485,6 +3566,7 @@ class StorylineAuthoringDraftService {
         'Every institution has a cast member' => 'Which cast member belongs to the next institution?',
         'Every new cast member is tied to an institution' => 'Which institution should this cast member belong to?',
         'Every actor has a current character sheet' => 'Which missing actor character sheet should I build next?',
+        'Every item is created canonically and attached' => 'Which pending item should be created canonically next?',
         'At least one district binding' => 'Which district contains this adventure?',
         'Every placed room has district and scene bindings' => 'Which district and scene should the next unbound room placement use?',
         default => 'What should be added for "' . trim($missing[0]) . '"?',
