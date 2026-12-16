@@ -5,67 +5,160 @@
   "description": "Dungeon aggregate validation findings. The editing profile is permissive about incompleteness and strict about incorrectness: a half-built level is expected, an overlapping level never is, because the author cannot see the overlap and would keep building on top of it. The code list is closed so no validator can emit an unclassified finding.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "profile", "draft_id", "revision", "is_valid", "findings", "counts", "validated_at"],
+  "required": [
+    "schema_version",
+    "profile",
+    "draft_id",
+    "revision",
+    "is_valid",
+    "findings",
+    "counts",
+    "validated_at"
+  ],
   "properties": {
-    "schema_version": {"const": "dungeon-editor-validation-result-v1"},
-    "profile": {"enum": ["editing", "publication"]},
-    "draft_id": {"type": "string", "format": "uuid"},
-    "revision": {"type": "integer", "minimum": 0},
-    "is_valid": {"type": "boolean"},
-    "findings": {"type": "array", "maxItems": 2000, "items": {"$ref": "#/definitions/finding"}},
+    "schema_version": {
+      "const": "dungeon-editor-validation-result-v1"
+    },
+    "profile": {
+      "enum": [
+        "editing",
+        "publication"
+      ]
+    },
+    "draft_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "is_valid": {
+      "type": "boolean"
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "$ref": "#/definitions/finding"
+      }
+    },
     "counts": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["error", "warning", "info"],
+      "required": [
+        "error",
+        "warning",
+        "info"
+      ],
       "properties": {
-        "error": {"type": "integer", "minimum": 0},
-        "warning": {"type": "integer", "minimum": 0},
-        "info": {"type": "integer", "minimum": 0}
+        "error": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warning": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "info": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
-    "validated_at": {"type": "string", "format": "date-time"}
+    "validated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
   },
   "definitions": {
     "finding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["severity", "code", "message", "route", "subjects"],
+      "required": [
+        "severity",
+        "code",
+        "message",
+        "route",
+        "stage",
+        "subjects"
+      ],
       "properties": {
-        "severity": {"enum": ["error", "warning", "info"]},
-        "code": {
+        "severity": {
           "enum": [
-            "placement_overlap",
-            "placement_version_unresolved",
-            "room_validation_failed",
-            "site_contents_empty",
-            "port_link_endpoint_missing",
-            "port_link_direction_invalid",
-            "port_already_linked",
-            "port_link_self_reference",
-            "dungeon_entrance_missing",
-            "dungeon_entrance_ambiguous",
-            "placement_unreachable",
-            "exit_port_dangling",
-            "region_placement_unresolved",
-            "story_room_not_placed",
-            "story_entrance_differs",
-            "story_entrance_not_placed",
-            "district_street_missing",
-            "district_surface_not_compiled",
-            "district_surface_not_published",
-            "district_surface_compile_failed",
-            "district_street_ambiguous",
-            "district_street_background_missing",
-            "district_building_near_street_edge",
-            "district_building_no_street_access",
-            "district_infill_overlap",
-            "district_infill_disconnected",
-            "district_infill_port_blocked",
-            "district_level_transition_missing"
+            "error",
+            "warning",
+            "info"
           ]
         },
-        "message": {"type": "string", "minLength": 1, "maxLength": 2000},
-        "route": {"enum": ["draft_command", "room_editor", "outside_editor"]},
+        "code": {
+          "enum": [
+            "connection_id_duplicate_in_dungeon",
+            "connector_h3_endpoint_missing",
+            "district_building_near_street_edge",
+            "district_building_no_street_access",
+            "district_footprint_origin_mismatch",
+            "district_h3_origin_missing",
+            "district_infill_disconnected",
+            "district_infill_overlap",
+            "district_infill_port_blocked",
+            "district_level_transition_endpoint_missing",
+            "district_level_transition_missing",
+            "district_r10_id_conflict",
+            "district_r10_id_missing",
+            "district_r10_parent_mismatch",
+            "district_r10_shape_mismatch",
+            "district_standard_hex_count",
+            "district_street_ambiguous",
+            "district_street_background_missing",
+            "district_street_missing",
+            "district_surface_compile_failed",
+            "district_surface_not_compiled",
+            "district_surface_not_published",
+            "dungeon_entrance_ambiguous",
+            "dungeon_entrance_missing",
+            "dungeon_id_invalid",
+            "dungeon_id_reserved",
+            "dungeon_id_scope_mismatch",
+            "exit_port_dangling",
+            "generated_image_missing",
+            "min_items",
+            "placement_id_duplicate",
+            "placement_origin_out_of_bounds",
+            "placement_overlap",
+            "placement_unreachable",
+            "placement_version_unresolved",
+            "port_already_linked",
+            "port_link_direction_invalid",
+            "port_link_endpoint_missing",
+            "port_link_self_reference",
+            "region_placement_unresolved",
+            "room_validation_failed",
+            "rotation_steps_invalid",
+            "site_contents_empty",
+            "story_entrance_differs",
+            "story_entrance_not_placed",
+            "story_room_not_placed"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "route": {
+          "enum": [
+            "draft_command",
+            "room_editor",
+            "outside_editor",
+            "image_editor"
+          ]
+        },
+        "stage": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
         "subjects": {
           "type": "array",
           "maxItems": 200,
@@ -73,29 +166,102 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "placement_id": {"type": "string", "format": "uuid"},
-              "instance_id": {"type": "string", "format": "uuid"},
-              "link_id": {"type": "string", "format": "uuid"},
-              "storyline_draft_id": {"type": "string", "format": "uuid"},
-              "region_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},
-              "port_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},
-              "room_id": {"type": "string", "minLength": 1, "maxLength": 100},
-              "version_id": {"type": "string", "format": "uuid"},
-              "dungeon_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},
-              "h3_index_res14": {"type": "string", "pattern": "^[a-f0-9]+$"},
-              "adjacent_level_id": {"type": "integer"},
-              "completion_percent": {"type": "integer", "minimum": 0, "maximum": 100}
+              "placement_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "instance_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "link_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "storyline_draft_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "region_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"
+              },
+              "port_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"
+              },
+              "room_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "version_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "dungeon_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"
+              },
+              "h3_index_res14": {
+                "type": "string",
+                "pattern": "^[a-f0-9]+$"
+              },
+              "adjacent_level_id": {
+                "type": "integer"
+              },
+              "completion_percent": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "pointer": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_level_id": {
+                "type": "integer"
+              },
+              "target_h3_index_res14": {
+                "type": "string",
+                "pattern": "^[a-f0-9]+$"
+              }
             }
           }
         },
         "hex": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["q", "r"],
+          "required": [
+            "q",
+            "r"
+          ],
           "properties": {
-            "q": {"type": "integer", "minimum": -1000, "maximum": 1000},
-            "r": {"type": "integer", "minimum": -1000, "maximum": 1000}
+            "q": {
+              "type": "integer",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "r": {
+              "type": "integer",
+              "minimum": -1000,
+              "maximum": 1000
+            }
           }
+        },
+        "pointer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "schema_pointer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string"
+        },
+        "context": {
+          "type": "object"
         }
       }
     }

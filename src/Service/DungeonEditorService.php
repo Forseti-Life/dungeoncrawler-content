@@ -144,6 +144,69 @@ class DungeonEditorService {
     'story_room_not_placed' => 'draft_command',
     'story_entrance_differs' => 'draft_command',
     'story_entrance_not_placed' => 'draft_command',
+    'generated_image_missing' => 'image_editor',
+  ];
+
+  /**
+   * Which authoring stage each finding code belongs to (1-6).
+   *
+   * Stage numbers match the editor sidebar stages: 1 Identity, 2 Rooms
+   * placed, 3 Links and entrances, 4 Contents and encounters, 5 Validation,
+   * 6 Published. A code missing here fails in stageFor().
+   */
+  public const FINDING_STAGES = [
+    // 1 Identity and purpose.
+    'dungeon_id_invalid' => 1,
+    'dungeon_id_reserved' => 1,
+    'dungeon_id_scope_mismatch' => 1,
+    'generated_image_missing' => 1,
+    // 2 Rooms placed.
+    'placement_overlap' => 2,
+    'placement_id_duplicate' => 2,
+    'placement_origin_out_of_bounds' => 2,
+    'rotation_steps_invalid' => 2,
+    'placement_version_unresolved' => 2,
+    'region_placement_unresolved' => 2,
+    'room_validation_failed' => 2,
+    'district_street_missing' => 2,
+    'district_street_ambiguous' => 2,
+    'district_street_background_missing' => 2,
+    'district_building_near_street_edge' => 2,
+    'district_building_no_street_access' => 2,
+    'district_infill_overlap' => 2,
+    'district_infill_disconnected' => 2,
+    'district_infill_port_blocked' => 2,
+    'district_footprint_origin_mismatch' => 2,
+    'district_standard_hex_count' => 2,
+    'district_r10_shape_mismatch' => 2,
+    'district_h3_origin_missing' => 2,
+    'district_r10_id_conflict' => 2,
+    'district_r10_id_missing' => 2,
+    'district_r10_parent_mismatch' => 2,
+    'story_room_not_placed' => 2,
+    // 3 Links and entrances.
+    'dungeon_entrance_missing' => 3,
+    'dungeon_entrance_ambiguous' => 3,
+    'exit_port_dangling' => 3,
+    'port_link_endpoint_missing' => 3,
+    'port_link_direction_invalid' => 3,
+    'port_link_self_reference' => 3,
+    'port_already_linked' => 3,
+    'placement_unreachable' => 3,
+    'connector_h3_endpoint_missing' => 3,
+    'connection_id_duplicate_in_dungeon' => 3,
+    'district_level_transition_missing' => 3,
+    'district_level_transition_endpoint_missing' => 3,
+    'story_entrance_differs' => 3,
+    'story_entrance_not_placed' => 3,
+    // 4 Contents and encounters.
+    'site_contents_empty' => 4,
+    // 5 Validation.
+    'min_items' => 5,
+    // 6 Published.
+    'district_surface_not_compiled' => 6,
+    'district_surface_not_published' => 6,
+    'district_surface_compile_failed' => 6,
   ];
 
   private ?array $aggregateSchema = NULL;
@@ -1532,6 +1595,7 @@ class DungeonEditorService {
             ),
             $room_editor->compactRoomContents($room),
           ),
+          'objects' => $this->roomObjects($room),
         ];
         $min_q = $min_r = PHP_INT_MAX;
         $max_q = $max_r = PHP_INT_MIN;
@@ -2068,10 +2132,11 @@ class DungeonEditorService {
       ],
       6 => [
         'label' => 'Published',
-        'checks' => [$is['valid'], $draft['status'] === 'published'],
+        'checks' => [$draft['status'] === 'published'],
         'metrics' => ['published_version_id' => $draft['published_version_id']],
       ],
     ], $counts) + $review;
+    $result['findings'] = array_values($validation['findings'] ?? []);
     $result['reviewable_warnings'] = EditorWarningReview::isEditable('dungeon', $draft) ? $reviewed_warnings : [];
     $result['storylines'] = array_map(
       static fn(array $story): array => array_intersect_key($story, array_flip(['draft_id', 'title', 'status'])),
@@ -2413,7 +2478,10 @@ class DungeonEditorService {
       }
       catch (DungeonEditorFindingsInterface $exception) {
         $projection_findings = array_map(
-          static fn(array $finding): array => $finding + ['route' => self::routeFor((string) $finding['code'])],
+          fn(array $finding): array => $finding + [
+            'route' => self::routeFor((string) $finding['code']),
+            'stage' => self::stageFor((string) $finding['code']),
+          ],
           $exception->getFindings(),
         );
         $validation['findings'] = array_values(array_merge($validation['findings'], $projection_findings));
@@ -4093,10 +4161,20 @@ class DungeonEditorService {
     }
     $findings = [...$findings, ...$this->storyFindings($dungeon, $purpose)];
     if ($this->imageValidation !== NULL) {
-      $findings = [
-        ...$findings,
-        ...$this->imageValidation->warnings('dungeon', (string) ($dungeon['dungeon_id'] ?? '')),
-      ];
+      $image_warnings = array_map(
+        fn(array $finding): array => [
+          'severity' => (string) $finding['severity'],
+          'code' => (string) $finding['code'],
+          'message' => (string) $finding['message'],
+          'route' => self::routeFor((string) $finding['code']),
+          'stage' => self::stageFor((string) $finding['code']),
+          'subjects' => [],
+          'path' => (string) ($finding['path'] ?? ''),
+          'context' => (array) ($finding['context'] ?? []),
+        ],
+        $this->imageValidation->warnings('dungeon', (string) ($dungeon['dungeon_id'] ?? '')),
+      );
+      $findings = [...$findings, ...$image_warnings];
     }
 
     $counts = ['error' => 0, 'warning' => 0, 'info' => 0];
@@ -4219,32 +4297,25 @@ class DungeonEditorService {
     $run = json_decode((string) ($row['last_validation_run'] ?? ''), TRUE);
     if (is_array($run)
       && (int) ($run['revision'] ?? -1) === (int) $row['revision']
+      && (string) ($run['profile'] ?? '') === $profile
       && (string) ($run['payload_hash'] ?? '') === (string) $row['payload_hash']
       && is_array($run['validation'] ?? NULL)
       && is_array($run['status'] ?? NULL)) {
       return $run;
     }
     $draft = $this->decodeDraft($row);
+    $validation = $this->validateAggregate($draft, $profile);
+    $status = $this->summarizeDraftState($draft, $validation);
+    if (($row['status'] ?? NULL) === 'active') {
+      $this->storeValidationRun($draft, $profile, $validation, $status);
+    }
     return [
-      'revision' => (int) $row['revision'],
+      'revision' => (int) $draft['revision'],
       'profile' => $profile,
-      'payload_hash' => (string) $row['payload_hash'],
-      'validated_at' => NULL,
-      'validation' => [
-        'schema_version' => 'dungeon-editor-validation-result-v1',
-        'profile' => $profile,
-        'draft_id' => $draft['draft_id'],
-        'revision' => (int) $draft['revision'],
-        'is_valid' => FALSE,
-        'findings' => [],
-        'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
-      ],
-      'status' => $this->summarizeDraftState($draft, [
-        'profile' => $profile,
-        'is_valid' => FALSE,
-        'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
-        'findings' => [],
-      ]),
+      'payload_hash' => (string) $draft['payload_hash'],
+      'validated_at' => $validation['validated_at'] ?? gmdate(DATE_RFC3339),
+      'validation' => $validation,
+      'status' => $status,
     ];
   }
 
@@ -4254,7 +4325,7 @@ class DungeonEditorService {
         'revision' => (int) $draft['revision'],
         'profile' => $profile,
         'payload_hash' => (string) $draft['payload_hash'],
-        'validated_at' => time(),
+        'validated_at' => gmdate(DATE_RFC3339),
         'validation' => $validation,
         'status' => $status,
       ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)])
@@ -4321,12 +4392,59 @@ class DungeonEditorService {
     return $ports;
   }
 
+  /**
+   * Placed room objects with their room-local geometry.
+   *
+   * Names follow the same precedence as compact room contents so the
+   * sidebar list and the map token agree.
+   */
+  private function roomObjects(array $room): array {
+    $objects = [];
+    foreach ((array) ($room['placements'] ?? []) as $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $reference = is_array($placement['definition_ref'] ?? NULL) ? $placement['definition_ref'] : [];
+      $family = (string) ($reference['family'] ?? '');
+      $definition_id = (string) ($reference['definition_id'] ?? '');
+      if ($family === '' || $definition_id === '') {
+        continue;
+      }
+      if (!is_array($placement['anchor_hex'] ?? NULL) || !is_array($placement['footprint'] ?? NULL) || $placement['footprint'] === []) {
+        throw new \RuntimeException(sprintf(
+          'Runtime contract violation: room placement %s is missing anchor_hex or footprint.',
+          (string) ($placement['instance_id'] ?? '?'),
+        ));
+      }
+      $snapshot = is_array($placement['definition_snapshot'] ?? NULL) ? $placement['definition_snapshot'] : [];
+      $placeable = is_array($snapshot['placeable'] ?? NULL) ? $snapshot['placeable'] : [];
+      $payload = is_array($snapshot['payload'] ?? NULL) ? $snapshot['payload'] : [];
+      $objects[] = [
+        'instance_id' => (string) ($placement['instance_id'] ?? ''),
+        'family' => $family,
+        'definition_id' => $definition_id,
+        'name' => (string) ($placeable['label'] ?? $payload['name'] ?? $payload['display_name'] ?? $definition_id),
+        'anchor_hex' => [
+          'q' => (int) $placement['anchor_hex']['q'],
+          'r' => (int) $placement['anchor_hex']['r'],
+        ],
+        'footprint' => array_map(
+          static fn(array $hex): array => ['q' => (int) $hex['q'], 'r' => (int) $hex['r']],
+          $placement['footprint'],
+        ),
+        'facing' => (int) ($placement['facing'] ?? 0),
+      ];
+    }
+    return $objects;
+  }
+
   private function finding(string $severity, string $code, string $message, array $subjects, ?array $hex = NULL): array {
     $finding = [
       'severity' => $severity,
       'code' => $code,
       'message' => $message,
       'route' => self::routeFor($code),
+      'stage' => self::stageFor($code),
       'subjects' => $subjects,
     ];
     if ($hex !== NULL) {
@@ -4343,12 +4461,22 @@ class DungeonEditorService {
       ?? throw new \LogicException('dungeon_finding_route_undeclared:' . $code);
   }
 
+  /**
+   * The declared authoring stage for a finding code.
+   */
+  public static function stageFor(string $code): int {
+    return self::FINDING_STAGES[$code]
+      ?? throw new \LogicException('dungeon_finding_stage_undeclared:' . $code);
+  }
+
   private function schemaFinding(array $finding): array {
+    $code = (string) $finding['code'];
     $normalized = [
       'severity' => 'error',
-      'code' => (string) $finding['code'],
+      'code' => $code,
       'message' => (string) $finding['message'],
-      'route' => self::routeFor((string) $finding['code']),
+      'route' => self::routeFor($code),
+      'stage' => self::stageFor($code),
       'subjects' => isset($finding['pointer']) ? [['pointer' => (string) $finding['pointer']]] : [],
     ];
     foreach (['pointer', 'schema_pointer'] as $key) {
@@ -4473,7 +4601,9 @@ class DungeonEditorService {
     $result = [];
     foreach (array_keys($candidate_ids) as $dungeon_id) {
       if (isset($drafts[$dungeon_id])) {
-        $draft = $this->getDraft((string) $drafts[$dungeon_id]['draft_id']);
+        // Validation reads adjacent aggregates only; never re-enter draft
+        // validation through getDraft() or the two districts recurse forever.
+        $draft = $this->decodeDraft($this->loadDraftRow((string) $drafts[$dungeon_id]['draft_id']));
         $result[] = [
           'draft_id' => (string) $draft['draft_id'],
           'dungeon_id' => $dungeon_id,
@@ -4481,11 +4611,19 @@ class DungeonEditorService {
         ];
         continue;
       }
-      $published = $this->openDungeon($dungeon_id, TRUE);
+      $version_id = (string) ($this->database->select('dungeoncrawler_content_dungeons', 'd')
+        ->fields('d', ['published_version_id'])
+        ->condition('dungeon_id', $dungeon_id)
+        ->execute()
+        ->fetchField() ?: '');
+      if ($version_id === '') {
+        throw new \OutOfBoundsException('dungeon_not_found');
+      }
+      [$published] = $this->loadPublishedDungeonPayload($dungeon_id, $version_id);
       $result[] = [
         'draft_id' => NULL,
         'dungeon_id' => $dungeon_id,
-        'dungeon' => $published['dungeon'],
+        'dungeon' => $published,
       ];
     }
     return $result;

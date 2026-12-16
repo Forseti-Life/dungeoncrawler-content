@@ -11,7 +11,7 @@
  * placement transform via ES modules. It does not fork the renderer.
  */
 
-import { DungeonEditorShell } from './v2/editor/DungeonEditorShell.js?v=20261215-sidebar-publish-feedback-1';
+import { DungeonEditorShell } from './v2/editor/DungeonEditorShell.js?v=20261216-stage-findings-1';
 
 (function (Drupal, drupalSettings, once) {
   'use strict';

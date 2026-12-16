@@ -5,38 +5,118 @@
   "description": "Room aggregate validation findings, in the same result shape as dungeon_editor_validation_result.schema.json: one findings list, counts by severity, and a fix route on every finding.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "profile", "draft_id", "revision", "is_valid", "findings", "counts", "validated_at"],
+  "required": [
+    "schema_version",
+    "profile",
+    "draft_id",
+    "revision",
+    "is_valid",
+    "findings",
+    "counts",
+    "validated_at"
+  ],
   "properties": {
-    "schema_version": {"const": "room-editor-validation-result-v1"},
-    "profile": {"enum": ["editing", "preview", "publication"]},
-    "draft_id": {"type": "string", "format": "uuid"},
-    "revision": {"type": "integer", "minimum": 0},
-    "is_valid": {"type": "boolean"},
-    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+    "schema_version": {
+      "const": "room-editor-validation-result-v1"
+    },
+    "profile": {
+      "enum": [
+        "editing",
+        "preview",
+        "publication"
+      ]
+    },
+    "draft_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "is_valid": {
+      "type": "boolean"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
     "counts": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["error", "warning", "info"],
+      "required": [
+        "error",
+        "warning",
+        "info"
+      ],
       "properties": {
-        "error": {"type": "integer", "minimum": 0},
-        "warning": {"type": "integer", "minimum": 0},
-        "info": {"type": "integer", "minimum": 0}
+        "error": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warning": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "info": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
-    "validated_at": {"type": "string", "format": "date-time"}
+    "validated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
   },
   "$defs": {
     "finding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["severity", "code", "message", "route", "path", "context"],
+      "required": [
+        "severity",
+        "code",
+        "message",
+        "route",
+        "stage",
+        "path",
+        "context"
+      ],
       "properties": {
-        "severity": {"enum": ["error", "warning"]},
-        "code": {"type": "string", "minLength": 1},
-        "message": {"type": "string", "minLength": 1},
-        "route": {"enum": ["draft_command", "definition_editor"]},
-        "path": {"type": "string"},
-        "context": {"type": "object"}
+        "severity": {
+          "enum": [
+            "error",
+            "warning"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "route": {
+          "enum": [
+            "draft_command",
+            "definition_editor",
+            "image_editor"
+          ]
+        },
+        "stage": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "path": {
+          "type": "string"
+        },
+        "context": {
+          "type": "object"
+        }
       }
     }
   }

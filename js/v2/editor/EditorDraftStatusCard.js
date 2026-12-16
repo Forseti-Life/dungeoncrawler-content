@@ -1,6 +1,6 @@
 /**
  * @file
- * The left column of an editor page: stages, current state and links.
+ * The left column of an editor page: current state, stages and links.
  *
  * Renders the server's status projection (context_snapshot.current_state)
  * into editor-page-shell.html.twig. Nothing here is computed client-side.
@@ -163,20 +163,6 @@ function stageRow(stage, current) {
   return row;
 }
 
-function districtFindingStage(finding) {
-  const code = String(finding?.code || '');
-  const path = String(finding?.path || '');
-  if (/identity|description|theme|name/.test(code) || /\/(?:name|description|theme)/.test(path)) return 1;
-  if (/level_transition|stair/.test(code)) return 3;
-  if (/placement|room.*missing|room.*unresolved|room_validation|overlap|bounds|district_(?:street|building|infill|footprint|standard|r10|h3)/.test(code)) return 2;
-  if (/entrance|exit|port|link|reach|connector/.test(code)) return 3;
-  if (/contents|encounter|empty/.test(code)) return 4;
-  if (/story_room_not_placed/.test(code)) return 2;
-  if (/story_entrance/.test(code)) return 3;
-  if (/publish|surface/.test(code)) return 6;
-  return 5;
-}
-
 function renderStageFindings(page, status, options) {
   const stages = page.querySelector('[data-editor-status-stages]');
   if (!stages) return;
@@ -188,7 +174,13 @@ function renderStageFindings(page, status, options) {
       Number(row.querySelector('.character-setup-page__tab-number')?.textContent || 0) === Number(stage.stage)
     ));
     if (!tab) return;
-    const rows = findings.filter((finding) => districtFindingStage(finding) === Number(stage.stage));
+    const rows = findings.filter((finding) => {
+      const assigned = Number(finding?.stage);
+      if (!Number.isInteger(assigned) || assigned < 1) {
+        throw new Error(`editor_finding_stage_missing:${String(finding?.code || '')}`);
+      }
+      return assigned === Number(stage.stage);
+    });
     if (!rows.length) return;
     const list = document.createElement('ul');
     list.className = 'editor-page__stage-findings';
@@ -201,16 +193,17 @@ function renderStageFindings(page, status, options) {
       item.appendChild(text);
       const warning = Object.entries(status.reviewable_warnings || {})
         .find(([, row]) => String(row?.message || '') === String(finding.message || ''));
-      const action = document.createElement('button');
-      action.type = 'button';
-      action.className = 'btn btn-secondary btn-sm';
-      action.disabled = !!options.warningBusy;
-      if (finding.severity === 'warning' && warning) {
+      if (finding.severity === 'warning' && warning && typeof options.onWarningDecision === 'function') {
         const [id, row] = warning;
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.className = 'btn btn-secondary btn-sm';
+        action.disabled = !!options.warningBusy
+          || !!options.pendingWarningIds?.has?.(id);
         action.dataset.editorWarningAction = '';
         action.dataset.editorWarningId = id;
         action.textContent = row.accepted ? 'Reopen warning' : 'Accept warning';
-        action.addEventListener('click', () => options.onWarningDecision?.(id, row.accepted, status));
+        action.addEventListener('click', () => options.onWarningDecision(id, row.accepted, status));
         item.appendChild(action);
       }
       if (options.onReportFinding
@@ -244,6 +237,12 @@ function renderStageFindings(page, status, options) {
       }
       list.appendChild(item);
     });
+    const notice = document.createElement('p');
+    notice.dataset.editorWarningNotice = '';
+    notice.setAttribute('role', 'status');
+    notice.textContent = options.warningNotice
+      || 'Accepted warnings remain visible and can be reopened. Errors cannot be accepted.';
+    list.appendChild(notice);
     tab.appendChild(list);
   });
 }
@@ -265,68 +264,20 @@ export function renderWarningReview(link, status) {
 }
 
 export function setInlineWarningAvailability(link, disabled, notice) {
-  const section = link?.parentElement?.nextElementSibling;
-  if (!section?.hasAttribute('data-editor-inline-warnings')) return;
-  section.querySelectorAll('[data-editor-warning-action], [data-editor-finding-report]').forEach((button) => {
-    button.disabled = disabled;
-  });
-  const message = section.querySelector('[data-editor-warning-notice]');
-  if (message) message.textContent = notice || 'Accepted warnings remain visible and can be reopened. Errors cannot be accepted.';
-}
-
-export function renderInlineWarningReview(reviewLink, status, options = {}) {
-  renderWarningReview(reviewLink, status);
-  if (!reviewLink || !options.onWarningDecision) return;
-  let inlineWarnings = reviewLink.parentElement.nextElementSibling;
-  if (!inlineWarnings?.hasAttribute('data-editor-inline-warnings')) {
-    inlineWarnings = document.createElement('div');
-    inlineWarnings.dataset.editorInlineWarnings = '';
-    reviewLink.parentElement.insertAdjacentElement('afterend', inlineWarnings);
-  }
-  const warnings = Object.entries(status?.reviewable_warnings || {});
-  inlineWarnings.hidden = warnings.length === 0;
-  inlineWarnings.replaceChildren();
-  if (!warnings.length) return;
-  reviewLink.hidden = true;
-  const heading = document.createElement('strong');
-  heading.textContent = 'Warnings';
-  const notice = document.createElement('p');
-  notice.dataset.editorWarningNotice = '';
-  notice.setAttribute('role', 'status');
-  const list = document.createElement('ul');
-  warnings.forEach(([id, warning]) => {
-    const item = document.createElement('li');
-    const message = document.createElement('span');
-    message.textContent = warning.message;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-secondary btn-sm';
-    button.dataset.editorWarningAction = '';
-    button.dataset.editorWarningId = id;
-    button.textContent = warning.accepted ? 'Reopen warning' : 'Accept warning';
-    button.addEventListener('click', () => options.onWarningDecision(id, warning.accepted, status));
-    item.append(message, document.createTextNode(' '), button);
-    if (options.onReportFinding) {
-      const finding = (options.findings || []).find((row) => (
-        row?.severity === 'warning' && row.message === warning.message
-      )) || { severity: 'warning', message: warning.message };
-      const report = document.createElement('button');
-      report.type = 'button';
-      report.className = 'btn btn-secondary btn-sm';
-      report.dataset.editorFindingReport = '';
-      report.textContent = 'Report this warning to the GM';
-      report.addEventListener('click', () => options.onReportFinding(finding));
-      item.append(document.createTextNode(' '), report);
-    }
-    list.appendChild(item);
-  });
-  inlineWarnings.append(heading, notice, list);
-  setInlineWarningAvailability(reviewLink, !!options.disabled, options.notice);
-  if (options.pendingWarningIds) {
-    inlineWarnings.querySelectorAll('[data-editor-warning-action]').forEach((button) => {
-      if (options.pendingWarningIds.has(button.dataset.editorWarningId)) button.disabled = true;
+  const root = link?.closest?.('.editor-page') || null;
+  if (!root) return;
+  const sections = root.querySelectorAll('[data-editor-stage-findings]');
+  if (!sections.length) return;
+  sections.forEach((section) => {
+    section.querySelectorAll('[data-editor-warning-action], [data-editor-finding-report]').forEach((button) => {
+      button.disabled = disabled;
     });
-  }
+    const message = section.querySelector('[data-editor-warning-notice]');
+    if (message) {
+      message.textContent = notice
+        || 'Accepted warnings remain visible and can be reopened. Errors cannot be accepted.';
+    }
+  });
 }
 
 export function renderEditorDraftStatus(card, status, options = {}) {
@@ -349,19 +300,7 @@ export function renderEditorDraftStatus(card, status, options = {}) {
     return [roomLink, details];
   });
   const reviewLink = page.querySelector('[data-editor-warning-review]');
-  if (options.inlineWarnings !== false) {
-    renderInlineWarningReview(reviewLink, status, {
-      onWarningDecision: options.onWarningDecision,
-      disabled: options.warningBusy,
-      notice: options.warningNotice || (options.warningBusy
-        ? 'Waiting on the district editor to finish its current operation.'
-        : ''),
-      pendingWarningIds: options.pendingWarningIds,
-      onReportFinding: options.onReportFinding,
-      roomLinksForFinding: options.roomLinksForFinding,
-      findings: options.findings,
-    });
-  }
+  renderWarningReview(reviewLink, status);
 
   if (!status) {
     part('percent').textContent = '0%';

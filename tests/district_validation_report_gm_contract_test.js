@@ -17,8 +17,8 @@ assert(dungeonShell.includes('Finding details: ${JSON.stringify(details)}'), 'Re
 assert(dungeonShell.includes('_reportFinding(finding)'), 'Every report route is grounded in the exact clicked finding');
 assert(guide.includes("'district_level_transition_missing' => 'repair_district_level_transition'"), 'The GM maps the canonical-H3 error to its repair tool');
 assert(
-  /if \(\/level_transition\|stair\/\.test\(code\)\) return 3;/.test(statusCard),
-  'Canonical level-transition findings render under Links and entrances',
+  statusCard.includes('Number(finding?.stage)') && !statusCard.includes('districtFindingStage'),
+  'Findings render under the server-declared stage with no client code regex mapping',
 );
 
 console.log('=== District validation GM reports ===\nAll district report contract assertions passed.');

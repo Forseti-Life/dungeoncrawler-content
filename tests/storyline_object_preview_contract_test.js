@@ -103,7 +103,7 @@ assert(
   'District editor header reports the standard street hex count',
 );
 assert(
-  dungeonShell.includes('inlineWarnings: false')
+  dungeonShell.includes('findings: status?.findings')
     && dungeonShell.includes('onReportFinding:')
     && !fs.readFileSync(path.resolve(__dirname, '../templates/dungeon-editor.html.twig'), 'utf8').includes('toggle-author-drawer'),
   'District findings are stage-tab actions and manual Author Tools UI is hidden',

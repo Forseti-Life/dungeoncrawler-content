@@ -78,6 +78,7 @@ class RoomEditorService {
    * programming error and fails in finding().
    */
   public const FINDING_ROUTES = [
+    'generated_image_missing' => 'image_editor',
     'required_field_missing' => 'draft_command',
     'unknown_room_field' => 'draft_command',
     'schema_version_invalid' => 'draft_command',
@@ -135,6 +136,93 @@ class RoomEditorService {
     'room_id_required' => 'draft_command',
     'draft_not_active' => 'draft_command',
   ];
+
+  /**
+   * Authoring stage each finding belongs to (1-6).
+   */
+  public const FINDING_STAGES = [
+    1 => [
+      'required_field_missing',
+      'unknown_room_field',
+      'schema_version_invalid',
+      'room_id_invalid',
+      'room_name_invalid',
+      'room_description_invalid',
+      'room_description_insufficient',
+      'room_empty_description_missing',
+      'room_type_invalid',
+      'size_category_invalid',
+      'room_terrain_invalid',
+      'room_lighting_invalid',
+      'room_ceiling_height_invalid',
+      'environmental_effects_invalid',
+      'metadata_tags_invalid',
+      'gameplay_defaults_invalid',
+      'generated_image_missing',
+    ],
+    2 => [
+      'room_geometry_scale_mismatch',
+      'room_geometry_shape_mismatch',
+      'room_hex_count_invalid',
+      'hex_coordinate_invalid',
+      'duplicate_hex',
+      'terrain_type_invalid',
+      'hex_elevation_invalid',
+      'hex_lighting_invalid',
+      'placement_gap_open',
+      'room_background_invalid',
+      'street_background_missing',
+      'street_has_no_doors',
+    ],
+    3 => [
+      'room_entry_port_count_invalid',
+      'room_exit_port_count_invalid',
+      'port_outside_room',
+      'port_edge_not_boundary',
+      'port_blocked_by_infill',
+      'port_id_duplicate',
+      'port_invalid',
+      'default_entry_required',
+    ],
+    4 => [
+      'room_placement_count_invalid',
+      'placement_outside_room',
+      'placement_family_invalid',
+      'placement_definition_ref_invalid',
+      'placement_room_id_mismatch',
+      'placement_facing_invalid',
+      'placement_elevation_invalid',
+      'placement_footprint_invalid',
+      'placement_collision',
+      'definition_snapshot_invalid',
+      'definition_snapshot_unavailable',
+      'actor_placement_portrait_missing',
+      'definition_not_found',
+      'instance_id_invalid',
+      'instance_id_duplicate',
+      'room_has_no_placements',
+    ],
+    5 => [
+      'room_draft_required',
+      'room_id_required',
+      'draft_not_active',
+    ],
+    6 => [
+    ],
+  ];
+
+  /**
+   * Returns the authoring stage a finding code belongs to.
+   */
+  public static function stageFor(string $code): int {
+    foreach (self::FINDING_STAGES as $stage => $codes) {
+      if (in_array($code, $codes, TRUE)) {
+        return $stage;
+      }
+    }
+    throw new \LogicException('room_finding_stage_undeclared:' . $code);
+  }
+
 
   public function __construct(
     protected Connection $database,
@@ -842,17 +930,6 @@ class RoomEditorService {
       'contents' => $counts['placements'] > 0,
       'valid' => $validation['is_valid'],
     ];
-    // Whatever is placed must exist in the library. Missing furnishing is a
-    // recommendation phase, not an automatic room-content write.
-    $contents_resolve = array_filter(
-      $validation['findings'],
-      static fn(array $finding): bool => $finding['severity'] === 'error'
-        && $finding['route'] === 'definition_editor'
-        && !(
-          ($draft['status'] ?? NULL) === 'published'
-          && ($finding['route'] ?? NULL) === 'definition_editor'
-        ),
-    ) === [];
     $item = static fn(string $id, string $label, bool $complete, string $detail = '', string $group = 'minimum_content'): array
       => compact('id', 'label', 'complete', 'group', 'detail');
     $checklist = [
@@ -861,16 +938,6 @@ class RoomEditorService {
       $item('layout_hexes', 'At least one floor hex', $is['hexes'], (string) $counts['hexes']),
       $item('ports_entry', 'At least one entrance', $is['entry'], (string) $counts['entry_ports']),
       $item('ports_default_entry', 'Exactly one default entrance', $is['default_entry'], (string) $default_entries),
-      // An empty room is a finished room: a road, a clearing, a corridor.
-      $item(
-        'contents_placed',
-        'Optional placed-object review',
-        TRUE,
-        $counts['placements'] > 0
-          ? (string) $counts['placements']
-          : 'No objects required',
-        'optional',
-      ),
       $item('canonical_validation', 'Validation passes', $is['valid'], sprintf('%d errors, %d warnings', $validation['counts']['error'], $validation['counts']['warning']), 'validation'),
     ];
     $result = EditorDraftStatusProjection::project('room-draft-status-v1', $draft, $validation, $checklist, [
@@ -891,7 +958,7 @@ class RoomEditorService {
       ],
       4 => [
         'label' => 'Contents',
-        'checks' => [$contents_resolve],
+        'checks' => [],
         'metrics' => ['placements' => $counts['placements']],
       ],
       5 => [
@@ -901,10 +968,14 @@ class RoomEditorService {
       ],
       6 => [
         'label' => 'Published',
-        'checks' => [$is['valid'], $draft['status'] === 'published'],
+        'checks' => [$draft['status'] === 'published'],
         'metrics' => ['published_version_id' => $draft['published_version_id']],
       ],
     ], $counts) + $review;
+    $result['findings'] = array_values((array) ($validation['findings'] ?? []));
+    $result['reviewable_warnings'] = EditorWarningReview::isEditable('room', $draft)
+      ? ($this->warningReview?->warnings('room', (string) $draft['draft_id'], $validation) ?? [])
+      : [];
     $room_id = $text('room_id');
     if (!$include_relations) {
       $result['name'] = $text('name');
@@ -2819,10 +2890,11 @@ class RoomEditorService {
       );
     }
     if ($this->imageValidation !== NULL) {
-      $warnings = [
-        ...$warnings,
-        ...$this->imageValidation->warnings('room', (string) ($room['room_id'] ?? '')),
-      ];
+      foreach ($this->imageValidation->warnings('room', (string) ($room['room_id'] ?? '')) as $warning) {
+        $warnings[] = array_replace($warning, [
+          'stage' => self::stageFor((string) $warning['code']),
+        ]);
+      }
     }
     return self::validationResult(array_merge($errors, $warnings));
   }
@@ -2864,6 +2936,7 @@ class RoomEditorService {
       'message' => $message,
       'route' => self::FINDING_ROUTES[$code]
         ?? throw new \LogicException('room_finding_route_undeclared:' . $code),
+      'stage' => self::stageFor($code),
       'path' => $path,
       'context' => $context,
     ];
@@ -3342,6 +3415,7 @@ class RoomEditorService {
     $run = json_decode((string) ($row['last_validation_run'] ?? ''), TRUE);
     if (is_array($run)
       && (int) ($run['revision'] ?? -1) === (int) $row['revision']
+      && (string) ($run['profile'] ?? '') === $profile
       && (string) ($run['payload_hash'] ?? '') === (string) $row['payload_hash']
       && is_array($run['validation'] ?? NULL)
       && is_array($run['status'] ?? NULL)) {
@@ -3353,17 +3427,20 @@ class RoomEditorService {
       'profile' => $profile,
       'draft_id' => $draft['draft_id'],
       'revision' => (int) $draft['revision'],
-      'is_valid' => FALSE,
-      'findings' => [],
-      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ] + $this->validateAggregate($draft['room'], $profile) + [
+      'validated_at' => gmdate(DATE_RFC3339),
     ];
+    $status = $this->summarizeDraftState($draft, $validation, FALSE);
+    if (($row['status'] ?? NULL) === 'active') {
+      $this->storeValidationRun($draft, $profile, $validation, $status);
+    }
     return [
-      'revision' => (int) $row['revision'],
+      'revision' => (int) $draft['revision'],
       'profile' => $profile,
-      'payload_hash' => (string) $row['payload_hash'],
-      'validated_at' => NULL,
+      'payload_hash' => (string) $draft['payload_hash'],
+      'validated_at' => $validation['validated_at'],
       'validation' => $validation,
-      'status' => $this->summarizeDraftState($draft, $validation, FALSE),
+      'status' => $status,
     ];
   }
 
@@ -3373,7 +3450,7 @@ class RoomEditorService {
         'revision' => (int) $draft['revision'],
         'profile' => $profile,
         'payload_hash' => (string) $draft['payload_hash'],
-        'validated_at' => time(),
+        'validated_at' => gmdate(DATE_RFC3339),
         'validation' => $validation,
         'status' => $status,
       ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)])

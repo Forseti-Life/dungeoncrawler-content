@@ -24,7 +24,7 @@ final class DungeonValidationTroubleshootingGuide {
     'district_r10_id_conflict' => 'plan_dungeon_commands',
     'district_r10_id_missing' => 'plan_dungeon_commands',
     'district_r10_parent_mismatch' => 'build_district_street',
-    'district_level_transition_missing' => 'create_paired_district_stairs',
+    'district_level_transition_missing' => 'repair_district_level_transition',
     'district_level_transition_endpoint_missing' => 'create_paired_district_stairs',
     'district_surface_not_compiled' => 'publish_dungeon_version',
     'district_surface_not_published' => 'publish_dungeon_version',

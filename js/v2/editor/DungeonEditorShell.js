@@ -29,9 +29,9 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261215-hex-elevation-25d-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261215-room-objects-map-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261215-hex-elevation-25d-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261215-room-objects-map-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -46,7 +46,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261215-room-finding-links-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-stage-findings-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
@@ -1782,6 +1782,7 @@ export class DungeonEditorShell {
       mapId: this.model.draft_id,
       placements: projection.placements,
       ports: projection.ports,
+      objects: projection.objects,
       links: projection.links,
       occupancy: projection.occupancy,
     });
@@ -3280,10 +3281,9 @@ export class DungeonEditorShell {
     const context = this._gm?.context;
     const status = context?.current_state ?? this.draft?.authoring_status ?? null;
     renderEditorDraftStatus(this._dom.gmStatus, status, {
-      inlineWarnings: false,
       storylineDraftId: String(this.settings.selectedStorylineDraftId || '').trim(),
       worldEditorUrl: this.urls.worldEditor || '/dungeoncrawler/world-editor',
-      findings: this._gm.context?.validation_summary?.findings || status?.findings || [],
+      findings: status?.findings || this._gm?.context?.validation_summary?.findings || [],
       warningBusy: this._warningNeedsRefresh || (this._busy && !this._warningQueueActive),
       warningNotice: this._warningNeedsRefresh
         ? 'The server may still be processing a warning decision. Reload the page before trying again.'
@@ -3331,7 +3331,6 @@ export class DungeonEditorShell {
       ['Entrances', String((context.dungeon?.level_entrances || []).length)],
       ['Links', String(context.dungeon?.port_link_count ?? 0)],
       ['Regions', String(context.dungeon?.region_count ?? 0)],
-      ['Validation', `${context.validation_summary?.profile}: ${context.validation_summary?.error_count ?? 0} errors, ${context.validation_summary?.warning_count ?? 0} warnings`],
       ['Published', context.publication?.has_published_version ? 'yes' : 'no'],
       ['Authority', context.authority_boundary?.mutation_gateway || '?'],
     ];

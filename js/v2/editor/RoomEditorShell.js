@@ -33,10 +33,10 @@
 /* global PIXI */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261215-hex-elevation-25d-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261215-room-objects-map-1';
 import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261215-hex-elevation-25d-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261215-room-objects-map-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -51,7 +51,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261215-room-finding-links-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-stage-findings-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
@@ -805,7 +805,12 @@ export class RoomEditorShell {
         (placement) => placement.placement_id !== context.streetPlacement.placement_id,
       )
       : [];
-    renderEditorDraftStatus(this._dom.gmStatus, status, { districtRooms });
+    renderEditorDraftStatus(this._dom.gmStatus, status, {
+      districtRooms,
+      findings: status?.findings || this._gm?.context?.validation_summary?.findings || [],
+      warningBusy: this._busy,
+      onReportFinding: (finding) => this._reportFinding(finding),
+    });
   }
 
   async _refreshDistrictContext() {
@@ -889,6 +894,7 @@ export class RoomEditorShell {
       mapId: context.draftId,
       placements: projection.placements,
       ports: projection.ports,
+      objects: projection.objects,
       links: projection.links,
       occupancy: projection.occupancy,
     });
@@ -3977,7 +3983,6 @@ export class RoomEditorShell {
       ['Hexes', String(context.room?.hex_count ?? 0)],
       ['Placements', String(context.room?.placement_count ?? 0)],
       ['Ports', `${context.room?.entry_port_count ?? 0} in / ${context.room?.exit_port_count ?? 0} out`],
-      ['Validation', `${context.validation_summary?.profile}: ${context.validation_summary?.error_count ?? 0} errors, ${context.validation_summary?.warning_count ?? 0} warnings`],
       ['Published', context.publication?.has_published_version ? 'yes' : 'no'],
       ['Authority', context.authority_boundary?.mutation_gateway || '?'],
     ];
@@ -4049,6 +4054,21 @@ export class RoomEditorShell {
       return;
     }
     await this._invokeGmTool(parsed.toolName, parsed.args, !!this._dom.gmDryRun?.checked);
+  }
+
+  _reportFinding(finding) {
+    const severity = finding?.severity === 'warning' ? 'warning' : 'error';
+    const details = {
+      code: finding?.code || 'unknown',
+      severity,
+      message: finding?.message || 'Unknown room validation finding.',
+      route: finding?.route || null,
+      path: finding?.path || null,
+      pointer: finding?.pointer || null,
+    };
+    return this._submitNaturalLanguageMessage(
+      `Fix this room validation ${severity}. Finding details: ${JSON.stringify(details)}`,
+    );
   }
 
   async _submitNaturalLanguageMessage(utterance) {
@@ -4477,6 +4497,14 @@ export class RoomEditorShell {
     if (this._dom.defGenBtn) {
       this._dom.defGenBtn.textContent = busy && this._waitingOnGenerator ? 'Waiting on generator (LLM)…' : 'Generate library object';
     }
+    this.container.querySelectorAll('[data-editor-finding-report]').forEach((button) => {
+      button.disabled = busy;
+    });
+    setInlineWarningAvailability(
+      this.container.querySelector('[data-editor-warning-review]'),
+      busy,
+      busy ? 'Waiting on the room editor to finish its current operation.' : '',
+    );
     if (!busy) {
       this._updateHistoryButtons();
     }

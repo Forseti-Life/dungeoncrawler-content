@@ -22,8 +22,12 @@ final class EditorWarningReview {
       }
       $message = is_array($finding) ? $finding['message'] : $finding;
       $identity = is_array($finding) ? $finding : ['message' => $message];
+      // Stage is presentation grouping, not part of the warning's identity,
+      // so decisions stored before stages existed stay matched.
+      unset($identity['stage']);
       $id = hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
       $rows[$id] = [
+        'id' => $id,
         'message' => $message,
         'code' => is_array($finding) ? (string) ($finding['code'] ?? '') : '',
         'accepted' => isset($accepted[$id]),

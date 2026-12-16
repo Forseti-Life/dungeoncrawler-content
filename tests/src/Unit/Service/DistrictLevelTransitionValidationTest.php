@@ -48,6 +48,112 @@ final class DistrictLevelTransitionValidationTest extends UnitTestCase {
     $this->assertStringContainsString('no level-qualified connector', $findings[0]['message']);
   }
 
+  /**
+   * Adjacent lookup reads sibling payloads without re-entering validation.
+   */
+  public function testAdjacentDistrictsDecodeActiveSiblingWithoutValidationRecursion(): void {
+    $cell = H3SpatialHelper::latLngToH3Index(64.75, -147.35, H3SpatialHelper::TACTICAL_RESOLUTION);
+    $parent = H3SpatialHelper::h3CellParent($cell, H3SpatialHelper::DISTRICT_RESOLUTION);
+    $origin = H3SpatialHelper::h3CellCenter($parent);
+    $draft_id = '00000002-0000-4000-8000-000000000002';
+    $current = $this->dungeon('lower-district', -1, $origin, 'lower-ground', 'lower-room', 'lower-version');
+    $adjacent = $this->dungeon('upper-district', 0, $origin, 'upper-ground', 'upper-room', 'upper-version');
+    $row = [
+      'draft_id' => $draft_id,
+      'dungeon_id' => 'upper-district',
+      'base_version_id' => '',
+      'revision' => 1,
+      'status' => 'active',
+      'dungeon_payload' => json_encode($adjacent, JSON_THROW_ON_ERROR),
+      'payload_hash' => hash('sha256', json_encode($adjacent, JSON_THROW_ON_ERROR)),
+      'created_by' => 1,
+      'updated_by' => 1,
+      'created_at' => 0,
+      'updated_at' => 0,
+      'published_version_id' => '',
+    ];
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->willReturn(new class($row) {
+      public function __construct(private readonly array $row) {}
+      public function fields(string $table_alias, array $fields = []): static {
+        return $this;
+      }
+      public function condition(string $field, mixed $value, ?string $operator = NULL): static {
+        return $this;
+      }
+      public function execute(): static {
+        return $this;
+      }
+      public function fetchAssoc(): array {
+        return $this->row;
+      }
+    });
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $account->method('hasPermission')->willReturn(FALSE);
+    $catalog = [
+      ['dungeon_id' => 'lower-district', 'world_id' => 'Forseti', 'level_id' => -1, 'h3_cell' => $parent],
+      ['dungeon_id' => 'upper-district', 'world_id' => 'Forseti', 'level_id' => 0, 'h3_cell' => $parent],
+    ];
+    $drafts = [[
+      'draft_id' => $draft_id,
+      'dungeon_id' => 'upper-district',
+      'kind' => 'district',
+      'metadata' => $adjacent['metadata'],
+      'name' => 'Upper District',
+    ]];
+    $service = new class(
+      $database,
+      $account,
+      new Php(),
+      new DefinitionSchemaValidator(),
+      $this->createMock(CanonicalDefinitionService::class),
+      dirname(__DIR__, 4) . '/config/schemas',
+      $catalog,
+      $drafts,
+    ) extends DungeonEditorService {
+
+      public function __construct(
+        Connection $database,
+        AccountProxyInterface $account,
+        Php $uuid,
+        DefinitionSchemaValidator $validator,
+        CanonicalDefinitionService $definitions,
+        string $schema_directory,
+        private readonly array $catalog,
+        private readonly array $drafts,
+      ) {
+        parent::__construct($database, $account, $uuid, $validator, $definitions, $schema_directory);
+      }
+
+      public function districtLocationCatalog(bool $include_all_drafts = FALSE): array {
+        return $this->catalog;
+      }
+
+      public function listDrafts(?int $created_by = NULL): array {
+        return $this->drafts;
+      }
+
+      public function getDraft(string $draft_id): array {
+        throw new \LogicException('adjacent lookup must not call getDraft');
+      }
+
+      public function openDungeon(string $dungeon_id, bool $published_only = FALSE, ?string $expected_version_id = NULL): array {
+        throw new \LogicException('adjacent lookup must not call openDungeon');
+      }
+
+      public function adjacentFor(array $dungeon): array {
+        return $this->adjacentDistrictAggregates($dungeon);
+      }
+
+    };
+    $result = $service->adjacentFor($current);
+    $this->assertCount(1, $result);
+    $this->assertSame($draft_id, $result[0]['draft_id']);
+    $this->assertSame('upper-district', $result[0]['dungeon_id']);
+    $this->assertSame($adjacent, $result[0]['dungeon']);
+  }
+
   public function testStairsAndTransportObjectsBothRequireReciprocalLevelEdges(): void {
     [$service] = $this->service(TRUE);
     $this->assertSame([], $service->transitionFindings());
