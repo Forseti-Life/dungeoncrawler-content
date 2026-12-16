@@ -1735,7 +1735,20 @@ class StorylineAuthoringDraftService {
       && (string) ($run['payload_hash'] ?? '') === (string) $draft['payload_hash']
       && is_array($run['validation'] ?? NULL)) {
       $validation = $run['validation'];
-      $validation['hierarchy'] = $this->draftHierarchyStatus($projected);
+      $live_hierarchy = $this->draftHierarchyStatus($projected);
+      if (!$this->hierarchySnapshotMatches($validation['hierarchy'] ?? NULL, $live_hierarchy)) {
+        $profile = in_array(($run['profile'] ?? ''), ['editing', 'publication'], TRUE) ? (string) $run['profile'] : 'editing';
+        try {
+          $validation = $this->validateDraft($draft_id, $profile);
+          $this->rememberDraftValidation($projected, $validation);
+          return $this->summarizeDraftState($projected, $validation);
+        }
+        catch (\Throwable $exception) {
+          // Fall back to the live hierarchy projection when the stored run is
+          // already stale and a full revalidation cannot complete.
+        }
+      }
+      $validation['hierarchy'] = $live_hierarchy;
       return $this->summarizeDraftState($projected, $validation);
     }
     return $this->summarizeDraftState($projected, [
@@ -1749,7 +1762,30 @@ class StorylineAuthoringDraftService {
 
   public function lastPersistedDraftStatus(string $draft_id): ?array {
     $draft = $this->loadDraftRow($draft_id);
-    return $draft === NULL ? NULL : $this->validationStatusFromRow($draft);
+    return $draft === NULL ? NULL : $this->persistedDraftStatus($draft_id);
+  }
+
+  /**
+   * Compares stored and live hierarchy projections while ignoring run stamps.
+   */
+  private function hierarchySnapshotMatches(mixed $stored, array $live): bool {
+    if (!is_array($stored)) {
+      return FALSE;
+    }
+    return $this->comparableHierarchySnapshot($stored) == $this->comparableHierarchySnapshot($live);
+  }
+
+  private function comparableHierarchySnapshot(array $value): array {
+    foreach ($value as $key => $item) {
+      if (in_array((string) $key, ['validated_at', 'validation_revision', 'refreshed_at'], TRUE)) {
+        unset($value[$key]);
+        continue;
+      }
+      if (is_array($item)) {
+        $value[$key] = $this->comparableHierarchySnapshot($item);
+      }
+    }
+    return $value;
   }
 
   public function persistCurrentStatus(string $draft_id, array $status): void {

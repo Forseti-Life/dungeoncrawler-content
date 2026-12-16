@@ -1840,6 +1840,50 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           renderSiteProgress();
         }
 
+        let refreshingDraftStatus = false;
+        let lastDraftStatusRefreshAt = 0;
+
+        async function refreshCurrentDraftState() {
+          if (refreshingDraftStatus || !draftId || viewedRevision !== null || draftDirty || assistantBusy || storylineLoading) {
+            return;
+          }
+          if (Date.now() - lastDraftStatusRefreshAt < 10000) {
+            return;
+          }
+          const loadUrl = resolveDraftUrl(draftsSettings.loadUrlTemplate, draftId);
+          if (!loadUrl) {
+            return;
+          }
+          refreshingDraftStatus = true;
+          lastDraftStatusRefreshAt = Date.now();
+          const requestedDraftId = draftId;
+          const requestedRevision = draftRevision;
+          try {
+            const response = await fetch(loadUrl, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(60000) });
+            if (!response.ok) {
+              return;
+            }
+            const payload = await response.json().catch(() => ({}));
+            const draft = payload?.data || {};
+            if (draftId !== requestedDraftId || draftId === '' || viewedRevision !== null || draftDirty) {
+              return;
+            }
+            if (Number(draft.revision || 0) !== requestedRevision) {
+              return;
+            }
+            renderCurrentState(draft.current_state, storylineStatusElements);
+          } catch (error) {
+            // Keep the last rendered status when a background refresh fails.
+          } finally {
+            refreshingDraftStatus = false;
+          }
+        }
+
+        function refreshStatusOnReturn() {
+          refreshSiteProgress(true);
+          refreshCurrentDraftState();
+        }
+
         function refreshObjectEditorLinks() {
           if (!storylineStepTabs) {
             return;
@@ -2229,7 +2273,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           try {
             setStorylineLoadState('Loading storyline data. Waiting on the server...');
             setDraftStatus('Loading draft…');
-            const response = await fetch(loadUrl, { credentials: 'same-origin' });
+            const response = await fetch(loadUrl, { credentials: 'same-origin', cache: 'no-store' });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok) {
               throw new Error(payload?.error?.code || `load_${response.status}`);
@@ -3982,7 +4026,12 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         }
 
         activateStep(1);
-        window.addEventListener('focus', () => refreshSiteProgress(true));
+        window.addEventListener('focus', refreshStatusOnReturn);
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            refreshStatusOnReturn();
+          }
+        });
         window.addEventListener('beforeunload', (event) => {
           if (!draftDirty) {
             return;

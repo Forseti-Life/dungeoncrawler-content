@@ -3041,6 +3041,174 @@ class StorylineDraftPatchTest extends UnitTestCase {
   /**
    * Provides an original draft with sheet links and an actor relationship.
    */
+  /**
+   * A stale stored hierarchy refreshes and persists when child districts change.
+   */
+  public function testPersistedDraftStatusRefreshesStaleDistrictHierarchy(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT, owner_uid INTEGER, source_draft_id TEXT, source_revision INTEGER, source_template_id TEXT, revision INTEGER, status TEXT, draft_payload TEXT, payload_hash TEXT, last_validation_run TEXT, created_at INTEGER, updated_at INTEGER, published_template_id TEXT, published_at INTEGER, publication_receipt TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_draft_revisions} (draft_id TEXT, revision INTEGER, owner_uid INTEGER)');
+    $database->query('CREATE TABLE {users_field_data} (uid INTEGER, default_langcode INTEGER, name TEXT)');
+    $payload = [
+      'storyline_id' => 'district-story',
+      'title' => 'District story',
+      'objects' => [
+        'dungeons' => ['generation_specs' => [['dungeon_id' => 'district-central']]],
+        'actors' => ['generation_specs' => []],
+        'rooms' => ['generation_specs' => []],
+        'items' => ['generation_specs' => []],
+      ],
+    ];
+    $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+      'draft_id' => 'draft-1',
+      'owner_uid' => 1,
+      'revision' => 4,
+      'status' => 'editing',
+      'draft_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+      'payload_hash' => 'hash-4',
+      'last_validation_run' => '',
+      'created_at' => 1,
+      'updated_at' => 1,
+    ])->execute();
+    $manager = $this->createMock(StorylineManagerService::class);
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $service = new class(
+      $database,
+      $manager,
+      $account,
+      $this->createMock(UuidInterface::class),
+      $this->createMock(TimeInterface::class),
+    ) extends StorylineAuthoringDraftService {
+
+      public array $owner_status = [
+        'valid' => FALSE,
+        'completion_percent' => 80,
+        'findings' => [],
+      ];
+
+      public int $validations = 0;
+
+      public function getDraft(string $draft_id): array {
+        return [
+          'draft_id' => $draft_id,
+          'revision' => 4,
+          'status' => 'editing',
+          'payload' => [
+            'storyline_id' => 'district-story',
+            'title' => 'District story',
+            'objects' => [
+              'dungeons' => ['generation_specs' => [['dungeon_id' => 'district-central']]],
+              'actors' => ['generation_specs' => []],
+              'rooms' => ['generation_specs' => []],
+              'items' => ['generation_specs' => []],
+            ],
+          ],
+        ];
+      }
+
+      public function validateDraft(string $draft_id, string $profile = 'publication'): array {
+        $this->validations++;
+        $hierarchy = (new \ReflectionMethod(StorylineAuthoringDraftService::class, 'draftHierarchyStatus'))
+          ->invoke($this, $this->getDraft($draft_id));
+        return [
+          'valid' => TRUE,
+          'profile' => $profile,
+          'errors' => [],
+          'warnings' => [],
+          'error_count' => 0,
+          'warning_count' => 0,
+          'pending_publication' => [],
+          'stages' => [],
+          'analysis' => [],
+          'hierarchy' => $hierarchy,
+          'world' => [
+            'valid' => TRUE,
+            'placed' => TRUE,
+            'canonical_mapping' => TRUE,
+            'districts' => [],
+          ],
+          'definition' => [],
+        ];
+      }
+
+      protected function dungeonHierarchyStatus(string $dungeon_id): array {
+        return $this->owner_status;
+      }
+
+    };
+    $stale_hierarchy = (new \ReflectionMethod(StorylineAuthoringDraftService::class, 'draftHierarchyStatus'))
+      ->invoke($service, $payload);
+    $stale_validation = [
+      'valid' => FALSE,
+      'profile' => 'editing',
+      'errors' => ['stale'],
+      'warnings' => [],
+      'error_count' => 1,
+      'warning_count' => 0,
+      'pending_publication' => [],
+      'stages' => [],
+      'analysis' => [],
+      'hierarchy' => $stale_hierarchy,
+      'world' => [],
+      'definition' => [],
+    ];
+    $database->update('dungeoncrawler_content_storyline_authoring_drafts')
+      ->fields(['last_validation_run' => json_encode([
+        'revision' => 4,
+        'profile' => 'editing',
+        'payload_hash' => 'hash-4',
+        'validated_at' => 1,
+        'validation' => $stale_validation,
+        'status' => [],
+      ], JSON_THROW_ON_ERROR)])
+      ->condition('draft_id', 'draft-1')
+      ->execute();
+
+    $service->owner_status = [
+      'valid' => TRUE,
+      'completion_percent' => 100,
+      'findings' => [],
+    ];
+    $status = $service->persistedDraftStatus('draft-1');
+    $stage = array_column($status['stages'], NULL, 'stage')[5];
+    $this->assertSame(1, $service->validations);
+    $this->assertSame(100, $stage['completion_percent']);
+    $this->assertTrue($stage['complete']);
+    $this->assertSame(4, $stage['complete_checks']);
+    $stored = json_decode((string) $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')
+      ->fields('d', ['last_validation_run'])->condition('draft_id', 'draft-1')->execute()->fetchField(), TRUE);
+    $this->assertSame(100, $stored['validation']['hierarchy']['completion_percent']);
+    $this->assertTrue($stored['validation']['hierarchy']['valid']);
+    $this->assertSame(100, $stored['status']['stages'][4]['completion_percent']);
+  }
+
+  /**
+   * Stored hierarchy comparison ignores validation run stamps.
+   */
+  public function testHierarchySnapshotComparisonIgnoresRunStamps(): void {
+    [$service] = $this->fixture();
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'hierarchySnapshotMatches');
+    $live = [
+      'valid' => TRUE,
+      'completion_percent' => 100,
+      'dungeons' => [[
+        'dungeon_id' => 'district-central',
+        'completion_percent' => 100,
+        'valid' => TRUE,
+        'validated_at' => 200,
+        'validation_revision' => 9,
+      ]],
+    ];
+    $stored = $live;
+    $stored['dungeons'][0]['validated_at'] = 100;
+    $stored['dungeons'][0]['validation_revision'] = 4;
+    $this->assertTrue($method->invoke($service, $stored, $live));
+    $stored['dungeons'][0]['completion_percent'] = 80;
+    $this->assertFalse($method->invoke($service, $stored, $live));
+  }
+
   private function fixture(?callable $edit_draft = NULL): array {
     $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
       ->disableOriginalConstructor()

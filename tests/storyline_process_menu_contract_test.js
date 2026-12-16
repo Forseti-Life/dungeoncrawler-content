@@ -69,6 +69,14 @@ assert(
   'the normal draft load hydrates status even when the GM assistant is read-only',
 );
 assert(
+  script.includes("cache: 'no-store', signal: AbortSignal.timeout(60000)")
+    && script.includes('async function refreshCurrentDraftState()')
+    && script.includes("window.addEventListener('focus', refreshStatusOnReturn)")
+    && script.includes("document.addEventListener('visibilitychange'")
+    && script.includes('draftDirty || assistantBusy || storylineLoading'),
+  'returning to the builder refreshes the stored draft status when no local edits are pending',
+);
+assert(
   stylesheet.includes('.gm-storyline-status--menu')
     && stylesheet.includes('.character-setup-page__tab-status')
     && stylesheet.includes('.character-setup-page__tab.is-complete')
