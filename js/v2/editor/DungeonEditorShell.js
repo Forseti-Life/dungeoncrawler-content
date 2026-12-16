@@ -46,7 +46,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-stage-checks-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-theme-check-actions-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
@@ -3134,6 +3134,17 @@ export class DungeonEditorShell {
     );
   }
 
+  _reportCheck(stage, check) {
+    const label = String(check?.label || check?.id || 'authoring check');
+    const detail = String(check?.detail || '').trim();
+    const field = String(check?.field || '').trim();
+    const context = detail ? ` (${detail})` : '';
+    const field_request = field ? ` Set the ${field} field to a suitable value.` : '';
+    return this._submitNaturalLanguageMessage(
+      `Complete stage ${Number(stage)} district authoring check: ${label}${context}.${field_request}`,
+    );
+  }
+
   _renderPublicationReadiness(err = null) {
     const status = this._dom.publishReadiness;
     if (!status) {
@@ -3285,6 +3296,8 @@ export class DungeonEditorShell {
       pendingWarningIds: this._pendingWarningIds,
       onWarningDecision: (id, accepted, snapshot) => this._decideWarning(id, accepted, snapshot),
       onReportFinding: (finding) => this._reportFinding(finding),
+      onEditCheckField: (stage, field) => this._openAuthoringStage(stage, field),
+      onReportCheck: (stage, check) => this._reportCheck(stage, check),
       roomLinksForFinding: (finding) => this._roomLinksForFinding(finding),
       onRevalidate: async (kind, id) => {
         if (kind !== 'room') {

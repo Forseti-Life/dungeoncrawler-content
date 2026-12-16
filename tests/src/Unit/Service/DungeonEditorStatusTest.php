@@ -1148,7 +1148,7 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(2, $identity['complete_checks']);
     $this->assertSame(3, $identity['total_checks']);
     $this->assertSame([
-      ['id' => 'identity_theme', 'label' => 'Dungeon theme', 'detail' => ''],
+      ['id' => 'identity_theme', 'label' => 'Dungeon theme', 'detail' => 'currently "unthemed"', 'field' => 'theme'],
     ], $identity['incomplete_checks']);
     $this->assertSame(0, $status['error_count']);
     $this->assertSame(0, $status['warning_count']);

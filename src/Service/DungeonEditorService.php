@@ -2074,12 +2074,18 @@ class DungeonEditorService {
       'contents' => $with_contents > 0,
       'valid' => $validation['is_valid'],
     ];
-    $item = static fn(string $id, string $label, bool $complete, string $detail = '', string $group = 'minimum_content'): array
-      => compact('id', 'label', 'complete', 'group', 'detail');
+    $item = static function (string $id, string $label, bool $complete, string $detail = '', string $group = 'minimum_content', string $field = ''): array {
+      $check = compact('id', 'label', 'complete', 'group', 'detail');
+      if ($field !== '') {
+        $check['field'] = $field;
+      }
+      return $check;
+    };
+    $theme_value = trim((string) $dungeon['theme']);
     $checklist = [
-      $item('identity_name', 'Dungeon name', $is['name']),
-      $item('identity_description', 'Dungeon description', $is['description']),
-      $item('identity_theme', 'Dungeon theme', $is['theme']),
+      $item('identity_name', 'Dungeon name', $is['name'], $is['name'] ? '' : 'not set', 'minimum_content', 'name'),
+      $item('identity_description', 'Dungeon description', $is['description'], $is['description'] ? '' : 'not set', 'minimum_content', 'description'),
+      $item('identity_theme', 'Dungeon theme', $is['theme'], $theme_value === '' ? 'not set' : sprintf('currently "%s"', $theme_value), 'minimum_content', 'theme'),
       $item('rooms_placed', 'At least one room placed', $is['placed'], (string) count($placements)),
       $item('rooms_resolved', 'Every placed room uses a published room version', $is['resolved'], sprintf('%d/%d', $resolved, count($placements))),
       $item('entrance_single', 'Exactly one level entrance', $is['entrance'], (string) $entrances),

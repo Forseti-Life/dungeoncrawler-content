@@ -16,8 +16,9 @@ final class EditorDraftStatusProjection {
    *   The saved draft: draft_id, revision, status.
    * @param array $validation
    *   Validation in the editor result shape: profile, is_valid, counts.
-   * @param array<int, array{id: string, label: string, complete: bool, group: string, detail: string}> $checklist
-   *   Items in group minimum_content feed missing_content.
+   * @param array<int, array{id: string, label: string, complete: bool, group: string, detail: string, field?: string}> $checklist
+   *   Items in group minimum_content feed missing_content. field optionally names
+   *   the editor metadata input that resolves an incomplete check.
    * @param array<int, array{label: string, checks: array<bool|float>, check_ids?: array<string>, metrics: array}> $stages
    *   Keyed by stage number from 1; the last stage is publication. check_ids
    *   lists the checklist items actionable under that stage.
@@ -43,11 +44,15 @@ final class EditorDraftStatusProjection {
         if ($check === NULL || !empty($check['deferred']) || $check['complete']) {
           continue;
         }
-        $incomplete_checks[] = [
+        $row = [
           'id' => $check['id'],
           'label' => $check['label'],
           'detail' => $check['detail'],
         ];
+        if (!empty($check['field'])) {
+          $row['field'] = (string) $check['field'];
+        }
+        $incomplete_checks[] = $row;
       }
       $stage_rows[] = [
         'stage' => $number,

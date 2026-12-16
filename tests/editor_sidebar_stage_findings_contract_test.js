@@ -54,7 +54,7 @@ assert(
 [dungeonShell, roomShell].forEach((shell, index) => {
   const label = index === 0 ? 'DungeonEditorShell.js' : 'RoomEditorShell.js';
   assert(
-    shell.includes("import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-stage-checks-1';"),
+    shell.includes("import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-theme-check-actions-1';"),
     `${label} imports the stage-aware status card.`,
   );
   assert(
@@ -166,6 +166,25 @@ assert(
   dungeonShell.includes("node.hasAttribute('data-editor-stage-checks')")
     && dungeonShell.includes('button.append(...children.filter((node) => !stageFindings.includes(node)))'),
   'Stage buttons leave incomplete check lists as siblings outside the trigger button.',
+);
+assert(
+  statusCard.includes("typeof options.onEditCheckField === 'function'")
+    && statusCard.includes('edit.dataset.editorCheckField = field;')
+    && statusCard.includes('options.onEditCheckField(Number(stage.stage), field, check)'),
+  'Incomplete checks with a field render a button that opens that metadata field.',
+);
+assert(
+  statusCard.includes("typeof options.onReportCheck === 'function'")
+    && statusCard.includes('ask.dataset.editorCheckReport = String(check?.id || \'\');')
+    && statusCard.includes("ask.textContent = 'Ask the GM to fill it in';")
+    && statusCard.includes('options.onReportCheck(Number(stage.stage), check)'),
+  'Incomplete checks expose a report action to have the GM fill them in.',
+);
+assert(
+  dungeonShell.includes('onEditCheckField: (stage, field) => this._openAuthoringStage(stage, field)')
+    && dungeonShell.includes('onReportCheck: (stage, check) => this._reportCheck(stage, check)')
+    && dungeonShell.includes('Complete stage ${Number(stage)} district authoring check:'),
+  'Dungeon editor wires incomplete check actions to the metadata field and GM.',
 );
 
 console.log('=== Editor sidebar stage findings contract ===\nAll editor sidebar stage findings checks passed.');

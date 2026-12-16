@@ -191,7 +191,29 @@ function renderStageFindings(page, status, options) {
         const item = document.createElement('li');
         item.className = 'editor-page__stage-check';
         const detail = String(check?.detail || '').trim();
-        item.textContent = `To do: ${check?.label || check?.id || 'Complete this check'}${detail ? ` (${detail})` : ''}`;
+        const text = document.createElement('span');
+        text.textContent = `To do: ${check?.label || check?.id || 'Complete this check'}${detail ? ` (${detail})` : ''}`;
+        item.appendChild(text);
+        const field = String(check?.field || '').trim();
+        if (field && typeof options.onEditCheckField === 'function') {
+          const edit = document.createElement('button');
+          edit.type = 'button';
+          edit.className = 'btn btn-secondary btn-sm';
+          edit.dataset.editorCheckField = field;
+          edit.textContent = `Edit ${field.replace(/_/g, ' ')} field`;
+          edit.addEventListener('click', () => options.onEditCheckField(Number(stage.stage), field, check));
+          item.append(document.createTextNode(' '), edit);
+        }
+        if (typeof options.onReportCheck === 'function') {
+          const ask = document.createElement('button');
+          ask.type = 'button';
+          ask.className = 'btn btn-secondary btn-sm';
+          ask.dataset.editorCheckReport = String(check?.id || '');
+          ask.disabled = !!options.warningBusy;
+          ask.textContent = 'Ask the GM to fill it in';
+          ask.addEventListener('click', () => options.onReportCheck(Number(stage.stage), check));
+          item.append(document.createTextNode(' '), ask);
+        }
         checks.appendChild(item);
       });
       tab.appendChild(checks);
