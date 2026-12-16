@@ -5,6 +5,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Component\Uuid\Php;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\Update;
 use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\Routing\UrlGeneratorInterface;
 use Drupal\Core\Session\AccountProxyInterface;
@@ -369,9 +370,9 @@ class DungeonEditorStatusTest extends TestCase {
   /**
    * A service whose room-version lookups are served from memory.
    */
-  private function service(array $rooms, array $districts = []): DungeonEditorService {
+  private function service(array $rooms, array $districts = [], ?Connection $database = NULL): DungeonEditorService {
     return new class(
-      $this->createMock(Connection::class),
+      $database ?? $this->createMock(Connection::class),
       $this->createMock(AccountProxyInterface::class),
       new Php(),
       new DefinitionSchemaValidator(),
@@ -1203,6 +1204,81 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(1, $status['counts']['rooms_with_encounter']);
     $this->assertSame(0, $status['error_count']);
     $this->assertSame(['Review the dungeon and check its publication readiness.'], $status['next_steps']);
+  }
+
+  public function testStoredSnapshotWithRetiredStageLayoutIsReplaced(): void {
+    $captured = [];
+    $update = $this->createMock(Update::class);
+    $update->method('fields')->willReturnCallback(static function (array $fields) use (&$captured, $update) {
+      $captured = $fields;
+      return $update;
+    });
+    $update->method('condition')->willReturnSelf();
+    $update->method('execute')->willReturn(1);
+    $database = $this->createMock(Connection::class);
+    $database->method('update')->willReturn($update);
+    $object = ['definition_ref' => ['family' => 'actor', 'definition_id' => 'skeleton', 'version' => '1.0.0']];
+    $service = $this->service([self::VERSION => $this->room([$object])], [], $database);
+    $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], [
+      $this->placement(1, self::VERSION, 0, TRUE),
+    ], 'published');
+    $draft['dungeon']['kind'] = 'dungeon';
+    $draft['dungeon']['metadata']['tags'] = [];
+    $hash = str_repeat('b', 64);
+    $stale = [
+      'rules_version' => 2,
+      'revision' => 4,
+      'profile' => 'publication',
+      'payload_hash' => $hash,
+      'validated_at' => '2026-01-01T00:00:00+00:00',
+      'validation' => [
+        'profile' => 'publication',
+        'is_valid' => TRUE,
+        'findings' => [],
+        'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+      ],
+      'status' => [
+        'stages' => [
+          ['label' => 'Identity and purpose'],
+          ['label' => 'Rooms placed'],
+          ['label' => 'Links and entrances'],
+          ['label' => 'Contents and encounters'],
+          ['label' => 'Validation'],
+          ['label' => 'Published'],
+        ],
+      ],
+    ];
+    $row = [
+      'draft_id' => $draft['draft_id'],
+      'dungeon_id' => 'status-fixture',
+      'base_version_id' => NULL,
+      'revision' => 4,
+      'status' => 'published',
+      'dungeon_payload' => json_encode($draft['dungeon'], JSON_THROW_ON_ERROR),
+      'payload_hash' => $hash,
+      'created_by' => 1,
+      'updated_by' => 1,
+      'created_at' => 1767225600,
+      'updated_at' => 1767225600,
+      'published_version_id' => self::uuid(77),
+      'last_validation_run' => json_encode($stale, JSON_THROW_ON_ERROR),
+    ];
+
+    $method = new \ReflectionMethod($service, 'validationRunFromRow');
+    $method->setAccessible(TRUE);
+    $run = $method->invoke($service, $row, 'publication');
+
+    $labels = array_column($run['status']['stages'], 'label');
+    $this->assertSame([
+      'Identity and purpose',
+      'Rooms placed',
+      'Links and entrances',
+      'Contents and encounters',
+      'Published',
+    ], $labels);
+    $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame(3, $stored['rules_version']);
+    $this->assertCount(5, $stored['status']['stages']);
   }
 
   public function testDungeonCompletionCannotExceedItsRoomCompletion(): void {

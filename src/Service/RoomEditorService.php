@@ -70,8 +70,8 @@ class RoomEditorService {
   private const BLANK_NAME = 'Untitled Room';
   private const BLANK_DESCRIPTION = 'A new canonical room.';
 
-  /** Bumped when retired findings must invalidate cached validation runs. */
-  private const VALIDATION_RULES_VERSION = 2;
+  /** Bumped when retired findings or the stage layout invalidate cached validation runs. */
+  private const VALIDATION_RULES_VERSION = 3;
 
   /**
    * Where each finding is fixed, by code.
@@ -3412,9 +3412,7 @@ class RoomEditorService {
       'validated_at' => gmdate(DATE_RFC3339),
     ];
     $status = $this->summarizeDraftState($draft, $validation, FALSE);
-    if (($row['status'] ?? NULL) === 'active') {
-      $this->storeValidationRun($draft, $profile, $validation, $status);
-    }
+    $this->storeValidationRun($draft, $profile, $validation, $status);
     return [
       'revision' => (int) $draft['revision'],
       'profile' => $profile,

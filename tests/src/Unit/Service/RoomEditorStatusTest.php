@@ -4,6 +4,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\Update;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
@@ -17,6 +18,76 @@ use PHPUnit\Framework\TestCase;
  * @group dungeoncrawler_content
  */
 class RoomEditorStatusTest extends TestCase {
+
+  public function testStoredSnapshotWithRetiredStageLayoutIsReplaced(): void {
+    $captured = [];
+    $update = $this->createMock(Update::class);
+    $update->method('fields')->willReturnCallback(static function (array $fields) use (&$captured, $update) {
+      $captured = $fields;
+      return $update;
+    });
+    $update->method('condition')->willReturnSelf();
+    $update->method('execute')->willReturn(1);
+    $database = $this->createMock(Connection::class);
+    $database->method('update')->willReturn($update);
+    $service = $this->service($database);
+    $draft = $this->draft([], 'published');
+    $hash = str_repeat('b', 64);
+    $stale = [
+      'rules_version' => 2,
+      'revision' => 7,
+      'profile' => 'publication',
+      'payload_hash' => $hash,
+      'validated_at' => '2026-01-01T00:00:00+00:00',
+      'validation' => [
+        'profile' => 'publication',
+        'is_valid' => TRUE,
+        'findings' => [],
+        'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+      ],
+      'status' => [
+        'stages' => [
+          ['label' => 'Identity'],
+          ['label' => 'Layout'],
+          ['label' => 'Ports'],
+          ['label' => 'Contents'],
+          ['label' => 'Validation'],
+          ['label' => 'Published'],
+        ],
+      ],
+    ];
+    $row = [
+      'draft_id' => $draft['draft_id'],
+      'room_id' => 'status_room',
+      'base_version_id' => NULL,
+      'revision' => 7,
+      'status' => 'published',
+      'room_payload' => json_encode($draft['room'], JSON_THROW_ON_ERROR),
+      'payload_hash' => $hash,
+      'created_by' => 1,
+      'updated_by' => 1,
+      'created_at' => 1767225600,
+      'updated_at' => 1767225600,
+      'published_version_id' => '22222222-2222-4222-8222-222222222222',
+      'last_validation_run' => json_encode($stale, JSON_THROW_ON_ERROR),
+    ];
+
+    $method = new \ReflectionMethod($service, 'validationRunFromRow');
+    $method->setAccessible(TRUE);
+    $run = $method->invoke($service, $row, 'publication');
+
+    $labels = array_column($run['status']['stages'], 'label');
+    $this->assertSame([
+      'Identity',
+      'Layout',
+      'Ports',
+      'Contents',
+      'Published',
+    ], $labels);
+    $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame(3, $stored['rules_version']);
+    $this->assertCount(5, $stored['status']['stages']);
+  }
 
   /**
    * Snow is valid both as room terrain and as terrain on individual hexes.
@@ -191,9 +262,9 @@ class RoomEditorStatusTest extends TestCase {
     }
   }
 
-  private function service(): RoomEditorService {
+  private function service(?Connection $database = NULL): RoomEditorService {
     return new RoomEditorService(
-      $this->createMock(Connection::class),
+      $database ?? $this->createMock(Connection::class),
       $this->createMock(AccountProxyInterface::class),
       $this->createMock(UuidInterface::class),
       $this->createMock(CanonicalDefinitionService::class),

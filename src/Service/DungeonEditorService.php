@@ -72,8 +72,8 @@ class DungeonEditorService {
   // Clear street hexes a building keeps to the street's edge.
   public const STREET_EDGE_MARGIN = 3;
 
-  /** Bumped when retired findings must invalidate cached validation runs. */
-  private const VALIDATION_RULES_VERSION = 2;
+  /** Bumped when retired findings or the stage layout invalidate cached validation runs. */
+  private const VALIDATION_RULES_VERSION = 3;
 
   private const METADATA_KEYS = ['name', 'description', 'depth', 'theme', 'kind', 'metadata'];
   private const PLACEMENT_METADATA_KEYS = ['label', 'tags', 'is_level_entrance'];
@@ -1378,9 +1378,7 @@ class DungeonEditorService {
       'findings' => [],
       'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
     ];
-    $draft['authoring_status'] = $run !== NULL
-      ? $run['status']
-      : $this->summarizeDraftState($draft, $draft['validation']);
+    $draft['authoring_status'] = $this->summarizeDraftState($draft, $draft['validation']);
     $draft['model'] = $this->describeDraft($draft, $draft['validation']);
     return $draft;
   }
@@ -4273,9 +4271,7 @@ class DungeonEditorService {
     $draft = $this->decodeDraft($row);
     $validation = $this->validateAggregate($draft, $profile);
     $status = $this->summarizeDraftState($draft, $validation);
-    if (($row['status'] ?? NULL) === 'active') {
-      $this->storeValidationRun($draft, $profile, $validation, $status);
-    }
+    $this->storeValidationRun($draft, $profile, $validation, $status);
     return [
       'revision' => (int) $draft['revision'],
       'profile' => $profile,
