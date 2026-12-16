@@ -1089,6 +1089,27 @@ class DungeonEditorStatusTest extends TestCase {
     DungeonEditorService::routeFor('rule_nobody_declared');
   }
 
+  public function testEveryContractCodeHasADeclaredAuthoringStage(): void {
+    $schema = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/config/schemas/dungeon_editor_validation_result.schema.json'), TRUE, 512, JSON_THROW_ON_ERROR);
+    $stage_schema = $schema['definitions']['finding']['properties']['stage'];
+    foreach ($schema['definitions']['finding']['properties']['code']['enum'] as $code) {
+      $stage = DungeonEditorService::stageFor($code);
+      $this->assertGreaterThanOrEqual($stage_schema['minimum'], $stage, $code);
+      $this->assertLessThanOrEqual(5, $stage, $code);
+      $this->assertLessThanOrEqual($stage_schema['maximum'], $stage, $code);
+    }
+    $this->assertSame(2, DungeonEditorService::stageFor('district_street_missing'));
+    $this->assertSame(2, DungeonEditorService::stageFor('district_building_no_street_access'));
+    $this->assertSame(2, DungeonEditorService::stageFor('district_r10_shape_mismatch'));
+    $this->assertSame(3, DungeonEditorService::stageFor('district_level_transition_missing'));
+    $this->assertSame(3, DungeonEditorService::stageFor('district_level_transition_endpoint_missing'));
+    $this->assertSame(5, DungeonEditorService::stageFor('district_surface_not_published'));
+
+    $this->expectException(\LogicException::class);
+    $this->expectExceptionMessage('dungeon_finding_stage_undeclared:rule_nobody_declared');
+    DungeonEditorService::stageFor('rule_nobody_declared');
+  }
+
   public function testStatusOfANewLevelStartsAtIdentity(): void {
     $service = $this->service([]);
     $draft = $this->draft(['name' => 'Untitled Dungeon', 'description' => 'A new canonical dungeon level.', 'theme' => 'unthemed'], []);
