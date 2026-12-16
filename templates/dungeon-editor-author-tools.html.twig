@@ -53,16 +53,9 @@
   </div>
 </section>
 
-<section class="room-editor__drawer-section room-editor__validation" data-dungeon-editor-validation aria-label="{{ 'Validation results'|t }}">
-  <p class="room-editor__eyebrow">{{ 'Validation'|t }}</p>
-  <ul class="room-editor__validation-list" data-dungeon-editor-validation-list></ul>
-</section>
-
 <section class="room-editor__drawer-section room-editor__validation" data-dungeon-editor-publication aria-label="{{ 'Publication'|t }}">
   <p class="room-editor__eyebrow">{{ 'Publish'|t }}</p>
-  <ul class="room-editor__validation-list" data-dungeon-editor-publish-readiness>
-    <li class="room-editor__validation-item">{{ 'Load a draft before publishing.'|t }}</li>
-  </ul>
+  <p class="room-editor__validation-item" data-dungeon-editor-publish-readiness role="status" aria-live="polite">{{ 'Load a draft before publishing.'|t }}</p>
   <form class="dungeon-editor__publish-form" data-dungeon-editor-publish-form>
     <input type="hidden" name="version" data-dungeon-editor-publish-version>
     <p class="room-editor__hint">{{ 'Versioning is automatic.'|t }} <span data-dungeon-editor-publish-version-label></span></p>

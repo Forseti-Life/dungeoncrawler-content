@@ -102,7 +102,15 @@
 }
 
 .editor-page__stage {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+}
+
+.editor-page__stage-trigger {
+  flex: 1 1 100%;
+  font: inherit;
+  cursor: pointer;
 }
 
 .editor-page__stage .character-setup-page__tab-copy {

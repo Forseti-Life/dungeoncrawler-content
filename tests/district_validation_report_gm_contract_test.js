@@ -12,7 +12,11 @@ const guide = read('src/Service/EditorGm/DungeonValidationTroubleshootingGuide.p
 
 assert(statusCard.includes('Report this error to the GM'), 'District errors expose a report-to-GM action');
 assert(statusCard.includes('Report this warning to the GM'), 'District warnings expose a report-to-GM action');
-assert(dungeonShell.includes('_validationFindingItem'), 'Validation and publication blockers render their own report buttons');
+assert(!dungeonShell.includes('_validationFindingItem'), 'Validation and publication blockers are rendered by the stage status card');
+assert(
+  dungeonShell.includes('onReportFinding: (finding) => this._reportFinding(finding)'),
+  'Stage findings expose the same report-to-GM action',
+);
 assert(dungeonShell.includes('Finding details: ${JSON.stringify(details)}'), 'Reports preserve the structured finding for the GM');
 assert(dungeonShell.includes('_reportFinding(finding)'), 'Every report route is grounded in the exact clicked finding');
 assert(guide.includes("'district_level_transition_missing' => 'repair_district_level_transition'"), 'The GM maps the canonical-H3 error to its repair tool');

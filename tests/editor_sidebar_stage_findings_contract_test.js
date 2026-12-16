@@ -10,6 +10,7 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const statusCard = read('js/v2/editor/EditorDraftStatusCard.js');
 const dungeonShell = read('js/v2/editor/DungeonEditorShell.js');
 const roomShell = read('js/v2/editor/RoomEditorShell.js');
+const authorTools = read('templates/dungeon-editor-author-tools.html.twig');
 
 assert(
   statusCard.includes('const assigned = Number(finding?.stage);'),
@@ -61,10 +62,6 @@ assert(
     `${label} no longer disables inline stage warnings.`,
   );
   assert(
-    shell.includes('findings: status?.findings || this._gm?.context?.validation_summary?.findings || []'),
-    `${label} passes server-assigned stage findings to the status card.`,
-  );
-  assert(
     shell.includes("setInlineWarningAvailability("),
     `${label} updates inline warning availability while busy.`,
   );
@@ -73,6 +70,68 @@ assert(
     `${label} no longer duplicates the validation summary row in GM context.`,
   );
 });
+
+assert(
+  roomShell.includes('findings: status?.findings || this._gm?.context?.validation_summary?.findings || []'),
+  'RoomEditorShell.js passes server-assigned stage findings to the status card.',
+);
+assert(
+  dungeonShell.includes('findings: this._allFindings(status)'),
+  'DungeonEditorShell.js merges every server finding source before rendering stages.',
+);
+assert(
+  [
+    'status?.findings',
+    'this._gm?.context?.validation_summary?.findings',
+    'this.model?.validation?.findings',
+    'this.draft?.validation?.findings',
+    'this.publicationReadiness?.blockers',
+    'this.publicationReadiness?.validation?.findings',
+  ].every((source) => dungeonShell.includes(source)),
+  'Dungeon editor stage findings include readiness blockers and draft/model validation sources.',
+);
+assert(
+  !authorTools.includes('data-dungeon-editor-validation')
+    && !authorTools.includes('data-dungeon-editor-validation-list'),
+  'Authoring tools no longer renders a separate validation list.',
+);
+assert(
+  authorTools.includes('<p class="room-editor__validation-item" data-dungeon-editor-publish-readiness role="status" aria-live="polite">'),
+  'Authoring tools keeps only a status paragraph for publication readiness.',
+);
+assert(
+  dungeonShell.includes('data-dungeon-editor-publish-readiness')
+    || dungeonShell.includes('publishReadiness'),
+  'Dungeon editor updates the publication readiness status paragraph.',
+);
+assert(
+  !dungeonShell.includes('validationList')
+    && !dungeonShell.includes('_renderValidation')
+    && !dungeonShell.includes('_validationFindingItem')
+    && !dungeonShell.includes('data-dungeon-editor-validation'),
+  'Dungeon editor no longer renders validation outside the stages list.',
+);
+assert(
+  dungeonShell.includes('_stageRow(5)')
+    && dungeonShell.includes("stage === 5 ? this._stageRow(5) : this.container.querySelector(selectors[stage])"),
+  'Stage 5 navigates to the stages list instead of a removed validation section.',
+);
+assert(
+  dungeonShell.includes('editor-page__stage-trigger')
+    && dungeonShell.includes('node.hasAttribute(\'data-editor-stage-findings\')')
+    && dungeonShell.includes('button.append(...children.filter((node) => !stageFindings.includes(node)))')
+    && dungeonShell.includes('row.insertBefore(button, row.firstChild)'),
+  'Stage buttons leave finding lists as siblings so finding actions stay interactive.',
+);
+assert(
+  dungeonShell.includes('Resolve ${blockers.length === 1 ? \'it\' : \'them\'} in the stages list.'),
+  'Publication readiness directs blockers to the stages list.',
+);
+assert(
+  dungeonShell.includes('[rejected] ${finding.message}${where} (${finding.code})${more}')
+    && dungeonShell.includes("this._setStatus(`${prefix}: ${err?.message || 'Unknown error'}${code}${detail}`, 'error')"),
+  'Rejected findings are surfaced in the editor status text.',
+);
 
 assert(
   dungeonShell.includes("'Waiting on the district editor to finish its current operation.'"),

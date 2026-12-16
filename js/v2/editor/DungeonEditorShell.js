@@ -428,6 +428,7 @@ export class DungeonEditorShell {
     if (!this.draft?.draft_id || this.draft.status !== 'active' || !this.urls.publishReadiness) {
       this.publicationReadiness = null;
       this._renderPublicationReadiness();
+      this._renderStageStatus();
       return null;
     }
     const draftId = this.draft.draft_id;
@@ -437,11 +438,13 @@ export class DungeonEditorShell {
       if (this.draft?.draft_id !== draftId || this.draft?.status !== 'active' || this.model?.revision !== revision) return null;
       this.publicationReadiness = response.data;
       this._renderPublicationReadiness();
+      this._renderStageStatus();
       return response.data;
     } catch (err) {
       if (this.draft?.draft_id !== draftId || this.draft?.status !== 'active' || this.model?.revision !== revision) return null;
       this.publicationReadiness = null;
       this._renderPublicationReadiness(err);
+      this._renderStageStatus();
       return null;
     }
   }
@@ -591,7 +594,6 @@ export class DungeonEditorShell {
       regionList: q('[data-dungeon-editor-region-list]'),
       regionEmpty: q('[data-dungeon-editor-region-empty]'),
       regionForm: q('[data-dungeon-editor-region-form]'),
-      validationList: q('[data-dungeon-editor-validation-list]'),
       publishForm: q('[data-dungeon-editor-publish-form]'),
       publishVersion: q('[data-dungeon-editor-publish-version]'),
       publishVersionLabel: q('[data-dungeon-editor-publish-version-label]'),
@@ -2181,8 +2183,8 @@ export class DungeonEditorShell {
     this._renderRegionList();
     this._renderInspector();
     this._renderSelectionBar();
-    this._renderValidation(model.validation);
     this._renderPublicationReadiness();
+    this._renderStageStatus();
     this.refreshPublicationReadiness();
     this._gmRefreshPromise = this._refreshGmContext();
     this._updateHistoryButtons();
@@ -2225,27 +2227,36 @@ export class DungeonEditorShell {
     });
   }
 
+  _stageRow(stage) {
+    const list = this.container.querySelector('[data-editor-status-stages]');
+    if (!list) return null;
+    return Array.from(list.children).find((row) => (
+      Number(row.querySelector('.character-setup-page__tab-number')?.textContent || 0) === Number(stage)
+    )) || null;
+  }
+
   _openAuthoringStage(stage, field = null) {
     const selectors = {
       1: '[data-dungeon-editor-metadata]',
       2: '[data-dungeon-editor-room-library]',
       3: '[data-dungeon-editor-links]',
       4: '[data-dungeon-editor-contents]',
-      5: '[data-dungeon-editor-validation]',
       6: '[data-dungeon-editor-publication]',
     };
-    const section = this.container.querySelector(selectors[stage]);
+    const section = stage === 5 ? this._stageRow(5) : this.container.querySelector(selectors[stage]);
     if (!section) {
       this._setStatus('The selected authoring section is unavailable.', 'error');
       return;
     }
-    if (stage !== 1) this._setAuthorDrawerOpen(true);
+    if (stage !== 1 && stage !== 5) this._setAuthorDrawerOpen(true);
     if (stage === 1) {
       const details = section.querySelector('details');
       if (details) details.open = true;
     }
     section.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    const target = field ? section.querySelector(`[data-dungeon-editor-meta="${field}"]`) : section;
+    const target = field
+      ? section.querySelector(`[data-dungeon-editor-meta="${field}"]`)
+      : (stage === 5 ? section.querySelector('button') || section : section);
     if (target) {
       if (!target.hasAttribute('tabindex') && target === section) target.setAttribute('tabindex', '-1');
       target.focus({ preventScroll: true });
@@ -2258,16 +2269,22 @@ export class DungeonEditorShell {
     Array.from(list.children).forEach((row, index) => {
       const stage = status.stages[index];
       if (!stage) return;
+      if (Array.from(row.children).some((child) => child.classList?.contains('editor-page__stage-trigger'))) return;
+      const active = row.classList.contains('is-active');
+      const complete = row.classList.contains('is-complete');
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = row.className;
-      button.style.cursor = 'pointer';
+      button.className = `character-setup-page__tab editor-page__stage-trigger${active ? ' is-active' : ''}`;
       if (row.hasAttribute('aria-current')) button.setAttribute('aria-current', row.getAttribute('aria-current'));
-      button.append(...Array.from(row.childNodes));
-      row.className = '';
+      const children = Array.from(row.childNodes);
+      const stageFindings = children.filter((node) => (
+        node.nodeType === Node.ELEMENT_NODE && node.hasAttribute('data-editor-stage-findings')
+      ));
+      button.append(...children.filter((node) => !stageFindings.includes(node)));
+      row.className = `editor-page__stage${active ? ' is-active' : ''}${complete ? ' is-complete' : ''}`;
       row.removeAttribute('aria-current');
       button.addEventListener('click', () => this._openAuthoringStage(stage.stage));
-      row.appendChild(button);
+      row.insertBefore(button, row.firstChild);
     });
   }
 
@@ -3071,60 +3088,6 @@ export class DungeonEditorShell {
     body.appendChild(actions);
   }
 
-  _renderValidation(result) {
-    const list = this._dom.validationList;
-    if (!list) {
-      return;
-    }
-    clearElement(list);
-    const findings = result?.findings || [];
-    if (findings.length === 0) {
-      list.appendChild(makeEl('li', 'room-editor__validation-item room-editor__validation-item--ok', 'No issues found.'));
-      return;
-    }
-    findings.forEach((finding) => {
-      list.appendChild(this._validationFindingItem(finding));
-    });
-  }
-
-  _validationFindingItem(finding) {
-    const where = finding.hex ? ` @ (${finding.hex.q}, ${finding.hex.r})` : (finding.pointer ? ` at ${finding.pointer}` : '');
-    const severity = finding.severity || 'error';
-    const item = makeEl(
-      'li',
-      `room-editor__validation-item room-editor__validation-item--${severity}`,
-    );
-    item.appendChild(makeEl(
-      'span',
-      null,
-      `${finding.message}${where} (${finding.code})`,
-    ));
-    const report = makeEl(
-      'button',
-      'btn btn-secondary btn-sm',
-      severity === 'warning'
-        ? 'Report this warning to the GM'
-        : 'Report this error to the GM',
-    );
-    report.type = 'button';
-    report.dataset.editorFindingReport = '';
-    report.disabled = this._busy;
-    report.addEventListener('click', () => this._reportFinding(finding));
-    item.appendChild(report);
-    this._roomLinksForFinding(finding).forEach((room) => {
-      const link = makeEl(
-        'a',
-        'btn btn-secondary btn-sm dungeon-editor__finding-room-link',
-        `Open ${room.label} in Room Editor`,
-      );
-      link.href = room.href;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      item.appendChild(link);
-    });
-    return item;
-  }
-
   _roomLinksForFinding(finding) {
     const placements = Array.isArray(this.model?.placements) ? this.model.placements : [];
     const byPlacementId = new Map(placements.map((placement) => [
@@ -3179,26 +3142,29 @@ export class DungeonEditorShell {
   }
 
   _renderPublicationReadiness(err = null) {
-    const list = this._dom.publishReadiness;
-    if (!list) {
+    const status = this._dom.publishReadiness;
+    if (!status) {
       return;
     }
-    clearElement(list);
     if (!this.model) {
-      list.appendChild(makeEl('li', 'room-editor__validation-item', 'Load a draft before publishing.'));
+      status.className = 'room-editor__validation-item';
+      status.textContent = 'Load a draft before publishing.';
       if (this._dom.publishButton) {
         this._dom.publishButton.disabled = true;
       }
       return;
     }
+    status.className = 'room-editor__validation-item';
     if (err) {
-      list.appendChild(makeEl('li', 'room-editor__validation-item room-editor__validation-item--error', `${err.message || 'Readiness unavailable'} (${err.code || 'readiness_unavailable'})`));
+      status.classList.add('room-editor__validation-item--error');
+      status.textContent = `${err.message || 'Readiness unavailable'} (${err.code || 'readiness_unavailable'})`;
     } else if (!this.draft?.draft_id || this.draft.status === 'published') {
-      list.appendChild(makeEl('li', 'room-editor__validation-item', 'Edit the published dungeon to start a draft before publishing.'));
+      status.textContent = 'Edit the published dungeon to start a draft before publishing.';
     } else if (!this.publicationReadiness) {
-      list.appendChild(makeEl('li', 'room-editor__validation-item', 'Checking publication readiness...'));
+      status.textContent = 'Checking publication readiness...';
     } else if (this.publicationReadiness.ready) {
-      list.appendChild(makeEl('li', 'room-editor__validation-item room-editor__validation-item--ok', 'Ready to publish.'));
+      status.classList.add('room-editor__validation-item--ok');
+      status.textContent = 'Ready to publish.';
       if (this._dom.publishVersion) {
         this._dom.publishVersion.value = this.publicationReadiness.suggested_version || '1.0.0';
       }
@@ -3206,9 +3172,11 @@ export class DungeonEditorShell {
         this._dom.publishVersionLabel.textContent = `Next: ${this._dom.publishVersion?.value || this.publicationReadiness.suggested_version || '1.0.0'}.`;
       }
     } else {
-      (this.publicationReadiness.blockers || []).forEach((finding) => {
-        list.appendChild(this._validationFindingItem(finding));
-      });
+      const blockers = this.publicationReadiness.blockers || [];
+      status.classList.add('room-editor__validation-item--error');
+      status.textContent = blockers.length === 0
+        ? 'Publication readiness is not satisfied.'
+        : `${blockers.length} publication ${blockers.length === 1 ? 'blocker remains' : 'blockers remain'}. Resolve ${blockers.length === 1 ? 'it' : 'them'} in the stages list.`;
     }
     if (this._dom.publishButton) {
       this._dom.publishButton.disabled = this._busy || !this.publicationReadiness?.ready || !this.model;
@@ -3272,18 +3240,49 @@ export class DungeonEditorShell {
     return 'editing';
   }
 
-  _renderGmContext() {
-    const body = this._dom.gmContext;
-    if (!body) {
-      return;
-    }
-    clearElement(body);
-    const context = this._gm?.context;
-    const status = context?.current_state ?? this.draft?.authoring_status ?? null;
-    renderEditorDraftStatus(this._dom.gmStatus, status, {
+  _currentStatus() {
+    return this._gm?.context?.current_state ?? this.draft?.authoring_status ?? null;
+  }
+
+  _allFindings(status) {
+    const sources = [
+      status?.findings,
+      this._gm?.context?.validation_summary?.findings,
+      this.model?.validation?.findings,
+      this.draft?.validation?.findings,
+      this.publicationReadiness?.blockers,
+      this.publicationReadiness?.validation?.findings,
+    ];
+    const seen = new Set();
+    const findings = [];
+    sources.flatMap((source) => (Array.isArray(source) ? source : [])).forEach((finding) => {
+      if (!finding || finding.severity === 'info') {
+        return;
+      }
+      const key = JSON.stringify([
+        finding.code || '',
+        finding.severity || '',
+        finding.message || '',
+        finding.route || '',
+        finding.pointer || '',
+        finding.hex ? `${finding.hex.q},${finding.hex.r}` : '',
+        finding.subjects || null,
+        finding.stage ?? null,
+      ]);
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      findings.push(finding);
+    });
+    return findings;
+  }
+
+  _statusCardOptions(status) {
+    return {
       storylineDraftId: String(this.settings.selectedStorylineDraftId || '').trim(),
       worldEditorUrl: this.urls.worldEditor || '/dungeoncrawler/world-editor',
-      findings: status?.findings || this._gm?.context?.validation_summary?.findings || [],
+      findings: this._allFindings(status),
       warningBusy: this._warningNeedsRefresh || (this._busy && !this._warningQueueActive),
       warningNotice: this._warningNeedsRefresh
         ? 'The server may still be processing a warning decision. Reload the page before trying again.'
@@ -3316,8 +3315,23 @@ export class DungeonEditorShell {
         }
         return result;
       },
-    });
+    };
+  }
+
+  _renderStageStatus(status = this._currentStatus()) {
+    renderEditorDraftStatus(this._dom.gmStatus, status, this._statusCardOptions(status));
     this._makeStagesInteractive(status);
+  }
+
+  _renderGmContext() {
+    const body = this._dom.gmContext;
+    if (!body) {
+      return;
+    }
+    clearElement(body);
+    const context = this._gm?.context;
+    const status = this._currentStatus();
+    this._renderStageStatus(status);
     if (!context) {
       body.appendChild(makeEl('p', 'room-editor__hint', 'No grounded context loaded.'));
       return;
@@ -3884,20 +3898,16 @@ export class DungeonEditorShell {
 
   _showError(err, prefix = 'Request failed') {
     const code = err?.code ? ` (${err.code})` : '';
-    this._setStatus(`${prefix}: ${err?.message || 'Unknown error'}${code}`, 'error');
-    console.error('[DungeonEditorShell]', err);
-    if (Array.isArray(err?.findings) && err.findings.length && this._dom.validationList) {
-      // Rejection findings are shown above the draft's own (still valid) state.
-      err.findings.slice().reverse().forEach((finding) => {
-        const where = finding.hex ? ` @ (${finding.hex.q}, ${finding.hex.r})` : (finding.pointer ? ` at ${finding.pointer}` : '');
-        const item = makeEl(
-          'li',
-          `room-editor__validation-item room-editor__validation-item--error room-editor__validation-item--rejected`,
-          `[rejected] ${finding.message}${where} (${finding.code})`,
-        );
-        this._dom.validationList.prepend(item);
-      });
+    const rejected = Array.isArray(err?.findings) ? err.findings : [];
+    let detail = '';
+    if (rejected.length > 0) {
+      const finding = rejected[0];
+      const where = finding.hex ? ` @ (${finding.hex.q}, ${finding.hex.r})` : (finding.pointer ? ` at ${finding.pointer}` : '');
+      const more = rejected.length > 1 ? ` (+${rejected.length - 1} more)` : '';
+      detail = ` [rejected] ${finding.message}${where} (${finding.code})${more}`;
     }
+    this._setStatus(`${prefix}: ${err?.message || 'Unknown error'}${code}${detail}`, 'error');
+    console.error('[DungeonEditorShell]', err);
   }
 
   async _getJson(url, loadToken = null) {
