@@ -4274,6 +4274,10 @@ class DungeonEditorService {
       && (int) ($run['revision'] ?? -1) === (int) $row['revision']
       && (string) ($run['profile'] ?? '') === $profile
       && (string) ($run['payload_hash'] ?? '') === (string) $row['payload_hash']
+      && array_key_exists('draft_status', $run)
+      && (string) $run['draft_status'] === (string) ($row['status'] ?? '')
+      && array_key_exists('published_version_id', $run)
+      && (string) ($run['published_version_id'] ?? '') === (string) ($row['published_version_id'] ?? '')
       && is_array($run['validation'] ?? NULL)
       && is_array($run['status'] ?? NULL)) {
       return $run;
@@ -4286,6 +4290,8 @@ class DungeonEditorService {
       'revision' => (int) $draft['revision'],
       'profile' => $profile,
       'payload_hash' => (string) $draft['payload_hash'],
+      'draft_status' => (string) ($draft['status'] ?? ''),
+      'published_version_id' => $draft['published_version_id'] ?? NULL,
       'validated_at' => $validation['validated_at'] ?? gmdate(DATE_RFC3339),
       'validation' => $validation,
       'status' => $status,
@@ -4299,6 +4305,8 @@ class DungeonEditorService {
         'revision' => (int) $draft['revision'],
         'profile' => $profile,
         'payload_hash' => (string) $draft['payload_hash'],
+        'draft_status' => (string) ($draft['status'] ?? ''),
+        'published_version_id' => $draft['published_version_id'] ?? NULL,
         'validated_at' => gmdate(DATE_RFC3339),
         'validation' => $validation,
         'status' => $status,

@@ -1321,6 +1321,76 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertCount(5, $stored['status']['stages']);
   }
 
+  public function testStoredSnapshotIsReplacedWhenDraftPublicationStateChanges(): void {
+    $captured = [];
+    $update = $this->createMock(Update::class);
+    $update->method('fields')->willReturnCallback(static function (array $fields) use (&$captured, $update) {
+      $captured = $fields;
+      return $update;
+    });
+    $update->method('condition')->willReturnSelf();
+    $update->method('execute')->willReturn(1);
+    $database = $this->createMock(Connection::class);
+    $database->method('update')->willReturn($update);
+    $object = ['definition_ref' => ['family' => 'actor', 'definition_id' => 'skeleton', 'version' => '1.0.0']];
+    $service = $this->service([self::VERSION => $this->room([$object])], [], $database);
+    $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], [
+      $this->placement(1, self::VERSION, 0, TRUE),
+    ], 'published');
+    $draft['dungeon']['kind'] = 'dungeon';
+    $draft['dungeon']['metadata']['tags'] = [];
+    $draft['published_version_id'] = self::uuid(77);
+    $hash = str_repeat('c', 64);
+    $stale = [
+      'rules_version' => 3,
+      'revision' => 4,
+      'profile' => 'editing',
+      'payload_hash' => $hash,
+      'draft_status' => 'active',
+      'published_version_id' => self::uuid(76),
+      'validated_at' => '2026-01-01T00:00:00+00:00',
+      'validation' => [
+        'profile' => 'editing',
+        'is_valid' => FALSE,
+        'findings' => [[
+          'code' => 'district_surface_not_published',
+          'severity' => 'error',
+          'message' => 'Stale pre-publish error.',
+          'stage' => 5,
+        ]],
+        'counts' => ['error' => 1, 'warning' => 0, 'info' => 0],
+      ],
+      'status' => [
+        'stages' => [],
+      ],
+    ];
+    $row = [
+      'draft_id' => $draft['draft_id'],
+      'dungeon_id' => 'status-fixture',
+      'base_version_id' => NULL,
+      'revision' => 4,
+      'status' => 'published',
+      'dungeon_payload' => json_encode($draft['dungeon'], JSON_THROW_ON_ERROR),
+      'payload_hash' => $hash,
+      'created_by' => 1,
+      'updated_by' => 1,
+      'created_at' => 1767225600,
+      'updated_at' => 1767225600,
+      'published_version_id' => self::uuid(77),
+      'last_validation_run' => json_encode($stale, JSON_THROW_ON_ERROR),
+    ];
+
+    $method = new \ReflectionMethod($service, 'validationRunFromRow');
+    $method->setAccessible(TRUE);
+    $run = $method->invoke($service, $row, 'editing');
+
+    $codes = array_column($run['validation']['findings'], 'code');
+    $this->assertNotContains('district_surface_not_published', $codes);
+    $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame('published', $stored['draft_status']);
+    $this->assertSame(self::uuid(77), $stored['published_version_id']);
+  }
+
   public function testDungeonCompletionCannotExceedItsRoomCompletion(): void {
     $room = $this->room([['definition_ref' => ['family' => 'actor', 'definition_id' => 'skeleton', 'version' => '1.0.0']]]);
     $room['test_completion'] = 90;

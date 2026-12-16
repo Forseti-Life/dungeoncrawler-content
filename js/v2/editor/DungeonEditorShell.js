@@ -496,8 +496,19 @@ export class DungeonEditorShell {
         ...this.draft,
         status: result.model.status,
         published_version_id: result.published_version_id,
+        validation: result.model.validation ?? null,
       } : this.draft;
       this._setModel(result.model);
+      if (this._gmRefreshPromise) {
+        await this._gmRefreshPromise.catch(() => {});
+        if (this._gm?.context?.current_state) {
+          this.draft = {
+            ...this.draft,
+            authoring_status: this._gm.context.current_state,
+          };
+          this._renderStageStatus();
+        }
+      }
       if (this._dom.publishedVersion) {
         this._dom.publishedVersion.textContent = result.published_version_id;
         this._dom.publishedVersion.hidden = false;
