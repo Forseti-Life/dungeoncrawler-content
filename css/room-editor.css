@@ -178,6 +178,17 @@
   font-size: var(--text-sm, 0.85em);
 }
 
+.room-editor__field select,
+.room-editor__header-row select {
+  color-scheme: dark;
+}
+
+.room-editor__field select option,
+.room-editor__header-row select option {
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
 .room-editor__field input:focus,
 .room-editor__field select:focus,
 .room-editor__field textarea:focus,
