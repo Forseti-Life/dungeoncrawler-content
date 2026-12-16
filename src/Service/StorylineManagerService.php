@@ -1963,6 +1963,7 @@ class StorylineManagerService {
       }
 
       $target_ref = trim((string) ($objective['target'] ?? ''));
+      $item_ref = trim((string) ($objective['item'] ?? ''));
       $target_id_ref = trim((string) ($objective['target_id'] ?? ''));
       if ($target_id_ref !== '' && $target_ref === '') {
         $errors[] = "[DCV_OBJ_PLAYABILITY_NONSTANDARD_TARGET_FIELD] {$path}: use target (not target_id) for playability anchor contracts.";
@@ -1975,11 +1976,14 @@ class StorylineManagerService {
       $location_alias_ref = trim((string) ($objective['location'] ?? ''));
       $destination_id_ref = trim((string) ($objective['destination_id'] ?? ''));
       $destination_ref = trim((string) ($objective['destination'] ?? ''));
-      if ($location_ref === '' && ($location_alias_ref !== '' || $destination_id_ref !== '' || $destination_ref !== '')) {
+      $destination_allowed = $objective_type === 'escort' && ($destination_id_ref !== '' || $destination_ref !== '');
+      if ($location_ref === '' && ($location_alias_ref !== '' || (!$destination_allowed && ($destination_id_ref !== '' || $destination_ref !== '')))) {
         $errors[] = "[DCV_OBJ_PLAYABILITY_NONSTANDARD_LOCATION_FIELD] {$path}: use location_id (not location/destination/destination_id) for playability anchor contracts.";
       }
-      if ($target_ref === '' && $location_ref === '') {
-        $errors[] = "[DCV_OBJ_PLAYABILITY_MISSING_ACTION_ANCHOR] {$path}: objective must define at least one target or location/destination anchor.";
+      $item_anchor = $objective_type === 'collect' && $item_ref !== '';
+      $destination_anchor = $destination_allowed;
+      if ($target_ref === '' && $location_ref === '' && !$item_anchor && !$destination_anchor) {
+        $errors[] = "[DCV_OBJ_PLAYABILITY_MISSING_ACTION_ANCHOR] {$path}: objective must define at least one target, item, or location/destination anchor.";
       }
       if (
         $objective_type === 'explore'

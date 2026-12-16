@@ -3233,6 +3233,97 @@ class StorylineManagerServiceTest extends UnitTestCase {
    * @covers ::validateObjectivePlayabilityStage
    * @covers ::validateObjectivePlayabilityNodeRecursive
    */
+  public function testValidateObjectivePlayabilityStageAcceptsCollectItemAndEscortDestinationAnchors(): void {
+    $method = new \ReflectionMethod(StorylineManagerService::class, 'validateObjectivePlayabilityStage');
+    $method->setAccessible(TRUE);
+    $service = $this->buildObjectivePlayabilityService([
+      [
+        'objective_id' => 'collect-rocks',
+        'type' => 'collect',
+        'description' => 'Collect seven rocks.',
+        'item' => 'collectible-rock',
+        'next_step' => 'Gather a rock.',
+        'completion_criteria' => [
+          'kind' => 'count',
+          'metric' => 'current',
+          'target_count' => 7,
+          'description' => 'Collect seven rocks.',
+        ],
+      ],
+      [
+        'objective_id' => 'escort-guide',
+        'type' => 'escort',
+        'description' => 'Escort the guide to the ridge.',
+        'destination_id' => 'windward-ridge',
+        'next_step' => 'Walk with the guide.',
+        'completion_criteria' => [
+          'kind' => 'flag',
+          'metric' => 'arrived',
+          'required_value' => TRUE,
+          'description' => 'Arrive at the ridge.',
+        ],
+      ],
+    ]);
+
+    $errors = $method->invoke($service, [
+      'linked_quests' => [
+        'ltba-collect-rocks' => ['quest_id' => 'ltba-collect-rocks'],
+      ],
+    ], 'definition');
+
+    $this->assertSame([], $errors);
+  }
+
+  /**
+   * @covers ::validateObjectivePlayabilityStage
+   * @covers ::validateObjectivePlayabilityNodeRecursive
+   */
+  public function testValidateObjectivePlayabilityStageRejectsCollectWithoutItemAnchorAndNonEscortDestination(): void {
+    $method = new \ReflectionMethod(StorylineManagerService::class, 'validateObjectivePlayabilityStage');
+    $method->setAccessible(TRUE);
+    $service = $this->buildObjectivePlayabilityService([
+      [
+        'objective_id' => 'collect-rocks',
+        'type' => 'collect',
+        'description' => 'Collect seven rocks.',
+        'next_step' => 'Gather a rock.',
+        'completion_criteria' => [
+          'kind' => 'count',
+          'metric' => 'current',
+          'target_count' => 7,
+          'description' => 'Collect seven rocks.',
+        ],
+      ],
+      [
+        'objective_id' => 'explore-ridge',
+        'type' => 'explore',
+        'description' => 'Reach the ridge.',
+        'destination_id' => 'windward-ridge',
+        'next_step' => 'Climb.',
+        'completion_criteria' => [
+          'kind' => 'flag',
+          'metric' => 'discovered',
+          'required_value' => TRUE,
+          'description' => 'Reach the ridge.',
+        ],
+      ],
+    ]);
+
+    $errors = $method->invoke($service, [
+      'linked_quests' => [
+        'ltba-collect-rocks' => ['quest_id' => 'ltba-collect-rocks'],
+      ],
+    ], 'definition');
+
+    $error_text = implode('; ', $errors);
+    $this->assertStringContainsString('DCV_OBJ_PLAYABILITY_MISSING_ACTION_ANCHOR', $error_text);
+    $this->assertStringContainsString('DCV_OBJ_PLAYABILITY_NONSTANDARD_LOCATION_FIELD', $error_text);
+  }
+
+  /**
+   * @covers ::validateObjectivePlayabilityStage
+   * @covers ::validateObjectivePlayabilityNodeRecursive
+   */
   public function testValidateObjectivePlayabilityStageRejectsNonstandardTargetIdAnchorField(): void {
     $uuid = $this->createMock(UuidInterface::class);
     $uuid->method('generate')->willReturn('12345678-1234-1234-1234-1234567890ab');
@@ -4457,6 +4548,33 @@ class StorylineManagerServiceTest extends UnitTestCase {
   /**
    * Builds a lightweight service instance.
    */
+  private function buildObjectivePlayabilityService(array $objectives): StorylineManagerService {
+    $uuid = $this->createMock(UuidInterface::class);
+    $uuid->method('generate')->willReturn('12345678-1234-1234-1234-1234567890ab');
+    return new class(
+      $this->createMock(Connection::class),
+      $this->buildLoggerFactory(),
+      $uuid,
+      $this->createMock(CampaignStateService::class),
+      $this->buildStateValidationServiceMock(),
+      NULL,
+      new ObjectiveTypeService(),
+      $this->buildContentRegistryMock(),
+      $objectives
+    ) extends StorylineManagerService {
+      private array $testObjectives;
+
+      public function __construct(...$args) {
+        $this->testObjectives = array_pop($args);
+        parent::__construct(...$args);
+      }
+
+      protected function loadQuestTemplateObjectivePhases(string $template_id): ?array {
+        return [['phase' => 1, 'objectives' => $this->testObjectives]];
+      }
+    };
+  }
+
   private function buildService(): StorylineManagerService {
     $uuid = $this->createMock(UuidInterface::class);
     $uuid->method('generate')->willReturn('12345678-1234-1234-1234-1234567890ab');

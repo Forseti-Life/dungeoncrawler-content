@@ -3157,6 +3157,358 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Structural and validation checks for journal, task, and objective flow.
+   *
+   * Presence alone is not completion: task objective links, objective action
+   * contracts, unlock references, and progression validation findings count.
+   *
+   * @return array{checks: array<string, array{label: string, complete: bool, detail: string}>, metrics: array<string, int>}
+   *   Checks keyed by checklist id, plus stage metrics.
+   */
+  private function stageTwoFlowChecks(array $draft, array $validation): array {
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $rows = static fn(mixed $value): array => array_values(array_filter((array) $value, 'is_array'));
+    $scenes = $rows($flow['journal_entries'] ?? []);
+    $tasks = $rows($flow['tasks'] ?? []);
+    $objectives = $rows($flow['objective_completion_criteria'] ?? []);
+    $choices = $rows($flow['branch_choices'] ?? []);
+    $checks = [];
+    $metrics = [
+      'tasks_with_objectives' => 0,
+      'invalid_objectives' => 0,
+      'unlinked_objectives' => 0,
+      'flow_validation_errors' => 0,
+      'flow_validation_warnings' => 0,
+    ];
+    if ($scenes === [] && $tasks === [] && $objectives === [] && $choices === []) {
+      return ['checks' => $checks, 'metrics' => $metrics];
+    }
+
+    $scene_ids = [];
+    $valid_scenes = 0;
+    foreach ($scenes as $scene) {
+      $scene_id = trim((string) ($scene['scene_id'] ?? ''));
+      if ($scene_id !== '') {
+        $scene_ids[$scene_id] = TRUE;
+      }
+      $complete = $scene_id !== '';
+      foreach (['chapter_id', 'title', 'summary'] as $field) {
+        $complete = $complete && trim((string) ($scene[$field] ?? '')) !== '';
+      }
+      if ($complete) {
+        $valid_scenes++;
+      }
+    }
+    if ($scenes !== []) {
+      $checks['flow_scene_rows'] = [
+        'label' => 'Every scene has an ID, chapter, title, and summary',
+        'complete' => $valid_scenes === count($scenes),
+        'detail' => sprintf('%d/%d complete', $valid_scenes, count($scenes)),
+      ];
+    }
+
+    $task_ids = [];
+    $valid_tasks = 0;
+    foreach ($tasks as $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      if ($task_id === '') {
+        continue;
+      }
+      $duplicate = isset($task_ids[$task_id]);
+      $task_ids[$task_id] = TRUE;
+      if (!$duplicate
+        && trim((string) ($task['chapter_id'] ?? '')) !== ''
+        && trim((string) ($task['scene_id'] ?? '')) !== '') {
+        $valid_tasks++;
+      }
+    }
+    $task_scene_links = 0;
+    foreach ($tasks as $task) {
+      if (isset($scene_ids[trim((string) ($task['scene_id'] ?? ''))])) {
+        $task_scene_links++;
+      }
+    }
+    if ($tasks !== []) {
+      $checks['flow_task_rows'] = [
+        'label' => 'Every task has a unique ID, chapter, and scene',
+        'complete' => $valid_tasks === count($tasks) && count($task_ids) > 0,
+        'detail' => sprintf('%d/%d complete', $valid_tasks, count($tasks)),
+      ];
+      $checks['flow_task_scene_links'] = [
+        'label' => 'Every task points at an authored journal scene',
+        'complete' => $task_scene_links === count($tasks),
+        'detail' => sprintf('%d/%d linked', $task_scene_links, count($tasks)),
+      ];
+    }
+
+    $unlock_refs = 0;
+    $dangling_refs = 0;
+    foreach ($tasks as $task) {
+      foreach (['unlocks_after', 'unlocks_to'] as $field) {
+        $value = $task[$field] ?? NULL;
+        $refs = is_array($value) ? $value : (is_string($value) ? explode(',', $value) : []);
+        foreach ($refs as $ref) {
+          $ref = trim((string) $ref);
+          if ($ref === '') {
+            continue;
+          }
+          $unlock_refs++;
+          if (!isset($task_ids[$ref])) {
+            $dangling_refs++;
+          }
+        }
+      }
+    }
+    if ($unlock_refs > 0) {
+      $checks['flow_task_unlocks'] = [
+        'label' => 'Every task unlock points at an authored task',
+        'complete' => $dangling_refs === 0,
+        'detail' => sprintf('%d/%d resolved', $unlock_refs - $dangling_refs, $unlock_refs),
+      ];
+    }
+
+    $objective_ids = [];
+    $objectives_by_task = [];
+    $unlinked_objectives = 0;
+    $valid_objective_links = 0;
+    foreach ($objectives as $objective) {
+      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+      $objective_id_ok = $objective_id !== '' && !isset($objective_ids[$objective_id]);
+      if ($objective_id !== '') {
+        $objective_ids[$objective_id] = TRUE;
+      }
+      $task_id = trim((string) ($objective['task_id'] ?? ''));
+      $task_ok = $task_id !== '' && isset($task_ids[$task_id]);
+      if ($task_ok) {
+        $objectives_by_task[$task_id] = ($objectives_by_task[$task_id] ?? 0) + 1;
+      }
+      else {
+        $unlinked_objectives++;
+      }
+      if ($objective_id_ok && $task_ok) {
+        $valid_objective_links++;
+      }
+    }
+    if ($tasks !== []) {
+      $tasks_with_objectives = count(array_filter(
+        array_keys($task_ids),
+        static fn(int|string $task_id): bool => ($objectives_by_task[$task_id] ?? 0) > 0,
+      ));
+      $metrics['tasks_with_objectives'] = $tasks_with_objectives;
+      $checks['flow_tasks_have_objectives'] = [
+        'label' => 'Every task has at least one objective',
+        'complete' => $task_ids !== [] && $tasks_with_objectives === count($task_ids),
+        'detail' => sprintf('%d/%d', $tasks_with_objectives, count($task_ids)),
+      ];
+    }
+    if ($objectives !== []) {
+      $metrics['unlinked_objectives'] = $unlinked_objectives;
+      $checks['flow_objective_links'] = [
+        'label' => 'Every objective belongs to one task with a unique ID',
+        'complete' => $valid_objective_links === count($objectives),
+        'detail' => sprintf('%d/%d linked', $valid_objective_links, count($objectives)),
+      ];
+
+      $types = isset($this->objectiveTypes) && $this->objectiveTypes !== NULL
+        ? $this->objectiveTypes
+        : new ObjectiveTypeService();
+      $builder = new StorylineQuestRecordBuilder($types);
+      $valid_contracts = 0;
+      $valid_actions = 0;
+      foreach ($objectives as $objective) {
+        $contract_ok = trim((string) ($objective['description'] ?? '')) !== '';
+        try {
+          if ($builder->rowErrors($objective) !== []) {
+            $contract_ok = FALSE;
+          }
+        }
+        catch (\LogicException) {
+          $contract_ok = FALSE;
+        }
+        if ($contract_ok) {
+          $valid_contracts++;
+        }
+        $type = strtolower(trim((string) ($objective['type'] ?? '')));
+        $anchor_fields = match ($type) {
+          'collect' => ['item', 'target', 'location_id', 'location'],
+          'escort' => ['destination', 'destination_id', 'location_id', 'location'],
+          'explore' => ['location_id', 'location'],
+          'kill', 'investigate', 'interact' => ['target', 'location_id', 'location'],
+          default => [],
+        };
+        $has_anchor = FALSE;
+        foreach ($anchor_fields as $field) {
+          if (trim((string) ($objective[$field] ?? '')) !== '') {
+            $has_anchor = TRUE;
+            break;
+          }
+        }
+        if ($has_anchor && trim((string) ($objective['next_step'] ?? '')) !== '') {
+          $valid_actions++;
+        }
+      }
+      $metrics['invalid_objectives'] = count($objectives) - $valid_contracts;
+      $checks['flow_objective_contracts'] = [
+        'label' => 'Every objective has a valid type, description, and completion contract',
+        'complete' => $valid_contracts === count($objectives),
+        'detail' => sprintf('%d/%d valid', $valid_contracts, count($objectives)),
+      ];
+      $checks['flow_objective_actions'] = [
+        'label' => 'Every objective names a player action and an anchor',
+        'complete' => $valid_actions === count($objectives),
+        'detail' => sprintf('%d/%d actionable', $valid_actions, count($objectives)),
+      ];
+    }
+
+    if ($choices !== []) {
+      $trigger_types = ['player_choice', 'action', 'objective_result', 'skill_result', 'actor_state', 'environment_state', 'item_state', 'timer', 'gm_decision'];
+      $when_subjects = ['institution', 'actor', 'task'];
+      $when_measures = ['members_lost', 'dead', 'fled', 'lost', 'completed', 'failed', 'superseded'];
+      $valid_choices = 0;
+      foreach ($choices as $choice) {
+        $source_task_id = trim((string) ($choice['source_task_id'] ?? ''));
+        $target_task_id = trim((string) ($choice['target_task_id'] ?? ''));
+        $target_scene_id = trim((string) ($choice['target_scene_id'] ?? ''));
+        $trigger = is_array($choice['trigger'] ?? NULL) ? $choice['trigger'] : [];
+        $effects = is_array($choice['effects'] ?? NULL) ? $choice['effects'] : [];
+        $terminal = $choice['terminal'] ?? FALSE;
+        $trigger_ok = in_array($trigger['type'] ?? '', $trigger_types, TRUE)
+          && trim((string) ($trigger['condition'] ?? '')) !== ''
+          && trim((string) ($trigger['source_id'] ?? '')) !== '';
+        if ($trigger_ok && array_key_exists('when', $trigger)) {
+          $when = is_array($trigger['when']) ? $trigger['when'] : [];
+          $trigger_ok = in_array($when['subject_type'] ?? '', $when_subjects, TRUE)
+            && trim((string) ($when['subject_id'] ?? '')) !== ''
+            && in_array($when['measure'] ?? '', $when_measures, TRUE)
+            && (($when['subject_type'] ?? '') !== 'institution' || ($when['measure'] ?? '') === 'members_lost')
+            && (($when['subject_type'] ?? '') !== 'actor' || in_array($when['measure'] ?? '', ['dead', 'fled', 'lost'], TRUE))
+            && (($when['subject_type'] ?? '') !== 'task' || in_array($when['measure'] ?? '', ['completed', 'failed', 'superseded'], TRUE));
+          if ($trigger_ok && array_key_exists('at_least', $when)) {
+            $at_least = $when['at_least'];
+            $trigger_ok = ($when['measure'] ?? '') === 'members_lost'
+              && is_numeric($at_least)
+              && (float) $at_least >= 0
+              && (float) $at_least <= 1;
+          }
+        }
+        $effects_ok = trim((string) ($effects['summary'] ?? '')) !== ''
+          && is_array($effects['actors'] ?? NULL)
+          && is_array($effects['environment'] ?? NULL)
+          && is_array($effects['storyline'] ?? NULL);
+        $row_ok = array_key_exists('source_task_id', $choice)
+          && trim((string) ($choice['decision_id'] ?? '')) !== ''
+          && trim((string) ($choice['choice_id'] ?? '')) !== ''
+          && trim((string) ($choice['label'] ?? '')) !== ''
+          && $trigger_ok
+          && $effects_ok
+          && ($source_task_id === '' || isset($task_ids[$source_task_id]))
+          && ($target_task_id === '' || $target_task_id === $source_task_id || isset($task_ids[$target_task_id]) || $terminal === TRUE || $terminal === 'true' || $terminal === '1')
+          && ($target_scene_id === '' || isset($scene_ids[$target_scene_id]));
+        if ($row_ok) {
+          $valid_choices++;
+        }
+      }
+      $checks['flow_choice_contracts'] = [
+        'label' => 'Every branch choice has a source task, schema-valid trigger, and effects',
+        'complete' => $valid_choices === count($choices),
+        'detail' => sprintf('%d/%d complete', $valid_choices, count($choices)),
+      ];
+    }
+
+    $progression_stage_keys = [
+      'questline_progression',
+      'narrative_analysis',
+      'navigation_progression',
+      'objective_control_chain',
+      'task_contracts',
+      'objective_playability',
+      'authored_questline_edges',
+    ];
+    $normalize = static function (string $message): string {
+      $normalized = trim($message);
+      $normalized = preg_replace('/^\[[A-Z0-9_]+\]\s*/', '', $normalized) ?? $normalized;
+      $normalized = preg_replace('/^[A-Z][A-Z0-9_]{2,}\s*:\s*/', '', $normalized) ?? $normalized;
+      return strtolower(trim($normalized));
+    };
+    $error_messages = [];
+    $warning_messages = [];
+    $fallback_errors = 0;
+    $fallback_warnings = 0;
+    $has_progression_stages = FALSE;
+    foreach ((array) ($validation['stages'] ?? []) as $key => $stage) {
+      if (!is_array($stage)) {
+        continue;
+      }
+      $stage_key = (string) ($stage['stage'] ?? (is_string($key) ? $key : ''));
+      if (!in_array($stage_key, $progression_stage_keys, TRUE)) {
+        continue;
+      }
+      $has_progression_stages = TRUE;
+      $stage_errors = [];
+      $stage_warnings = [];
+      foreach ((array) ($stage['errors'] ?? []) as $message) {
+        if (is_string($message) && trim($message) !== '') {
+          $stage_errors[$normalize($message)] ??= trim($message);
+        }
+      }
+      foreach ((array) ($stage['warnings'] ?? []) as $message) {
+        if (is_string($message) && trim($message) !== '') {
+          $stage_warnings[$normalize($message)] ??= trim($message);
+        }
+      }
+      foreach ((array) ($stage['findings'] ?? []) as $finding) {
+        if (!is_array($finding)) {
+          continue;
+        }
+        $message = trim((string) ($finding['message'] ?? ''));
+        if ($message === '') {
+          continue;
+        }
+        $severity = strtolower(trim((string) ($finding['severity'] ?? '')));
+        if ($severity === 'error') {
+          $stage_errors[$normalize($message)] ??= $message;
+        }
+        elseif ($severity === 'warning') {
+          $stage_warnings[$normalize($message)] ??= $message;
+        }
+      }
+      if ($stage_errors === [] && (int) ($stage['error_count'] ?? 0) > 0) {
+        $fallback_errors++;
+      }
+      if ($stage_warnings === [] && (int) ($stage['warning_count'] ?? 0) > 0) {
+        $fallback_warnings++;
+      }
+      $error_messages += $stage_errors;
+      $warning_messages += $stage_warnings;
+    }
+    if ($has_progression_stages) {
+      $warning_messages = array_diff_key($warning_messages, $error_messages);
+      $accepted_messages = [];
+      if (isset($this->warningReview) && $this->warningReview !== NULL) {
+        foreach ($this->warningReview->warnings('storyline', (string) ($draft['draft_id'] ?? ''), $validation) as $warning) {
+          if (!empty($warning['accepted'])) {
+            $accepted_messages[$normalize((string) ($warning['message'] ?? ''))] = TRUE;
+          }
+        }
+      }
+      $open_warnings = array_diff_key($warning_messages, $accepted_messages);
+      $error_count = count($error_messages) + $fallback_errors;
+      $open_warning_count = count($open_warnings) + $fallback_warnings;
+      $accepted_count = count(array_intersect_key($accepted_messages, $warning_messages));
+      $metrics['flow_validation_errors'] = $error_count;
+      $metrics['flow_validation_warnings'] = $open_warning_count;
+      $checks['flow_validation'] = [
+        'label' => 'Progression validation reports no open errors or warnings',
+        'complete' => $error_count === 0 && $open_warning_count === 0,
+        'detail' => sprintf('%d error(s), %d open warning(s), %d accepted', $error_count, $open_warning_count, $accepted_count),
+      ];
+    }
+
+    return ['checks' => $checks, 'metrics' => $metrics];
+  }
+
+  /**
    * Builds one status projection shared by the GM and Storyline Builder UI.
    */
   public function summarizeDraftState(array $draft, array $validation): array {
@@ -3317,6 +3669,10 @@ class StorylineAuthoringDraftService {
         'minimum_content',
         sprintf('%d/%d', max(0, $counts['items'] - $pending_items_count), $counts['items']),
       );
+      $flow = $this->stageTwoFlowChecks($draft, $validation);
+      foreach ($flow['checks'] as $id => $check) {
+        $add($id, $check['label'], $check['complete'], 'validation', $check['detail']);
+      }
       $add(
         'canonical_validation',
         'Canonical validation passes',
@@ -3344,6 +3700,9 @@ class StorylineAuthoringDraftService {
         'content_conflicts' => $counts['conflicts'] > 0,
         'content_decisions' => $counts['decisions'] > 0,
       ];
+      foreach ($flow['checks'] as $id => $check) {
+        $progression_checks[$id] = $check['complete'];
+      }
       foreach ($narrative['beat_checks'] as $key => $complete) {
         $progression_checks["narrative_beat_{$key}"] = $complete;
       }
@@ -3411,6 +3770,7 @@ class StorylineAuthoringDraftService {
         1 => ['fields_complete' => count(array_filter(array_slice($stage_rows[1], 0, 6))), 'fields_total' => 6],
         2 => array_merge(
           array_intersect_key($counts, array_flip(['scenes', 'tasks', 'objectives', 'conflicts', 'decisions', 'choices'])),
+          $flow['metrics'],
           [
             'narrative_beats' => sprintf('%d/%d', $narrative['beats_complete'], $narrative['beats_total']),
             'adventure_requirements' => sprintf('%d/%d', $narrative['requirements_complete'], $narrative['requirements_total']),

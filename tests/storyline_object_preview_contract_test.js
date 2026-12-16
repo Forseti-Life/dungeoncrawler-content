@@ -83,6 +83,11 @@ assert(
   'each authoring section lists its persisted validation errors and warnings',
 );
 assert(
+  builder.includes('if (!unique.length) continue;')
+    && !builder.includes('if (!unique.length) return;'),
+  'validation sections keep rendering later stages when an earlier step has no findings',
+);
+assert(
   builder.includes("Primary district") && builder.includes("Optional district"),
   'district sidebar links distinguish the required primary site from optional neighbors',
 );

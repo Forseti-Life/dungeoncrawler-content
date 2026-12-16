@@ -1248,7 +1248,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             const unique = validationFindingsForStep(status, step);
             section.replaceChildren();
             section.hidden = unique.length === 0;
-            if (!unique.length) return;
+            if (!unique.length) continue;
             const heading = document.createElement('strong');
             heading.textContent = `${unique.length} validation ${unique.length === 1 ? 'finding' : 'findings'}`;
             const list = document.createElement('ul');

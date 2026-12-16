@@ -7,9 +7,12 @@ use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\SelectInterface;
 use Drupal\Core\Database\StatementInterface;
+use Drupal\Core\KeyValueStore\KeyValueFactoryInterface;
+use Drupal\Core\KeyValueStore\KeyValueStoreInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\Core\Lock\LockBackendInterface;
+use Drupal\Core\Routing\UrlGeneratorInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
 use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessManagementService;
@@ -17,6 +20,7 @@ use Drupal\dungeoncrawler_content\Service\CampaignStateService;
 use Drupal\dungeoncrawler_content\Service\CampaignLifecycleService;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
+use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
@@ -3276,6 +3280,326 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertTrue($method->invoke($service, $stored, $live));
     $stored['dungeons'][0]['completion_percent'] = 80;
     $this->assertFalse($method->invoke($service, $stored, $live));
+  }
+
+  private function fixtureWithFlow(array $flow): array {
+    [$service, $draft] = $this->fixture(static function (array $draft) use ($flow): array {
+      $draft['payload']['process_flow'] = $flow + $draft['payload']['process_flow'];
+      return $draft;
+    });
+    $statement = $this->createMock(StatementInterface::class);
+    $statement->method('fetchCol')->willReturn([]);
+    $select = $this->createMock(SelectInterface::class);
+    $select->method('fields')->willReturnSelf();
+    $select->method('condition')->willReturnSelf();
+    $select->method('execute')->willReturn($statement);
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->willReturn($select);
+    $property = new \ReflectionProperty(StorylineAuthoringDraftService::class, 'database');
+    $property->setAccessible(TRUE);
+    $property->setValue($service, $database);
+    foreach ([
+      'draftValidator',
+      'questTemplates',
+      'objectiveTypes',
+      'definitions',
+      'institutionLibrary',
+      'characters',
+      'warningReview',
+      'actorMirror',
+      'state',
+      'imageValidation',
+    ] as $optional) {
+      $optional_property = new \ReflectionProperty(StorylineAuthoringDraftService::class, $optional);
+      $optional_property->setAccessible(TRUE);
+      if (!$optional_property->isInitialized($service)) {
+        $optional_property->setValue($service, NULL);
+      }
+    }
+    return [$service, $draft];
+  }
+
+  private function flowScene(): array {
+    return [
+      'scene_id' => 'scene-1',
+      'chapter_id' => 'chapter-1',
+      'title' => 'Opening',
+      'summary' => 'The village asks for help.',
+    ];
+  }
+
+  private function flowTask(array $overrides = []): array {
+    return $overrides + [
+      'task_id' => 'task-1',
+      'chapter_id' => 'chapter-1',
+      'scene_id' => 'scene-1',
+      'goal_text' => 'Collect the stones',
+    ];
+  }
+
+  private function flowValidation(array $validation = []): array {
+    return $validation + [
+      'hierarchy' => ['valid' => TRUE, 'completion_percent' => 100, 'group_completion_percent' => []],
+      'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
+    ];
+  }
+
+  public function testStageTwoFlowFlagsTaskWithoutObjectivesAndDanglingUnlocks(): void {
+    [$service, $draft] = $this->fixtureWithFlow([
+      'journal_entries' => [$this->flowScene()],
+      'tasks' => [$this->flowTask(['unlocks_after' => ['missing-task']])],
+      'objective_completion_criteria' => [],
+    ]);
+    $state = $service->summarizeDraftState($draft, $this->flowValidation());
+    $checks = array_column($state['checklist'], NULL, 'id');
+    $stage = array_column($state['stages'], NULL, 'stage')[2];
+
+    $this->assertTrue($checks['flow_scene_rows']['complete']);
+    $this->assertTrue($checks['flow_task_rows']['complete']);
+    $this->assertTrue($checks['flow_task_scene_links']['complete']);
+    $this->assertFalse($checks['flow_tasks_have_objectives']['complete']);
+    $this->assertSame('0/1', $checks['flow_tasks_have_objectives']['detail']);
+    $this->assertFalse($checks['flow_task_unlocks']['complete']);
+    $this->assertSame('0/1 resolved', $checks['flow_task_unlocks']['detail']);
+    $this->assertSame(0, $stage['metrics']['tasks_with_objectives']);
+  }
+
+  public function testStageTwoFlowRejectsInvalidObjectivesAndDanglingObjectiveLinks(): void {
+    [$service, $draft] = $this->fixtureWithFlow([
+      'journal_entries' => [$this->flowScene()],
+      'tasks' => [$this->flowTask()],
+      'objective_completion_criteria' => [
+        [
+          'objective_id' => 'collect-rocks',
+          'task_id' => 'task-1',
+          'type' => 'collect',
+          'item' => 'rock-item',
+          'required' => '7',
+          'description' => 'Collect seven rocks.',
+        ],
+        [
+          'objective_id' => 'bad-collect',
+          'task_id' => 'missing-task',
+          'type' => 'collect',
+          'item' => 'rock-item',
+          'required' => 'seven',
+          'description' => 'Collect the rocks.',
+          'next_step' => 'Gather a rock.',
+        ],
+        [
+          'objective_id' => 'kill-wolf',
+          'task_id' => 'task-1',
+          'type' => 'kill',
+          'required' => '1',
+          'description' => 'Drive off the wolf.',
+          'next_step' => 'Strike the wolf.',
+        ],
+      ],
+    ]);
+    $state = $service->summarizeDraftState($draft, $this->flowValidation());
+    $checks = array_column($state['checklist'], NULL, 'id');
+    $stage = array_column($state['stages'], NULL, 'stage')[2];
+
+    $this->assertFalse($checks['flow_objective_links']['complete']);
+    $this->assertSame('2/3 linked', $checks['flow_objective_links']['detail']);
+    $this->assertFalse($checks['flow_objective_contracts']['complete']);
+    $this->assertSame('2/3 valid', $checks['flow_objective_contracts']['detail']);
+    $this->assertFalse($checks['flow_objective_actions']['complete']);
+    $this->assertSame('1/3 actionable', $checks['flow_objective_actions']['detail']);
+    $this->assertSame(1, $stage['metrics']['unlinked_objectives']);
+    $this->assertSame(1, $stage['metrics']['invalid_objectives']);
+    $this->assertSame(1, $stage['metrics']['tasks_with_objectives']);
+  }
+
+  public function testStageTwoFlowValidCollectObjectiveAndChoicePass(): void {
+    [$service, $draft] = $this->fixtureWithFlow([
+      'journal_entries' => [$this->flowScene()],
+      'tasks' => [$this->flowTask()],
+      'objective_completion_criteria' => [[
+        'objective_id' => 'collect-rocks',
+        'task_id' => 'task-1',
+        'type' => 'collect',
+        'item' => 'rock-item',
+        'required' => '7',
+        'description' => 'Collect seven rocks.',
+        'next_step' => 'Gather a rock.',
+      ]],
+      'branch_choices' => [[
+        'decision_id' => 'decision-rocks',
+        'choice_id' => 'choice-help',
+        'label' => 'Help the village',
+        'source_task_id' => '',
+        'target_task_id' => '',
+        'target_scene_id' => '',
+        'terminal' => TRUE,
+        'trigger' => [
+          'type' => 'gm_decision',
+          'condition' => 'The GM accepts the offer.',
+          'source_id' => 'quest-1',
+        ],
+        'effects' => [
+          'summary' => 'The quest begins.',
+          'actors' => [],
+          'environment' => [],
+          'storyline' => [],
+        ],
+      ]],
+    ]);
+    $validation = ['stages' => [[
+      'stage' => 'objective_playability',
+      'valid' => TRUE,
+      'error_count' => 0,
+      'warning_count' => 0,
+      'errors' => [],
+      'warnings' => [],
+      'findings' => [],
+    ]]];
+    $state = $service->summarizeDraftState($draft, $this->flowValidation($validation));
+    $checks = array_column($state['checklist'], NULL, 'id');
+    $stage = array_column($state['stages'], NULL, 'stage')[2];
+
+    foreach ([
+      'flow_scene_rows', 'flow_task_rows', 'flow_task_scene_links',
+      'flow_tasks_have_objectives', 'flow_objective_links',
+      'flow_objective_contracts', 'flow_objective_actions',
+      'flow_choice_contracts', 'flow_validation',
+    ] as $id) {
+      $this->assertTrue($checks[$id]['complete'], $id);
+    }
+    $this->assertSame(1, $stage['metrics']['tasks_with_objectives']);
+    $this->assertSame(0, $stage['metrics']['invalid_objectives']);
+    $this->assertSame(0, $stage['metrics']['unlinked_objectives']);
+    $this->assertSame(0, $stage['metrics']['flow_validation_errors']);
+    $this->assertSame(0, $stage['metrics']['flow_validation_warnings']);
+  }
+
+  public function testStageTwoFlowRejectsMalformedBranchChoiceContracts(): void {
+    $base = [
+      'decision_id' => 'decision-1',
+      'choice_id' => 'choice-1',
+      'label' => 'Choose',
+      'source_task_id' => 'task-1',
+      'effects' => ['summary' => 'Something happens.', 'actors' => [], 'environment' => [], 'storyline' => []],
+      'trigger' => ['type' => 'player_choice', 'condition' => 'The player agrees.', 'source_id' => 'task-1'],
+    ];
+    $choices = [
+      ['decision_id' => 'd1', 'choice_id' => 'c1', 'label' => 'No trigger or effects', 'source_task_id' => 'task-1'],
+      array_merge($base, ['trigger' => ['type' => 'bogus', 'condition' => 'x', 'source_id' => 'task-1']]),
+      array_merge($base, ['trigger' => ['type' => 'actor_state', 'condition' => 'x', 'source_id' => 'task-1', 'when' => ['subject_type' => 'institution', 'subject_id' => 'inst-1', 'measure' => 'dead']]]),
+      array_merge($base, ['trigger' => ['type' => 'actor_state', 'condition' => 'x', 'source_id' => 'task-1', 'when' => ['subject_type' => 'actor', 'subject_id' => 'actor-1', 'measure' => 'dead', 'at_least' => 0.5]]]),
+      array_diff_key($base, ['source_task_id' => TRUE]),
+      array_merge($base, ['target_scene_id' => 'missing-scene']),
+      array_merge($base, ['trigger' => [
+        'type' => 'objective_result',
+        'condition' => 'Most of the watch is lost.',
+        'source_id' => 'task-1',
+        'when' => ['subject_type' => 'institution', 'subject_id' => 'inst-1', 'measure' => 'members_lost', 'at_least' => 0.5],
+      ]]),
+    ];
+    [$service, $draft] = $this->fixtureWithFlow([
+      'journal_entries' => [$this->flowScene()],
+      'tasks' => [$this->flowTask()],
+      'branch_choices' => $choices,
+    ]);
+    $state = $service->summarizeDraftState($draft, $this->flowValidation());
+    $checks = array_column($state['checklist'], NULL, 'id');
+
+    $this->assertFalse($checks['flow_choice_contracts']['complete']);
+    $this->assertSame('1/7 complete', $checks['flow_choice_contracts']['detail']);
+  }
+
+  public function testStageTwoFlowDedupesProgressionFindingsAndCountsOpenWarnings(): void {
+    [$service, $draft] = $this->fixtureWithFlow([
+      'journal_entries' => [$this->flowScene()],
+      'tasks' => [$this->flowTask()],
+      'objective_completion_criteria' => [[
+        'objective_id' => 'collect-rocks',
+        'task_id' => 'task-1',
+        'type' => 'collect',
+        'item' => 'rock-item',
+        'required' => '7',
+        'description' => 'Collect seven rocks.',
+        'next_step' => 'Gather a rock.',
+      ]],
+    ]);
+    $validation = [
+      'warnings' => ['Minor issue'],
+      'stages' => [[
+        'stage' => 'objective_playability',
+        'error_count' => 2,
+        'warning_count' => 2,
+        'errors' => ['[DCV_OBJ_1] Missing next step', 'Missing next step'],
+        'warnings' => ['Minor issue', '[DCV_W] Minor issue'],
+        'findings' => [
+          ['message' => 'Missing next step', 'severity' => 'error'],
+          ['message' => 'Minor issue', 'severity' => 'warning'],
+        ],
+      ]],
+    ];
+    $state = $service->summarizeDraftState($draft, $this->flowValidation($validation));
+    $checks = array_column($state['checklist'], NULL, 'id');
+    $stage = array_column($state['stages'], NULL, 'stage')[2];
+
+    $this->assertFalse($checks['flow_validation']['complete']);
+    $this->assertSame('1 error(s), 1 open warning(s), 0 accepted', $checks['flow_validation']['detail']);
+    $this->assertSame(1, $stage['metrics']['flow_validation_errors']);
+    $this->assertSame(1, $stage['metrics']['flow_validation_warnings']);
+  }
+
+  public function testStageTwoFlowTreatsAcceptedProgressionWarningAsResolved(): void {
+    [$service, $draft] = $this->fixtureWithFlow([
+      'journal_entries' => [$this->flowScene()],
+      'tasks' => [$this->flowTask()],
+      'objective_completion_criteria' => [[
+        'objective_id' => 'collect-rocks',
+        'task_id' => 'task-1',
+        'type' => 'collect',
+        'item' => 'rock-item',
+        'required' => '7',
+        'description' => 'Collect seven rocks.',
+        'next_step' => 'Gather a rock.',
+      ]],
+    ]);
+    $validation = [
+      'warnings' => ['Minor issue'],
+      'stages' => [[
+        'stage' => 'questline_progression',
+        'error_count' => 0,
+        'warning_count' => 1,
+        'errors' => [],
+        'warnings' => ['Minor issue'],
+        'findings' => [],
+      ]],
+    ];
+    $store = $this->createMock(KeyValueStoreInterface::class);
+    $store->method('getAll')->willReturn([
+      hash('sha256', json_encode(['message' => 'Minor issue'], JSON_THROW_ON_ERROR)) => ['uid' => 1],
+    ]);
+    $factory = $this->createMock(KeyValueFactoryInterface::class);
+    $factory->method('get')->willReturn($store);
+    $property = new \ReflectionProperty(StorylineAuthoringDraftService::class, 'warningReview');
+    $property->setAccessible(TRUE);
+    $property->setValue($service, new EditorWarningReview($factory));
+    $url_generator = $this->createMock(UrlGeneratorInterface::class);
+    $url_generator->method('generateFromRoute')->willReturn('/warning-review');
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $container->set('url_generator', $url_generator);
+    \Drupal::setContainer($container);
+
+    try {
+      $state = $service->summarizeDraftState($draft, $this->flowValidation($validation));
+    }
+    finally {
+      $previous === NULL ? \Drupal::unsetContainer() : \Drupal::setContainer($previous);
+    }
+    $checks = array_column($state['checklist'], NULL, 'id');
+    $stage = array_column($state['stages'], NULL, 'stage')[2];
+
+    $this->assertTrue($checks['flow_validation']['complete']);
+    $this->assertSame('0 error(s), 0 open warning(s), 1 accepted', $checks['flow_validation']['detail']);
+    $this->assertSame(0, $stage['metrics']['flow_validation_errors']);
+    $this->assertSame(0, $stage['metrics']['flow_validation_warnings']);
   }
 
   private function fixture(?callable $edit_draft = NULL): array {
