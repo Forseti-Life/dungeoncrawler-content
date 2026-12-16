@@ -1,0 +1,47 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.resolve(__dirname, '..');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+
+const authorTools = read('templates/dungeon-editor-author-tools.html.twig');
+const controller = read('src/Controller/DungeonEditorController.php');
+const vocabulary = read('src/Service/Generation/GenerationVocabulary.php');
+const tool = read('src/Service/EditorGm/Tool/Dungeon/GenerateDungeonLayoutTool.php');
+const shell = read('js/v2/editor/DungeonEditorShell.js');
+
+assert(
+  !/<input\b[^>]*data-dungeon-editor-generation-theme/.test(authorTools),
+  'Dungeon generation theme is no longer a free-text input.',
+);
+assert(
+  authorTools.includes('<select id="dungeon-editor-generation-theme" data-dungeon-editor-generation-theme>'),
+  'Dungeon generation theme renders a select dropdown.',
+);
+assert(
+  authorTools.includes('{% for theme in generation_themes %}'),
+  'Dungeon generation theme options come from the shared generation theme list.',
+);
+assert(
+  controller.includes("'#generation_themes' => GenerationVocabulary::GENERATION_THEMES"),
+  'Dungeon editor passes the shared generation themes to the template.',
+);
+['dungeon', 'cave', 'sewer', 'forest', 'ruins', 'crypt'].forEach((theme) => {
+  assert(
+    vocabulary.includes(`'${theme}'`),
+    `Shared generation themes include ${theme}.`,
+  );
+});
+assert(
+  tool.includes('GenerationVocabulary::GENERATION_THEMES'),
+  'Generate dungeon layout tool documents the shared generation themes.',
+);
+assert(
+  shell.includes("theme: String(this._dom.generateTheme?.value || '').trim()"),
+  'Dungeon editor shell reads the selected generation theme.',
+);
+
+console.log('dungeon editor generation theme contract passed');

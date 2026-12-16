@@ -29,6 +29,28 @@ final class GenerationVocabulary {
   public const PLACEABLE_FAMILIES = ['actor', 'item', 'obstacle', 'trap', 'hazard'];
   public const LINK_KINDS = ['hallway', 'archway', 'door', 'hatch', 'portcullis', 'secret_door', 'magical_barrier', 'collapsed', 'bridge', 'stairs', 'one_way_drop'];
   public const LINK_DIRECTIONS = ['bidirectional', 'one_way'];
+
+  /**
+   * Theme choices exposed by the dungeon and district generation flows.
+   *
+   * Union of runtime terrain themes, canonical dungeon-layout profiles
+   * (city aliases collapsed), and the forest/cave district profiles.
+   */
+  public const GENERATION_THEMES = [
+    'dungeon',
+    'cave',
+    'underground',
+    'crypt',
+    'underdark',
+    'demonic',
+    'ruins',
+    'mine',
+    'sewer',
+    'city',
+    'fortress',
+    'outpost',
+    'forest',
+  ];
   public const LINK_STATES = ['open', 'closed', 'locked', 'barred', 'trapped', 'triggered', 'destroyed'];
   public const ITEM_TYPES = ['weapon', 'armor', 'shield', 'consumable', 'potion', 'scroll', 'wand', 'talisman', 'worn_item', 'held_item', 'material', 'adventuring_gear', 'relic', 'artifact', 'magic_item', 'collectible_item', 'quest_item', 'vehicle'];
   public const ITEM_RARITIES = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
