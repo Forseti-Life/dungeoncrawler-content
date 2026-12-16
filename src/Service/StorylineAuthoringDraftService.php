@@ -3683,6 +3683,38 @@ class StorylineAuthoringDraftService {
       $hierarchy = is_array($validation['hierarchy'] ?? NULL)
         ? $validation['hierarchy']
         : $this->draftHierarchyStatus($draft, $pending_item_ids);
+      $required_district_rows = array_values(array_filter(
+        array_filter((array) ($hierarchy['dungeons'] ?? []), 'is_array'),
+        static fn(array $row): bool => !empty($row['required']),
+      ));
+      $district_rows_valid = $required_district_rows !== [];
+      foreach ($required_district_rows as $district_row) {
+        if (($district_row['valid'] ?? FALSE) !== TRUE) {
+          $district_rows_valid = FALSE;
+        }
+      }
+      $room_statuses = is_array($hierarchy['unique_rooms'] ?? NULL)
+        ? $hierarchy['unique_rooms']
+        : (array) ($hierarchy['rooms'] ?? []);
+      $rooms_valid = TRUE;
+      foreach ($room_statuses as $room_status) {
+        if (is_array($room_status) && ($room_status['valid'] ?? FALSE) !== TRUE) {
+          $rooms_valid = FALSE;
+        }
+      }
+      $district_room_valid = $district_rows_valid && $rooms_valid;
+      $district_completion_sources = array_map(
+        static fn(array $row): int => (int) ($row['completion_percent'] ?? 0),
+        $required_district_rows,
+      );
+      foreach ($room_statuses as $room_status) {
+        if (is_array($room_status)) {
+          $district_completion_sources[] = (int) ($room_status['completion_percent'] ?? 0);
+        }
+      }
+      $district_completion_percent = $district_completion_sources === []
+        ? 0
+        : EditorDraftStatusProjection::averageCompletionPercent($district_completion_sources);
       $world = is_array($validation['world'] ?? NULL)
         ? $validation['world']
         : $this->worldPlacementStatus($draft);
@@ -3737,8 +3769,8 @@ class StorylineAuthoringDraftService {
         5 => [
           $counts['dungeons'] > 0,
           $room_bindings_complete,
-          ($hierarchy['valid'] ?? FALSE) === TRUE,
-          ((int) ($hierarchy['completion_percent'] ?? 0)) / 100,
+          $district_room_valid,
+          $district_completion_percent / 100,
         ],
         6 => [
           $world['placed'] ?? FALSE,

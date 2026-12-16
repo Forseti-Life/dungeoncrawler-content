@@ -439,6 +439,62 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertFalse($state['hierarchy']['items'][0]['valid']);
   }
 
+  public function testStageFiveIgnoresPendingItemHierarchyAverage(): void {
+    $item_id = 'draft-1-item-rocks';
+    [$service] = $this->fixture(static function (array $draft) use ($item_id): array {
+      $draft['payload']['objects']['actors']['generation_specs'] = [];
+      $draft['payload']['objects']['actors']['relationships'] = [];
+      $draft['payload']['objects']['dungeons']['generation_specs'] = [
+        ['dungeon_id' => 'rocks', 'chapter_id' => 'chapter-1', 'purpose' => 'Primary site'],
+        ['dungeon_id' => 'rocks-lower', 'chapter_id' => 'chapter-1', 'purpose' => 'Optional site', 'optional' => TRUE],
+      ];
+      $draft['payload']['objects']['items']['generation_specs'] = [[
+        'item_id' => $item_id,
+        'purpose' => 'A collectible rock. The quest requires 7.',
+      ]];
+      return $draft;
+    });
+    $state = $service->summarizeDraftState($service->getDraft('draft-1'), [
+      'valid' => FALSE,
+      'profile' => 'editing',
+      'error_count' => 0,
+      'warning_count' => 0,
+      'pending_publication' => [[
+        'entity_type' => 'item',
+        'entity_id' => $item_id,
+        'message' => 'A collectible rock. The quest requires 7 (item) is authored and pending canonical publication.',
+      ]],
+      'stages' => [],
+      'hierarchy' => [
+        'valid' => TRUE,
+        'completion_percent' => 75,
+        'group_completion_percent' => ['dungeons' => 100, 'items' => 50],
+        'dungeons' => [
+          ['dungeon_id' => 'rocks', 'required' => TRUE, 'valid' => TRUE, 'completion_percent' => 100],
+          ['dungeon_id' => 'rocks-lower', 'required' => FALSE, 'valid' => TRUE, 'completion_percent' => 100],
+        ],
+        'rooms' => [],
+        'unique_rooms' => [],
+        'items' => [[
+          'item_id' => $item_id,
+          'completion_percent' => 50,
+          'valid' => FALSE,
+          'pending_publication' => TRUE,
+        ]],
+      ],
+      'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
+    ]);
+    $stages = array_column($state['stages'], NULL, 'stage');
+    $this->assertSame(75, $state['hierarchy']['completion_percent']);
+    $this->assertSame(100, $stages[5]['completion_percent']);
+    $this->assertTrue($stages[5]['complete']);
+    $this->assertSame(4, $stages[5]['complete_checks']);
+    $this->assertSame(4, $stages[5]['total_checks']);
+    $this->assertSame(2, $stages[5]['metrics']['dungeons']);
+    $this->assertSame(67, $stages[7]['completion_percent']);
+    $this->assertFalse($stages[7]['complete']);
+  }
+
   public function testCanonicalItemCompletesItemsFramework(): void {
     $item_id = 'draft-1-item-rocks';
     [$service] = $this->fixture(static function (array $draft) use ($item_id): array {
