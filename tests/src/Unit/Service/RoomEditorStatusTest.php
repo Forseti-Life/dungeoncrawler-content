@@ -1046,6 +1046,10 @@ class RoomEditorStatusTest extends TestCase {
     $this->assertSame(1, $status['current_stage']);
     // An empty room is not missing anything: placing objects is optional.
     $this->assertSame(['Room name', 'Room description'], $status['missing_content']);
+    $this->assertSame([
+      ['id' => 'identity_name', 'label' => 'Room name', 'detail' => ''],
+      ['id' => 'identity_description', 'label' => 'Room description', 'detail' => ''],
+    ], $status['stages'][0]['incomplete_checks']);
     $this->assertSame([0, 100, 100, 100, 0], array_column($status['stages'], 'completion_percent'));
     $this->assertSame(75, $status['completion_percent']);
     $this->assertSame(['Choose a name for this room.'], $status['next_steps']);

@@ -54,7 +54,7 @@ assert(
 [dungeonShell, roomShell].forEach((shell, index) => {
   const label = index === 0 ? 'DungeonEditorShell.js' : 'RoomEditorShell.js';
   assert(
-    shell.includes("import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-stage-findings-1';"),
+    shell.includes("import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-stage-checks-1';"),
     `${label} imports the stage-aware status card.`,
   );
   assert(
@@ -154,6 +154,18 @@ assert(
   roomShell.includes("this.container.querySelectorAll('[data-editor-finding-report]').forEach((button) => {")
     && roomShell.includes("'Waiting on the room editor to finish its current operation.'"),
   'Room editor busy state disables finding reports with an explanation.',
+);
+
+assert(
+  statusCard.includes('stage.incomplete_checks')
+    && statusCard.includes("checks.dataset.editorStageChecks = '';")
+    && statusCard.includes("[data-editor-stage-findings], [data-editor-stage-checks]"),
+  'Incomplete stage checks render under their stage and are cleared on rerender.',
+);
+assert(
+  dungeonShell.includes("node.hasAttribute('data-editor-stage-checks')")
+    && dungeonShell.includes('button.append(...children.filter((node) => !stageFindings.includes(node)))'),
+  'Stage buttons leave incomplete check lists as siblings outside the trigger button.',
 );
 
 console.log('=== Editor sidebar stage findings contract ===\nAll editor sidebar stage findings checks passed.');

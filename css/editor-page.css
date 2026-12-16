@@ -346,13 +346,19 @@
 .editor-page__linked-status {
   color: rgba(255, 248, 230, 0.72);
 }
-.editor-page__stage-findings {
+.editor-page__stage-findings,
+.editor-page__stage-checks {
   flex-basis: 100%;
   margin: 0.5rem 0 0;
   padding-left: 1rem;
   font-size: 0.75rem;
   line-height: 1.35;
   white-space: normal;
+}
+
+.editor-page__stage-check {
+  margin-bottom: 0.3rem;
+  color: rgba(255, 248, 230, 0.86);
 }
 
 .editor-page__stage-finding {

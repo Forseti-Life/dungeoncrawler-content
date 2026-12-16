@@ -941,16 +941,19 @@ class RoomEditorService {
       1 => [
         'label' => 'Identity',
         'checks' => [$is['name'], $is['description']],
+        'check_ids' => ['identity_name', 'identity_description'],
         'metrics' => ['room_type' => $text('room_type'), 'size_category' => $text('size_category')],
       ],
       2 => [
         'label' => 'Layout',
         'checks' => [$is['hexes']],
+        'check_ids' => ['layout_hexes'],
         'metrics' => ['hexes' => $counts['hexes']],
       ],
       3 => [
         'label' => 'Ports',
         'checks' => [$is['entry'], $is['default_entry']],
+        'check_ids' => ['ports_entry', 'ports_default_entry'],
         'metrics' => ['entry_ports' => $counts['entry_ports'], 'default_entry_ports' => $default_entries, 'exit_ports' => $counts['exit_ports']],
       ],
       4 => [

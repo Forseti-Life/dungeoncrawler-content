@@ -2102,21 +2102,25 @@ class DungeonEditorService {
       1 => [
         'label' => 'Identity and purpose',
         'checks' => [$is['name'], $is['description'], $is['theme']],
+        'check_ids' => ['identity_name', 'identity_description', 'identity_theme'],
         'metrics' => ['depth' => $dungeon['depth'], 'theme' => $dungeon['theme']],
       ],
       2 => [
         'label' => 'Rooms placed',
         'checks' => [$is['placed'], $is['resolved']],
+        'check_ids' => ['rooms_placed', 'rooms_resolved'],
         'metrics' => ['placements' => count($placements), 'published_versions' => sprintf('%d/%d', $resolved, count($placements))],
       ],
       3 => [
         'label' => 'Links and entrances',
         'checks' => [$is['entrance'], $is['reachable'], $is['exits']],
+        'check_ids' => ['entrance_single', 'rooms_reachable', 'exits_linked'],
         'metrics' => ['level_entrances' => $entrances, 'port_links' => $counts['port_links'], 'unreachable' => $unreachable, 'open_exits' => $open_exits],
       ],
       4 => [
         'label' => $empty_deferred ? 'Contents and encounters (deferred)' : 'Contents and encounters',
         'checks' => $empty_deferred ? [] : [$is['contents']],
+        'check_ids' => $empty_deferred ? [] : ['contents_present'],
         'metrics' => ['rooms_with_contents' => $with_contents, 'rooms_with_encounter' => $with_encounter, 'empty_site_deferred' => $empty_deferred],
       ],
       5 => [

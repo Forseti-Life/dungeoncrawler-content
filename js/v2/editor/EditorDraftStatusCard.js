@@ -166,7 +166,7 @@ function stageRow(stage, current) {
 function renderStageFindings(page, status, options) {
   const stages = page.querySelector('[data-editor-status-stages]');
   if (!stages) return;
-  stages.querySelectorAll('[data-editor-stage-findings]').forEach((row) => row.remove());
+  stages.querySelectorAll('[data-editor-stage-findings], [data-editor-stage-checks]').forEach((row) => row.remove());
   const findings = (Array.isArray(options.findings) ? options.findings : [])
     .filter((finding) => finding && finding.severity !== 'info');
   status?.stages?.forEach((stage) => {
@@ -181,6 +181,21 @@ function renderStageFindings(page, status, options) {
       }
       return assigned === Number(stage.stage);
     });
+    const incomplete = Array.isArray(stage.incomplete_checks) ? stage.incomplete_checks : [];
+    if (!rows.length && !incomplete.length) return;
+    if (incomplete.length) {
+      const checks = document.createElement('ul');
+      checks.className = 'editor-page__stage-checks';
+      checks.dataset.editorStageChecks = '';
+      incomplete.forEach((check) => {
+        const item = document.createElement('li');
+        item.className = 'editor-page__stage-check';
+        const detail = String(check?.detail || '').trim();
+        item.textContent = `To do: ${check?.label || check?.id || 'Complete this check'}${detail ? ` (${detail})` : ''}`;
+        checks.appendChild(item);
+      });
+      tab.appendChild(checks);
+    }
     if (!rows.length) return;
     const list = document.createElement('ul');
     list.className = 'editor-page__stage-findings';

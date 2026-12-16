@@ -1117,6 +1117,24 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(['Choose a name for this dungeon.'], $status['next_steps']);
   }
 
+  public function testIncompleteChecksAreListedUnderTheirStage(): void {
+    $service = $this->service([]);
+    $draft = $this->draft(['name' => 'Cinder Vault', 'description' => 'A scorched vault.', 'theme' => 'unthemed'], []);
+
+    $status = $service->summarizeDraftState($draft, $service->validateAggregate($draft));
+
+    $identity = $status['stages'][0];
+    $this->assertSame(2, $identity['complete_checks']);
+    $this->assertSame(3, $identity['total_checks']);
+    $this->assertSame([
+      ['id' => 'identity_theme', 'label' => 'Dungeon theme', 'detail' => ''],
+    ], $identity['incomplete_checks']);
+    $this->assertSame(0, $status['error_count']);
+    $this->assertSame(0, $status['warning_count']);
+    $this->assertContains('At least one room placed', array_column($status['stages'][1]['incomplete_checks'], 'label'));
+    $this->assertSame([], $status['stages'][4]['incomplete_checks']);
+  }
+
   public function testDistrictStatusListsBorderAndVerticalNeighbors(): void {
     $origin = ['latitude' => 0.0, 'longitude' => 0.0];
     $anchor = H3SpatialHelper::latLngToH3Index(
@@ -1201,6 +1219,7 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(100, $status['completion_percent']);
     $this->assertSame(100, $status['room_completion_percent']);
     $this->assertSame(11, $status['completed_checks']);
+    $this->assertSame([], $status['stages'][0]['incomplete_checks']);
     $this->assertSame(1, $status['counts']['rooms_with_encounter']);
     $this->assertSame(0, $status['error_count']);
     $this->assertSame(['Review the dungeon and check its publication readiness.'], $status['next_steps']);

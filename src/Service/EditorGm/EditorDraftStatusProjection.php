@@ -18,11 +18,16 @@ final class EditorDraftStatusProjection {
    *   Validation in the editor result shape: profile, is_valid, counts.
    * @param array<int, array{id: string, label: string, complete: bool, group: string, detail: string}> $checklist
    *   Items in group minimum_content feed missing_content.
-   * @param array<int, array{label: string, checks: array<bool|float>, metrics: array}> $stages
-   *   Keyed by stage number from 1; the last stage is publication.
+   * @param array<int, array{label: string, checks: array<bool|float>, check_ids?: array<string>, metrics: array}> $stages
+   *   Keyed by stage number from 1; the last stage is publication. check_ids
+   *   lists the checklist items actionable under that stage.
    */
   public static function project(string $schema_version, array $draft, array $validation, array $checklist, array $stages, array $counts): array {
     $applicable = array_filter($checklist, static fn(array $item): bool => empty($item['deferred']));
+    $checks_by_id = [];
+    foreach ($checklist as $item) {
+      $checks_by_id[$item['id']] = $item;
+    }
     $last_stage = array_key_last($stages);
     $current_stage = $last_stage;
     $stage_rows = [];
@@ -32,6 +37,18 @@ final class EditorDraftStatusProjection {
       if ($current_stage === $last_stage && $number < $last_stage && $done !== $total) {
         $current_stage = $number;
       }
+      $incomplete_checks = [];
+      foreach ($stage['check_ids'] ?? [] as $check_id) {
+        $check = $checks_by_id[$check_id] ?? NULL;
+        if ($check === NULL || !empty($check['deferred']) || $check['complete']) {
+          continue;
+        }
+        $incomplete_checks[] = [
+          'id' => $check['id'],
+          'label' => $check['label'],
+          'detail' => $check['detail'],
+        ];
+      }
       $stage_rows[] = [
         'stage' => $number,
         'label' => $stage['label'],
@@ -39,6 +56,7 @@ final class EditorDraftStatusProjection {
         'complete' => $done === $total,
         'complete_checks' => $done,
         'total_checks' => $total,
+        'incomplete_checks' => $incomplete_checks,
         'metrics' => $stage['metrics'],
       ];
     }

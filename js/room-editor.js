@@ -15,7 +15,7 @@
  *   detach  — call shell.destroy() to unsubscribe listeners and destroy PIXI
  */
 
-import { RoomEditorShell } from './v2/editor/RoomEditorShell.js?v=20261216-stage-findings-1';
+import { RoomEditorShell } from './v2/editor/RoomEditorShell.js?v=20261216-stage-checks-1';
 
 (function (Drupal, drupalSettings, once) {
   'use strict';

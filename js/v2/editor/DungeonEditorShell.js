@@ -46,7 +46,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-stage-findings-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-stage-checks-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
@@ -2270,7 +2270,8 @@ export class DungeonEditorShell {
       if (row.hasAttribute('aria-current')) button.setAttribute('aria-current', row.getAttribute('aria-current'));
       const children = Array.from(row.childNodes);
       const stageFindings = children.filter((node) => (
-        node.nodeType === 1 && node.hasAttribute('data-editor-stage-findings')
+        node.nodeType === 1
+          && (node.hasAttribute('data-editor-stage-findings') || node.hasAttribute('data-editor-stage-checks'))
       ));
       button.append(...children.filter((node) => !stageFindings.includes(node)));
       row.className = `editor-page__stage${active ? ' is-active' : ''}${complete ? ' is-complete' : ''}`;
