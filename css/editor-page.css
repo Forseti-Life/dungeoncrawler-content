@@ -346,6 +346,11 @@
 .editor-page__linked-status {
   color: rgba(255, 248, 230, 0.72);
 }
+
+.editor-page__linked-pending {
+  color: rgba(255, 248, 230, 0.72);
+  font-style: italic;
+}
 .editor-page__stage-findings,
 .editor-page__stage-checks {
   flex-basis: 100%;

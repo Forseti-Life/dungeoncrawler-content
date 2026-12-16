@@ -457,6 +457,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           }
           return `${href}${href.includes('?') ? '&' : '?'}storyline_draft_id=${encodeURIComponent(draftId)}`;
         };
+        const isDraftScopedObjectId = (value) => String(value || '').startsWith('draft-');
         function refreshStorylineImagePanel() {
           const panel = wizard.querySelector('[data-storyline-image-panel]');
           if (!panel || !draftId || !objectImageUrlTemplate) return;
@@ -910,12 +911,13 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               ? 'dungeon_id'
               : (kind === 'room' ? 'room_id' : (kind === 'item' ? 'item_id' : 'institution_id')));
           const id = (row.querySelector(`[data-col-field="${idField}"]`)?.value || '').trim();
+          const isDraftScoped = isDraftScopedObjectId(id);
           row.classList.add('gm-storyline-wizard__row--compact-object');
           const compact = row.querySelector(':scope > .gm-storyline-wizard__compact-object')
             || document.createElement('div');
           compact.className = 'gm-storyline-wizard__compact-object';
           const editorTemplate = String(objectEditorTemplates[kind] || '');
-          const compactHref = id && editorTemplate
+          const compactHref = id && !isDraftScoped && editorTemplate
             ? (kind === 'dungeon' ? dungeonEditorHref(editorTemplate, id) : editorTemplate.replace('{object_id}', encodeURIComponent(id)))
             : (kind === 'institution' && draftId
               ? `/game-master/storyline-builder/institutions?draft_id=${encodeURIComponent(draftId)}`
@@ -948,7 +950,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             image.alt = `${compactLabel} ${kind === 'actor' ? 'portrait' : 'image'}`;
             compactPreview.replaceChildren(image);
           }
-          else if (kind !== 'actor' && id && objectImageUrlTemplate) {
+          else if (kind !== 'actor' && !isDraftScoped && id && objectImageUrlTemplate) {
             const imageKey = `${kind}:${id}`;
             if (compact.dataset.imageKey !== imageKey) {
               compact.dataset.imageKey = imageKey;
@@ -1986,8 +1988,24 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             graphItem.appendChild(graphLink);
             appendStageLink(4, graphItem);
           }
+          const pendingItemIds = new Set(
+            (storylineWarningStatus?.hierarchy?.items || [])
+              .filter((row) => row && row.pending_publication === true)
+              .map((row) => String(row.item_id || '').trim())
+              .filter(Boolean),
+          );
           unique.forEach((object) => {
             const item = document.createElement('li');
+            if (object.kind === 'item' && (isDraftScopedObjectId(object.id) || pendingItemIds.has(object.id))) {
+              const pending = document.createElement('span');
+              pending.className = 'editor-page__linked-pending';
+              pending.textContent = `Item: ${object.label} — pending publication`;
+              pending.title = `The canonical item for ${object.id} is created when this storyline is published. Edit its item row in the Items Framework step.`;
+              pending.dataset.editorShortcut = `${object.kind}:${object.id}`;
+              item.appendChild(pending);
+              appendStageLink(7, item);
+              return;
+            }
             const link = document.createElement('a');
             const href = object.kind === 'dungeon'
               ? dungeonEditorHref(objectEditorTemplates[object.kind], object.id)

@@ -18,6 +18,7 @@ const draftController = fs.readFileSync(
 );
 const script = fs.readFileSync(path.resolve(__dirname, '../js/gm-storyline-builder.js'), 'utf8');
 const stylesheet = fs.readFileSync(path.resolve(__dirname, '../css/gm-storyline-builder.css'), 'utf8');
+const editorStylesheet = fs.readFileSync(path.resolve(__dirname, '../css/editor-page.css'), 'utf8');
 
 let failed = 0;
 function assert(condition, message) {
@@ -54,6 +55,13 @@ assert(
   script.includes('pending_publication')
     && script.includes('No draft objects are pending publication.'),
   'new draft objects are listed separately from validation warnings',
+);
+assert(
+  script.includes("if (object.kind === 'item' && (isDraftScopedObjectId(object.id) || pendingItemIds.has(object.id)))")
+    && script.includes("pending.className = 'editor-page__linked-pending'")
+    && script.includes('Item: ${object.label} — pending publication')
+    && editorStylesheet.includes('.editor-page__linked-pending'),
+  'pending items are not linked to canonical item editor pages before publication',
 );
 assert(
   script.includes("status.setAttribute('data-step-tab-status', '')")
