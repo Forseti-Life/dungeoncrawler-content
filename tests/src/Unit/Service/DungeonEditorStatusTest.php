@@ -1110,7 +1110,7 @@ class DungeonEditorStatusTest extends TestCase {
       'Every exit is linked',
       'At least one placed room has contents',
     ], $status['missing_content']);
-    $this->assertSame([0, 0, 0, 0, 100, 50], array_column($status['stages'], 'completion_percent'));
+    $this->assertSame([0, 0, 0, 0, 0], array_column($status['stages'], 'completion_percent'));
     $this->assertSame(0, $status['completion_percent']);
     $this->assertSame(0, $status['room_completion_percent']);
     $this->assertSame(['Choose a name for this dungeon.'], $status['next_steps']);
@@ -1196,7 +1196,7 @@ class DungeonEditorStatusTest extends TestCase {
     $status = $service->summarizeDraftState($draft, $service->validateAggregate($draft));
 
     $this->assertSame([], $status['missing_content']);
-    $this->assertSame(6, $status['current_stage']);
+    $this->assertSame(5, $status['current_stage']);
     $this->assertSame(100, $status['completion_percent']);
     $this->assertSame(100, $status['room_completion_percent']);
     $this->assertSame(11, $status['completed_checks']);

@@ -975,8 +975,8 @@ class RoomEditorStatusTest extends TestCase {
     $this->assertSame(1, $status['current_stage']);
     // An empty room is not missing anything: placing objects is optional.
     $this->assertSame(['Room name', 'Room description'], $status['missing_content']);
-    $this->assertSame([0, 100, 100, 100, 0, 0], array_column($status['stages'], 'completion_percent'));
-    $this->assertSame(60, $status['completion_percent']);
+    $this->assertSame([0, 100, 100, 100, 0], array_column($status['stages'], 'completion_percent'));
+    $this->assertSame(75, $status['completion_percent']);
     $this->assertSame(['Choose a name for this room.'], $status['next_steps']);
   }
 
@@ -990,8 +990,8 @@ class RoomEditorStatusTest extends TestCase {
     $this->assertSame(5, $status['current_stage']);
     $this->assertSame(1, $status['error_count']);
     $this->assertFalse($status['canonical_valid']);
-    $this->assertSame(6, $status['completed_checks']);
-    $this->assertSame(7, $status['total_checks']);
+    $this->assertSame(5, $status['completed_checks']);
+    $this->assertSame(6, $status['total_checks']);
     $this->assertSame(['Have the GM address the next validation finding.'], $status['next_steps']);
   }
 

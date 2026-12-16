@@ -139,7 +139,7 @@ class RoomEditorService {
   ];
 
   /**
-   * Authoring stage each finding belongs to (1-6).
+   * Authoring stage each finding belongs to (1-5).
    */
   public const FINDING_STAGES = [
     1 => [
@@ -159,6 +159,9 @@ class RoomEditorService {
       'environmental_effects_invalid',
       'metadata_tags_invalid',
       'gameplay_defaults_invalid',
+      'room_draft_required',
+      'room_id_required',
+      'draft_not_active',
     ],
     2 => [
       'room_geometry_scale_mismatch',
@@ -202,11 +205,6 @@ class RoomEditorService {
       'room_has_no_placements',
     ],
     5 => [
-      'room_draft_required',
-      'room_id_required',
-      'draft_not_active',
-    ],
-    6 => [
     ],
   ];
 
@@ -961,11 +959,6 @@ class RoomEditorService {
         'metrics' => ['placements' => $counts['placements']],
       ],
       5 => [
-        'label' => 'Validation',
-        'checks' => EditorDraftStatusProjection::validationChecks($is['valid'], $review),
-        'metrics' => ['errors' => $validation['counts']['error'], 'warnings' => $validation['counts']['warning']],
-      ],
-      6 => [
         'label' => 'Published',
         'checks' => [$draft['status'] === 'published'],
         'metrics' => ['published_version_id' => $draft['published_version_id']],

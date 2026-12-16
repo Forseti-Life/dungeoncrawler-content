@@ -148,11 +148,11 @@ class DungeonEditorService {
   ];
 
   /**
-   * Which authoring stage each finding code belongs to (1-6).
+   * Which authoring stage each finding code belongs to (1-5).
    *
    * Stage numbers match the editor sidebar stages: 1 Identity, 2 Rooms
-   * placed, 3 Links and entrances, 4 Contents and encounters, 5 Validation,
-   * 6 Published. A code missing here fails in stageFor().
+   * placed, 3 Links and entrances, 4 Contents and encounters, 5 Published.
+   * A code missing here fails in stageFor().
    */
   public const FINDING_STAGES = [
     // 1 Identity and purpose.
@@ -181,6 +181,7 @@ class DungeonEditorService {
     'district_r10_id_missing' => 2,
     'district_r10_parent_mismatch' => 2,
     'story_room_not_placed' => 2,
+    'min_items' => 2,
     // 3 Links and entrances.
     'dungeon_entrance_missing' => 3,
     'dungeon_entrance_ambiguous' => 3,
@@ -198,12 +199,10 @@ class DungeonEditorService {
     'story_entrance_not_placed' => 3,
     // 4 Contents and encounters.
     'site_contents_empty' => 4,
-    // 5 Validation.
-    'min_items' => 5,
-    // 6 Published.
-    'district_surface_not_compiled' => 6,
-    'district_surface_not_published' => 6,
-    'district_surface_compile_failed' => 6,
+    // 5 Published.
+    'district_surface_not_compiled' => 5,
+    'district_surface_not_published' => 5,
+    'district_surface_compile_failed' => 5,
   ];
 
   private ?array $aggregateSchema = NULL;
@@ -2123,11 +2122,6 @@ class DungeonEditorService {
         'metrics' => ['rooms_with_contents' => $with_contents, 'rooms_with_encounter' => $with_encounter, 'empty_site_deferred' => $empty_deferred],
       ],
       5 => [
-        'label' => 'Validation',
-        'checks' => EditorDraftStatusProjection::validationChecks($is['valid'], $review),
-        'metrics' => ['errors' => $validation['counts']['error'], 'warnings' => $validation['counts']['warning']],
-      ],
-      6 => [
         'label' => 'Published',
         'checks' => [$draft['status'] === 'published'],
         'metrics' => ['published_version_id' => $draft['published_version_id']],

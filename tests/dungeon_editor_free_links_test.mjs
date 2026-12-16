@@ -462,11 +462,14 @@ test('stage rows become native buttons that open the selected stage', () => {
   const calls = [];
   const row = {
     className: 'character-setup-page__tab editor-page__stage is-active',
+    classList: { contains: (name) => name === 'is-active' },
+    children: [],
     childNodes: [{ textContent: 'Identity' }],
+    firstChild: null,
     hasAttribute: () => true,
     getAttribute: () => 'step',
     removeAttribute: () => {},
-    appendChild(button) { this.button = button; },
+    insertBefore(button) { this.button = button; },
   };
   const oldDocument = globalThis.document;
   globalThis.document = {

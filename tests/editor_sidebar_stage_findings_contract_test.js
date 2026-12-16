@@ -112,9 +112,10 @@ assert(
   'Dungeon editor no longer renders validation outside the stages list.',
 );
 assert(
-  dungeonShell.includes('_stageRow(5)')
-    && dungeonShell.includes("stage === 5 ? this._stageRow(5) : this.container.querySelector(selectors[stage])"),
-  'Stage 5 navigates to the stages list instead of a removed validation section.',
+  dungeonShell.includes("5: '[data-dungeon-editor-publication]'")
+    && !dungeonShell.includes('_stageRow(5)')
+    && !dungeonShell.includes('stage === 5'),
+  'Stage 5 navigates to the publication section now that the validation stage is gone.',
 );
 assert(
   dungeonShell.includes('editor-page__stage-trigger')

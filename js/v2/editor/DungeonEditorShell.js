@@ -2227,28 +2227,20 @@ export class DungeonEditorShell {
     });
   }
 
-  _stageRow(stage) {
-    const list = this.container.querySelector('[data-editor-status-stages]');
-    if (!list) return null;
-    return Array.from(list.children).find((row) => (
-      Number(row.querySelector('.character-setup-page__tab-number')?.textContent || 0) === Number(stage)
-    )) || null;
-  }
-
   _openAuthoringStage(stage, field = null) {
     const selectors = {
       1: '[data-dungeon-editor-metadata]',
       2: '[data-dungeon-editor-room-library]',
       3: '[data-dungeon-editor-links]',
       4: '[data-dungeon-editor-contents]',
-      6: '[data-dungeon-editor-publication]',
+      5: '[data-dungeon-editor-publication]',
     };
-    const section = stage === 5 ? this._stageRow(5) : this.container.querySelector(selectors[stage]);
+    const section = this.container.querySelector(selectors[stage]);
     if (!section) {
       this._setStatus('The selected authoring section is unavailable.', 'error');
       return;
     }
-    if (stage !== 1 && stage !== 5) this._setAuthorDrawerOpen(true);
+    if (stage !== 1) this._setAuthorDrawerOpen(true);
     if (stage === 1) {
       const details = section.querySelector('details');
       if (details) details.open = true;
@@ -2256,7 +2248,7 @@ export class DungeonEditorShell {
     section.scrollIntoView({ block: 'center', behavior: 'smooth' });
     const target = field
       ? section.querySelector(`[data-dungeon-editor-meta="${field}"]`)
-      : (stage === 5 ? section.querySelector('button') || section : section);
+      : section;
     if (target) {
       if (!target.hasAttribute('tabindex') && target === section) target.setAttribute('tabindex', '-1');
       target.focus({ preventScroll: true });
@@ -2278,7 +2270,7 @@ export class DungeonEditorShell {
       if (row.hasAttribute('aria-current')) button.setAttribute('aria-current', row.getAttribute('aria-current'));
       const children = Array.from(row.childNodes);
       const stageFindings = children.filter((node) => (
-        node.nodeType === Node.ELEMENT_NODE && node.hasAttribute('data-editor-stage-findings')
+        node.nodeType === 1 && node.hasAttribute('data-editor-stage-findings')
       ));
       button.append(...children.filter((node) => !stageFindings.includes(node)));
       row.className = `editor-page__stage${active ? ' is-active' : ''}${complete ? ' is-complete' : ''}`;
