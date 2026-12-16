@@ -534,7 +534,7 @@ class RoomEditorStatusTest extends TestCase {
     $encoded = json_encode($draft['room'], JSON_THROW_ON_ERROR);
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
-    $db->query('CREATE TABLE {dungeoncrawler_content_room_editor_drafts} (draft_id TEXT, room_id TEXT, base_version_id TEXT, revision INTEGER, status TEXT, room_payload TEXT, payload_hash TEXT, created_by INTEGER, updated_by INTEGER, created_at INTEGER, updated_at INTEGER, published_version_id TEXT, active_owner_key TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_room_editor_drafts} (draft_id TEXT, room_id TEXT, base_version_id TEXT, revision INTEGER, status TEXT, room_payload TEXT, payload_hash TEXT, created_by INTEGER, updated_by INTEGER, created_at INTEGER, updated_at INTEGER, published_version_id TEXT, active_owner_key TEXT, last_validation_run TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_room_versions} (version_id TEXT, room_id TEXT, version TEXT, schema_version TEXT, room_payload TEXT, payload_hash TEXT, catalog_version TEXT, publication_note TEXT, source TEXT, published_by INTEGER, published_at INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT PRIMARY KEY, source_room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, published_version_id TEXT, publication_status TEXT, created_by INTEGER, created INTEGER, updated_by INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, version TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT)');
@@ -943,6 +943,25 @@ class RoomEditorStatusTest extends TestCase {
     $this->assertNotContains('room_geometry_shape_mismatch', $codes);
     $this->assertNotContains('room_empty_description_missing', $codes);
     $this->assertNotContains('street_has_no_doors', $codes, 'District room entries connect implicitly to the street ground.');
+  }
+
+  public function testStreetRoomWithoutBackgroundIsNotAWarningOrError(): void {
+    $room = $this->draft([
+      'room_id' => 'street',
+      'room_type' => 'street',
+      'metadata' => [],
+    ])['room'];
+    $service = $this->service();
+
+    foreach (['editing', 'publication'] as $profile) {
+      $codes = array_column($service->validateAggregate($room, $profile)['findings'], 'code');
+      $this->assertNotContains('street_background_missing', $codes);
+      $this->assertNotContains('generated_image_missing', $codes);
+    }
+
+    $room['metadata']['background'] = ['url' => ''];
+    $codes = array_column($service->validateAggregate($room)['findings'], 'code');
+    $this->assertContains('room_background_invalid', $codes);
   }
 
   public function testStatusOfANewRoomStartsAtIdentity(): void {

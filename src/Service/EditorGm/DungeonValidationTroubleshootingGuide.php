@@ -11,8 +11,6 @@ final class DungeonValidationTroubleshootingGuide {
     'placement_overlap' => 'reflow_dungeon',
     'district_street_missing' => 'build_district_street',
     'district_street_ambiguous' => 'plan_dungeon_commands',
-    'district_street_background_missing' => 'delegate_room_editor_task',
-    'district_building_near_street_edge' => 'plan_district_buildings',
     'district_building_no_street_access' => 'plan_district_buildings',
     'district_infill_overlap' => 'prepare_district_navigation',
     'district_infill_disconnected' => 'prepare_district_navigation',
@@ -99,8 +97,7 @@ final class DungeonValidationTroubleshootingGuide {
         }
       }
     }
-    if ($code === 'district_building_near_street_edge'
-      || $code === 'district_building_no_street_access') {
+    if ($code === 'district_building_no_street_access') {
       $street_placements = array_values(array_filter(
         (array) ($model['placements'] ?? []),
         static fn(mixed $placement): bool => is_array($placement)

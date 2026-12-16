@@ -70,6 +70,9 @@ class RoomEditorService {
   private const BLANK_NAME = 'Untitled Room';
   private const BLANK_DESCRIPTION = 'A new canonical room.';
 
+  /** Bumped when retired findings must invalidate cached validation runs. */
+  private const VALIDATION_RULES_VERSION = 2;
+
   /**
    * Where each finding is fixed, by code.
    *
@@ -78,7 +81,6 @@ class RoomEditorService {
    * programming error and fails in finding().
    */
   public const FINDING_ROUTES = [
-    'generated_image_missing' => 'image_editor',
     'required_field_missing' => 'draft_command',
     'unknown_room_field' => 'draft_command',
     'schema_version_invalid' => 'draft_command',
@@ -129,7 +131,6 @@ class RoomEditorService {
     'room_has_no_placements' => 'draft_command',
     'room_background_invalid' => 'draft_command',
     'room_ceiling_height_invalid' => 'draft_command',
-    'street_background_missing' => 'draft_command',
     'street_has_no_doors' => 'draft_command',
     // Raised by the GM tools around a draft, not by aggregate validation.
     'room_draft_required' => 'draft_command',
@@ -158,7 +159,6 @@ class RoomEditorService {
       'environmental_effects_invalid',
       'metadata_tags_invalid',
       'gameplay_defaults_invalid',
-      'generated_image_missing',
     ],
     2 => [
       'room_geometry_scale_mismatch',
@@ -171,7 +171,6 @@ class RoomEditorService {
       'hex_lighting_invalid',
       'placement_gap_open',
       'room_background_invalid',
-      'street_background_missing',
       'street_has_no_doors',
     ],
     3 => [
@@ -2872,11 +2871,6 @@ class RoomEditorService {
       || (isset($background['height']) && (!is_int($background['height']) || $background['height'] < 1)))) {
       $errors[] = $this->finding('room_background_invalid', '/metadata/background', 'Room background must have a url and, when given, positive integer width and height.');
     }
-    if (($room['room_type'] ?? NULL) === 'street') {
-      if ($background === NULL) {
-        $errors[] = $this->finding('street_background_missing', '/metadata/background', 'A street room needs background art in metadata.background.', $profile === 'publication' ? 'error' : 'warning');
-      }
-    }
     if ($profile === 'publication' && count($defaults) !== 1) {
       $errors[] = $this->finding('default_entry_required', '/entry_ports', 'Published rooms require exactly one default entry.');
     }
@@ -2888,13 +2882,6 @@ class RoomEditorService {
         'warning',
         $this->emptyRoomRecommendations($room),
       );
-    }
-    if ($this->imageValidation !== NULL) {
-      foreach ($this->imageValidation->warnings('room', (string) ($room['room_id'] ?? '')) as $warning) {
-        $warnings[] = array_replace($warning, [
-          'stage' => self::stageFor((string) $warning['code']),
-        ]);
-      }
     }
     return self::validationResult(array_merge($errors, $warnings));
   }
@@ -3414,6 +3401,7 @@ class RoomEditorService {
   private function validationRunFromRow(array $row, string $profile = 'editing'): array {
     $run = json_decode((string) ($row['last_validation_run'] ?? ''), TRUE);
     if (is_array($run)
+      && (int) ($run['rules_version'] ?? 1) === self::VALIDATION_RULES_VERSION
       && (int) ($run['revision'] ?? -1) === (int) $row['revision']
       && (string) ($run['profile'] ?? '') === $profile
       && (string) ($run['payload_hash'] ?? '') === (string) $row['payload_hash']
@@ -3447,6 +3435,7 @@ class RoomEditorService {
   private function storeValidationRun(array $draft, string $profile, array $validation, array $status): void {
     $this->database->update('dungeoncrawler_content_room_editor_drafts')
       ->fields(['last_validation_run' => json_encode([
+        'rules_version' => self::VALIDATION_RULES_VERSION,
         'revision' => (int) $draft['revision'],
         'profile' => $profile,
         'payload_hash' => (string) $draft['payload_hash'],

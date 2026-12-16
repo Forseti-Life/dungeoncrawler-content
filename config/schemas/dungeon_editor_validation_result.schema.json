@@ -95,7 +95,6 @@
           "enum": [
             "connection_id_duplicate_in_dungeon",
             "connector_h3_endpoint_missing",
-            "district_building_near_street_edge",
             "district_building_no_street_access",
             "district_footprint_origin_mismatch",
             "district_h3_origin_missing",
@@ -110,7 +109,6 @@
             "district_r10_shape_mismatch",
             "district_standard_hex_count",
             "district_street_ambiguous",
-            "district_street_background_missing",
             "district_street_missing",
             "district_surface_compile_failed",
             "district_surface_not_compiled",
@@ -121,7 +119,6 @@
             "dungeon_id_reserved",
             "dungeon_id_scope_mismatch",
             "exit_port_dangling",
-            "generated_image_missing",
             "min_items",
             "placement_id_duplicate",
             "placement_origin_out_of_bounds",

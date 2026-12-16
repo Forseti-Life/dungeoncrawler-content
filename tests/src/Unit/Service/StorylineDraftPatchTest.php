@@ -1753,7 +1753,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'completion_percent' => 25,
       'findings' => [
         $owner_finding,
-        ['severity' => 'warning', 'code' => 'district_street_background_missing', 'message' => 'Optional background missing.'],
+        ['severity' => 'warning', 'code' => 'district_building_no_street_access', 'message' => 'Building has no street access.'],
       ],
     ];
     $manager = $this->createMock(StorylineManagerService::class);

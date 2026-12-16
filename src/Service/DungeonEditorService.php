@@ -72,6 +72,9 @@ class DungeonEditorService {
   // Clear street hexes a building keeps to the street's edge.
   public const STREET_EDGE_MARGIN = 3;
 
+  /** Bumped when retired findings must invalidate cached validation runs. */
+  private const VALIDATION_RULES_VERSION = 2;
+
   private const METADATA_KEYS = ['name', 'description', 'depth', 'theme', 'kind', 'metadata'];
   private const PLACEMENT_METADATA_KEYS = ['label', 'tags', 'is_level_entrance'];
   private const LINK_KEYS = ['kind', 'direction', 'default_state', 'travel_cost', 'requirements', 'description', 'tags'];
@@ -98,8 +101,6 @@ class DungeonEditorService {
     'placement_overlap' => 'draft_command',
     'district_street_missing' => 'draft_command',
     'district_street_ambiguous' => 'draft_command',
-    'district_street_background_missing' => 'room_editor',
-    'district_building_near_street_edge' => 'draft_command',
     'district_building_no_street_access' => 'draft_command',
     'district_infill_overlap' => 'room_editor',
     'district_infill_disconnected' => 'room_editor',
@@ -144,7 +145,6 @@ class DungeonEditorService {
     'story_room_not_placed' => 'draft_command',
     'story_entrance_differs' => 'draft_command',
     'story_entrance_not_placed' => 'draft_command',
-    'generated_image_missing' => 'image_editor',
   ];
 
   /**
@@ -159,7 +159,6 @@ class DungeonEditorService {
     'dungeon_id_invalid' => 1,
     'dungeon_id_reserved' => 1,
     'dungeon_id_scope_mismatch' => 1,
-    'generated_image_missing' => 1,
     // 2 Rooms placed.
     'placement_overlap' => 2,
     'placement_id_duplicate' => 2,
@@ -170,8 +169,6 @@ class DungeonEditorService {
     'room_validation_failed' => 2,
     'district_street_missing' => 2,
     'district_street_ambiguous' => 2,
-    'district_street_background_missing' => 2,
-    'district_building_near_street_edge' => 2,
     'district_building_no_street_access' => 2,
     'district_infill_overlap' => 2,
     'district_infill_disconnected' => 2,
@@ -3952,9 +3949,6 @@ class DungeonEditorService {
       }
 
       foreach ($streets as $street_id) {
-        if (empty($placement_rooms[$street_id]['metadata']['background']['url'])) {
-          $findings[] = $this->finding('warning', 'district_street_background_missing', 'The street room has no background art, so the district has nothing to draw.', [['placement_id' => $street_id]]);
-        }
         foreach ($dungeon['room_placements'] as $street_placement) {
           if ($street_placement['placement_id'] !== $street_id) {
             continue;
@@ -4024,12 +4018,6 @@ class DungeonEditorService {
       $labels = [];
       foreach ($dungeon['room_placements'] as $placement) {
         $labels[$placement['placement_id']] = $placement['label'];
-      }
-      foreach ($this->buildingsCrowdingStreetEdge($occupancy, $streets, $labels) as $crowded) {
-        $findings[] = $this->finding('warning', 'district_building_near_street_edge', sprintf(
-          '%s is within %d hexes of the street edge; move it nearer the centre of the street so the party can walk around it.',
-          $crowded['placement'], $crowded['margin']
-        ), [], $crowded['hex']);
       }
       $parents = RoomPlacementContainment::immediateParents($geometry['placement_hexes'], $streets);
       $street_contacts = $this->streetContacts($level_ports, $occupancy, $streets, array_keys($parents));
@@ -4160,22 +4148,6 @@ class DungeonEditorService {
       $findings = [...$findings, ...$this->districtSurfaceFindings($draft, $purpose === 'validation', !in_array(FALSE, $resolved, TRUE))];
     }
     $findings = [...$findings, ...$this->storyFindings($dungeon, $purpose)];
-    if ($this->imageValidation !== NULL) {
-      $image_warnings = array_map(
-        fn(array $finding): array => [
-          'severity' => (string) $finding['severity'],
-          'code' => (string) $finding['code'],
-          'message' => (string) $finding['message'],
-          'route' => self::routeFor((string) $finding['code']),
-          'stage' => self::stageFor((string) $finding['code']),
-          'subjects' => [],
-          'path' => (string) ($finding['path'] ?? ''),
-          'context' => (array) ($finding['context'] ?? []),
-        ],
-        $this->imageValidation->warnings('dungeon', (string) ($dungeon['dungeon_id'] ?? '')),
-      );
-      $findings = [...$findings, ...$image_warnings];
-    }
 
     $counts = ['error' => 0, 'warning' => 0, 'info' => 0];
     foreach ($findings as $finding) {
@@ -4296,6 +4268,7 @@ class DungeonEditorService {
   private function validationRunFromRow(array $row, string $profile = 'editing'): array {
     $run = json_decode((string) ($row['last_validation_run'] ?? ''), TRUE);
     if (is_array($run)
+      && (int) ($run['rules_version'] ?? 1) === self::VALIDATION_RULES_VERSION
       && (int) ($run['revision'] ?? -1) === (int) $row['revision']
       && (string) ($run['profile'] ?? '') === $profile
       && (string) ($run['payload_hash'] ?? '') === (string) $row['payload_hash']
@@ -4322,6 +4295,7 @@ class DungeonEditorService {
   private function storeValidationRun(array $draft, string $profile, array $validation, array $status): void {
     $this->database->update('dungeoncrawler_content_dungeon_editor_drafts')
       ->fields(['last_validation_run' => json_encode([
+        'rules_version' => self::VALIDATION_RULES_VERSION,
         'revision' => (int) $draft['revision'],
         'profile' => $profile,
         'payload_hash' => (string) $draft['payload_hash'],

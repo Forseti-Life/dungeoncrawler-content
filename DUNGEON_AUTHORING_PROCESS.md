@@ -67,12 +67,10 @@ placed next to it.
   belongs to the building room: a building's entry port on a street hex is
   the way in. The street has no door ports and no door links are stored,
   so moving a building needs nothing relinked.
-- Findings: `district_street_missing`, `district_street_ambiguous`,
-  `district_street_background_missing` (warning, fixed in the Room Editor),
-  `district_building_near_street_edge` (warning: a building is outside the
-  street or within 3 hexes of its edge) and
+- Findings: `district_street_missing`, `district_street_ambiguous` and
   `district_building_no_street_access` (warning: no entry port of the
-  building is on a street hex).
+  building is on a street hex). Missing street art and proximity to the
+  street edge are not validation findings.
 - GM: `plan_dungeon_commands` goal `set_metadata` with `kind` makes a
   district; `plan_district_building` and `plan_district_buildings` place
   published rooms with an entry port on a street hex (given, or the free

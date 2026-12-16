@@ -959,15 +959,16 @@ class DungeonEditorStatusTest extends TestCase {
 
   public function testBuildingEntryOnAStreetHexIsTheWayIn(): void {
     [$service, $draft] = $this->districtDraft('district');
-    $codes = array_column($service->validateAggregate($draft)['findings'], 'code');
+    $codes = array_column($service->validateAggregate($draft, 'editing', 'command')['findings'], 'code');
     $this->assertNotContains('placement_overlap', $codes);
     $this->assertNotContains('district_building_no_street_access', $codes);
     $this->assertNotContains('placement_unreachable', $codes);
-    $this->assertContains('district_street_background_missing', $codes);
-    $this->assertContains('district_building_near_street_edge', $codes);
+    $this->assertNotContains('district_street_background_missing', $codes);
+    $this->assertNotContains('district_building_near_street_edge', $codes);
+    $this->assertNotContains('generated_image_missing', $codes);
 
     [$service, $draft] = $this->districtDraft('district', 'street', FALSE);
-    $found = array_values(array_filter($service->validateAggregate($draft)['findings'], static fn(array $f): bool => $f['code'] === 'district_building_no_street_access'));
+    $found = array_values(array_filter($service->validateAggregate($draft, 'editing', 'command')['findings'], static fn(array $f): bool => $f['code'] === 'district_building_no_street_access'));
     $this->assertSame('warning', $found[0]['severity'], 'a moved building is never rejected');
   }
 

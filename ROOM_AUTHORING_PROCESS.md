@@ -63,11 +63,11 @@ GM tools (planning tools return a command plan for `apply_room_commands`):
 ## Street rooms
 
 A room with `room_type: street` is the walkable background of a district
-dungeon. It needs `metadata.background` (`url`, optional integer `width` and
-`height`, `alt`) and exit ports for its doors; an exit port hex is the door
-hex a building shares. Findings: `room_background_invalid`,
-`street_background_missing` (a warning while editing, an error at
-publication) and `street_has_no_doors`. GM: `plan_room_commands` goal
+dungeon. It may carry `metadata.background` (`url`, optional integer `width`
+and `height`, `alt`) and exit ports for its doors; an exit port hex is the door
+hex a building shares. Findings: `room_background_invalid` (only when a
+provided background is malformed) and `street_has_no_doors`. A missing
+background or room image is not a finding. GM: `plan_room_commands` goal
 `set_metadata` takes `room_type: street` and `background`; `add_exit_ports`
 adds the doors.
 
