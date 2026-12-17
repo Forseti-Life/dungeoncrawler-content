@@ -253,8 +253,8 @@ final class QuestDependencyProjectionServiceTest extends TestCase {
     $this->assertSame(['approach-next'], array_column($approach_prereqs, 'owner_id'));
     $this->assertSame(['task-three'], array_column($approach_prereqs, 'task_id'));
 
-    $this->assertSame(['xp' => 60, 'gold' => 0, 'items' => ['reward-item']], $service->questRewards($payload, 'task-two'));
-    $this->assertSame(['xp' => 60, 'gold' => 25, 'items' => ['reward-item']], $service->questRewards($payload, 'task-one'));
+    $this->assertSame(['xp' => 60, 'gold' => 0, 'items' => []], $service->questRewards($payload, 'task-two'));
+    $this->assertSame(['xp' => 60, 'gold' => 0, 'items' => [['item_id' => 'reward-item', 'quantity' => 1]]], $service->questRewards($payload, 'task-one'));
     $this->assertSame(
       ['completed_quests' => [
         StorylineQuestRecordBuilder::scopedQuestId('storyline-synthetic', 'task-one'),

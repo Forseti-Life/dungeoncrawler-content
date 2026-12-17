@@ -88,7 +88,7 @@ final class StorylineSitePinsToolTest extends UnitTestCase {
   public function testExistingQuestInspectionReportsAmbiguousVersionsWithoutChoosingOne(): void {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, storyline_template_id TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, objectives_schema TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, storyline_template_id TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, objectives_schema TEXT, gm_notes TEXT)');
     foreach ([['unique', '1.0', 'story'], ['multiple', '1.0', 'story'], ['multiple', '2.0', 'other'], ['duplicate', '1.0', 'story'], ['duplicate', '1.0', 'other']] as [$id, $version, $owner]) {
       $db->insert('dc_canonical_quests')->fields([
         'template_id' => $id, 'version' => $version, 'name' => $id,
@@ -452,7 +452,7 @@ final class StorylineSitePinsToolTest extends UnitTestCase {
   private function questReferenceFixture(): array {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, storyline_template_id TEXT, prerequisites TEXT, objectives_schema TEXT, rewards_schema TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, storyline_template_id TEXT, prerequisites TEXT, objectives_schema TEXT, rewards_schema TEXT, gm_notes TEXT)');
     $db->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
     foreach ([

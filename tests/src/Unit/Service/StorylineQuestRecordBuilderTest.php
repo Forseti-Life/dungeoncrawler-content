@@ -104,7 +104,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
   public function testQuestSourceRequiresExactIdentityWithCaseInsensitiveDatabase(): void {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT COLLATE NOCASE, version TEXT COLLATE NOCASE, name TEXT, description TEXT, quest_type TEXT, storyline_template_id TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, objectives_schema TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT COLLATE NOCASE, version TEXT COLLATE NOCASE, name TEXT, description TEXT, quest_type TEXT, storyline_template_id TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, objectives_schema TEXT, gm_notes TEXT)');
     foreach (['quest', 'QUEST'] as $id) {
       $db->insert('dc_canonical_quests')->fields([
         'template_id' => $id, 'version' => '1.0-beta', 'name' => $id,
@@ -934,7 +934,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
       id INTEGER PRIMARY KEY AUTOINCREMENT, template_id TEXT' . ($case_insensitive ? ' COLLATE NOCASE' : '') . ', version TEXT, name TEXT, description TEXT, quest_type TEXT,
       level_min INTEGER, level_max INTEGER, tags TEXT, prerequisites TEXT, estimated_duration_minutes INTEGER,
       storyline_template_id TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, contract_hash TEXT,
-      objectives_schema TEXT, rewards_schema TEXT, story_impact TEXT, created_at INTEGER, updated_at INTEGER,
+      objectives_schema TEXT, rewards_schema TEXT, story_impact TEXT, gm_notes TEXT, created_at INTEGER, updated_at INTEGER,
       UNIQUE(template_id, version)
     )');
     $db->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT' . ($case_insensitive ? ' COLLATE NOCASE' : '') . ' PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');
@@ -949,7 +949,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
       'tags' => [], 'prerequisites' => [], 'estimated_duration_minutes' => 1,
       'entry_point_actor_id' => NULL, 'entry_point_location_id' => NULL,
       'objectives_schema' => [['phase' => 1, 'objectives' => []]],
-      'rewards_schema' => [], 'story_impact' => [],
+      'rewards_schema' => [], 'story_impact' => [], 'gm_notes' => '',
     ];
   }
 
@@ -1088,7 +1088,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, objectives_schema TEXT, rewards_schema TEXT, prerequisites TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, objectives_schema TEXT, rewards_schema TEXT, prerequisites TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, gm_notes TEXT)');
     $db->insert('dc_canonical_quests')->fields([
       'template_id' => 'quest', 'version' => '1.0.0', 'name' => 'Quest',
       'quest_type' => 'story', 'objectives_schema' => '[{"phase":"first"}]',
@@ -1125,7 +1125,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->assertSame(StorylineQuestRecordBuilder::scopedQuestId('the-clans-blight', 'escort-north'), $record['template_id']);
     $this->assertSame('the-clans-blight', $record['storyline_template_id']);
     $this->assertSame('Bring the clan to the north road.', $record['description']);
-    $this->assertSame(['clan-token'], $record['rewards_schema']['items']);
+    $this->assertSame([['item_id' => 'clan-token', 'quantity' => 1]], $record['rewards_schema']['items']);
     $this->assertSame('escort', $objective['type']);
     $this->assertSame('north-road', $objective['destination']);
     $this->assertSame('north-road', $objective['destination_id']);
@@ -1281,7 +1281,8 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
   public function testProjectionDrivesRewardsAndPrerequisitesOnRocksFixture(): void {
     $fixture = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/fixtures/quest_subsystem/rocks-shaped.json'), TRUE);
     $payload = $fixture['payload'];
-    $record = $this->builder()->questRecord(
+    $builder = $this->builder();
+    $record = $builder->questRecord(
       $payload['process_flow']['tasks'][0],
       $payload['process_flow']['objective_completion_criteria'],
       $payload,
@@ -1291,6 +1292,617 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->assertSame(['xp' => 60, 'gold' => 0, 'items' => []], $record['rewards_schema']);
     $this->assertNotSame(QuestRewardContract::DEFAULT_BASE_XP, $record['rewards_schema']['xp']);
     $this->assertSame([], $record['prerequisites']);
+    $this->assertSame([
+      [
+        'code' => 'quest_metadata_default_used',
+        'severity' => 'warning',
+        'task_id' => 'available',
+        'path' => 'process_flow.tasks.quest_metadata',
+        'message' => "Task 'available' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",
+      ],
+    ], $builder->warnings());
+    $this->assertSame('module_story', $record['quest_type']);
+    $this->assertSame(1, $record['level_min']);
+    $this->assertSame(1, $record['level_max']);
+    $this->assertSame(20, $record['estimated_duration_minutes']);
+    $this->assertSame(['module', 'rocks-shaped-story', 'storyline-chapter', 'scene-collect-rocks'], $record['tags']);
+    $this->assertSame([
+      'storyline_id' => 'rocks-shaped-story',
+      'chapter_id' => 'storyline-chapter',
+      'scene_id' => 'scene-collect-rocks',
+      'world_state_changes' => [],
+      'faction_standing_changes' => [],
+      'reputation_changes' => [],
+    ], $record['story_impact']);
+    $this->assertSame('', $record['gm_notes']);
+  }
+
+  private function metadataPayload(): array {
+    $approach = [
+      'approach_id' => 'force',
+      'label' => 'Force the gate',
+      'visibility' => 'known',
+      'outcome_label' => 'The gate is forced',
+      'objective_ids' => ['seal-step'],
+      'rewards' => ['items' => [['item_id' => 'route-charm', 'quantity' => 5]]],
+    ];
+    return [
+      'entry_actor_id' => 'warden',
+      'entry_location_id' => 'gate-yard',
+      'process_flow' => [
+        'quest_defaults' => [],
+        'tasks' => [
+          [
+            'task_id' => 'prep-gate',
+            'chapter_id' => 'chapter-one',
+            'scene_id' => 'scene-prep',
+            'goal_text' => 'Prepare the gate',
+          ],
+          [
+            'task_id' => 'seal-quest',
+            'chapter_id' => 'chapter-one',
+            'scene_id' => 'scene-seal',
+            'goal' => ['text' => 'Seal the gate'],
+            'unlocks_after' => ['prep-gate'],
+            'approaches' => [$approach],
+            'quest_metadata' => [],
+          ],
+        ],
+      ],
+      'objects' => [
+        'actors' => [
+          'generation_specs' => [
+            ['actor_id' => 'warden', 'display_name' => 'Gate Warden', 'faction_id' => 'guild-of-seal'],
+          ],
+        ],
+        'institutions' => [
+          'generation_specs' => [
+            ['institution_id' => 'order-of-seal', 'name' => 'Order of the Seal'],
+          ],
+        ],
+        'factions' => [
+          ['faction_id' => 'guild-of-seal', 'name' => 'Guild of the Seal'],
+        ],
+        'items' => [
+          'generation_specs' => [
+            ['item_id' => 'golden-seal', 'acquisition' => 'reward', 'quest_id' => 'seal-quest'],
+            ['item_id' => 'silver-charm', 'acquisition' => 'reward', 'quest_id' => 'seal-quest'],
+            ['item_id' => 'bronze-token', 'acquisition' => 'reward', 'quest_id' => 'seal-quest'],
+            ['item_id' => 'route-charm', 'acquisition' => 'found', 'quest_id' => 'seal-quest'],
+            ['item_id' => 'gate-key', 'acquisition' => 'found', 'quest_id' => 'seal-quest'],
+          ],
+        ],
+      ],
+    ];
+  }
+
+  private function metadataRows(): array {
+    return [[
+      'objective_id' => 'seal-step',
+      'task_id' => 'seal-quest',
+      'type' => 'explore',
+      'location' => 'gate-yard',
+      'description' => 'Seal the gate.',
+    ]];
+  }
+
+  /**
+   * Authored defaults and task metadata publish the exact quest contract shapes.
+   *
+   * @covers ::questRecord
+   */
+  public function testAuthoredQuestDefaultsAndMetadataPublishExactContractShapes(): void {
+    $payload = $this->metadataPayload();
+    $payload['process_flow']['quest_defaults'] = [
+      'quest_type' => 'module_story',
+      'level_min' => 2,
+      'level_max' => 6,
+      'estimated_duration_minutes' => 45,
+      'rewards' => [
+        'xp' => 120,
+        'gold' => 25,
+        'items' => [['item_id' => 'golden-seal', 'quantity' => 2]],
+        'reputation' => [['institution' => 'order-of-seal', 'amount' => 5]],
+      ],
+      'story_impact' => [
+        'world_state_changes' => [['actor_id' => 'warden', 'change' => 'The gate opens']],
+      ],
+    ];
+    $payload['process_flow']['tasks'][1]['gm_notes'] = 'Task-only GM note.';
+    $payload['process_flow']['tasks'][1]['quest_metadata'] = [
+      'quest_type' => 'module_story',
+      'level_min' => 3,
+      'level_max' => 8,
+      'estimated_duration_minutes' => 55,
+      'tags' => ['urgent', 'seal', 'urgent'],
+      'prerequisites' => [
+        'level_min' => 3,
+        'level_max' => 8,
+        'completed_quests' => ['old-quest', 'old-quest'],
+        'reputation' => [['institution' => 'order-of-seal', 'minimum' => 4]],
+        'items' => [['item_id' => 'gate-key', 'quantity' => 2]],
+      ],
+      'rewards' => [
+        'xp' => 140,
+        'gold' => 30,
+        'items' => [
+          ['item_id' => 'golden-seal', 'quantity' => 3],
+          ['item_id' => 'silver-charm'],
+        ],
+        'reputation' => [['institution' => 'order-of-seal', 'amount' => -2]],
+      ],
+      'story_impact' => [
+        'faction_standing_changes' => [['faction_id' => 'guild-of-seal', 'change' => 'The guild backs the seal']],
+      ],
+      'gm_notes' => 'Metadata GM note is not authoritative.',
+      'open_resolution' => ['mode' => 'reserved-pending-d5'],
+    ];
+    $builder = $this->builder();
+    $record = $builder->questRecord(
+      $payload['process_flow']['tasks'][1],
+      $this->metadataRows(),
+      $payload,
+      'seal-story',
+    );
+
+    $this->assertSame([], $builder->warnings());
+    $this->assertSame(StorylineQuestRecordBuilder::scopedQuestId('seal-story', 'seal-quest'), $record['template_id']);
+    $this->assertSame('Seal the gate', $record['name']);
+    $this->assertSame('Seal the gate', $record['description']);
+    $this->assertSame('module_story', $record['quest_type']);
+    $this->assertSame(3, $record['level_min']);
+    $this->assertSame(8, $record['level_max']);
+    $this->assertSame(55, $record['estimated_duration_minutes']);
+    $this->assertSame(['module', 'seal-story', 'chapter-one', 'scene-seal', 'urgent', 'seal'], $record['tags']);
+    $this->assertSame('warden', $record['entry_point_actor_id']);
+    $this->assertSame('gate-yard', $record['entry_point_location_id']);
+    $this->assertSame([
+      'level_min' => 3,
+      'level_max' => 8,
+      'completed_quests' => [
+        'old-quest',
+        StorylineQuestRecordBuilder::scopedQuestId('seal-story', 'prep-gate'),
+      ],
+      'reputation' => [['institution' => 'order-of-seal', 'minimum' => 4]],
+      'items' => [['item_id' => 'gate-key', 'quantity' => 2]],
+    ], $record['prerequisites']);
+    $this->assertSame([
+      'xp' => 140,
+      'gold' => 30,
+      'items' => [
+        ['item_id' => 'golden-seal', 'quantity' => 3],
+        ['item_id' => 'silver-charm', 'quantity' => 1],
+        ['item_id' => 'bronze-token', 'quantity' => 1],
+      ],
+      'reputation' => [['institution' => 'order-of-seal', 'amount' => -2]],
+    ], $record['rewards_schema']);
+    $this->assertSame([
+      'storyline_id' => 'seal-story',
+      'chapter_id' => 'chapter-one',
+      'scene_id' => 'scene-seal',
+      'world_state_changes' => [['actor_id' => 'warden', 'change' => 'The gate opens']],
+      'faction_standing_changes' => [['faction_id' => 'guild-of-seal', 'change' => 'The guild backs the seal']],
+      'reputation_changes' => [],
+    ], $record['story_impact']);
+    $this->assertSame('Task-only GM note.', $record['gm_notes']);
+    $this->assertArrayNotHasKey('open_resolution', $record);
+    $validated = QuestRewardContract::validate($record['rewards_schema'], $record['template_id']);
+    $this->assertSame(140, $validated['xp']);
+    $this->assertSame(30, $validated['gold']);
+    $this->assertSame([['institution' => 'order-of-seal', 'amount' => -2]], $validated['reputation']);
+    $this->assertSame(
+      [['item_id' => 'golden-seal', 'quantity' => 3], ['item_id' => 'silver-charm', 'quantity' => 1], ['item_id' => 'bronze-token', 'quantity' => 1]],
+      array_map(static fn (array $item): array => ['item_id' => $item['item_id'], 'quantity' => $item['quantity']], $validated['items']),
+    );
+  }
+
+  /**
+   * The task-level gm_notes key is authoritative over quest_metadata.gm_notes.
+   *
+   * @covers ::questRecord
+   */
+  public function testTaskGmNotesTakeAuthorityAndMetadataFallsBackWhenAbsent(): void {
+    $build = function (array $task): array {
+      $payload = $this->metadataPayload();
+      $payload['process_flow']['tasks'][1] = $task + $payload['process_flow']['tasks'][1];
+      return $this->builder()->questRecord($payload['process_flow']['tasks'][1], $this->metadataRows(), $payload, 'seal-story');
+    };
+
+    $record = $build(['gm_notes' => 'Task note', 'quest_metadata' => ['gm_notes' => 'Metadata note']]);
+    $this->assertSame('Task note', $record['gm_notes']);
+    $record = $build(['gm_notes' => '', 'quest_metadata' => ['gm_notes' => 'Metadata note']]);
+    $this->assertSame('', $record['gm_notes']);
+    $record = $build(['gm_notes' => 123, 'quest_metadata' => ['gm_notes' => 'Metadata note']]);
+    $this->assertSame('', $record['gm_notes']);
+    $record = $build(['quest_metadata' => ['gm_notes' => 'Metadata fallback']]);
+    $this->assertSame('Metadata fallback', $record['gm_notes']);
+    $record = $build([]);
+    $this->assertSame('', $record['gm_notes']);
+  }
+
+  /**
+   * Drafts without authored metadata emit one warning and use seeded defaults.
+   *
+   * @covers ::questRecord
+   */
+  public function testMissingMetadataAndDefaultsEmitSeededDefaultWarning(): void {
+    $expectation = [[
+      'code' => 'quest_metadata_default_used',
+      'severity' => 'warning',
+      'task_id' => 'seal-quest',
+      'path' => 'process_flow.tasks.quest_metadata',
+      'message' => "Task 'seal-quest' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",
+    ]];
+    $build = function (array $defaults, array $metadata): array {
+      $payload = $this->metadataPayload();
+      if ($defaults === []) {
+        unset($payload['process_flow']['quest_defaults']);
+      }
+      else {
+        $payload['process_flow']['quest_defaults'] = $defaults;
+      }
+      $payload['objects']['items']['generation_specs'] = [];
+      unset($payload['process_flow']['tasks'][1]['unlocks_after']);
+      $payload['process_flow']['tasks'][1]['quest_metadata'] = $metadata;
+      $builder = $this->builder();
+      $record = $builder->questRecord($payload['process_flow']['tasks'][1], $this->metadataRows(), $payload, 'seal-story');
+      return [$builder, $record];
+    };
+
+    [$builder, $record] = $build([], []);
+    $this->assertSame($expectation, $builder->warnings());
+    $this->assertSame($expectation, $builder->lastWarnings());
+    $this->assertSame('module_story', $record['quest_type']);
+    $this->assertSame(1, $record['level_min']);
+    $this->assertSame(1, $record['level_max']);
+    $this->assertSame(20, $record['estimated_duration_minutes']);
+    $this->assertSame(['xp' => 60, 'gold' => 0, 'items' => []], $record['rewards_schema']);
+    $this->assertSame([], $record['prerequisites']);
+    $this->assertSame([
+      'storyline_id' => 'seal-story',
+      'chapter_id' => 'chapter-one',
+      'scene_id' => 'scene-seal',
+      'world_state_changes' => [],
+      'faction_standing_changes' => [],
+      'reputation_changes' => [],
+    ], $record['story_impact']);
+    $this->assertSame('', $record['gm_notes']);
+
+    [$builder] = $build(['quest_type' => 'module_story'], []);
+    $this->assertSame([], $builder->warnings());
+    [$builder] = $build([], ['tags' => ['urgent']]);
+    $this->assertSame([], $builder->warnings());
+    [$builder] = $build([], ['open_resolution' => TRUE]);
+    $this->assertSame([], $builder->warnings());
+    [$builder] = $build([], ['gm_notes' => 'Only GM note']);
+    $this->assertSame([], $builder->warnings());
+  }
+
+  /**
+   * Non-array story impact rows are preserved without reference validation.
+   *
+   * @covers ::questRecord
+   */
+  public function testStoryImpactNonArrayRowsArePreservedWithoutReferenceValidation(): void {
+    $payload = $this->metadataPayload();
+    $payload['process_flow']['tasks'][1]['quest_metadata'] = [
+      'story_impact' => [
+        'world_state_changes' => ['Freeform note kept verbatim', ['actor_id' => 'warden', 'change' => 'Gate opens']],
+      ],
+    ];
+    $record = $this->builder()->questRecord($payload['process_flow']['tasks'][1], $this->metadataRows(), $payload, 'seal-story');
+
+    $this->assertSame([
+      'storyline_id' => 'seal-story',
+      'chapter_id' => 'chapter-one',
+      'scene_id' => 'scene-seal',
+      'world_state_changes' => ['Freeform note kept verbatim', ['actor_id' => 'warden', 'change' => 'Gate opens']],
+      'faction_standing_changes' => [],
+      'reputation_changes' => [],
+    ], $record['story_impact']);
+  }
+
+  /**
+   * Invalid quest metadata throws stable error paths before publication.
+   *
+   * @covers ::questRecord
+   */
+  public function testQuestMetadataRejectsInvalidShapesWithStableErrorPaths(): void {
+    $cases = [
+      'defaults non-array' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['quest_defaults'] = 'bad';
+        },
+        'quest_metadata_invalid:seal-quest:quest_defaults',
+      ],
+      'metadata non-array' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = 'bad';
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata',
+      ],
+      'defaults unknown key' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['quest_defaults'] = ['difficulty' => 'hard'];
+        },
+        'quest_metadata_invalid:seal-quest:quest_defaults.difficulty',
+      ],
+      'defaults task-only key' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['quest_defaults'] = ['tags' => ['urgent']];
+        },
+        'quest_metadata_invalid:seal-quest:quest_defaults.tags',
+      ],
+      'metadata unknown key' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['difficulty' => 'hard'];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.difficulty',
+      ],
+      'metadata gm_notes non-string' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['gm_notes' => ['secret']];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.gm_notes',
+      ],
+      'tags non-list' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['tags' => 'urgent'];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.tags',
+      ],
+      'tags blank entry' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['tags' => ['  ']];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.tags',
+      ],
+      'metadata quest_type invalid' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['quest_type' => 'side_quest'];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.quest_type',
+      ],
+      'defaults quest_type invalid' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['quest_defaults'] = ['quest_type' => 'bounty'];
+        },
+        'quest_metadata_invalid:seal-quest:quest_defaults.quest_type',
+      ],
+      'level_min non-integer' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['level_min' => '3'];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.level_min',
+      ],
+      'level_max out of range' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['level_max' => 21];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.level_max',
+      ],
+      'metadata level inverted' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['level_min' => 7, 'level_max' => 5];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.level_min',
+      ],
+      'defaults level inverted' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['quest_defaults'] = ['level_min' => 7, 'level_max' => 5];
+        },
+        'quest_metadata_invalid:seal-quest:quest_defaults.level_min',
+      ],
+      'metadata level inverted against defaults' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['quest_defaults'] = ['level_min' => 5, 'level_max' => 6];
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['level_max' => 4];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.level_min',
+      ],
+      'duration zero' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['estimated_duration_minutes' => 0];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.estimated_duration_minutes',
+      ],
+      'rewards non-array' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => 'lots'];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards',
+      ],
+      'rewards unknown key' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['loot' => 1]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.loot',
+      ],
+      'rewards xp negative' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['xp' => -1]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.xp',
+      ],
+      'rewards gold non-integer' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['gold' => '25']];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.gold',
+      ],
+      'rewards items not a list' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['items' => ['item_id' => 'golden-seal']]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.items',
+      ],
+      'rewards item missing item_id' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['items' => [['quantity' => 1]]]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.items',
+      ],
+      'rewards item quantity zero' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['items' => [['item_id' => 'golden-seal', 'quantity' => 0]]]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.items',
+      ],
+      'rewards item extra key' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['items' => [['item_id' => 'golden-seal', 'source' => 'authored']]]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.items',
+      ],
+      'rewards item unknown spec' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['items' => [['item_id' => 'missing-item', 'quantity' => 1]]]];
+        },
+        'reward_item_spec_missing:seal-quest:missing-item:create',
+      ],
+      'rewards reputation not a list' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['reputation' => 'order-of-seal']];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.reputation',
+      ],
+      'rewards reputation uses prerequisite shape' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['reputation' => [['institution' => 'order-of-seal', 'minimum' => 2]]]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.reputation',
+      ],
+      'rewards reputation zero amount' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['reputation' => [['institution' => 'order-of-seal', 'amount' => 0]]]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.reputation',
+      ],
+      'rewards reputation blank institution' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['rewards' => ['reputation' => [['institution' => '  ', 'amount' => 2]]]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.rewards.reputation',
+      ],
+      'story_impact non-array' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['story_impact' => 'bad'];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.story_impact',
+      ],
+      'story_impact unknown key' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['story_impact' => ['unknown' => []]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.story_impact.unknown',
+      ],
+      'story_impact key not a list' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['story_impact' => ['world_state_changes' => ['key' => 'value']]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.story_impact.world_state_changes',
+      ],
+      'story_impact unknown actor ref' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['story_impact' => ['world_state_changes' => [['actor_id' => 'ghost']]]];
+        },
+        'story_impact_target_unknown:seal-quest:quest_metadata.story_impact.world_state_changes.0.actor_id:ghost',
+      ],
+      'story_impact unknown target_id' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['story_impact' => ['world_state_changes' => [['target_type' => 'actor', 'target_id' => 'ghost']]]];
+        },
+        'story_impact_target_unknown:seal-quest:quest_metadata.story_impact.world_state_changes.0.target_id:ghost',
+      ],
+      'story_impact unknown faction through actor' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['story_impact' => ['faction_standing_changes' => [['faction_ref' => 'ghost-faction']]]];
+        },
+        'story_impact_target_unknown:seal-quest:quest_metadata.story_impact.faction_standing_changes.0.faction_ref:ghost-faction',
+      ],
+      'prerequisites non-array' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => 'none'];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.prerequisites',
+      ],
+      'prerequisites unknown key' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => ['difficulty' => 1]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.prerequisites.difficulty',
+      ],
+      'prerequisites level invalid' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => ['level_min' => 0]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.prerequisites.level_min',
+      ],
+      'prerequisites level inverted' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => ['level_min' => 7, 'level_max' => 5]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.prerequisites.level_min',
+      ],
+      'prerequisites completed_quests non-list' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => ['completed_quests' => 'old-quest']];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.prerequisites.completed_quests',
+      ],
+      'prerequisites completed_quests blank' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => ['completed_quests' => ['  ']]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.prerequisites.completed_quests',
+      ],
+      'prerequisites reputation uses reward shape' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => ['reputation' => [['institution' => 'order-of-seal', 'amount' => 2]]]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.prerequisites.reputation',
+      ],
+      'prerequisites reputation minimum non-integer' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => ['reputation' => [['institution' => 'order-of-seal', 'minimum' => '2']]]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.prerequisites.reputation',
+      ],
+      'prerequisites items missing quantity' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => ['items' => [['item_id' => 'gate-key']]]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.prerequisites.items',
+      ],
+      'prerequisites items quantity zero' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => ['items' => [['item_id' => 'gate-key', 'quantity' => 0]]]];
+        },
+        'quest_metadata_invalid:seal-quest:quest_metadata.prerequisites.items',
+      ],
+      'prerequisites item unknown' => [
+        static function (array &$payload): void {
+          $payload['process_flow']['tasks'][1]['quest_metadata'] = ['prerequisites' => ['items' => [['item_id' => 'missing-item', 'quantity' => 1]]]];
+        },
+        'prerequisite_item_unknown:seal-quest:missing-item',
+      ],
+    ];
+    foreach ($cases as $label => [$mutate, $message]) {
+      $payload = $this->metadataPayload();
+      $mutate($payload);
+      try {
+        $this->builder()->questRecord(
+          $payload['process_flow']['tasks'][1],
+          $this->metadataRows(),
+          $payload,
+          'seal-story',
+        );
+        $this->fail($label . ' did not throw.');
+      }
+      catch (\DomainException $exception) {
+        $this->assertSame($message, $exception->getMessage(), $label);
+      }
+    }
   }
 
   /**
@@ -1332,7 +1944,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     ]];
     $record = $this->builder()->questRecord($payload['process_flow']['tasks'][1], $rows, $payload, 'synthetic-story');
 
-    $this->assertSame(['xp' => 60, 'gold' => 25, 'items' => ['synthetic-reward-item']], $record['rewards_schema']);
+    $this->assertSame(['xp' => 60, 'gold' => 0, 'items' => [['item_id' => 'synthetic-reward-item', 'quantity' => 1]]], $record['rewards_schema']);
     $this->assertSame(
       ['completed_quests' => [StorylineQuestRecordBuilder::scopedQuestId('synthetic-story', 'prep')]],
       $record['prerequisites'],

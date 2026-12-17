@@ -283,7 +283,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, objectives_schema TEXT, rewards_schema TEXT, prerequisites TEXT, story_impact TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, objectives_schema TEXT, rewards_schema TEXT, prerequisites TEXT, story_impact TEXT, gm_notes TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_loot_tables} (table_id TEXT, entries TEXT)');
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, uuid TEXT, campaign_id INTEGER, instance_id TEXT, source_character_id INTEGER, state_data TEXT, level INTEGER, character_data TEXT)');
     $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY, actor_uuid TEXT, campaign_id INTEGER, instance_id TEXT, actor_id TEXT, source_character_id INTEGER, source_hash TEXT)');
@@ -948,7 +948,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
   public function testQuestGenerationUsesPublishedVersion(): void {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, objectives_schema TEXT, rewards_schema TEXT, story_impact TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, objectives_schema TEXT, rewards_schema TEXT, story_impact TEXT, gm_notes TEXT)');
     $db->query('CREATE TABLE {dc_canonical_quest_source_versions} (source_hash TEXT PRIMARY KEY, template_id TEXT NOT NULL, version TEXT NOT NULL, source_data TEXT NOT NULL, captured_at INTEGER NOT NULL)');
     $db->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY(template_id, version))');
     $source = [
@@ -1026,7 +1026,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, objectives_schema TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, objectives_schema TEXT, gm_notes TEXT)');
     foreach (['1.0.0' => 'first-place', '2.0.0' => 'second-place'] as $version => $location) {
       $db->insert('dc_canonical_quests')->fields([
         'template_id' => 'quest', 'version' => $version, 'name' => 'Quest', 'quest_type' => 'story',

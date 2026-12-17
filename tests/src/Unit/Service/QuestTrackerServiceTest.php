@@ -218,6 +218,103 @@ class QuestTrackerServiceTest extends UnitTestCase {
   }
 
   /**
+   * An achieved approach pays its own route and never union base rewards.
+   */
+  public function testQuestCompletionUsesAchievedApproachRewardsOnly(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, state_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, status TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quest_progress} (id INTEGER, campaign_id INTEGER, quest_id TEXT, character_id INTEGER, completed_at INTEGER, outcome TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quest_rewards_claimed} (campaign_id INTEGER, quest_id TEXT, character_id INTEGER, reward_data TEXT, claimed_at INTEGER)');
+    $db->query("INSERT INTO {dc_campaign_quests} VALUES (1, 'quest', 'active')");
+    $db->query("INSERT INTO {dc_campaign_quest_progress} VALUES (1, 1, 'quest', 1, NULL, NULL)");
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+    $logger = $this->createMock(LoggerInterface::class);
+    $standing = $this->createMock(QuestInstitutionDispositionMutationService::class);
+    $standing->method('applyQuestCompletionStanding')->willReturn([]);
+    $service = new class($db, $time, $logger, $standing) extends QuestTrackerService {
+      public array $applied_rewards = [];
+
+      public function __construct(Connection $database, TimeInterface $time, LoggerInterface $logger, QuestInstitutionDispositionMutationService $standing) {
+        $this->database = $database;
+        $this->time = $time;
+        $this->logger = $logger;
+        $this->questStanding = $standing;
+      }
+
+      protected function loadProgress(int $campaign_id, string $quest_id, ?int $character_id): ?array {
+        return ['character_id' => 1, 'objective_states' => '[]'];
+      }
+
+      protected function loadCampaignQuest(int $campaign_id, string $quest_id): ?array {
+        return [
+          'quest_id' => $quest_id,
+          'name' => 'Rock Quest',
+          'status' => 'active',
+          'generated_rewards' => '{"xp":999,"gold":3,"items":[{"item_id":"base-only","quantity":1}]}',
+        ];
+      }
+
+      public function loadQuestGoal(array $quest): ?array {
+        return [
+          'goal_text' => 'Retrieve the rock.',
+          'open_resolution' => FALSE,
+          'resolved' => ['approach_id' => 'approach-ask'],
+          'approaches' => [
+            [
+              'approach_id' => 'approach-ask',
+              'label' => 'Ask nicely',
+              'outcome_label' => 'Asked nicely',
+              'visibility' => 'known',
+              'rewards' => [
+                'xp' => 25,
+                'gold' => 5,
+                'items' => [['item_id' => 'rock-a', 'quantity' => 2]],
+              ],
+            ],
+          ],
+        ];
+      }
+
+      protected function resolveQuestRewardCharacterTarget(int $campaign_id, int $character_id): ?array {
+        return ['row_id' => 1, 'campaign_id' => 1, 'instance_id' => 'actor'];
+      }
+
+      protected function partyCharacterRowIds(int $campaign_id): array {
+        return [];
+      }
+
+      protected function transferQuestCompletionTurnInCollectibles(int $campaign_id, array $quest, array $objective_states, ?int $character_id): void {}
+
+      protected function logQuestEvent(int $campaign_id, string $quest_id, string $event_type, array $event_data, ?string $narrative_text = NULL, ?int $character_id = NULL): void {}
+
+      protected function postQuestCompletionNarratorNote(int $campaign_id, array $quest, ?int $character_id): string {
+        return '';
+      }
+
+      protected function applyQuestRewardsToTarget(array $reward_target, array $rewards): array {
+        $this->applied_rewards = $rewards;
+        return ['xp' => $rewards['xp'], 'gold' => $rewards['gold']];
+      }
+
+      protected function notifyStorylineManager(int $campaign_id, string $quest_id, string $event_type, ?int $character_id, array $event_data = []): void {}
+
+    };
+
+    $result = $service->completeQuest(1, 'quest', 1);
+    $this->assertTrue($result['success']);
+    $this->assertSame(25, $result['rewards']['xp']);
+    $this->assertSame(5, $result['rewards']['gold']);
+    $this->assertCount(1, $result['rewards']['items']);
+    $this->assertSame('rock-a', $result['rewards']['items'][0]['item_id']);
+    $this->assertSame(25, $service->applied_rewards['xp']);
+    $this->assertSame(5, $service->applied_rewards['gold']);
+    $this->assertCount(1, $service->applied_rewards['items']);
+  }
+
+  /**
    * Storyline sync failure must not leave an already-completed quest.
    */
   public function testQuestCompletionRollsBackWhenStorylineSyncFails(): void {

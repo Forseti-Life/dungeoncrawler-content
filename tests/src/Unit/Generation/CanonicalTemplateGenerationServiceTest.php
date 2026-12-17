@@ -102,7 +102,7 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {test_generated_storylines} (template_id TEXT)');
-    $database->query('CREATE TABLE {dc_canonical_quests} (id INTEGER PRIMARY KEY, template_id TEXT, version TEXT, storyline_template_id TEXT, name TEXT)');
+    $database->query('CREATE TABLE {dc_canonical_quests} (id INTEGER PRIMARY KEY, template_id TEXT, version TEXT, storyline_template_id TEXT, name TEXT, gm_notes TEXT)');
     $database->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');
     $database->insert('dc_canonical_quests')->fields([
       'template_id' => 'runtime-generated-first-quest',

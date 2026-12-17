@@ -180,7 +180,7 @@ class StorylineQuestPublicationClassificationTest extends TestCase {
   private function managerWithQuestRows(array $rows): array {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT PRIMARY KEY, storyline_template_id TEXT, story_impact TEXT)');
+    $database->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT PRIMARY KEY, storyline_template_id TEXT, story_impact TEXT, gm_notes TEXT)');
     foreach ($rows as $row) {
       $database->insert('dc_canonical_quests')->fields($row)->execute();
     }

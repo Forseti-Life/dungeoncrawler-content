@@ -361,7 +361,7 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
   public function testCandidateUsesPublishedQuestVersionWithoutHash(): void {
     [$quests, $db, $pin] = $this->recordedQuestFixture();
     $db->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY (template_id, version))');
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, gm_notes TEXT)');
     $db->insert('dc_canonical_quest_publications')->fields([
       'template_id' => 'quest', 'version' => 'quest-v1', 'source_hash' => $pin['snapshot_hash'],
     ])->execute();

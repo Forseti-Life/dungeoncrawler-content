@@ -112,6 +112,9 @@
         "narrative_architecture": {
           "$ref": "#/$defs/narrative_architecture"
         },
+        "quest_defaults": {
+          "$ref": "#/$defs/quest_defaults"
+        },
         "objective_completion_criteria": {
           "type": "array",
           "description": "Legacy read-only input. Migrated to process_flow.objectives on load; never written going forward.",
@@ -552,6 +555,234 @@
         }
       }
     },
+    "quest_reward_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item_id"
+      ],
+      "properties": {
+        "item_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "quest_reward_reputation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "institution",
+        "amount"
+      ],
+      "properties": {
+        "institution": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Non-zero reputation change; sign expresses gain or loss."
+        }
+      }
+    },
+    "quest_rewards": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "xp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gold": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quest_reward_item"
+          }
+        },
+        "reputation": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quest_reward_reputation"
+          }
+        }
+      }
+    },
+    "quest_prerequisites": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level_min": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "level_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "completed_quests": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reputation": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "institution",
+              "minimum"
+            ],
+            "properties": {
+              "institution": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minimum": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "item_id",
+              "quantity"
+            ],
+            "properties": {
+              "item_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "quest_story_impact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "world_state_changes": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "faction_standing_changes": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "reputation_changes": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "quest_defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Storyline-level defaults for quest metadata. Tasks may override any key in task.quest_metadata.",
+      "properties": {
+        "quest_type": {
+          "type": "string",
+          "enum": [
+            "module_story"
+          ]
+        },
+        "level_min": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "level_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "estimated_duration_minutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rewards": {
+          "$ref": "#/$defs/quest_rewards"
+        },
+        "story_impact": {
+          "$ref": "#/$defs/quest_story_impact"
+        }
+      }
+    },
+    "quest_metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Per-task overrides of storyline quest metadata.",
+      "properties": {
+        "quest_type": {
+          "type": "string",
+          "enum": [
+            "module_story"
+          ]
+        },
+        "level_min": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "level_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "estimated_duration_minutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "prerequisites": {
+          "$ref": "#/$defs/quest_prerequisites"
+        },
+        "rewards": {
+          "$ref": "#/$defs/quest_rewards"
+        },
+        "story_impact": {
+          "$ref": "#/$defs/quest_story_impact"
+        },
+        "gm_notes": {
+          "type": "string"
+        }
+      }
+    },
     "task": {
       "type": "object",
       "additionalProperties": false,
@@ -605,6 +836,9 @@
         "gm_notes": {
           "type": "string",
           "description": "What only the Game Master should know about this goal. Never shown to players."
+        },
+        "quest_metadata": {
+          "$ref": "#/$defs/quest_metadata"
         },
         "open_resolution": {
           "description": "Reserved pending Board decision D5. Whether a way nobody authored may also achieve the goal. Not exposed in authoring until D5 is recorded.",

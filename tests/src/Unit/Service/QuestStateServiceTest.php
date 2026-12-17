@@ -1685,7 +1685,7 @@ class QuestStateServiceTest extends TestCase {
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, level INTEGER, character_data TEXT, state_data TEXT)');
     $db->query('CREATE TABLE {dc_campaign_quests} (id INTEGER PRIMARY KEY, campaign_id INTEGER, quest_id TEXT, source_template_id TEXT, template_version TEXT, quest_data TEXT, quest_name TEXT, quest_description TEXT, quest_type TEXT, status TEXT, generated_objectives TEXT, generated_rewards TEXT, giver_npc_id INTEGER, location_id TEXT, storyline_id TEXT, storyline_chapter_id TEXT, storyline_scene_id TEXT, contract_hash TEXT, created_at INTEGER, revision INTEGER NOT NULL DEFAULT 1)');
     $db->query('CREATE TABLE {dc_campaign_quest_progress} (campaign_id INTEGER, quest_id TEXT)');
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, prerequisites TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, prerequisites TEXT, gm_notes TEXT)');
     $db->query('CREATE TABLE {dc_canonical_quest_source_versions} (source_hash TEXT PRIMARY KEY, template_id TEXT, version TEXT, source_data TEXT, captured_at INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER PRIMARY KEY, family TEXT, definition_id TEXT)');
     require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
@@ -1953,7 +1953,7 @@ class QuestStateServiceTest extends TestCase {
   public function testProgressUsesPublishedQuestAfterCurrentSourceChanges(): void {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, gm_notes TEXT)');
     $db->query('CREATE TABLE {dc_canonical_quest_source_versions} (source_hash TEXT PRIMARY KEY, template_id TEXT NOT NULL, version TEXT NOT NULL, source_data TEXT NOT NULL, captured_at INTEGER NOT NULL)');
     $db->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY(template_id, version))');
     $source = ['template_id' => 'tavern_storyline_leads', 'version' => '1.0.1', 'name' => 'Original', 'quest_type' => 'main_quest'];

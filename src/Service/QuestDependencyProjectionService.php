@@ -222,30 +222,36 @@ final class QuestDependencyProjectionService {
   }
 
   /**
-   * Reward record derived from item specs linked to one task.
+   * Base reward record derived from item specs linked to one task.
+   *
+   * Approach rewards stay on approach blocks and are never folded into the
+   * base quest reward contract.
    */
   public function questRewards(array $payload, string $task_id): array {
     $requirements = $this->project($payload)['requirements'];
     $reward_items = [];
-    $gold = 0;
     foreach ($requirements as $requirement) {
       if ($requirement['type'] !== 'item') {
         continue;
       }
       foreach ($requirement['sources'] as $source) {
-        if ($source['source'] !== 'reward' || $source['task_id'] !== $task_id) {
+        if (($source['source'] ?? '') !== 'reward' || ($source['task_id'] ?? '') !== $task_id) {
           continue;
         }
-        $reward_items[] = $requirement['id'];
-        if (preg_match('/\b(\d+)\s*(?:gold|gp)\b/i', $source['reward_text'], $matches) === 1) {
-          $gold = max($gold, (int) $matches[1]);
+        $path = (string) ($source['path'] ?? '');
+        if (str_contains($path, '.approaches[') && str_contains($path, '.rewards.items[')) {
+          continue;
         }
+        $reward_items[$requirement['id']] = [
+          'item_id' => $requirement['id'],
+          'quantity' => 1,
+        ];
       }
     }
     return [
       'xp' => 60,
-      'gold' => $gold,
-      'items' => array_values(array_unique($reward_items)),
+      'gold' => 0,
+      'items' => array_values($reward_items),
     ];
   }
 

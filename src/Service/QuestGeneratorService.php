@@ -1602,8 +1602,16 @@ class QuestGeneratorService {
    *   Array of matching templates.
    */
   protected function findTemplatesForLevel(int $party_level, array $tags = []): array {
+    // gm_notes is GM-only and must never reach template/player outputs.
     $query = $this->database->select('dc_canonical_quests', 't')
-      ->fields('t')
+      ->fields('t', [
+        'id', 'template_id', 'version', 'name', 'description', 'quest_type',
+        'level_min', 'level_max', 'tags', 'prerequisites',
+        'estimated_duration_minutes', 'storyline_template_id',
+        'entry_point_actor_id', 'entry_point_location_id', 'contract_hash',
+        'objectives_schema', 'rewards_schema', 'story_impact',
+        'created_at', 'updated_at',
+      ])
       ->condition('level_min', $party_level, '<=')
       ->condition('level_max', $party_level, '>=');
 

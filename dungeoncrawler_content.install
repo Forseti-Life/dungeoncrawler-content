@@ -2970,6 +2970,8 @@ function dungeoncrawler_content_schema() {
       'objectives_schema' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
       'rewards_schema' => ['type' => 'text', 'not null' => TRUE],
       'story_impact' => ['type' => 'text', 'not null' => FALSE],
+      // GM-only notes; never exposed in template/player/non-GM quest outputs.
+      'gm_notes' => ['type' => 'text', 'not null' => FALSE],
       'created_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
       'updated_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
     ],
@@ -8893,4 +8895,22 @@ function dungeoncrawler_content_update_10291(): string {
   $result = \Drupal::service('dungeoncrawler_content.canonical_catalog')
     ->importSeed('reserved_ids', \Drupal::currentUser());
   return 'Published reserved_ids ' . $result['set_version'] . '.';
+}
+
+/**
+ * Adds GM-only notes storage to canonical quest records.
+ */
+function dungeoncrawler_content_update_10292(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_quests')) {
+    return 'Skipped gm_notes column: dc_canonical_quests table is missing.';
+  }
+  if ($schema->fieldExists('dc_canonical_quests', 'gm_notes')) {
+    return 'dc_canonical_quests.gm_notes already exists.';
+  }
+  $schema->addField('dc_canonical_quests', 'gm_notes', [
+    'type' => 'text',
+    'not null' => FALSE,
+  ]);
+  return 'Added nullable gm_notes column to dc_canonical_quests.';
 }

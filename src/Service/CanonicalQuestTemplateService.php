@@ -445,6 +445,10 @@ class CanonicalQuestTemplateService {
         return FALSE;
       }
     }
+    // Legacy published sources lack gm_notes; NULL and empty notes are equivalent.
+    if ((string) ($candidate['gm_notes'] ?? '') !== (string) ($published['gm_notes'] ?? '')) {
+      return FALSE;
+    }
     foreach (['tags', 'prerequisites', 'objectives_schema', 'rewards_schema', 'story_impact'] as $field) {
       $left = $candidate[$field] ?? '[]';
       $right = $published[$field] ?? '[]';
@@ -1205,6 +1209,7 @@ class CanonicalQuestTemplateService {
       'objectives_schema' => $serialized_fields['objectives_schema'] ?? $encode(array_values((array) $record['objectives_schema'])),
       'rewards_schema' => $serialized_fields['rewards_schema'] ?? $encode((array) $record['rewards_schema']),
       'story_impact' => $encode((array) ($record['story_impact'] ?? [])),
+      'gm_notes' => (string) ($record['gm_notes'] ?? ''),
       'updated_at' => $now,
     ];
     if ($published !== NULL) {
@@ -1213,6 +1218,12 @@ class CanonicalQuestTemplateService {
           continue;
         }
         $previous = $published[$field] ?? NULL;
+        if ($field === 'gm_notes') {
+          if ((string) ($previous ?? '') !== (string) ($value ?? '')) {
+            throw new \DomainException('quest_published_version_immutable:' . $template_id . ':' . $version);
+          }
+          continue;
+        }
         if (in_array($field, ['tags', 'prerequisites', 'objectives_schema', 'rewards_schema', 'story_impact'], TRUE)) {
           $previous = $encode(json_decode((string) $previous, FALSE, 512, JSON_THROW_ON_ERROR));
           $value = $encode(json_decode((string) $value, FALSE, 512, JSON_THROW_ON_ERROR));
