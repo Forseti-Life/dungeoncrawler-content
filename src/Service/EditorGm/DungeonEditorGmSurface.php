@@ -19,6 +19,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ApplyDungeonComm
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DescribePublicationReadinessTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DecideDungeonWarningsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DelegateRoomEditorTaskTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DelegateCharacterEditorTaskTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ExplainDungeonValidationFindingsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\GenerateDungeonLayoutTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\InspectRoomVersionTool;
@@ -98,6 +99,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
       new DescribeValidationTroubleshootingTool(),
       ...($suite === NULL ? [] : [new RouteToEditorTool($suite)]),
       new DelegateRoomEditorTaskTool(),
+      new DelegateCharacterEditorTaskTool(),
       new SummarizeLevelTopologyTool(),
       new ListPublishedRoomsTool(),
       new InspectRoomVersionTool(),

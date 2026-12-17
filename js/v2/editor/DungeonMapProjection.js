@@ -18,6 +18,7 @@ export function projectDungeonMap(model, {
 } = {}) {
   const placements = [];
   const ports = [];
+  const objects = [];
   const portIndex = new Map();
   const projectedPlacements = new Map();
   const linkedExitPorts = new Set((model?.port_links || [])
@@ -89,6 +90,54 @@ export function projectDungeonMap(model, {
         ports.push(entry);
         portIndex.set(key, entry);
       });
+      (placement.room.objects || []).forEach((object) => {
+        const anchor = {
+          q: Number(object?.anchor_hex?.q),
+          r: Number(object?.anchor_hex?.r),
+        };
+        if (!Number.isInteger(anchor.q) || !Number.isInteger(anchor.r)) {
+          throw new Error(`map_object_anchor_invalid:${placement.placement_id}:${object?.instance_id || '?'}`);
+        }
+        const footprint = Array.isArray(object?.footprint) ? object.footprint : [];
+        if (footprint.length === 0) {
+          throw new Error(`map_object_footprint_missing:${placement.placement_id}:${object?.instance_id || '?'}`);
+        }
+        const objectSpec = {
+          origin: anchor,
+          rotation_steps: Number(object?.facing || 0),
+        };
+        const anchorMap = toMapHex(transform.toLevel(anchor, spec));
+        const anchorHex = localHexes.find((hex) => (
+          Number(hex.q) === Number(anchorMap.q) && Number(hex.r) === Number(anchorMap.r)
+        ));
+        const hexes = footprint.map((offset) => {
+          const local = transform.toLevel(
+            { q: Number(offset.q), r: Number(offset.r) },
+            objectSpec,
+          );
+          const mapped = toMapHex(transform.toLevel(local, spec));
+          const roomHex = localHexes.find((hex) => (
+            Number(hex.q) === Number(mapped.q) && Number(hex.r) === Number(mapped.r)
+          ));
+          return {
+            q: Number(mapped.q),
+            r: Number(mapped.r),
+            elevation_ft: Number(roomHex?.elevation_ft || 0),
+          };
+        });
+        objects.push({
+          placementId: placement.placement_id,
+          instanceId: object.instance_id,
+          family: object.family,
+          definitionId: object.definition_id,
+          name: object.name,
+          facing: toMapEdge((Number(object?.facing || 0) + spec.rotation_steps) % 6),
+          q: Number(anchorMap.q),
+          r: Number(anchorMap.r),
+          elevation_ft: Number(anchorHex?.elevation_ft || 0),
+          hexes,
+        });
+      });
     }
   });
 
@@ -101,6 +150,7 @@ export function projectDungeonMap(model, {
   return {
     placements,
     ports,
+    objects,
     links,
     occupancy: occupancy === null ? projectedOccupancy : occupancy,
     projectedPlacements,

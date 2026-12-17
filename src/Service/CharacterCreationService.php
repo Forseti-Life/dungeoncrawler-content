@@ -55,6 +55,26 @@ final class CharacterCreationService {
     return $id;
   }
 
+  /**
+   * Reuses a recent, unpromoted character draft after a delegated retry.
+   */
+  public function resumeRecentCharacter(string $name, string $ancestry, string $class): ?int {
+    $row = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id'])
+      ->condition('campaign_id', 0)
+      ->condition('name', $name)
+      ->condition('ancestry', $ancestry)
+      ->condition('class', $class)
+      ->condition('lifecycle_state', ['ready_library', 'canonical_template'], 'IN')
+      ->condition('status', 2, '<>')
+      ->condition('changed', time() - 3600, '>')
+      ->orderBy('changed', 'DESC')
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
+    return $row === FALSE ? NULL : (int) $row;
+  }
+
   public function createQuickPlayCampaignCharacter(int $campaign_id): int {
     if ($campaign_id <= 0 || (int) $this->currentUser->id() <= 0) {
       throw new \InvalidArgumentException('campaign_quick_play_identity_invalid');

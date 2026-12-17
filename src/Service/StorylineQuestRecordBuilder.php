@@ -33,7 +33,12 @@ final class StorylineQuestRecordBuilder {
 
   public function __construct(
     private readonly ObjectiveTypeService $objectiveTypes,
+    private readonly ?QuestDependencyProjectionService $dependencies = NULL,
   ) {}
+
+  private function dependencies(): QuestDependencyProjectionService {
+    return $this->dependencies ?? new QuestDependencyProjectionService();
+  }
 
   /**
    * Objective rows grouped by the task they belong to, in row order.
@@ -256,24 +261,7 @@ final class StorylineQuestRecordBuilder {
     $description = $goal !== ''
       ? $goal
       : implode(' ', array_filter(array_map(static fn(array $row): string => trim((string) ($row['description'] ?? '')), $task_rows)));
-    // Rewards, level and duration are carried over unchanged from the
-    // previous quest publication; this builder only changed where the
-    // objectives come from.
-    $reward_items = [];
-    $gold = 0;
-    foreach ((array) ($payload['objects']['items']['generation_specs'] ?? []) as $item) {
-      $item_id = is_array($item) ? trim((string) ($item['item_id'] ?? '')) : '';
-      $is_reward = strtolower(trim((string) ($item['acquisition'] ?? ''))) === 'reward'
-        || trim((string) ($item['reward'] ?? '')) !== '';
-      if ($item_id === '' || !$is_reward || trim((string) ($item['quest_id'] ?? '')) !== $task_id) {
-        continue;
-      }
-      $reward_items[] = $item_id;
-      $reward_text = trim((string) ($item['reward'] ?? '') . ' ' . (string) ($item['purpose'] ?? ''));
-      if (preg_match('/\b(\d+)\s*(?:gold|gp)\b/i', $reward_text, $matches)) {
-        $gold = max($gold, (int) $matches[1]);
-      }
-    }
+    $rewards = $this->dependencies()->questRewards($payload, $task_id);
     $chapter_id = trim((string) ($task['chapter_id'] ?? ''));
     $scene_id = trim((string) ($task['scene_id'] ?? ''));
     $entry_actor_id = trim((string) ($payload['entry_actor_id'] ?? ''));
@@ -287,18 +275,14 @@ final class StorylineQuestRecordBuilder {
       'quest_type' => 'module_story',
       'level_min' => 1,
       'level_max' => 1,
-      'prerequisites' => [],
+      'prerequisites' => $this->dependencies()->questPrerequisites($payload, $task_id, $storyline_id),
       'estimated_duration_minutes' => 20,
       'tags' => array_values(array_unique(array_filter(['module', $storyline_id, $chapter_id, $scene_id]))),
       'storyline_template_id' => $storyline_id,
       'entry_point_actor_id' => $entry_actor_id !== '' ? $entry_actor_id : NULL,
       'entry_point_location_id' => $entry_location_id !== '' ? $entry_location_id : NULL,
       'objectives_schema' => $this->objectivePhases($task_rows),
-      'rewards_schema' => [
-        'xp' => 60,
-        'gold' => $gold,
-        'items' => array_values(array_unique($reward_items)),
-      ],
+      'rewards_schema' => $rewards,
       'story_impact' => [
         'storyline_id' => $storyline_id,
         'chapter_id' => $chapter_id,

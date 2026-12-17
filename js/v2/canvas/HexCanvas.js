@@ -31,7 +31,8 @@
  * Subscribes to bus events:
  *   room:changed               — regenerate hex grid for new room
  *   map:changed                — regenerate hex grid for a level map aggregate
- *                                ({ mapId, placements, ports, links, occupancy });
+ *                                ({ mapId, placements, ports, objects, links,
+ *                                occupancy });
  *                                additive to room:changed, see _renderMapAggregate.
  *                                A port may carry highlight: 'source' | 'legal'
  *                                | 'illegal' for the linking gesture.
@@ -112,7 +113,7 @@ export class HexCanvas {
      * and the gameplay Map tab never emit map:changed, so their rendering path
      * is untouched. The canvas knows nothing about dungeons, drafts, or
      * commands: every hex here is already in level space.
-     * @type {{mapId: string|null, placements: Array, ports: Array, links: Array, occupancy: object}|null}
+     * @type {{mapId: string|null, placements: Array, ports: Array, objects: Array, links: Array, occupancy: object}|null}
      */
     this.currentMap = null;
     this.geographicCells = null;
@@ -194,12 +195,13 @@ export class HexCanvas {
           this.showRoomBanner(room.name, room.subtitle ?? null);
         }
       }),
-      this.bus.on('map:changed', ({ mapId = null, placements = null, ports = [], links = [], occupancy = {} } = {}) => {
+      this.bus.on('map:changed', ({ mapId = null, placements = null, ports = [], objects = [], links = [], occupancy = {} } = {}) => {
         this.currentMap = Array.isArray(placements)
           ? {
             mapId: mapId ? String(mapId) : null,
             placements,
             ports: Array.isArray(ports) ? ports : [],
+            objects: Array.isArray(objects) ? objects : [],
             links: Array.isArray(links) ? links : [],
             occupancy: occupancy && typeof occupancy === 'object' ? occupancy : {},
           }
@@ -1318,14 +1320,15 @@ export class HexCanvas {
   }
 
   /**
-   * Render a level-map aggregate: footprints, ports, and links.
+   * Render a level-map aggregate: footprints, ports, room objects, and links.
    *
    * Layers, bottom to top, inside the world container so pan/zoom apply
-   * uniformly: footprint hexes (hexContainer), port markers and link lines
-   * (propsContainer). A hex claimed by more than one placement is drawn in
-   * the overlap style regardless of terrain; the author must see it.
+   * uniformly: footprint hexes (hexContainer), port markers, link lines, and
+   * placed room object tokens (propsContainer). A hex claimed by more than one
+   * placement is drawn in the overlap style regardless of terrain; the author
+   * must see it.
    *
-   * @param {{placements: Array, ports: Array, links: Array, occupancy: object}} map
+   * @param {{placements: Array, ports: Array, objects: Array, links: Array, occupancy: object}} map
    * @param {number} hexSize
    */
   _renderMapAggregate(map, hexSize) {
@@ -1496,6 +1499,63 @@ export class HexCanvas {
         this.bus.emit('canvas:port-released', { placementId: port.placementId, portId: port.portId });
       });
       this.propsContainer.addChild(marker);
+    });
+    (map.objects || []).forEach((object) => {
+      const family = String(object?.family || '');
+      if (!family) {
+        throw new Error(`map_object_family_missing:${object?.instanceId || '?'}`);
+      }
+      const color = MAP_OBJECT_FAMILY_COLORS[family] ?? MAP_OBJECT_FAMILY_FALLBACK;
+      const hexes = Array.isArray(object?.hexes) ? object.hexes : [];
+      if (hexes.length === 0) {
+        throw new Error(`map_object_hexes_missing:${object?.instanceId || '?'}`);
+      }
+      if (hexes.length > 1) {
+        const token = new PIXI.Graphics();
+        token.name = 'mapObjectToken';
+        token.eventMode = 'none';
+        token.lineStyle(1, 0x0f172a, 0.9);
+        token.beginFill(color, 0.8);
+        hexes.forEach((hex) => {
+          const center = this.axialToPixel(Number(hex.q), Number(hex.r), hexSize);
+          const y = center.y + this.elevationVisualOffset(hex?.elevation_ft ?? object?.elevation_ft);
+          token.drawPolygon(this.hexPolygonPoints(center.x, y, hexSize * 0.96));
+        });
+        token.endFill();
+        this.propsContainer.addChild(token);
+        return;
+      }
+      const anchor = this.axialToPixel(Number(object.q), Number(object.r), hexSize);
+      const token = new PIXI.Container();
+      token.name = 'mapObjectToken';
+      token.eventMode = 'none';
+      token.position.set(anchor.x, anchor.y + this.elevationVisualOffset(object?.elevation_ft));
+      const face = new PIXI.Graphics();
+      face.lineStyle(1.5, 0x0f172a, 1);
+      face.beginFill(color, 0.9);
+      face.drawCircle(0, 0, hexSize * 0.32);
+      face.endFill();
+      face.beginFill(0x0f172a, 0.9);
+      const facing = Number(object?.facing || 0);
+      const angle = (Math.PI / 3) * facing - Math.PI / 2;
+      const tip = hexSize * 0.32;
+      const base = hexSize * 0.14;
+      face.drawPolygon([
+        Math.cos(angle) * tip, Math.sin(angle) * tip,
+        Math.cos(angle + 2.5) * base, Math.sin(angle + 2.5) * base,
+        Math.cos(angle - 2.5) * base, Math.sin(angle - 2.5) * base,
+      ]);
+      face.endFill();
+      token.addChild(face);
+      const label = new PIXI.Text(family.slice(0, 1).toUpperCase() || '?', {
+        fontFamily: 'Arial',
+        fontSize: Math.max(10, hexSize * 0.28),
+        fill: 0xf8fafc,
+        fontWeight: 'bold',
+      });
+      label.anchor?.set?.(0.5);
+      token.addChild(label);
+      this.propsContainer.addChild(token);
     });
   }
 
@@ -2604,6 +2664,15 @@ const TERRAIN_HEX_STYLES = {
 };
 
 const MAP_PORT_HIGHLIGHT = { source: 0xfacc15, legal: 0x22c55e, illegal: 0xef4444 };
+
+const MAP_OBJECT_FAMILY_COLORS = {
+  actor: 0x22c55e,
+  item: 0xf59e0b,
+  obstacle: 0x6b7280,
+  trap: 0xa855f7,
+  hazard: 0xf97316,
+};
+const MAP_OBJECT_FAMILY_FALLBACK = 0x94a3b8;
 
 const MAP_OVERLAP_HEX_STYLE = {
   fillColor: 0xdc2626,

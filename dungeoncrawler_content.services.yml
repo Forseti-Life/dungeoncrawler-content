@@ -2006,6 +2006,7 @@ services:
       - '@dungeoncrawler_content.actor_definition_mirror'
       - '@state'
       - '@dungeoncrawler_content.object_image_validation'
+      - '@dungeoncrawler_content.storyline_draft_id_integrity'
 
   dungeoncrawler_content.institution_library:
     class: Drupal\dungeoncrawler_content\Service\InstitutionLibraryService
@@ -2558,6 +2559,11 @@ services:
 
   dungeoncrawler_content.objective_type:
     class: Drupal\dungeoncrawler_content\Service\ObjectiveTypeService
+    arguments:
+      - '@dungeoncrawler_content.canonical_catalog'
+
+  dungeoncrawler_content.storyline_draft_id_integrity:
+    class: Drupal\dungeoncrawler_content\Service\StorylineDraftIdIntegrityService
     arguments:
       - '@dungeoncrawler_content.canonical_catalog'
 

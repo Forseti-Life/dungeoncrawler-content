@@ -59,16 +59,16 @@ class StorylineQuestModelMigrationTest extends UnitTestCase {
     $this->assertCount(1, $flow['objectives']);
     $objective_id = 'draft-11111111-1111-4111-8111-111111111111-objective-collect-rocks';
     $this->assertSame($objective_id, $flow['objectives'][0]['objective_id']);
-    $this->assertSame('available', $flow['objectives'][0]['task_id']);
+    $this->assertSame('task-available', $flow['objectives'][0]['task_id']);
     $task = $flow['tasks'][0];
     $this->assertSame([
-      'goal_id' => 'goal-available',
+      'goal_id' => 'goal-task-available',
       'text' => 'Collect all 7 rocks',
       'completion' => 'any_approach',
     ], $task['goal']);
     $this->assertArrayNotHasKey('goal_text', $task);
     $this->assertCount(1, $task['approaches']);
-    $this->assertSame('approach-available-primary', $task['approaches'][0]['approach_id']);
+    $this->assertSame('approach-task-available-primary', $task['approaches'][0]['approach_id']);
     $this->assertSame('Collect all 7 rocks', $task['approaches'][0]['label']);
     $this->assertSame('known', $task['approaches'][0]['visibility']);
     $this->assertSame([$objective_id], $task['approaches'][0]['objective_ids']);
@@ -181,7 +181,7 @@ class StorylineQuestModelMigrationTest extends UnitTestCase {
     $this->assertSame('dec-1', $flow['branch_choices'][0]['decision_id']);
     $this->assertSame('choice-leave', $flow['branch_choices'][0]['choice_id']);
     $this->assertArrayNotHasKey('approach_id', $flow['branch_choices'][0]);
-    $this->assertSame('approach-available-primary', $flow['tasks'][0]['approaches'][0]['approach_id']);
+    $this->assertSame('approach-task-available-primary', $flow['tasks'][0]['approaches'][0]['approach_id']);
     $this->assertSchemaValid($migrated);
   }
 
@@ -226,7 +226,7 @@ class StorylineQuestModelMigrationTest extends UnitTestCase {
         'status' => 'available',
         'goal_text' => 'Collect all 7 rocks',
         'goal' => [
-          'goal_id' => 'goal-available',
+          'goal_id' => 'goal-task-available',
           'text' => 'Something else entirely',
           'completion' => 'any_approach',
         ],
@@ -259,7 +259,7 @@ class StorylineQuestModelMigrationTest extends UnitTestCase {
         'status' => 'available',
         'goal_text' => 'Collect all 7 rocks',
         'goal' => [
-          'goal_id' => 'goal-available',
+          'goal_id' => 'goal-task-available',
           'text' => 'Collect all 7 rocks',
           'completion' => 'any_approach',
         ],
@@ -352,4 +352,76 @@ class StorylineQuestModelMigrationTest extends UnitTestCase {
       json_encode($this->migrate($migrated))
     );
   }
+
+  public function testReservedLegacyTaskIdentifierRewritesEveryReference(): void {
+    $payload = $this->basePayload([
+      'tasks' => [[
+        'task_id' => 'available',
+        'chapter_id' => 'storyline-chapter',
+        'scene_id' => 'scene-collect-rocks',
+        'status' => 'available',
+        'goal_text' => 'Collect the rocks',
+        'unlocks_after' => ['available', 'task-other'],
+        'unlocks_to' => 'available',
+      ]],
+      'objective_completion_criteria' => [[
+        'objective_id' => 'obj-1',
+        'task_id' => 'available',
+        'type' => 'collect',
+        'description' => 'Collect the rocks',
+      ]],
+      'branch_choices' => [[
+        'decision_id' => 'dec-1',
+        'choice_id' => 'choice-rock',
+        'label' => 'Take rocks',
+        'source_task_id' => 'available',
+        'target_task_id' => 'available',
+        'trigger' => [
+          'type' => 'task_completed',
+          'condition' => 'completed',
+          'interaction' => 'other',
+          'subject_type' => 'task',
+          'subject_id' => 'available',
+        ],
+        'effects' => [
+          'summary' => 'Marks the task',
+          'actors' => [],
+          'environment' => [],
+          'storyline' => [[
+            'target_type' => 'task',
+            'target_id' => 'available',
+          ]],
+        ],
+        'approach' => [
+          'visibility' => 'known',
+          'outcome_label' => 'Take rocks',
+          'objective_ids' => ['obj-1'],
+        ],
+      ]],
+      'objects' => [
+        'items' => [
+          'generation_specs' => [[
+            'item_id' => 'item-rock',
+            'quest_id' => 'available',
+            'name' => 'Rock',
+          ]],
+        ],
+      ],
+    ]);
+    $migrated = $this->migrate($payload);
+    $flow = $migrated['process_flow'];
+    $this->assertSame('task-available', $flow['tasks'][0]['task_id']);
+    $this->assertSame('available', $flow['tasks'][0]['status']);
+    $this->assertSame(['task-available', 'task-other'], $flow['tasks'][0]['unlocks_after']);
+    $this->assertSame('task-available', $flow['tasks'][0]['unlocks_to']);
+    $this->assertSame('task-available', $flow['objectives'][0]['task_id']);
+    $choice = $flow['branch_choices'][0];
+    $this->assertSame('task-available', $choice['source_task_id']);
+    $this->assertSame('task-available', $choice['target_task_id']);
+    $this->assertSame('task-available', $choice['trigger']['subject_id']);
+    $this->assertSame('task-available', $choice['effects']['storyline'][0]['target_id']);
+    $this->assertSame('task-available', $migrated['objects']['items']['generation_specs'][0]['quest_id']);
+    $this->assertSame(json_encode($migrated), json_encode($this->migrate($migrated)));
+  }
+
 }

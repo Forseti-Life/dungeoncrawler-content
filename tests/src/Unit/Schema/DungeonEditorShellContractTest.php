@@ -136,10 +136,17 @@ class DungeonEditorShellContractTest extends TestCase {
     $version = self::uuid(1);
     $room = $this->room('market', [['q' => 0, 'r' => 0]]);
     $item = [
+      'instance_id' => self::uuid(41),
       'definition_ref' => ['family' => 'item', 'definition_id' => 'lantern', 'version' => '1.0.0'],
       'definition_snapshot' => ['placeable' => ['label' => 'Lantern']],
+      'anchor_hex' => ['q' => 0, 'r' => 0],
+      'footprint' => [['q' => 0, 'r' => 0]],
+      'facing' => 0,
+      'elevation_ft' => 0,
     ];
-    $room['placements'] = [$item, $item];
+    $second_item = $item;
+    $second_item['instance_id'] = self::uuid(42);
+    $room['placements'] = [$item, $second_item];
     $service = $this->service([$version => $room]);
     $dungeon = $this->aggregate([$this->placement(1, 'market', $version, ['q' => 0, 'r' => 0], 0)]);
     $draft = $this->draft($dungeon) + ['dungeon_id' => 'contract-fixture', 'status' => 'active'];
@@ -147,6 +154,26 @@ class DungeonEditorShellContractTest extends TestCase {
     $this->assertSame([[
       'family' => 'item', 'definition_id' => 'lantern', 'name' => 'Lantern', 'count' => 2,
     ]], $model['placements'][0]['room']['contents']);
+    $this->assertSame([
+      [
+        'instance_id' => self::uuid(41),
+        'family' => 'item',
+        'definition_id' => 'lantern',
+        'name' => 'Lantern',
+        'anchor_hex' => ['q' => 0, 'r' => 0],
+        'footprint' => [['q' => 0, 'r' => 0]],
+        'facing' => 0,
+      ],
+      [
+        'instance_id' => self::uuid(42),
+        'family' => 'item',
+        'definition_id' => 'lantern',
+        'name' => 'Lantern',
+        'anchor_hex' => ['q' => 0, 'r' => 0],
+        'footprint' => [['q' => 0, 'r' => 0]],
+        'facing' => 0,
+      ],
+    ], $model['placements'][0]['room']['objects'], 'Room object placements include geometry for map rendering');
   }
 
   public function testDraftForkVerifiesPublishedSnapshotAndPreservesExistingWork(): void {

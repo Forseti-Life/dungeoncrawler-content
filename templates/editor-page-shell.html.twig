@@ -4,7 +4,7 @@
  * The page format shared by the authoring editors.
  *
  *   header:   title, what the page is for, back to the manager
- *   left:     process stages, current state, quick links
+ *   left:     current state, process stages, quick links
  *   right:    the Game Master Agent on top, the editing surface below
  *
  * The one producer of this layout: the Storyline Builder, the Dungeon Editor
@@ -13,7 +13,7 @@
  * Blocks:
  * - gm, editor: the agent panel and the editing surface (Dungeon, Room).
  * - frame: replaces both when a page brings its own workspace (Storyline).
- * - stages, state, links, heading: the parts of the left column and the
+ * - state, stages, sidebar_links, heading: the parts of the left column and the
  *   workspace heading. Their defaults are filled from an editor's status
  *   projection; the Storyline Builder supplies its own.
  * - sidebar_links: the complete quick-launch and related-object card.
@@ -61,15 +61,6 @@
     {% if not hide_sidebar %}
     <div class="character-setup-page__sidebar">
       <div class="character-setup-page__sidebar-stack"{% if surface %} data-{{ surface }}-gm-status{% endif %}>
-        <div class="character-setup-page__sidebar-card">
-          <h2 class="character-setup-page__sidebar-title">{{ stages_title }}</h2>
-          {% block stages %}
-            <ol class="character-setup-page__tabs editor-page__stages" data-editor-status-stages>
-              <li class="editor-page__stage-empty">{{ 'Load or create a @thing to see its stages.'|t({'@thing': thing}) }}</li>
-            </ol>
-          {% endblock %}
-        </div>
-
         {% block state %}
         <section class="character-setup-page__sidebar-card gm-storyline-status" aria-labelledby="{{ surface }}-status-title">
           <h2 id="{{ surface }}-status-title" class="character-setup-page__sidebar-title">{{ 'Current state'|t }}</h2>
@@ -84,6 +75,15 @@
           <ul data-editor-status-missing><li>{{ 'Create or load a draft.'|t }}</li></ul>
         </section>
         {% endblock %}
+
+        <div class="character-setup-page__sidebar-card">
+          <h2 class="character-setup-page__sidebar-title">{{ stages_title }}</h2>
+          {% block stages %}
+            <ol class="character-setup-page__tabs editor-page__stages" data-editor-status-stages>
+              <li class="editor-page__stage-empty">{{ 'Load or create a @thing to see its stages.'|t({'@thing': thing}) }}</li>
+            </ol>
+          {% endblock %}
+        </div>
 
         {% block sidebar_links %}
         <div class="character-setup-page__sidebar-card">

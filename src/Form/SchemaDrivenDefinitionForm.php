@@ -69,12 +69,15 @@ final class SchemaDrivenDefinitionForm extends FormBase {
   public function buildForm(array $form, FormStateInterface $form_state, ?string $family = NULL, ?string $definition_id = NULL): array {
     $family = (string) $family;
     $schema = $this->definitions->schemaForFamily($family);
+    $destination = $this->destinationUrl();
 
     if (!$form_state->has('payload')) {
       $form_state->set('family', $family);
       $form_state->set('definition_id', $definition_id);
       try {
-        $payload = $definition_id === NULL ? [] : $this->definitions->definitionPayload($family, $definition_id);
+        $payload = $definition_id === NULL
+          ? $this->createPrefillPayload($family, is_array($schema) ? $schema : [])
+          : $this->definitions->definitionPayload($family, $definition_id);
       }
       catch (\OutOfBoundsException $exception) {
         throw new NotFoundHttpException($exception->getMessage(), $exception);
@@ -113,7 +116,14 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       ],
       NULL,
       array_slice(array_map(static fn(array $f): string => $f['pointer'] . ': ' . $f['message'], $stored_findings), 0, 5),
-      [['label' => $this->t('Back to @family list', ['@family' => $family]), 'url' => Url::fromRoute('dungeoncrawler_content.definition_family', ['family' => $family])->toString()]],
+      [[
+        'label' => $destination !== NULL
+          ? $this->t('Back to Storyline Builder')
+          : $this->t('Back to @family list', ['@family' => $family]),
+        'url' => $destination !== NULL
+          ? $destination->toString()
+          : Url::fromRoute('dungeoncrawler_content.definition_family', ['family' => $family])->toString(),
+      ]],
     );
     // Markup, not a string: the page holds the agent's form controls.
     $form['#prefix'] = Markup::create($page['prefix']);
@@ -129,8 +139,10 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       'version' => $current_version === NULL ? [] : ['#markup' => '<p><strong>' . $this->t('Version') . ':</strong> ' . $current_version . '</p>'],
       'back' => [
         '#type' => 'link',
-        '#title' => $this->t('Back to @family list', ['@family' => $family]),
-        '#url' => Url::fromRoute('dungeoncrawler_content.definition_family', ['family' => $family]),
+        '#title' => $destination !== NULL
+          ? $this->t('Back to Storyline Builder')
+          : $this->t('Back to @family list', ['@family' => $family]),
+        '#url' => $destination ?? Url::fromRoute('dungeoncrawler_content.definition_family', ['family' => $family]),
         '#attributes' => ['class' => ['dc-btn', 'dc-btn-secondary', 'dc-btn--sm']],
       ],
     ];
@@ -432,7 +444,97 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         ['@from' => (string) $result['previous_version']]
       ));
     }
+    if (($destination = $this->destinationUrl()) !== NULL) {
+      $form_state->setRedirectUrl($destination);
+      return;
+    }
     $form_state->setRedirect('dungeoncrawler_content.definition_edit', ['family' => $family, 'definition_id' => $result['definition_id']]);
+  }
+
+  /**
+   * Read an internal destination query parameter, if present and safe.
+   */
+  private function destinationUrl(): ?Url {
+    $query = $this->requestQuery();
+    $destination = $query === NULL ? '' : trim((string) $query->get('destination', ''));
+    if ($destination === '' || !str_starts_with($destination, '/') || str_starts_with($destination, '//')) {
+      return NULL;
+    }
+    try {
+      return Url::fromUserInput($destination);
+    }
+    catch (\InvalidArgumentException) {
+      return NULL;
+    }
+  }
+
+  /**
+   * Build a schema-validated payload from prefilling query parameters.
+   */
+  private function createPrefillPayload(string $family, array $schema): array {
+    $query = $this->requestQuery();
+    if ($query === NULL) {
+      return [];
+    }
+    $properties = is_array($schema['properties'] ?? NULL) ? $schema['properties'] : [];
+    $payload = [];
+    foreach ($properties as $name => $property) {
+      if (!is_array($property) || $name === 'content_id' || !$query->has($name)) {
+        continue;
+      }
+      $raw = trim((string) $query->get($name));
+      if ($raw === '') {
+        continue;
+      }
+      $type = $property['type'] ?? NULL;
+      if ($type === 'integer') {
+        if (!preg_match('/^-?\d+$/', $raw)) {
+          continue;
+        }
+        $value = (int) $raw;
+        if ((isset($property['minimum']) && $value < (int) $property['minimum'])
+          || (isset($property['maximum']) && $value > (int) $property['maximum'])) {
+          continue;
+        }
+      }
+      elseif ($type === 'string') {
+        if (isset($property['maxLength']) && mb_strlen($raw) > (int) $property['maxLength']) {
+          continue;
+        }
+        if (isset($property['minLength']) && mb_strlen($raw) < (int) $property['minLength']) {
+          continue;
+        }
+        $pattern = isset($property['pattern']) ? (string) $property['pattern'] : '';
+        if ($pattern !== '' && @preg_match('~' . str_replace('~', '\~', $pattern) . '~u', $raw) !== 1) {
+          continue;
+        }
+        if (isset($property['enum']) && is_array($property['enum']) && !in_array($raw, $property['enum'], TRUE)) {
+          continue;
+        }
+        $value = $raw;
+      }
+      else {
+        continue;
+      }
+      $payload[$name] = $value;
+    }
+    if ($family === 'item') {
+      $payload += [
+        'schema_version' => '1.0.0',
+        'item_type' => 'quest_item',
+        'level' => 1,
+        'rarity' => 'common',
+      ];
+    }
+    return $payload;
+  }
+
+  private function requestQuery(): ?\Symfony\Component\HttpFoundation\InputBag {
+    if (!\Drupal::hasContainer()) {
+      return NULL;
+    }
+    $request = \Drupal::request();
+    return $request === NULL ? NULL : $request->query;
   }
 
   /**

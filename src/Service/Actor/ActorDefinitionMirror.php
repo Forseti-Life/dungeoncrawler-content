@@ -194,17 +194,23 @@ class ActorDefinitionMirror {
   /**
    * The library actor row for a definition slug, or NULL.
    *
-   * @return array{id: int, uuid: string, version: int}|null
+   * @return array{id: int, uuid: string, version: int, character_data: string, portrait: string|null}|null
    *   Row identity.
    */
   public function libraryRow(string $actor_id): ?array {
     $row = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'uuid', 'version'])
+      ->fields('c', ['id', 'uuid', 'version', 'character_data', 'portrait'])
       ->condition('campaign_id', 0)
       ->condition('instance_id', $actor_id)
       ->execute()->fetchAssoc();
 
-    return $row ? ['id' => (int) $row['id'], 'uuid' => (string) $row['uuid'], 'version' => (int) $row['version']] : NULL;
+    return $row ? [
+      'id' => (int) $row['id'],
+      'uuid' => (string) $row['uuid'],
+      'version' => (int) $row['version'],
+      'character_data' => (string) ($row['character_data'] ?? ''),
+      'portrait' => $row['portrait'] === NULL ? NULL : (string) $row['portrait'],
+    ] : NULL;
   }
 
   /**
@@ -485,6 +491,9 @@ class ActorDefinitionMirror {
     $stored = json_decode((string) $record->character_data, TRUE, 512, JSON_THROW_ON_ERROR);
     if (($stored['schema_version'] ?? NULL) !== 'character-state-v1') {
       throw new \InvalidArgumentException('storyline_actor_sheet_native_state_required:' . $actor_id);
+    }
+    if (trim((string) ($record->portrait ?? '')) !== '') {
+      $stored['portrait'] = trim((string) $record->portrait);
     }
     $stored['actor_id'] = $actor_id;
     $stored['role'] = $role;

@@ -10,6 +10,7 @@ use Drupal\dungeoncrawler_content\Service\CampaignSubjectRegistryService;
 use Drupal\dungeoncrawler_content\Service\InstitutionNormalizationService;
 use Drupal\dungeoncrawler_content\Service\RelationshipManagerService;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
+use Drupal\dungeoncrawler_content\Service\QuestRewardContract;
 use Drupal\dungeoncrawler_content\Service\QuestValidatorService;
 use Drupal\dungeoncrawler_content\Service\StorylineQuestRecordBuilder;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
@@ -1270,6 +1271,72 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->expectException(\InvalidArgumentException::class);
     $this->expectExceptionMessage('storyline_quest_record_identity_required');
     StorylineQuestRecordBuilder::scopedQuestId('story', '   ');
+  }
+
+  /**
+   * Builder rewards and prerequisites come from the dependency projection.
+   *
+   * @covers ::questRecord
+   */
+  public function testProjectionDrivesRewardsAndPrerequisitesOnRocksFixture(): void {
+    $fixture = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/fixtures/quest_subsystem/rocks-shaped.json'), TRUE);
+    $payload = $fixture['payload'];
+    $record = $this->builder()->questRecord(
+      $payload['process_flow']['tasks'][0],
+      $payload['process_flow']['objective_completion_criteria'],
+      $payload,
+      'rocks-shaped-story',
+    );
+
+    $this->assertSame(['xp' => 60, 'gold' => 0, 'items' => []], $record['rewards_schema']);
+    $this->assertNotSame(QuestRewardContract::DEFAULT_BASE_XP, $record['rewards_schema']['xp']);
+    $this->assertSame([], $record['prerequisites']);
+  }
+
+  /**
+   * A reward item and an unlock edge are published on the dependent quest.
+   *
+   * @covers ::questRecord
+   */
+  public function testProjectionPublishesQuestRewardsAndPrerequisites(): void {
+    $payload = [
+      'process_flow' => [
+        'tasks' => [
+          ['task_id' => 'prep', 'goal_text' => 'Prepare', 'chapter_id' => 'chapter-one', 'scene_id' => 'scene-one'],
+          [
+            'task_id' => 'finish',
+            'goal_text' => 'Finish',
+            'chapter_id' => 'chapter-one',
+            'scene_id' => 'scene-one',
+            'unlocks_after' => ['prep'],
+          ],
+        ],
+      ],
+      'objects' => [
+        'items' => [
+          'generation_specs' => [[
+            'item_id' => 'synthetic-reward-item',
+            'acquisition' => 'reward',
+            'quest_id' => 'finish',
+            'purpose' => 'Awarded with 25 gold.',
+          ]],
+        ],
+      ],
+    ];
+    $rows = [[
+      'objective_id' => 'finish-step',
+      'task_id' => 'finish',
+      'type' => 'explore',
+      'location' => 'courtyard',
+      'description' => 'Look around.',
+    ]];
+    $record = $this->builder()->questRecord($payload['process_flow']['tasks'][1], $rows, $payload, 'synthetic-story');
+
+    $this->assertSame(['xp' => 60, 'gold' => 25, 'items' => ['synthetic-reward-item']], $record['rewards_schema']);
+    $this->assertSame(
+      ['completed_quests' => [StorylineQuestRecordBuilder::scopedQuestId('synthetic-story', 'prep')]],
+      $record['prerequisites'],
+    );
   }
 
 }

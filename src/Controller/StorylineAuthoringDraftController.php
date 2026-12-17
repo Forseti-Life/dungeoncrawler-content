@@ -122,6 +122,61 @@ class StorylineAuthoringDraftController extends ControllerBase {
     }
   }
 
+  public function renameIdentity(string $draft_id, Request $request): JsonResponse {
+    if ($csrf = $this->validateCsrf($request)) {
+      return $csrf;
+    }
+    try {
+      $body = $this->decodeBody($request);
+      if (!is_int($body['expected_revision'] ?? NULL)) {
+        throw new \InvalidArgumentException('expected_revision_required');
+      }
+      $kind = trim((string) ($body['kind'] ?? ''));
+      $old_id = trim((string) ($body['old_id'] ?? ''));
+      $new_id = trim((string) ($body['new_id'] ?? ''));
+      if ($kind === '' || $old_id === '' || $new_id === '') {
+        throw new \InvalidArgumentException('storyline_draft_identity_rename_required');
+      }
+      return new JsonResponse(['data' => $this->drafts->renameDraftIdentifier(
+        $draft_id,
+        (int) $body['expected_revision'],
+        $kind,
+        $old_id,
+        $new_id,
+      )]);
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  public function resolveIdentityRemoval(string $draft_id, Request $request): JsonResponse {
+    if ($csrf = $this->validateCsrf($request)) {
+      return $csrf;
+    }
+    try {
+      $body = $this->decodeBody($request);
+      if (!is_int($body['expected_revision'] ?? NULL)) {
+        throw new \InvalidArgumentException('expected_revision_required');
+      }
+      $kind = trim((string) ($body['kind'] ?? ''));
+      $id_value = trim((string) ($body['id'] ?? ''));
+      if ($kind === '' || $id_value === '') {
+        throw new \InvalidArgumentException('storyline_draft_identity_removal_required');
+      }
+      return new JsonResponse(['data' => $this->drafts->resolveDraftIdentityRemoval(
+        $draft_id,
+        (int) $body['expected_revision'],
+        $kind,
+        $id_value,
+        trim((string) ($body['mode'] ?? '')),
+      )]);
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
   public function deleteDraft(string $draft_id, Request $request): JsonResponse {
     if ($csrf = $this->validateCsrf($request)) {
       return $csrf;

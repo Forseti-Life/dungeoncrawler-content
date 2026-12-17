@@ -54,6 +54,7 @@ class StorylineAuthoringDraftService {
     'storyline_image' => 'image_editor',
     'storyline_dependencies' => 'draft_operation',
     'world_placement' => 'world_editor',
+    'id_integrity' => 'draft_operation',
   ];
   /**
    * Findings whose fix differs from the rest of their stage.
@@ -77,6 +78,11 @@ class StorylineAuthoringDraftService {
     'DCV_STORYLINE_ENTRY_CHAPTER_UNKNOWN' => 'draft_operation',
     'DCV_STORYLINE_ENTRY_SCENE_CHAPTER_MISMATCH' => 'draft_operation',
     'DCV_STORYLINE_ENTRY_LOCATION_CHAPTER_MISMATCH' => 'draft_operation',
+    'draft_id_malformed' => 'draft_operation',
+    'draft_id_reserved_word' => 'draft_operation',
+    'draft_id_tombstoned' => 'draft_operation',
+    'draft_id_duplicate' => 'draft_operation',
+    'orphan_reference' => 'draft_operation',
   ];
   /**
    * Library roles whose characters hand out work to the party.
@@ -154,6 +160,7 @@ class StorylineAuthoringDraftService {
     protected ?ActorDefinitionMirror $actorMirror = NULL,
     protected ?StateInterface $state = NULL,
     protected ?ObjectImageValidationService $imageValidation = NULL,
+    protected ?StorylineDraftIdIntegrityService $idIntegrity = NULL,
   ) {}
 
   /**
@@ -1701,6 +1708,7 @@ class StorylineAuthoringDraftService {
       'warnings' => array_column($image_findings, 'message'),
       'findings' => $image_findings,
     ];
+    $stages['id_integrity'] = $this->idIntegrityStage($draft['payload'] ?? []);
     $stage_summaries = [];
     $blocking_errors = [];
     $warnings = array_values(array_filter((array) ($validation['warnings'] ?? []), static fn($warning): bool => is_string($warning) && trim($warning) !== ''));
@@ -1728,8 +1736,7 @@ class StorylineAuthoringDraftService {
           static fn(array $entry): bool => ($pending_stage[$entry['message'] ?? ''] ?? '') === (string) $stage_key,
         ));
       }
-      if (!in_array((string) $stage_key, self::BLOCKING_VALIDATION_STAGES, TRUE)
-        && !($profile === 'publication' && array_key_exists($stage_key, $validation['stages']))) {
+      if (!self::stageIsBlocking((string) $stage_key, $profile, (array) $validation['stages'])) {
         $stage_warnings = array_values(array_unique(array_merge($stage_warnings, $errors)));
         $errors = [];
       }
@@ -1783,6 +1790,31 @@ class StorylineAuthoringDraftService {
       'definition' => $definition,
     ];
     return $validation;
+  }
+
+  /**
+   * Builds the identifier-integrity validation stage for one draft payload.
+   */
+  protected function idIntegrityStage(array $payload): array {
+    $findings = $this->idIntegrity?->findings($payload) ?? [];
+    return [
+      'valid' => $findings === [],
+      'errors' => array_column($findings, 'message'),
+      'warnings' => [],
+      'findings' => $findings,
+    ];
+  }
+
+  /**
+   * Determines whether errors in one validation stage block the current profile.
+   */
+  protected static function stageIsBlocking(string $stage_key, string $profile, array $validated_stages): bool {
+    if (in_array($stage_key, self::BLOCKING_VALIDATION_STAGES, TRUE)) {
+      return TRUE;
+    }
+    $publication_blocking = $profile === 'publication'
+      && (array_key_exists($stage_key, $validated_stages) || $stage_key === 'id_integrity');
+    return $publication_blocking;
   }
 
   /**
@@ -4443,6 +4475,140 @@ class StorylineAuthoringDraftService {
     $saved = $this->getDraft($draft_id);
     $saved['current_state'] = $this->persistedDraftStatus($draft_id);
     return $saved;
+  }
+
+  /**
+   * Atomically renames one draft identity and rewrites its referrers.
+   */
+  public function renameDraftIdentifier(
+    string $draft_id,
+    int $expected_revision,
+    string $kind,
+    string $old_id,
+    string $new_id,
+  ): array {
+    $integrity = $this->requireIdIntegrity();
+    $draft = $this->getDraft($draft_id);
+    $this->assertEditableRevision($draft, $expected_revision);
+    $kind = trim($kind);
+    $old_id = trim($old_id);
+    $new_id = trim($new_id);
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    if (!$integrity->identityExists($payload, $kind, $old_id)) {
+      throw new \OutOfBoundsException('storyline_draft_identifier_missing');
+    }
+    $new_findings = $integrity->identifierFindings($kind, $new_id, $payload);
+    if ($new_findings !== []) {
+      throw new StorylineDraftValidationException(
+        'storyline_draft_identifier_invalid',
+        $new_findings,
+      );
+    }
+    try {
+      $renamed = $integrity->renameReferences($payload, $kind, $old_id, $new_id);
+    }
+    catch (\InvalidArgumentException $exception) {
+      throw new \InvalidArgumentException($exception->getMessage());
+    }
+    $trial = $renamed['payload'];
+    $conflicts = array_values(array_filter(
+      $integrity->findings($trial),
+      static fn(array $finding): bool => ($finding['code'] ?? '') === 'draft_id_duplicate'
+        && ($finding['entity_type'] ?? '') === $kind
+        && ($finding['entity_id'] ?? '') === $new_id,
+    ));
+    if ($conflicts !== []) {
+      throw new StorylineDraftValidationException(
+        'storyline_draft_identifier_duplicate',
+        $conflicts,
+      );
+    }
+    if ($integrity->referrers($trial, $kind, $old_id) !== []
+      || !$integrity->identityExists($trial, $kind, $new_id)) {
+      throw new \DomainException('storyline_draft_rename_unreconciled_referrers');
+    }
+    $saved = $this->saveDraft($draft_id, $expected_revision, $trial);
+    return [
+      'draft' => $saved,
+      'renamed' => ['kind' => $kind, 'old_id' => $old_id, 'new_id' => $new_id],
+      'referrers' => (int) $renamed['referrers'],
+      'references_rewritten' => (int) $renamed['references_rewritten'],
+    ];
+  }
+
+  /**
+   * Deletes one draft identity, or unlinks its referrers explicitly.
+   */
+  public function resolveDraftIdentityRemoval(
+    string $draft_id,
+    int $expected_revision,
+    string $kind,
+    string $id_value,
+    string $mode = '',
+  ): array {
+    $integrity = $this->requireIdIntegrity();
+    $draft = $this->getDraft($draft_id);
+    $this->assertEditableRevision($draft, $expected_revision);
+    $kind = trim($kind);
+    $id_value = trim($id_value);
+    $mode = trim($mode);
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    if (!$integrity->identityExists($payload, $kind, $id_value)) {
+      throw new \OutOfBoundsException('storyline_draft_identifier_missing');
+    }
+    $referrers = $integrity->referrers($payload, $kind, $id_value);
+    $allowed = ['', 'unlink_and_delete', 'unlink_and_keep'];
+    if (!in_array($mode, $allowed, TRUE)) {
+      throw new \InvalidArgumentException('storyline_draft_removal_mode_invalid');
+    }
+    if ($referrers !== [] && $mode === '') {
+      throw new \DomainException('storyline_draft_delete_requires_unlink_resolution');
+    }
+    if ($mode === 'unlink_and_keep') {
+      $payload = $integrity->removeReferences($payload, $kind, $id_value);
+    }
+    else {
+      $nested = $integrity->nestedIdentities($payload, $kind, $id_value);
+      $payload = $integrity->removeIdentity($payload, $kind, $id_value);
+      $payload = $integrity->addTombstone($payload, $kind, $id_value);
+      foreach ($nested as $child) {
+        $payload = $integrity->addTombstone($payload, $child['kind'], $child['id']);
+      }
+    }
+    $saved = $this->saveDraft($draft_id, $expected_revision, $payload);
+    return [
+      'draft' => $saved,
+      'removed' => [
+        'kind' => $kind,
+        'id' => $id_value,
+        'mode' => $mode !== '' ? $mode : 'delete',
+      ],
+      'referrers_unlinked' => count($referrers),
+      'tombstones' => $integrity->tombstones($saved['payload'] ?? []),
+      'findings' => $integrity->findings($saved['payload'] ?? []),
+    ];
+  }
+
+  /**
+   * Rejects mutations on drafts that are no longer at the expected revision.
+   */
+  private function assertEditableRevision(array $draft, int $expected_revision): void {
+    if (($draft['status'] ?? '') !== 'editing') {
+      throw new \DomainException('storyline_draft_not_editable');
+    }
+    if ($expected_revision !== (int) ($draft['revision'] ?? 0)) {
+      throw new \DomainException('storyline_draft_revision_conflict');
+    }
+  }
+
+  /**
+   * Returns the required identifier integrity service or fails loudly.
+   */
+  private function requireIdIntegrity(): StorylineDraftIdIntegrityService {
+    if ($this->idIntegrity === NULL) {
+      throw new \LogicException('storyline_draft_id_integrity_unavailable');
+    }
+    return $this->idIntegrity;
   }
 
   /**
@@ -7941,6 +8107,8 @@ class StorylineAuthoringDraftService {
     if (!is_array($flow)) {
       return $payload;
     }
+    $payload = $this->migrateReservedTaskIdentifier($payload);
+    $flow = $payload['process_flow'];
     $has_legacy_objectives = array_key_exists(
       'objective_completion_criteria', $flow);
     $has_objectives = array_key_exists('objectives', $flow);
@@ -8433,6 +8601,81 @@ class StorylineAuthoringDraftService {
     }
     $payload['process_flow'] = $next_flow;
     $payload['schema_version'] = 'journal-model-v1';
+    return $payload;
+  }
+
+  /**
+   * Rewrites the reserved legacy task ID "available" to "task-available".
+   *
+   * Only task identifiers and references to them change; task status
+   * "available" and every other use of the word stay untouched.
+   */
+  private function migrateReservedTaskIdentifier(array $payload): array {
+    $tasks = $payload['process_flow']['tasks'] ?? NULL;
+    if (!is_array($tasks)) {
+      return $payload;
+    }
+    $legacy = FALSE;
+    foreach ($tasks as $task) {
+      if (is_array($task) && trim((string) ($task['task_id'] ?? '')) === 'available') {
+        $legacy = TRUE;
+        break;
+      }
+    }
+    if (!$legacy) {
+      return $payload;
+    }
+    $rewrite_value = static function (mixed $value): mixed {
+      if (is_array($value)) {
+        return array_map(
+          static fn(mixed $item): mixed => $item === 'available'
+            ? 'task-available'
+            : $item,
+          $value,
+        );
+      }
+      if (!is_string($value)) {
+        return $value;
+      }
+      $parts = explode(',', $value);
+      foreach ($parts as $index => $part) {
+        if (trim($part) === 'available') {
+          $parts[$index] = str_replace('available', 'task-available', $part);
+        }
+      }
+      return implode(',', $parts);
+    };
+    $task_keys = [
+      'task_id',
+      'source_task_id',
+      'target_task_id',
+      'unlocks_after',
+      'unlocks_to',
+      'quest_id',
+    ];
+    $rewrite = static function (mixed $value) use (&$rewrite, $task_keys, $rewrite_value): mixed {
+      if (!is_array($value)) {
+        return $value;
+      }
+      foreach ($task_keys as $key) {
+        if (array_key_exists($key, $value)) {
+          $value[$key] = $rewrite_value($value[$key]);
+        }
+      }
+      if (($value['target_type'] ?? '') === 'task' && array_key_exists('target_id', $value)) {
+        $value['target_id'] = $rewrite_value($value['target_id']);
+      }
+      if (($value['subject_type'] ?? '') === 'task' && array_key_exists('subject_id', $value)) {
+        $value['subject_id'] = $rewrite_value($value['subject_id']);
+      }
+      foreach ($value as $key => $child) {
+        if (is_array($child)) {
+          $value[$key] = $rewrite($child);
+        }
+      }
+      return $value;
+    };
+    $payload = $rewrite($payload);
     return $payload;
   }
 

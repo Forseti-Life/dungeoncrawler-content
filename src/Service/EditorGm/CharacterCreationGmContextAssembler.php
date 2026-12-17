@@ -47,7 +47,7 @@ final class CharacterCreationGmContextAssembler implements EditorGmContextAssemb
       $tools['families'] = $families;
       $tools['tool_count'] = $tool_count;
     }
-    return [
+    $snapshot = [
       'tool_id' => CharacterCreationGmSurface::ID,
       'draft' => ['draft_id' => $draft['draft_id'], 'revision' => $draft['revision']],
       'character' => $draft['payload'],
@@ -99,6 +99,11 @@ final class CharacterCreationGmContextAssembler implements EditorGmContextAssemb
       ],
       'tools' => $tools,
     ];
+    $delegated = $context->delegatedContext();
+    if ($delegated !== []) {
+      $snapshot['delegated_context'] = $delegated;
+    }
+    return $snapshot;
   }
 
 }

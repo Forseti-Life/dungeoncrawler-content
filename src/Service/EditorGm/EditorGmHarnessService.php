@@ -8,6 +8,7 @@ use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessInterface;
 use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessManagementService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
+use Drupal\dungeoncrawler_content\Service\CharacterCreationService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -67,6 +68,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
   private array $surfaces = [];
   private LoggerInterface $logger;
   protected AgentHarnessManagementService $harnessManagement;
+  private ?CharacterCreationService $characterCreation;
 
   /**
    * @param iterable<\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmSurfaceInterface> $surfaces
@@ -78,9 +80,11 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     protected ?AIApiService $ai = NULL,
     ?LoggerChannelFactoryInterface $loggerFactory = NULL,
     ?AgentHarnessManagementService $harnessManagement = NULL,
+    ?CharacterCreationService $characterCreation = NULL,
   ) {
     $this->logger = $loggerFactory?->get('dungeoncrawler_content') ?? new NullLogger();
     $this->harnessManagement = $harnessManagement ?? new AgentHarnessManagementService($this->ai);
+    $this->characterCreation = $characterCreation;
     foreach ($surfaces as $surface) {
       if (!$surface instanceof EditorGmSurfaceInterface) {
         throw new \LogicException('editor_gm_surface_invalid');
@@ -763,6 +767,20 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $author_message,
       );
     }
+    if ($surface->id() === CharacterCreationGmSurface::ID && !empty($scope['delegated_authorization'])) {
+      return $this->executeTool(
+        $surface,
+        $draft_id,
+        $profile,
+        $definition->name,
+        $intent['arguments'],
+        $dry_run,
+        $intent['reasoning'],
+        $scope,
+        array_values((array) ($intent['next_steps'] ?? [])),
+        $author_message,
+      );
+    }
     if (
       $surface->id() === RoomEditorGmSurface::ID
       && $definition->mutating
@@ -1168,7 +1186,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     }
     $parents = $room_context->roomEditor->parentDungeons($room_context->roomId());
     if (count($parents) !== 1) {
-      throw new DomainException('district_navigation_parent_ambiguous');
+      throw new \DomainException('district_navigation_parent_ambiguous');
     }
     $dungeon_surface = $this->surface(DungeonEditorGmSurface::ID);
     $dungeon_draft = $room_context->roomEditor->parentDungeonDraft($room_context->roomId());
@@ -1187,7 +1205,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         && ($placement['room']['room_type'] ?? '') !== 'street',
     ))[0] ?? NULL;
     if (!is_array($street) || !is_array($first_room)) {
-      throw new DomainException('district_navigation_endpoints_unresolved');
+      throw new \DomainException('district_navigation_endpoints_unresolved');
     }
     return $this->executeTool(
       $dungeon_surface,
@@ -2215,6 +2233,184 @@ class EditorGmHarnessService implements AgentHarnessInterface {
   }
 
   /**
+   * Delegates actor generation to Character GM, then placement to Room GM.
+   */
+  private function executeCharacterEditorDelegation(
+    EditorGmSurfaceInterface $source_surface,
+    ?string $draft_id,
+    string $profile,
+    array $arguments,
+    array $scope,
+    bool $dry_run,
+    string $author_message,
+    array $prior_tool_calls = [],
+  ): array {
+    if ($source_surface->id() !== DungeonEditorGmSurface::ID) {
+      throw new \LogicException('character_editor_delegation_requires_dungeon_surface');
+    }
+    if ($this->characterCreation === NULL) {
+      throw new \LogicException('character_editor_delegation_unavailable');
+    }
+    $task = EditorGmToolContext::requireString($arguments, 'task');
+    $name = EditorGmToolContext::requireString($arguments, 'name');
+    $ancestry = trim((string) ($arguments['ancestry'] ?? 'human'));
+    $room_id = trim((string) ($arguments['room_id'] ?? ''));
+    $source_context = $this->createContext($source_surface, $draft_id, $profile, $scope);
+    $model = DungeonEditorGmToolContext::of($source_context)->model();
+    if ($room_id === '') {
+      $entrance = array_values(array_filter(
+        (array) ($model['placements'] ?? []),
+        static fn(array $placement): bool => !empty($placement['is_level_entrance']),
+      ))[0] ?? [];
+      $room_id = (string) ($entrance['room_id'] ?? '');
+    }
+    if ($room_id === '') {
+      throw new \DomainException('character_editor_delegation_room_unresolved');
+    }
+    $target_placement = array_values(array_filter(
+      (array) ($model['placements'] ?? []),
+      static fn(array $placement): bool => ($placement['room_id'] ?? '') === $room_id,
+    ))[0] ?? NULL;
+    $mud_hexes = array_values(array_filter(
+      (array) ($target_placement['room']['hexes'] ?? []),
+      static fn(array $hex): bool => ($hex['terrain_type'] ?? '') === 'mud',
+    ));
+    usort($mud_hexes, static fn(array $a, array $b): int => [
+      abs((int) ($a['q'] ?? 0)),
+      abs((int) ($a['r'] ?? 0)),
+      (int) ($a['q'] ?? 0),
+      (int) ($a['r'] ?? 0),
+    ] <=> [
+      abs((int) ($b['q'] ?? 0)),
+      abs((int) ($b['r'] ?? 0)),
+      (int) ($b['q'] ?? 0),
+      (int) ($b['r'] ?? 0),
+    ]);
+    if ($mud_hexes === []) {
+      throw new \DomainException('character_editor_delegation_mud_hex_unresolved');
+    }
+    $target_hex = [
+      'q' => (int) $mud_hexes[0]['q'],
+      'r' => (int) $mud_hexes[0]['r'],
+      'terrain_type' => 'mud',
+    ];
+    $story_briefs = [];
+    if ($source_surface->registry()->has('load_story_brief')) {
+      $story = $this->executeTool(
+        $source_surface,
+        $draft_id,
+        $profile,
+        'load_story_brief',
+        [],
+        FALSE,
+        'Load the full storyline context required by the Character and Room agents.',
+        $scope,
+        [],
+        $task,
+        $prior_tool_calls,
+      );
+      $story_briefs = (array) ($story['tool_result'] ?? []);
+      $prior_tool_calls = array_values((array) ($story['tool_calls'] ?? $prior_tool_calls));
+    }
+    $district_snapshot = $source_surface->assembler()->assemble($source_context);
+    $delegated_context = [
+      'original_author_request' => $task,
+      'source_surface' => $source_surface->id(),
+      'district' => $district_snapshot,
+      'storylines' => $story_briefs,
+      'placement_target' => [
+        'room_id' => $room_id,
+        'placement_id' => (string) ($target_placement['placement_id'] ?? ''),
+        'room_local_hex' => $target_hex,
+      ],
+      'actor_request' => [
+        'name' => $name,
+        'ancestry' => $ancestry,
+        'presentation' => 'alone and crying',
+      ],
+    ];
+    if ($dry_run) {
+      return $this->envelope(
+        $source_surface,
+        'editor_intent_proposal',
+        $source_surface->assembler()->assemble($source_context),
+        [
+          'tool' => 'delegate_character_editor_task',
+          'dry_run' => TRUE,
+          'would_mutate' => TRUE,
+          'name' => $name,
+          'ancestry' => $ancestry,
+          'room_id' => $room_id,
+          'task' => $task,
+        ],
+        $source_context->validation(),
+      );
+    }
+
+    $character_id = $this->characterCreation->resumeRecentCharacter($name, $ancestry, 'rogue')
+      ?? $this->characterCreation->createCharacter($name, $ancestry, 'rogue');
+    $actor_id = trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($name)), '-') . '-' . $character_id;
+    $actor_id = substr($actor_id, 0, 100);
+    $delegated_context['actor_definition'] = ['id' => $actor_id];
+    $character = $this->handle(
+      CharacterCreationGmSurface::ID,
+      (string) $character_id,
+      [
+        'schema_version' => self::REQUEST_CONTRACT_VERSION,
+        'tool_context' => [
+          'tool_id' => CharacterCreationGmSurface::ID,
+          'draft_id' => (string) $character_id,
+          'validation_profile' => 'editing',
+        ],
+        'intent' => [
+          'type' => 'natural_language',
+          'utterance' => 'Complete the actor requested by the delegated District Editor context and prepare it for room placement.',
+          'author_message' => $task,
+        ],
+        'options' => ['dry_run' => FALSE],
+      ],
+      [
+        'delegated_authorization' => TRUE,
+        'delegated_from_surface' => DungeonEditorGmSurface::ID,
+        'delegated_context' => $delegated_context,
+      ],
+    );
+    $actor_id = (string) ($character['tool_result']['actor_definition_id'] ?? $actor_id);
+    $actor_version = (string) ($character['tool_result']['actor_definition_version'] ?? '');
+    if ($actor_version === '') {
+      throw new \LogicException('character_editor_delegation_definition_missing');
+    }
+
+    $room_task = sprintf(
+      'Publish a room edit placing canonical actor %s version %s exactly once at room-local hex (%d, %d) in %s; that hex is the selected mud terrain. If an older version of this exact actor is already present, repin or replace it and keep exactly one. Original request: %s Do not place a party, generic kobold, or extra actors.',
+      $actor_id,
+      $actor_version,
+      $target_hex['q'],
+      $target_hex['r'],
+      $room_id,
+      $task,
+    );
+    $room = $this->executeRoomEditorDelegation(
+      $source_surface,
+      $draft_id,
+      $profile,
+      [
+        'room_id' => $room_id,
+        'name' => (string) ($model['placements'][0]['room_name'] ?? 'District Ground'),
+        'task' => $room_task,
+      ],
+      ['delegated_authorization' => TRUE] + $scope,
+      $author_message,
+      array_values((array) ($character['tool_calls'] ?? $prior_tool_calls)),
+      FALSE,
+    );
+    $room['tool_result']['character_result'] = $character['tool_result'] ?? [];
+    $room['tool_result']['actor_definition_id'] = $actor_id;
+    $room['tool_result']['actor_definition_version'] = $actor_version;
+    return $room;
+  }
+
+  /**
    * Delegates one authorized room task to the Room Editor GM authority.
    */
   private function executeRoomEditorDelegation(
@@ -2380,7 +2576,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       $validation = $room_context->validation();
       if (($room_draft['status'] ?? '') === 'active'
         && !($validation['valid'] ?? $validation['is_valid'] ?? FALSE)) {
-        throw new DomainException('delegated_room_publication_validation_failed:' . $room_id);
+        throw new \DomainException('delegated_room_publication_validation_failed:' . $room_id);
       }
       if (($validation['valid'] ?? $validation['is_valid'] ?? FALSE) === TRUE
         && ($room_draft['status'] ?? '') === 'active') {
@@ -2415,10 +2611,51 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $already_placed = array_filter(
           (array) ($fresh_dungeon['placements'] ?? []),
           static fn(array $placement): bool => ($placement['room_id'] ?? '') === $room_id,
-        ) !== [];
+        );
         $is_district = ($fresh_dungeon['kind'] ?? 'dungeon') === 'district';
         $street_placement_id = $is_district ? $this->districtStreetPlacementId($fresh_dungeon) : '';
         $anchor_room_id = $this->delegatedAnchorRoomId($fresh_source, $task);
+        $published_version_id = (string) (
+          $room_seed_context->roomEditor->publishedRoomVersionId($room_id) ?? ''
+        );
+        if ($already_placed !== [] && $published_version_id !== '') {
+          $retargets = array_values(array_filter(
+            $already_placed,
+            static fn(array $placement): bool => ($placement['version_id'] ?? '') !== $published_version_id,
+          ));
+          if ($retargets !== []) {
+            $repin = $this->executeTool(
+              $source_surface,
+              $draft_id,
+              $profile,
+              'apply_dungeon_commands',
+              [
+                'expected_revision' => (int) ($fresh_dungeon['revision'] ?? 0),
+                'commands' => array_map(
+                  fn(array $placement): array => [
+                    'type' => 'retarget_room_placement',
+                    'payload' => [
+                      'placement_id' => (string) $placement['placement_id'],
+                      'version_id' => $published_version_id,
+                    ],
+                  ],
+                  $retargets,
+                ),
+              ],
+              FALSE,
+              'Repin the district to the room version published with the delegated actor.',
+              ['delegated_authorization' => TRUE],
+              [],
+              '',
+              $tool_calls,
+            );
+            $tool_calls = array_values((array) ($repin['tool_calls'] ?? $tool_calls));
+            $child_result['dungeon_repin'] = $repin['tool_result'] ?? [];
+            $fresh_source = $this->createContext($source_surface, $draft_id, $profile, []);
+            $fresh_dungeon = DungeonEditorGmToolContext::of($fresh_source)->model();
+          }
+        }
+        $already_placed = $already_placed !== [];
         if (!$already_placed && (array) ($fresh_dungeon['placements'] ?? []) === []) {
           $base_revision = (int) ($fresh_dungeon['revision'] ?? 0);
           $placement_plan = $this->executeTool(
@@ -2774,6 +3011,18 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     bool $apply_character_plan = FALSE,
     bool $require_approval = FALSE,
   ): array {
+    if ($tool_name === 'delegate_character_editor_task') {
+      return $this->executeCharacterEditorDelegation(
+        $surface,
+        $draft_id,
+        $profile,
+        $arguments,
+        $scope,
+        $dry_run,
+        $utterance,
+        $prior_tool_calls,
+      );
+    }
     if ($tool_name === 'delegate_room_editor_task') {
       return $this->executeRoomEditorDelegation(
         $surface,

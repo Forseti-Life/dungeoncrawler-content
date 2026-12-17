@@ -457,6 +457,213 @@ final class StorylineDraftIdIntegrityService {
   }
 
   /**
+   * Reports whether one identity is declared in the payload.
+   */
+  public function identityExists(array $payload, string $kind, string $id_value): bool {
+    $kind = trim($kind);
+    $id_value = trim($id_value);
+    if (!isset(self::IDENTITY_FIELDS[$kind]) || $id_value === '') {
+      return FALSE;
+    }
+    foreach ($this->identityRows($payload) as $row) {
+      if ($row['kind'] === $kind && $row['id'] === $id_value) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Child identities removed together with their owning task.
+   *
+   * @return array<int, array{kind: string, id: string}>
+   */
+  public function nestedIdentities(array $payload, string $kind, string $id_value): array {
+    if (trim($kind) !== 'task') {
+      return [];
+    }
+    $id_value = trim($id_value);
+    $nested = [];
+    foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $task) {
+      if (!is_array($task) || (string) ($task['task_id'] ?? '') !== $id_value) {
+        continue;
+      }
+      $goal_id = trim((string) ($task['goal']['goal_id'] ?? ''));
+      if ($goal_id !== '') {
+        $nested[] = ['kind' => 'goal', 'id' => $goal_id];
+      }
+      foreach ((array) ($task['approaches'] ?? []) as $approach) {
+        $approach_id = is_array($approach)
+          ? trim((string) ($approach['approach_id'] ?? ''))
+          : '';
+        if ($approach_id !== '') {
+          $nested[] = ['kind' => 'approach', 'id' => $approach_id];
+        }
+      }
+      break;
+    }
+    return $nested;
+  }
+
+  /**
+   * Removes one identity declaration from its owning collection.
+   */
+  public function removeIdentity(array $payload, string $kind, string $id_value): array {
+    $kind = trim($kind);
+    $id_value = trim($id_value);
+    if (!isset(self::IDENTITY_FIELDS[$kind]) || $id_value === '') {
+      throw new \InvalidArgumentException('storyline_draft_id_kind_invalid:' . $kind);
+    }
+    if ($kind === 'chapter') {
+      return $this->stripReferences($payload, $kind, $id_value);
+    }
+    $nested = $this->nestedIdentities($payload, $kind, $id_value);
+    $process_flow = &$payload['process_flow'];
+    if (!is_array($process_flow)) {
+      return $payload;
+    }
+    if ($kind === 'task') {
+      if (isset($process_flow['tasks']) && is_array($process_flow['tasks'])) {
+        $process_flow['tasks'] = array_values(array_filter(
+          $process_flow['tasks'],
+          static fn(mixed $task): bool => !is_array($task)
+            || (string) ($task['task_id'] ?? '') !== $id_value,
+        ));
+      }
+    }
+    elseif ($kind === 'objective') {
+      foreach (['objectives', 'objective_completion_criteria'] as $list_key) {
+        if (!isset($process_flow[$list_key]) || !is_array($process_flow[$list_key])) {
+          continue;
+        }
+        $process_flow[$list_key] = array_values(array_filter(
+          $process_flow[$list_key],
+          static fn(mixed $objective): bool => !is_array($objective)
+            || (string) ($objective['objective_id'] ?? '') !== $id_value,
+        ));
+      }
+    }
+    elseif ($kind === 'approach') {
+      if (isset($process_flow['tasks']) && is_array($process_flow['tasks'])) {
+        foreach ($process_flow['tasks'] as &$task) {
+          if (!is_array($task) || !isset($task['approaches']) || !is_array($task['approaches'])) {
+            continue;
+          }
+          $task['approaches'] = array_values(array_filter(
+            $task['approaches'],
+            static fn(mixed $approach): bool => !is_array($approach)
+              || (string) ($approach['approach_id'] ?? '') !== $id_value,
+          ));
+        }
+        unset($task);
+      }
+    }
+    elseif ($kind === 'decision' || $kind === 'choice') {
+      $field = self::IDENTITY_FIELDS[$kind];
+      if (isset($process_flow['branch_choices']) && is_array($process_flow['branch_choices'])) {
+        $process_flow['branch_choices'] = array_values(array_filter(
+          $process_flow['branch_choices'],
+          static fn(mixed $choice): bool => !is_array($choice)
+            || (string) ($choice[$field] ?? '') !== $id_value,
+        ));
+      }
+    }
+    elseif ($kind === 'goal') {
+      if (isset($process_flow['tasks']) && is_array($process_flow['tasks'])) {
+        foreach ($process_flow['tasks'] as &$task) {
+          if (is_array($task) && ($task['goal']['goal_id'] ?? NULL) === $id_value) {
+            unset($task['goal']);
+          }
+        }
+        unset($task);
+      }
+    }
+    elseif ($kind === 'scene') {
+      if (isset($process_flow['journal_entries']) && is_array($process_flow['journal_entries'])) {
+        $process_flow['journal_entries'] = array_values(array_filter(
+          $process_flow['journal_entries'],
+          static fn(mixed $entry): bool => !is_array($entry)
+            || (string) ($entry['scene_id'] ?? '') !== $id_value,
+        ));
+      }
+    }
+    unset($process_flow);
+    $payload = $this->stripReferences($payload, $kind, $id_value);
+    foreach ($nested as $child) {
+      $payload = $this->stripReferences(
+        $payload,
+        $child['kind'],
+        $child['id'],
+      );
+    }
+    return $payload;
+  }
+
+  /**
+   * Removes every reference to one identity without deleting its row.
+   */
+  public function removeReferences(array $payload, string $kind, string $id_value): array {
+    $kind = trim($kind);
+    $id_value = trim($id_value);
+    if (!isset(self::IDENTITY_FIELDS[$kind]) || $id_value === '') {
+      throw new \InvalidArgumentException('storyline_draft_id_kind_invalid:' . $kind);
+    }
+    return $this->stripReferences($payload, $kind, $id_value, TRUE);
+  }
+
+  /**
+   * Blanks or drops every reference to one identity.
+   */
+  private function stripReferences(array $payload, string $kind, string $id_value, bool $keep_identities = FALSE): array {
+    $keep_paths = [];
+    if ($keep_identities) {
+      foreach ($this->references($payload) as $reference) {
+        if ($reference['identity']) {
+          $keep_paths[$reference['path']] = TRUE;
+        }
+      }
+    }
+    $walk = function (mixed &$value, string $path, string $key, ?array $parent) use (&$walk, $kind, $id_value, $keep_paths): void {
+      if (isset($keep_paths[$path])) {
+        return;
+      }
+      $target_kind = $this->referenceKind($key, $parent);
+      if ($target_kind === $kind && is_array($value) && array_is_list($value)) {
+        $kept = [];
+        foreach ($value as $child) {
+          if (is_string($child) && $child === $id_value) {
+            continue;
+          }
+          $kept[] = $child;
+        }
+        $value = array_values($kept);
+        return;
+      }
+      if ($target_kind === $kind && is_string($value) && $value === $id_value) {
+        $value = '';
+        return;
+      }
+      if (is_array($value)) {
+        foreach ($value as $child_key => &$child) {
+          $child_path = $path . '/' . $child_key;
+          $walk($child, $child_path, (string) $child_key, $value);
+        }
+        unset($child);
+      }
+    };
+    foreach (['process_flow', 'objects'] as $section) {
+      if (!isset($payload[$section]) || !is_array($payload[$section])) {
+        continue;
+      }
+      foreach ($payload[$section] as $key => &$child) {
+        $walk($child, '/' . $section . '/' . $key, (string) $key, $payload[$section]);
+      }
+      unset($child);
+    }
+    return $payload;
+  }
+
+  /**
    * Rewrites every matching reference value in one pass.
    */
   private function rewriteReferences(array $payload, string $kind, string $old_id, string $new_id, int &$rewritten): array {

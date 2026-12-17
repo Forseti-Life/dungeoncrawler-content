@@ -351,6 +351,24 @@
   color: rgba(255, 248, 230, 0.72);
   font-style: italic;
 }
+
+.editor-page__linked-create {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.1rem 0.5rem;
+  border: 1px dashed rgba(240, 200, 122, 0.75);
+  border-radius: 999px;
+  color: #f6d68a;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.editor-page__linked-create:hover,
+.editor-page__linked-create:focus-visible {
+  background: rgba(240, 200, 122, 0.14);
+  color: #fff4d6;
+}
 .editor-page__stage-findings,
 .editor-page__stage-checks {
   flex-basis: 100%;

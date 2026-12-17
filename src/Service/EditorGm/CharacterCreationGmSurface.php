@@ -6,6 +6,10 @@ use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Actor\ActorTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Character\CharacterDraftTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Character\CompleteDelegatedActorTool;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
+use Drupal\dungeoncrawler_content\Service\CharacterPortraitGenerationService;
+use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Character\CharacterCatalogTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Character\CharacterProgressionTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\ExplainValidationFindingsTool;
@@ -27,6 +31,9 @@ final class CharacterCreationGmSurface implements EditorGmSurfaceInterface {
     private readonly CanonicalDefinitionService $definitions,
     EditorGmIntentParser $intentParser,
     private readonly CharacterLevelingService $leveling,
+    ?CharacterPortraitGenerationService $portraitGeneration = NULL,
+    ?ActorDefinitionMirror $actorDefinitions = NULL,
+    ?AccountProxyInterface $currentUser = NULL,
   ) {
     $this->registry = new EditorGmToolRegistry([
       new CharacterDraftTool('get_character_draft'),
@@ -36,6 +43,9 @@ final class CharacterCreationGmSurface implements EditorGmSurfaceInterface {
       new CharacterDraftTool('plan_character_draft_updates'),
       new CharacterDraftTool('apply_character_draft_updates'),
       new CharacterDraftTool('autofill_character_draft'),
+      ...($portraitGeneration !== NULL && $actorDefinitions !== NULL && $currentUser !== NULL
+        ? [new CompleteDelegatedActorTool($portraitGeneration, $actorDefinitions, $currentUser)]
+        : []),
       new CharacterProgressionTool(
         $this->leveling,
         'get_character_progression_status'
@@ -85,7 +95,7 @@ final class CharacterCreationGmSurface implements EditorGmSurfaceInterface {
     if ($draft_id === NULL || !ctype_digit($draft_id) || (int) $draft_id <= 0) {
       throw new \InvalidArgumentException('A character draft ID is required.');
     }
-    return new CharacterCreationGmToolContext($draft_id, $profile, $this->definitions, $this->drafts);
+    return new CharacterCreationGmToolContext($draft_id, $profile, $this->definitions, $this->drafts, $scope);
   }
 
 }

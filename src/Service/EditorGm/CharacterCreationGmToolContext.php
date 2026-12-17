@@ -15,6 +15,7 @@ final class CharacterCreationGmToolContext extends EditorGmToolContext {
     string $profile,
     CanonicalDefinitionService $definitions,
     public readonly CharacterCreationGmService $drafts,
+    private readonly array $scope = [],
   ) {
     parent::__construct($draft_id, $profile, $definitions);
     // Ownership is established before conversation storage is accessed.
@@ -27,6 +28,11 @@ final class CharacterCreationGmToolContext extends EditorGmToolContext {
 
   public function draft(): array {
     return $this->draft;
+  }
+
+  public function delegatedContext(): array {
+    $context = $this->scope['delegated_context'] ?? [];
+    return is_array($context) ? $context : [];
   }
 
   public function validation(?string $profile = NULL): array {
