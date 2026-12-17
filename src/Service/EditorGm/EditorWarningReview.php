@@ -22,14 +22,15 @@ final class EditorWarningReview {
       }
       $message = is_array($finding) ? $finding['message'] : $finding;
       $identity = is_array($finding) ? $finding : ['message' => $message];
-      // Stage is presentation grouping, not part of the warning's identity,
-      // so decisions stored before stages existed stay matched.
-      unset($identity['stage']);
+      // Presentation keys are grouping/routing detail, not part of the
+      // warning's identity, so decisions stored before they existed stay matched.
+      unset($identity['stage'], $identity['path'], $identity['route'], $identity['actions'], $identity['object_ref'], $identity['entity_type'], $identity['entity_id']);
       $id = hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
       $rows[$id] = [
         'id' => $id,
         'message' => $message,
         'code' => is_array($finding) ? (string) ($finding['code'] ?? '') : '',
+        'path' => is_array($finding) ? (string) ($finding['path'] ?? '') : '',
         'accepted' => isset($accepted[$id]),
       ];
     }
@@ -49,7 +50,7 @@ final class EditorWarningReview {
       'warning_review_url' => $rows !== [] && self::isEditable($surface, $draft)
         ? Url::fromRoute('dungeoncrawler_content.editor_warning_review', ['surface' => $surface, 'draft_id' => $id])->toString()
         : NULL,
-      'first_open_warning' => $open_rows[array_key_first($open_rows)]['message'] ?? NULL,
+      'first_open_warning' => $open_rows === [] ? NULL : (string) reset($open_rows)['message'],
     ];
   }
 
