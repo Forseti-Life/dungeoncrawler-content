@@ -38,8 +38,22 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
       .filter((stage) => stage && !ownedStages.has(stage));
     const messages = [];
     stages.filter((stage) => (mapping[step] || []).includes(String(stage?.stage || ''))).forEach((stage) => {
-      (stage.errors || []).forEach((message) => messages.push({ severity: 'error', message }));
-      (stage.warnings || []).forEach((message) => messages.push({ severity: 'warning', message }));
+      const findingsByMessage = new Map();
+      (stage.findings || []).forEach((finding) => {
+        if (finding && typeof finding === 'object' && typeof finding.message === 'string') {
+          findingsByMessage.set(finding.message, finding);
+        }
+      });
+      (stage.errors || []).forEach((message) => messages.push({
+        severity: 'error',
+        message,
+        finding: findingsByMessage.get(String(message)) || null,
+      }));
+      (stage.warnings || []).forEach((message) => messages.push({
+        severity: 'warning',
+        message,
+        finding: findingsByMessage.get(String(message)) || null,
+      }));
     });
     const filtered = Number(step) === 3
       ? messages.filter(({ message }) => /institution/i.test(message))
@@ -449,6 +463,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         let draftLifecycle = '';
         let draftTemplateId = '';
         let draftDirty = false;
+        let draftMetadata = {};
         let draftCanEdit = false;
         let storylineLoading = false;
         let storylineWarningStatus = null;
@@ -589,6 +604,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           draftDirty = true;
           setDraftStatus(draftId ? `Unsaved changes (draft ${draftId.slice(0, 8)}, rev ${draftRevision})` : 'Unsaved changes');
           updateWarningAvailability();
+          refreshIdentityActionAvailability();
         }
 
         function setPublishStatus(text, state = 'idle') {
@@ -716,6 +732,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             button.disabled = busy;
           });
           updateWarningAvailability();
+          refreshIdentityActionAvailability();
         }
 
         function applyWorkActionButtons(progress) {
@@ -1278,6 +1295,71 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           return binding ? Number(binding.completion_percent || 0) : objectValidationPercent(kind, id);
         }
 
+        const identityFindingCodes = new Set([
+          'draft_id_malformed',
+          'draft_id_reserved_word',
+          'draft_id_duplicate',
+          'draft_id_tombstoned',
+        ]);
+
+        const identityRepairCollections = {
+          journal_entries: { kind: 'scene', field: 'scene_id' },
+          task_entries: { kind: 'task', field: 'task_id' },
+          approach_entries: { kind: 'approach', field: 'approach_id' },
+          branch_choice_entries: { kind: 'choice', field: 'choice_id' },
+          objective_entries: { kind: 'objective', field: 'objective_id' },
+          item_entries: { kind: 'item', field: 'item_id' },
+        };
+
+        function identityTombstones() {
+          const raw = Array.isArray(draftMetadata?.tombstones) ? draftMetadata.tombstones : [];
+          return raw
+            .filter((entry) => entry && typeof entry === 'object'
+              && String(entry.kind || '').trim() !== ''
+              && String(entry.id || '').trim() !== '')
+            .map((entry) => ({ kind: String(entry.kind).trim(), id: String(entry.id).trim() }));
+        }
+
+        function identityRepairBlockReason() {
+          if (!draftId) return 'Load or create a storyline draft first.';
+          if (!draftCanEdit) return 'Open the editable storyline working draft first.';
+          if (draftLifecycle !== 'editing') return 'Open the editing draft before changing identifiers.';
+          if (draftDirty) return 'Save the storyline changes before renaming or removing identifiers.';
+          if (assistantBusy) return 'Wait for the GM Agent to finish before changing identifiers.';
+          return '';
+        }
+
+        function refreshIdentityActionAvailability() {
+          if (!wizard) return;
+          const buttons = wizard.querySelectorAll('[data-row-rename-identity], [data-row-remove-identity], [data-section-identity-rename], [data-section-identity-remove]');
+          buttons.forEach((button) => {
+            const reason = identityRepairBlockReason();
+            button.disabled = reason !== '';
+            button.title = reason;
+          });
+        }
+
+        function makeIdentityActionButton(label, dataAttribute, value = '') {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn btn-secondary btn-sm';
+          button.setAttribute(dataAttribute, value);
+          button.textContent = label;
+          const reason = identityRepairBlockReason();
+          button.disabled = reason !== '';
+          button.title = reason;
+          return button;
+        }
+
+        function makeUnlockedActionButton(label, dataAttribute) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn btn-secondary btn-sm';
+          button.setAttribute(dataAttribute, '');
+          button.textContent = label;
+          return button;
+        }
+
         function renderSectionValidation(status) {
           for (let step = 1; step <= 9; step += 1) {
             const panel = wizard.querySelector(`[data-step-panel="${step}"]`);
@@ -1296,7 +1378,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             const heading = document.createElement('strong');
             heading.textContent = `${unique.length} validation ${unique.length === 1 ? 'finding' : 'findings'}`;
             const list = document.createElement('ul');
-            unique.forEach(({ severity, message }) => {
+            unique.forEach(({ severity, message, finding }) => {
               const item = document.createElement('li');
               item.className = `gm-storyline-wizard__section-validation-item gm-storyline-wizard__section-validation-item--${severity}`;
               const label = document.createElement('strong');
@@ -1320,6 +1402,31 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
                   item.append(document.createTextNode(' '), action);
                 }
               } else {
+                const code = String(finding?.code || '');
+                const kind = String(finding?.entity_type || '');
+                const entityId = String(finding?.entity_id || '');
+                if (identityFindingCodes.has(code) && kind && entityId) {
+                  const rename = makeIdentityActionButton('Rename…', 'data-section-identity-rename');
+                  rename.addEventListener('click', () => {
+                    renameDraftIdentity(kind, entityId, String(finding?.suggestion || ''));
+                  });
+                  const remove = makeIdentityActionButton('Remove…', 'data-section-identity-remove');
+                  remove.addEventListener('click', () => removeDraftIdentity(kind, entityId));
+                  item.append(document.createTextNode(' '), rename, document.createTextNode(' '), remove);
+                } else if (code === 'orphan_reference') {
+                  const pointer = String(finding?.path || '');
+                  const target = findPointerTarget(pointer);
+                  if (target) {
+                    const locate = makeUnlockedActionButton('Locate reference', 'data-section-orphan-locate');
+                    locate.addEventListener('click', () => locateReferenceTarget(pointer));
+                    item.append(document.createTextNode(' '), locate);
+                    if (isScalarPointer(pointer) && target.field) {
+                      const clear = makeUnlockedActionButton('Clear reference', 'data-section-orphan-clear');
+                      clear.addEventListener('click', () => clearOrphanReference(pointer));
+                      item.append(document.createTextNode(' '), clear);
+                    }
+                  }
+                }
                 const action = document.createElement('button');
                 action.type = 'button';
                 action.className = 'btn btn-secondary btn-sm';
@@ -1331,6 +1438,342 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             });
             section.append(heading, list);
           }
+          const tombstonePanel = wizard.querySelector('[data-step-panel="8"]');
+          const tombstoneSection = tombstonePanel?.querySelector(':scope > [data-section-validation]');
+          const tombstones = identityTombstones();
+          if (!tombstoneSection || !tombstones.length) return;
+          tombstoneSection.hidden = false;
+          const tombstoneHeading = document.createElement('strong');
+          tombstoneHeading.textContent = `${tombstones.length} tombstoned ${tombstones.length === 1 ? 'identifier' : 'identifiers'}`;
+          const tombstoneList = document.createElement('ul');
+          tombstoneList.dataset.identityTombstones = '';
+          tombstones.forEach((tombstone) => {
+            const item = document.createElement('li');
+            item.className = 'gm-storyline-wizard__section-validation-item';
+            item.textContent = `${tombstone.kind}: ${tombstone.id} was deleted and cannot be reused.`;
+            tombstoneList.appendChild(item);
+          });
+          tombstoneSection.append(tombstoneHeading, tombstoneList);
+        }
+
+        function pointerSegments(pointer) {
+          const clean = String(pointer || '').trim();
+          if (!clean.startsWith('/')) return [];
+          return clean.slice(1).split('/').map((segment) => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
+        }
+
+        function isScalarPointer(pointer) {
+          const segments = pointerSegments(pointer);
+          if (!segments.length) return false;
+          return !/^\d+$/.test(segments[segments.length - 1]);
+        }
+
+        function rowsForCollection(collection) {
+          return Array.from(wizard.querySelectorAll(`[data-rows="${collection}"] .gm-storyline-wizard__row`));
+        }
+
+        function rowField(row, field) {
+          if (!row || !field) return null;
+          return row.querySelector(`[data-col-field="${field}"]`);
+        }
+
+        function findPointerTarget(pointer) {
+          const segments = pointerSegments(pointer);
+          if (segments.length < 3) return null;
+          let row = null;
+          let field = '';
+          let collection = '';
+          if (segments[0] === 'process_flow' && segments[1] === 'journal_entries') {
+            collection = 'journal_entries';
+            row = rowsForCollection(collection)[Number(segments[2])] || null;
+            field = segments.length >= 4 ? segments[3] : '';
+          } else if (segments[0] === 'process_flow' && segments[1] === 'conflicts') {
+            collection = 'conflict_entries';
+            row = rowsForCollection(collection)[Number(segments[2])] || null;
+            field = segments.length >= 4 ? segments[3] : '';
+          } else if (segments[0] === 'process_flow' && segments[1] === 'tasks' && segments[3] === 'approaches') {
+            collection = 'approach_entries';
+            const taskRow = rowsForCollection('task_entries')[Number(segments[2])] || null;
+            const taskId = String(rowField(taskRow, 'task_id')?.value || '').trim();
+            const approachRows = rowsForCollection(collection);
+            const matching = taskId
+              ? approachRows.filter((candidate) => String(rowField(candidate, 'task_id')?.value || '').trim() === taskId)
+              : [];
+            row = matching[Number(segments[4])] || approachRows[Number(segments[4])] || null;
+            field = segments[5] || '';
+          } else if (segments[0] === 'process_flow' && segments[1] === 'tasks') {
+            collection = 'task_entries';
+            row = rowsForCollection(collection)[Number(segments[2])] || null;
+            field = segments.length >= 4 ? segments[3] : '';
+            if (field === 'goal' && segments[4] === 'goal_id') field = 'goal_id';
+          } else if (segments[0] === 'process_flow' && segments[1] === 'objectives') {
+            collection = 'objective_entries';
+            row = rowsForCollection(collection)[Number(segments[2])] || null;
+            field = segments.length >= 4 ? segments[3] : '';
+          } else if (segments[0] === 'process_flow' && segments[1] === 'branch_choices') {
+            collection = 'branch_choice_entries';
+            row = rowsForCollection(collection)[Number(segments[2])] || null;
+            field = segments.length >= 4 ? segments[3] : '';
+          } else if (segments[0] === 'objects' && segments[2] === 'generation_specs') {
+            const map = { items: 'item_entries', actors: 'actor_entries', rooms: 'room_entries', dungeons: 'dungeon_entries' };
+            collection = map[segments[1]] || '';
+            if (collection) {
+              row = rowsForCollection(collection)[Number(segments[3])] || null;
+              field = segments.length >= 5 ? segments[4] : '';
+            }
+          } else if (segments[0] === 'objects' && segments[1] === 'institutions') {
+            collection = 'institution_entries';
+            row = rowsForCollection(collection)[Number(segments[2])] || null;
+            field = segments.length >= 4 ? segments[3] : '';
+          }
+          if (!row) return null;
+          const nonNumeric = segments.filter((segment) => !/^\d+$/.test(segment));
+          const candidates = [field, nonNumeric[nonNumeric.length - 1], ...nonNumeric.slice().reverse()];
+          let resolved = null;
+          for (const candidate of candidates) {
+            if (!candidate) continue;
+            const found = rowField(row, candidate);
+            if (found) {
+              resolved = found;
+              break;
+            }
+          }
+          return { collection, row, field: resolved };
+        }
+
+        function locateReferenceTarget(pointer) {
+          const target = findPointerTarget(pointer);
+          if (!target) {
+            setDraftStatus(`Reference ${pointer} has no inline field in this builder.`);
+            return false;
+          }
+          const panel = target.row.closest('[data-step-panel]');
+          if (panel?.dataset.stepPanel) {
+            activateStep(panel.dataset.stepPanel);
+          }
+          const focusTarget = target.field || target.row;
+          if (typeof focusTarget.scrollIntoView === 'function') {
+            focusTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+          target.row.setAttribute('data-identity-located', '');
+          window.setTimeout(() => target.row.removeAttribute('data-identity-located'), 2000);
+          if (typeof focusTarget.focus === 'function') {
+            focusTarget.focus();
+          }
+          setDraftStatus(`Located reference ${pointer}.`);
+          return true;
+        }
+
+        function clearOrphanReference(pointer) {
+          const target = findPointerTarget(pointer);
+          if (!target || !isScalarPointer(pointer) || !target.field) {
+            setDraftStatus(`Reference ${pointer} cannot be cleared inline.`);
+            return false;
+          }
+          target.field.value = '';
+          markDraftDirty();
+          setDraftStatus(`Cleared reference ${pointer}; save the draft to remove the finding.`);
+          return true;
+        }
+
+        async function applySavedDraft(draft) {
+          if (!draft || typeof draft !== 'object') {
+            throw new Error('draft_payload_missing');
+          }
+          draftRevision = Number(draft.revision || 0);
+          viewedRevision = null;
+          draftCanEdit = draft.can_edit === true;
+          draftIsOwner = draft.is_owner === true;
+          draftLifecycle = String(draft.status || '');
+          draftTemplateId = String(draft.published_template_id || draft.source_template_id || '');
+          draftDirty = false;
+          applyDraftOwnershipState();
+          updateDraftUrl();
+          refreshStorylineImagePanel();
+          hydrateFromPayload(draft.payload || {});
+          renderCurrentState(draft.current_state, storylineStatusElements);
+          refreshPreview();
+          await refreshDraftPicker();
+          await refreshRevisionPicker();
+          return draft;
+        }
+
+        async function postIdentityRequest(templateKey, body) {
+          const template = String(draftsSettings[templateKey] || '').trim();
+          if (!template) {
+            throw new Error(`${templateKey} unavailable`);
+          }
+          if (!draftId) {
+            throw new Error('draft_id_missing');
+          }
+          const url = resolveDraftUrl(template, draftId);
+          if (!url) {
+            throw new Error(`${templateKey} URL unavailable`);
+          }
+          if (!csrfToken) {
+            csrfToken = await fetchCsrfToken();
+          }
+          const response = await fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': csrfToken,
+            },
+            body: JSON.stringify(body),
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            const error = new Error(payload?.error?.message || payload?.error?.code || `identity_${response.status}`);
+            error.status = response.status;
+            error.code = String(payload?.error?.code || '');
+            error.findings = Array.isArray(payload?.error?.findings) ? payload.error.findings : [];
+            throw error;
+          }
+          return payload?.data || {};
+        }
+
+        function identityErrorDetail(error) {
+          const findings = Array.isArray(error?.findings) ? error.findings : [];
+          const details = findings
+            .map((finding) => String(finding?.message || finding?.code || '').trim())
+            .filter(Boolean);
+          const message = String(error?.message || 'unknown error').trim();
+          if (!details.length) return message;
+          return details.includes(message) ? message : `${message} (${details.join('; ')})`;
+        }
+
+        async function renameDraftIdentity(kind, oldId, suggestion = '') {
+          const reason = identityRepairBlockReason();
+          if (reason) {
+            setDraftStatus(`Cannot rename identifier: ${reason}`);
+            return false;
+          }
+          const cleanKind = String(kind || '').trim();
+          const cleanOld = String(oldId || '').trim();
+          if (!cleanKind || !cleanOld) {
+            setDraftStatus('Enter an identifier before renaming it.');
+            return false;
+          }
+          const suggested = String(suggestion || '').trim() || cleanOld;
+          const entered = window.prompt(`New ${cleanKind} ID`, suggested);
+          if (entered === null) {
+            setDraftStatus('Identifier rename cancelled.');
+            return false;
+          }
+          const newId = String(entered).trim();
+          if (!newId) {
+            setDraftStatus('Identifier rename cancelled: enter a new identifier.');
+            return false;
+          }
+          if (newId === cleanOld) {
+            setDraftStatus('Identifier rename cancelled: the new identifier matches the current one.');
+            return false;
+          }
+          try {
+            setDraftStatus(`Renaming ${cleanKind} "${cleanOld}"…`);
+            const data = await postIdentityRequest('renameIdentityUrlTemplate', {
+              expected_revision: draftRevision,
+              kind: cleanKind,
+              old_id: cleanOld,
+              new_id: newId,
+            });
+            await applySavedDraft(data.draft);
+            const renamed = data.renamed && typeof data.renamed === 'object' ? data.renamed : {};
+            const finalNew = String(renamed.new_id || newId);
+            const referrers = Number(data.referrers || 0);
+            const rewritten = Number(data.references_rewritten || 0);
+            setDraftStatus(`Renamed ${cleanKind} "${cleanOld}" to "${finalNew}"; rewrote ${rewritten} references across ${referrers} referrers.`);
+            return true;
+          } catch (error) {
+            const detail = identityErrorDetail(error);
+            const conflictHint = error?.code === 'storyline_draft_revision_conflict'
+              ? ' Reload the draft before trying again.'
+              : '';
+            setDraftStatus(`Identifier rename failed: ${detail}.${conflictHint}`);
+            return false;
+          }
+        }
+
+        async function removeDraftIdentity(kind, id) {
+          const reason = identityRepairBlockReason();
+          if (reason) {
+            setDraftStatus(`Cannot remove identifier: ${reason}`);
+            return false;
+          }
+          const cleanKind = String(kind || '').trim();
+          const cleanId = String(id || '').trim();
+          if (!cleanKind || !cleanId) {
+            setDraftStatus('Enter an identifier before removing it.');
+            return false;
+          }
+          if (!window.confirm(`Remove ${cleanKind} "${cleanId}" from this draft? Deleted identifiers are tombstoned and cannot be reused.`)) {
+            setDraftStatus('Identifier removal cancelled.');
+            return false;
+          }
+          try {
+            setDraftStatus(`Removing ${cleanKind} "${cleanId}"…`);
+            let mode = '';
+            let data;
+            try {
+              data = await postIdentityRequest('removeIdentityUrlTemplate', {
+                expected_revision: draftRevision,
+                kind: cleanKind,
+                id: cleanId,
+                mode,
+              });
+            } catch (error) {
+              if (error?.code !== 'storyline_draft_delete_requires_unlink_resolution') {
+                throw error;
+              }
+              const choice = window.prompt('This identifier is still referenced. Type "delete" to unlink references and delete it, or "keep" to unlink references and keep it:', '');
+              if (choice === null) {
+                setDraftStatus('Identifier removal cancelled.');
+                return false;
+              }
+              const keyword = String(choice).trim().toLowerCase();
+              if (keyword === 'delete') {
+                mode = 'unlink_and_delete';
+              } else if (keyword === 'keep') {
+                mode = 'unlink_and_keep';
+              } else {
+                setDraftStatus('Identifier removal cancelled: no unlink resolution chosen.');
+                return false;
+              }
+              data = await postIdentityRequest('removeIdentityUrlTemplate', {
+                expected_revision: draftRevision,
+                kind: cleanKind,
+                id: cleanId,
+                mode,
+              });
+            }
+            await applySavedDraft(data.draft);
+            const removed = data.removed && typeof data.removed === 'object' ? data.removed : {};
+            const tombstones = Array.isArray(data.tombstones) ? data.tombstones : [];
+            const unlinked = Number(data.referrers_unlinked || 0);
+            const findings = Array.isArray(data.findings) ? data.findings : [];
+            const findingText = findings
+              .map((finding) => String(finding?.message || finding?.code || '').trim())
+              .filter(Boolean)
+              .join('; ');
+            const findingSuffix = findingText ? ` Immediate findings: ${findingText}` : '';
+            setDraftStatus(`Removed ${cleanKind} "${cleanId}" (${String(removed.mode || mode || 'deleted')}); unlinked ${unlinked} references; ${tombstones.length} tombstones.${findingSuffix}`);
+            return true;
+          } catch (error) {
+            const detail = identityErrorDetail(error);
+            const conflictHint = error?.code === 'storyline_draft_revision_conflict'
+              ? ' Reload the draft before trying again.'
+              : '';
+            setDraftStatus(`Identifier removal failed: ${detail}.${conflictHint}`);
+            return false;
+          }
+        }
+
+        function identityFieldTombstoneWarning(kind, value) {
+          const clean = String(value || '').trim();
+          if (!clean) return '';
+          const match = identityTombstones().find((tombstone) => tombstone.kind === kind && tombstone.id === clean);
+          return match ? `Identifier "${match.id}" (${match.kind}) was deleted from this draft and cannot be reused.` : '';
         }
 
         function renderWorldPlacementStatus(status) {
@@ -1439,7 +1882,25 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               duplicate.className = 'btn btn-secondary btn-sm';
               duplicate.setAttribute('data-row-duplicate', collection);
               duplicate.textContent = 'Duplicate';
-              remove.before(moveUp, moveDown, duplicate);
+              const identitySpec = identityRepairCollections[collection];
+              if (identitySpec) {
+                const rename = makeIdentityActionButton('Rename ID…', 'data-row-rename-identity', identitySpec.kind);
+                rename.dataset.rowIdentityCollection = collection;
+                const removeIdentity = makeIdentityActionButton('Remove ID…', 'data-row-remove-identity', identitySpec.kind);
+                removeIdentity.dataset.rowIdentityCollection = collection;
+                remove.before(moveUp, moveDown, duplicate, rename, removeIdentity);
+                const identityField = rowField(row, identitySpec.field);
+                if (identityField) {
+                  identityField.addEventListener('input', () => {
+                    const warning = identityFieldTombstoneWarning(identitySpec.kind, identityField.value);
+                    if (warning) {
+                      setDraftStatus(`Tombstone warning: ${warning}`);
+                    }
+                  });
+                }
+              } else {
+                remove.before(moveUp, moveDown, duplicate);
+              }
             }
           }
           if (row) {
@@ -1795,6 +2256,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             entry_introduction_path: get('storyline_entry_introduction_path') || 'direct',
             entry_location_id: get('storyline_entry_location'),
             ending: get('storyline_ending'),
+            ...(Object.keys(draftMetadata).length ? { metadata: draftMetadata } : {}),
             process_flow: {
               journal_entries: journalEntries,
               tasks,
@@ -2244,6 +2706,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           if (!payload || typeof payload !== 'object') {
             return;
           }
+          draftMetadata = payload.metadata && typeof payload.metadata === 'object' && !Array.isArray(payload.metadata)
+            ? payload.metadata
+            : {};
           actorRelationships = Array.isArray(payload?.objects?.actors?.relationships) ? payload.objects.actors.relationships : [];
           savedInstitutions = Array.isArray(payload?.objects?.institutions) ? payload.objects.institutions : [];
           const setField = (key, value) => {
@@ -2672,6 +3137,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               setAssistantBusy(true);
             }
             updateWarningAvailability();
+            refreshIdentityActionAvailability();
           }
 
         async function refreshDraftPicker() {
@@ -3728,6 +4194,32 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               removeSub.closest('.gm-storyline-wizard__subrow').remove();
             }
             markDraftDirty();
+            return;
+          }
+          const renameIdentityRow = target.closest('[data-row-rename-identity]');
+          const removeIdentityRow = target.closest('[data-row-remove-identity]');
+          if (renameIdentityRow || removeIdentityRow) {
+            event.preventDefault();
+            const trigger = renameIdentityRow || removeIdentityRow;
+            const row = trigger.closest('.gm-storyline-wizard__row');
+            const collection = trigger.getAttribute('data-row-identity-collection') || '';
+            const spec = identityRepairCollections[collection];
+            const kind = renameIdentityRow
+              ? (trigger.getAttribute('data-row-rename-identity') || '')
+              : (trigger.getAttribute('data-row-remove-identity') || '');
+            const field = rowField(row, spec?.field || '');
+            const id = String(field?.value || '').trim();
+            if (!spec || !kind || !id) {
+              setDraftStatus(renameIdentityRow
+                ? 'Enter an identifier before renaming it.'
+                : 'Enter an identifier before removing it.');
+              return;
+            }
+            if (renameIdentityRow) {
+              renameDraftIdentity(kind, id);
+            } else {
+              removeDraftIdentity(kind, id);
+            }
             return;
           }
           const removeRow = target.closest('[data-remove-row]');

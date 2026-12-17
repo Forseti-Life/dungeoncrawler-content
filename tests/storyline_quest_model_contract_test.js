@@ -173,7 +173,7 @@ assert(
 );
 
 assert(
-  /gm-storyline-builder:\s*\n(?:\s+.*\n)*?\s+version:\s+20261217-quest-model-q06-2\b/.test(libraries),
+  /gm-storyline-builder:\s*\n\s+version:\s+20261217-quest-model-q12-1\b/.test(libraries),
   'builder asset version reflects the unified quest model rewrite',
 );
 

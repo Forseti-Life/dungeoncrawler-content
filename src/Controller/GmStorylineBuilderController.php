@@ -730,6 +730,8 @@ TWIG,
               'institutionReviewUrl' => Url::fromRoute('dungeoncrawler_content.gm_storyline_institution_review')->toString(),
               'saveUrlTemplate' => str_replace('00000000-0000-4000-8000-000000000000', '{draft_id}', Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_save', ['draft_id' => '00000000-0000-4000-8000-000000000000'])->toString()),
               'deleteUrlTemplate' => str_replace('00000000-0000-4000-8000-000000000000', '{draft_id}', Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_delete', ['draft_id' => '00000000-0000-4000-8000-000000000000'])->toString()),
+              'renameIdentityUrlTemplate' => str_replace('00000000-0000-4000-8000-000000000000', '{draft_id}', Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_identity_rename', ['draft_id' => '00000000-0000-4000-8000-000000000000'])->toString()),
+              'removeIdentityUrlTemplate' => str_replace('00000000-0000-4000-8000-000000000000', '{draft_id}', Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_identity_remove', ['draft_id' => '00000000-0000-4000-8000-000000000000'])->toString()),
             ],
             'publish' => [
               'publishUrlTemplate' => str_replace('00000000-0000-4000-8000-000000000000', '{draft_id}', Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_publish', ['draft_id' => '00000000-0000-4000-8000-000000000000'])->toString()),
