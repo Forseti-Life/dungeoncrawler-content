@@ -3181,6 +3181,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             }
           });
           refreshObjectEditorLinks();
+          renderChapterSceneManager();
         }
 
         async function createDraft(preserveFields = false, selectedTemplateId = '') {
@@ -4558,6 +4559,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               }
               refreshRowOrder(container);
               markDraftDirty();
+              const movedCollection = container.getAttribute('data-rows');
+              if (movedCollection === 'chapters' || movedCollection === 'scenes') {
+                scheduleChapterSceneManager();
+                scheduleQuestOutline();
+              }
             }
             return;
           }
@@ -4682,6 +4688,645 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           ['discoverable', 'Hidden until discovered'],
           ['secret', 'Secret until used'],
         ];
+        // Q16 chapter and scene manager: card-based add/rename/reorder/delete
+        // over the chapters and scenes rows, with per-scene hosted task links
+        // and completeness. Every control writes back to the row collections
+        // so the rows stay the single source of truth for saving.
+        const SCENE_TRIGGER_CHOICES = [
+          ['storyline_entry', 'Begin the storyline'],
+          ['previous_scene_complete', 'Complete the previous scene'],
+        ];
+        let chapterSceneManagerEl = null;
+        let chapterSceneManagerBound = false;
+        let editingChapterIndex = -1;
+        let blockedDeleteChapterIndex = -1;
+        let chapterSceneManagerTimer = null;
+        const openSceneAnnotations = new Set();
+
+        const managerChapterLabel = (chapterRow, index) => rowValue(chapterRow, 'title')
+          || rowValue(chapterRow, 'chapter_id')
+          || `Chapter ${index + 1}`;
+        const managerSceneLabel = (sceneRow, index) => rowValue(sceneRow, 'title')
+          || rowValue(sceneRow, 'scene_id')
+          || `Scene ${index + 1}`;
+        const chapterRowsOf = () => outlineRows('chapters');
+        const sceneRowsOf = () => outlineRows('scenes');
+        const managerButton = (text, action, attrs = {}, className = 'btn btn-secondary btn-sm') => {
+          const button = outlineEl('button', className, text);
+          button.type = 'button';
+          button.setAttribute('data-manager-action', action);
+          Object.entries(attrs).forEach(([name, value]) => button.setAttribute(name, String(value)));
+          return button;
+        };
+
+        function openQuestCard(taskId) {
+          if (questOutlineEl && taskId) {
+            const card = Array.from(questOutlineEl.querySelectorAll('[data-quest-card]'))
+              .find((candidate) => candidate.getAttribute('data-quest-card') === taskId);
+            if (card) {
+              card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              card.querySelector('input, select, button')?.focus({ preventScroll: true });
+              return;
+            }
+          }
+          const row = outlineRows('task_entries').find((candidate) => rowValue(candidate, 'task_id') === taskId);
+          if (row) showRow(row);
+        }
+
+        function ensureChapterSceneManager() {
+          if (chapterSceneManagerEl && chapterSceneManagerEl.isConnected) {
+            return chapterSceneManagerEl;
+          }
+          const anchor = wizard.querySelector('[data-collection="chapters"]');
+          if (!anchor?.parentNode) {
+            return null;
+          }
+          chapterSceneManagerEl = outlineEl('section', 'gm-storyline-wizard__chapter-manager');
+          chapterSceneManagerEl.setAttribute('data-chapter-scene-manager', '');
+          anchor.parentNode.insertBefore(chapterSceneManagerEl, anchor);
+          if (!chapterSceneManagerBound) {
+            chapterSceneManagerBound = true;
+            chapterSceneManagerEl.addEventListener('click', handleChapterSceneManagerClick);
+            chapterSceneManagerEl.addEventListener('input', handleChapterSceneManagerInput);
+            chapterSceneManagerEl.addEventListener('change', handleChapterSceneManagerChange);
+            chapterSceneManagerEl.addEventListener('toggle', (event) => {
+              const details = event.target;
+              if (!(details instanceof HTMLDetailsElement) || !details.isConnected) return;
+              if (!details.matches('.gm-storyline-wizard__scene-annotations')) return;
+              const key = details.getAttribute('data-scene-key') || '';
+              if (details.open) {
+                openSceneAnnotations.add(key);
+              } else {
+                openSceneAnnotations.delete(key);
+              }
+            }, true);
+          }
+          return chapterSceneManagerEl;
+        }
+
+        function handleChapterSceneManagerClick(event) {
+          const trigger = event.target instanceof Element
+            ? event.target.closest('[data-manager-action]')
+            : null;
+          if (!trigger) return;
+          event.preventDefault();
+          const action = trigger.getAttribute('data-manager-action') || '';
+          const chapters = chapterRowsOf();
+          const scenes = sceneRowsOf();
+          const chapterIndex = Number(trigger.getAttribute('data-chapter-index'));
+          const sceneIndex = Number(trigger.getAttribute('data-scene-index'));
+          const chapterRow = Number.isInteger(chapterIndex) ? chapters[chapterIndex] || null : null;
+          const sceneRow = Number.isInteger(sceneIndex) ? scenes[sceneIndex] || null : null;
+
+          if (action === 'add-chapter') {
+            const allocate = createIdentifierAllocator(chapters.map((row) => rowValue(row, 'chapter_id')));
+            const chapterId = allocate('chapter', 'chapter');
+            const row = addCollectionRow('chapters', {
+              chapter_id: chapterId,
+              order: chapters.length + 1,
+              title: '',
+              summary: '',
+              themes: '',
+            });
+            if (row?.parentElement) refreshRowOrder(row.parentElement);
+            editingChapterIndex = chapters.length;
+            blockedDeleteChapterIndex = -1;
+            markDraftDirty();
+            refreshObjectEditorLinks();
+            scheduleQuestOutline();
+            renderChapterSceneManager();
+            chapterSceneManagerEl?.querySelector(`[data-manager-focus="chapter:${editingChapterIndex}:title"]`)?.focus();
+            setDraftStatus('Added a chapter. Unsaved changes.');
+            return;
+          }
+          if (action === 'rename-chapter') {
+            editingChapterIndex = editingChapterIndex === chapterIndex ? -1 : chapterIndex;
+            blockedDeleteChapterIndex = -1;
+            renderChapterSceneManager();
+            if (editingChapterIndex === chapterIndex) {
+              chapterSceneManagerEl?.querySelector(`[data-manager-focus="chapter:${chapterIndex}:title"]`)?.focus();
+            }
+            return;
+          }
+          if (action === 'move-chapter-up' || action === 'move-chapter-down') {
+            if (!chapterRow?.parentElement) return;
+            const container = chapterRow.parentElement;
+            const sibling = action === 'move-chapter-up' ? chapterRow.previousElementSibling : chapterRow.nextElementSibling;
+            if (!sibling) return;
+            if (action === 'move-chapter-up') {
+              container.insertBefore(chapterRow, sibling);
+            } else {
+              container.insertBefore(sibling, chapterRow);
+            }
+            refreshRowOrder(container);
+            editingChapterIndex = -1;
+            blockedDeleteChapterIndex = -1;
+            markDraftDirty();
+            refreshObjectEditorLinks();
+            scheduleQuestOutline();
+            renderChapterSceneManager();
+            return;
+          }
+          if (action === 'delete-chapter') {
+            if (!chapterRow) return;
+            const chapterId = rowValue(chapterRow, 'chapter_id');
+            const ownedScenes = scenes.filter((row) => rowValue(row, 'chapter_id') === chapterId);
+            if (ownedScenes.length > 0) {
+              blockedDeleteChapterIndex = chapterIndex;
+              editingChapterIndex = -1;
+              renderChapterSceneManager();
+              return;
+            }
+            chapterRow.remove();
+            editingChapterIndex = -1;
+            blockedDeleteChapterIndex = -1;
+            markDraftDirty();
+            refreshObjectEditorLinks();
+            scheduleQuestOutline();
+            renderChapterSceneManager();
+            setDraftStatus('Deleted the chapter. Unsaved changes.');
+            return;
+          }
+          if (action === 'cancel-delete') {
+            blockedDeleteChapterIndex = -1;
+            renderChapterSceneManager();
+            return;
+          }
+          if (action === 'reassign-delete') {
+            const sourceRow = chapters[blockedDeleteChapterIndex] || null;
+            if (!sourceRow) return;
+            const sourceId = rowValue(sourceRow, 'chapter_id');
+            const targetSelect = chapterSceneManagerEl?.querySelector('[data-manager-reassign]');
+            const targetIndex = Number(targetSelect?.value);
+            const targetRow = targetSelect && targetSelect.value !== '' ? chapters[targetIndex] || null : null;
+            if (!targetRow || targetRow === sourceRow) {
+              setDraftStatus('Choose a different chapter to move these scenes to.');
+              return;
+            }
+            const targetChapterId = rowValue(targetRow, 'chapter_id');
+            let movedScenes = 0;
+            scenes.forEach((row) => {
+              if (rowValue(row, 'chapter_id') === sourceId) {
+                setRowValue(row, 'chapter_id', targetChapterId);
+                movedScenes += 1;
+              }
+            });
+            outlineRows('task_entries').forEach((taskRow) => {
+              if (rowValue(taskRow, 'chapter_id') === sourceId) {
+                setRowValue(taskRow, 'chapter_id', targetChapterId);
+              }
+            });
+            sourceRow.remove();
+            blockedDeleteChapterIndex = -1;
+            editingChapterIndex = -1;
+            markDraftDirty();
+            refreshObjectEditorLinks();
+            scheduleQuestOutline();
+            renderChapterSceneManager();
+            setDraftStatus(`Moved ${movedScenes} scene(s) and deleted the chapter. Unsaved changes.`);
+            return;
+          }
+          if (action === 'add-scene') {
+            if (!chapterRow) return;
+            const chapterId = rowValue(chapterRow, 'chapter_id');
+            const allocate = createIdentifierAllocator(scenes.map((row) => rowValue(row, 'scene_id')));
+            const sceneId = allocate('scene', 'scene');
+            const newScene = addCollectionRow('scenes', {
+              chapter_id: chapterId,
+              scene_id: sceneId,
+              order: scenes.length + 1,
+              title: '',
+              trigger: scenes.length === 0 ? 'storyline_entry' : 'previous_scene_complete',
+              trigger_condition: '',
+              room_ids: '',
+            });
+            if (newScene?.parentElement) refreshRowOrder(newScene.parentElement);
+            markDraftDirty();
+            refreshObjectEditorLinks();
+            scheduleQuestOutline();
+            renderChapterSceneManager();
+            setDraftStatus('Added a scene. Unsaved changes.');
+            return;
+          }
+          if (action === 'move-scene-up' || action === 'move-scene-down') {
+            if (!sceneRow?.parentElement) return;
+            const container = sceneRow.parentElement;
+            const chapterId = rowValue(sceneRow, 'chapter_id');
+            const chapterScenes = scenes.filter((row) => rowValue(row, 'chapter_id') === chapterId);
+            const position = chapterScenes.indexOf(sceneRow);
+            if (action === 'move-scene-up' && position > 0) {
+              container.insertBefore(sceneRow, chapterScenes[position - 1]);
+            } else if (action === 'move-scene-down' && position >= 0 && position < chapterScenes.length - 1) {
+              container.insertBefore(chapterScenes[position + 1], sceneRow);
+            } else {
+              return;
+            }
+            refreshRowOrder(container);
+            markDraftDirty();
+            refreshObjectEditorLinks();
+            scheduleQuestOutline();
+            renderChapterSceneManager();
+            return;
+          }
+          if (action === 'delete-scene') {
+            if (!sceneRow) return;
+            sceneRow.remove();
+            markDraftDirty();
+            refreshObjectEditorLinks();
+            scheduleQuestOutline();
+            renderChapterSceneManager();
+            setDraftStatus('Deleted the scene. Unsaved changes.');
+            return;
+          }
+          if (action === 'open-scene-row') {
+            if (sceneRow) showRow(sceneRow);
+          }
+        }
+
+        function handleChapterSceneManagerInput(event) {
+          const field = event.target instanceof Element
+            ? event.target.closest('[data-manager-field]')
+            : null;
+          if (!field) return;
+          const key = field.getAttribute('data-manager-field') || '';
+          if (field.hasAttribute('data-chapter-index')) {
+            const row = chapterRowsOf()[Number(field.getAttribute('data-chapter-index'))];
+            if (row) setRowValue(row, key, field.value);
+          } else if (field.hasAttribute('data-scene-index')) {
+            const row = sceneRowsOf()[Number(field.getAttribute('data-scene-index'))];
+            if (row) setRowValue(row, key, field.value);
+          }
+        }
+
+        function handleChapterSceneManagerChange(event) {
+          const field = event.target instanceof Element
+            ? event.target.closest('[data-manager-field]')
+            : null;
+          if (!field) return;
+          const key = field.getAttribute('data-manager-field') || '';
+          const isChapterField = field.hasAttribute('data-chapter-index');
+          const rows = isChapterField ? chapterRowsOf() : sceneRowsOf();
+          const index = Number(field.getAttribute(isChapterField ? 'data-chapter-index' : 'data-scene-index'));
+          const row = rows[index];
+          if (!row) return;
+          setRowValue(row, key, field.value);
+          markDraftDirty();
+          refreshObjectEditorLinks();
+          if (key === 'trigger') {
+            renderChapterSceneManager();
+            scheduleQuestOutline();
+          } else {
+            scheduleChapterSceneManager();
+          }
+        }
+
+        function renderSceneCard(
+          sceneRow,
+          sceneIndex,
+          chapters,
+          scenes,
+          taskRows,
+          isTaskPlayable,
+          tasksInScene,
+        ) {
+          const sceneId = rowValue(sceneRow, 'scene_id');
+          const card = outlineEl('article', 'gm-storyline-wizard__scene-card');
+          card.setAttribute('data-scene-card', '');
+          card.setAttribute('data-scene-id', sceneId);
+          const hostedTasks = tasksInScene(sceneRow);
+          const playableCount = hostedTasks.filter(isTaskPlayable).length;
+          const header = outlineEl('header', 'gm-storyline-wizard__scene-header');
+          const completeness = outlineEl(
+            'span',
+            'gm-storyline-wizard__scene-completeness',
+            `${hostedTasks.length} tasks · ${playableCount} playable`,
+          );
+          completeness.setAttribute('data-scene-completeness', '');
+          header.append(
+            outlineEl('strong', 'gm-storyline-wizard__scene-title', managerSceneLabel(sceneRow, scenes.indexOf(sceneRow))),
+            completeness,
+            managerButton('Move up', 'move-scene-up', { 'data-scene-index': sceneIndex }),
+            managerButton('Move down', 'move-scene-down', { 'data-scene-index': sceneIndex }),
+            managerButton('Edit fields', 'open-scene-row', { 'data-scene-index': sceneIndex }),
+            managerButton('Delete', 'delete-scene', { 'data-scene-index': sceneIndex }),
+          );
+          card.append(header);
+
+          const sceneTextInput = (key, label, focusKey, placeholder = '') => {
+            const field = outlineEl('label', 'gm-storyline-wizard__card-field');
+            field.append(outlineEl('span', '', label));
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.className = 'form-text';
+            input.value = rowValue(sceneRow, key);
+            if (placeholder) input.placeholder = placeholder;
+            input.setAttribute('data-manager-field', key);
+            input.setAttribute('data-scene-index', String(sceneIndex));
+            input.setAttribute('data-manager-focus', focusKey);
+            field.append(input);
+            return field;
+          };
+
+          const fields = outlineEl('div', 'gm-storyline-wizard__manager-fields');
+          fields.append(
+            sceneTextInput('title', 'Scene title', `scene:${sceneIndex}:title`),
+            sceneTextInput('summary', 'Scene summary', `scene:${sceneIndex}:summary`),
+          );
+          const triggerField = outlineEl('label', 'gm-storyline-wizard__card-field');
+          triggerField.append(outlineEl('span', '', 'Scene trigger'));
+          const triggerSelect = document.createElement('select');
+          triggerSelect.className = 'form-select';
+          triggerSelect.setAttribute('data-manager-field', 'trigger');
+          triggerSelect.setAttribute('data-scene-index', String(sceneIndex));
+          triggerSelect.setAttribute('data-manager-focus', `scene:${sceneIndex}:trigger`);
+          triggerSelect.append(new Option('Default trigger', ''));
+          SCENE_TRIGGER_CHOICES.forEach(([value, text]) => triggerSelect.append(new Option(text, value)));
+          const currentTrigger = rowValue(sceneRow, 'trigger');
+          triggerSelect.value = SCENE_TRIGGER_CHOICES.some(([value]) => value === currentTrigger) ? currentTrigger : '';
+          triggerField.append(triggerSelect);
+          fields.append(triggerField);
+
+          const condition = rowValue(sceneRow, 'trigger_condition');
+          if (currentTrigger === 'previous_scene_complete' || condition !== '') {
+            const conditionField = outlineEl('label', 'gm-storyline-wizard__card-field');
+            conditionField.append(outlineEl('span', '', 'Trigger condition or reference'));
+            const conditionInput = document.createElement('input');
+            conditionInput.type = 'text';
+            conditionInput.className = 'form-text';
+            conditionInput.value = condition;
+            conditionInput.placeholder = 'condition or scene reference (optional)';
+            conditionInput.setAttribute('data-trigger-condition', '');
+            conditionInput.setAttribute('data-manager-field', 'trigger_condition');
+            conditionInput.setAttribute('data-scene-index', String(sceneIndex));
+            conditionInput.setAttribute('data-manager-focus', `scene:${sceneIndex}:trigger_condition`);
+            const datalist = document.createElement('datalist');
+            datalist.id = `gm-storyline-scene-refs-${sceneIndex}`;
+            scenes.forEach((otherRow) => {
+              const otherId = rowValue(otherRow, 'scene_id');
+              if (otherId && otherId !== sceneId) {
+                const option = document.createElement('option');
+                option.value = otherId;
+                datalist.append(option);
+              }
+            });
+            conditionInput.setAttribute('list', datalist.id);
+            conditionField.append(conditionInput, datalist);
+            fields.append(conditionField);
+          }
+          fields.append(sceneTextInput('room_ids', 'Room bindings (comma separated room IDs)', `scene:${sceneIndex}:room_ids`, 'room-id-1, room-id-2'));
+          card.append(fields);
+
+          const annotations = document.createElement('details');
+          annotations.className = 'gm-storyline-wizard__scene-annotations';
+          annotations.setAttribute('data-scene-annotations', '');
+          const sceneKey = sceneId || `scene-${sceneIndex}`;
+          annotations.setAttribute('data-scene-key', sceneKey);
+          if (openSceneAnnotations.has(sceneKey)) annotations.open = true;
+          const annotationsSummary = document.createElement('summary');
+          annotationsSummary.textContent = 'Narrative annotations';
+          annotations.append(annotationsSummary);
+          const annotationFields = outlineEl('div', 'gm-storyline-wizard__manager-fields');
+          annotationFields.append(
+            sceneTextInput('entry_text', 'Entry text', `scene:${sceneIndex}:entry_text`),
+            sceneTextInput('central_conflict', 'Central conflict', `scene:${sceneIndex}:central_conflict`),
+            sceneTextInput('dramatic_function', 'Dramatic function', `scene:${sceneIndex}:dramatic_function`),
+            sceneTextInput('themes', 'Themes (comma separated)', `scene:${sceneIndex}:themes`),
+            sceneTextInput('character_ids', 'Actor IDs (comma separated)', `scene:${sceneIndex}:character_ids`),
+            sceneTextInput('foreshadows_scene_id', 'Foreshadows scene ID', `scene:${sceneIndex}:foreshadows_scene_id`),
+          );
+          annotations.append(annotationFields);
+          card.append(annotations);
+
+          const hosted = outlineEl('div', 'gm-storyline-wizard__scene-hosted');
+          hosted.append(outlineEl('h5', '', `Tasks hosted here (${hostedTasks.length})`));
+          if (hostedTasks.length === 0) {
+            hosted.append(outlineEl('p', 'gm-storyline-wizard__outline-meta', 'No tasks assigned to this scene yet. Pick this scene on a task card.'));
+          } else {
+            hostedTasks.forEach((taskRow) => {
+              const taskId = rowValue(taskRow, 'task_id');
+              const goal = rowValue(taskRow, 'goal_text');
+              const link = outlineButton(
+                `${taskId || '(unnamed task)'}${goal ? ` — ${goal}` : ''}`,
+                () => openQuestCard(taskId),
+                'btn btn-secondary btn-sm',
+              );
+              link.setAttribute('data-hosted-task', taskId);
+              hosted.append(link);
+            });
+          }
+          card.append(hosted);
+          return card;
+        }
+
+        function renderChapterSceneManager() {
+          const manager = ensureChapterSceneManager();
+          if (!manager) return;
+          const focusKey = manager.contains(document.activeElement)
+            ? document.activeElement.getAttribute('data-manager-focus')
+            : null;
+          const chapters = chapterRowsOf();
+          const scenes = sceneRowsOf();
+          const taskRows = outlineRows('task_entries');
+          const approachRows = outlineRows('approach_entries');
+          const objectiveRows = outlineRows('objective_entries');
+          if (editingChapterIndex >= chapters.length) editingChapterIndex = -1;
+          if (blockedDeleteChapterIndex >= chapters.length) blockedDeleteChapterIndex = -1;
+
+          const objectivesByTask = new Map();
+          objectiveRows.forEach((row) => {
+            const taskId = rowValue(row, 'task_id');
+            if (!objectivesByTask.has(taskId)) objectivesByTask.set(taskId, []);
+            objectivesByTask.get(taskId).push(row);
+          });
+          const approachesByTask = new Map();
+          approachRows.forEach((row) => {
+            const taskId = rowValue(row, 'task_id');
+            if (!approachesByTask.has(taskId)) approachesByTask.set(taskId, []);
+            approachesByTask.get(taskId).push(row);
+          });
+          const isObjectiveValid = (row) => rowValue(row, 'type') !== '' && rowValue(row, 'description') !== '';
+          // Approximates QuestStructureValidatorService task playability: a goal,
+          // at least one valid objective, and each approach naming objectives of
+          // this task.
+          const isTaskPlayable = (taskRow) => {
+            if (rowValue(taskRow, 'goal_text') === '') return false;
+            const taskId = rowValue(taskRow, 'task_id');
+            if (!taskId) return false;
+            const taskObjectives = (objectivesByTask.get(taskId) || [])
+              .filter((row) => rowValue(row, 'objective_id') !== '');
+            const validIds = new Set(taskObjectives
+              .filter(isObjectiveValid)
+              .map((row) => rowValue(row, 'objective_id')));
+            if (taskObjectives.length === 0 || validIds.size === 0) return false;
+            if (taskObjectives.some((row) => !isObjectiveValid(row))) return false;
+            const taskApproaches = approachesByTask.get(taskId) || [];
+            if (taskApproaches.length === 0) return true;
+            return taskApproaches.every((approachRow) => {
+              const ids = rowValue(approachRow, 'objective_ids')
+                .split(',')
+                .map((part) => part.trim())
+                .filter(Boolean);
+              return ids.length > 0 && ids.every((id) => validIds.has(id));
+            });
+          };
+          const tasksInScene = (sceneRow) => {
+            const sceneId = rowValue(sceneRow, 'scene_id');
+            const chapterId = rowValue(sceneRow, 'chapter_id');
+            return taskRows.filter((taskRow) => {
+              const taskScene = rowValue(taskRow, 'scene_id');
+              if (sceneId !== '') return taskScene === sceneId;
+              return taskScene === '' && rowValue(taskRow, 'chapter_id') === chapterId;
+            });
+          };
+
+          const fragment = document.createDocumentFragment();
+          const heading = outlineEl('div', 'gm-storyline-wizard__collection-header');
+          heading.append(
+            outlineEl('h4', '', 'Chapters and scenes'),
+            managerButton('Add chapter', 'add-chapter', {}, 'btn btn-secondary btn-sm'),
+          );
+          fragment.append(heading);
+          fragment.append(outlineEl(
+            'p',
+            'gm-storyline-wizard__outline-meta',
+            'Chapters hold ordered scenes. Delete is blocked while a chapter still contains scenes unless they are reassigned.',
+          ));
+
+          const chapterIds = new Set(chapters.map((row) => rowValue(row, 'chapter_id')));
+          chapters.forEach((chapterRow, chapterIndex) => {
+            const chapterId = rowValue(chapterRow, 'chapter_id');
+            const chapterScenes = scenes.filter((sceneRow) => rowValue(sceneRow, 'chapter_id') === chapterId);
+            const chapterCard = outlineEl('article', 'gm-storyline-wizard__chapter-card');
+            chapterCard.setAttribute('data-chapter-card', '');
+            chapterCard.setAttribute('data-chapter-id', chapterId);
+            const chapterHeader = outlineEl('header', 'gm-storyline-wizard__chapter-header');
+            chapterHeader.append(
+              outlineEl('strong', 'gm-storyline-wizard__chapter-title', managerChapterLabel(chapterRow, chapterIndex)),
+              outlineEl('span', 'gm-storyline-wizard__outline-meta', `${chapterScenes.length} scene${chapterScenes.length === 1 ? '' : 's'}`),
+              managerButton('Add scene', 'add-scene', { 'data-chapter-index': chapterIndex }),
+              managerButton('Rename', 'rename-chapter', { 'data-chapter-index': chapterIndex }),
+              managerButton('Move up', 'move-chapter-up', { 'data-chapter-index': chapterIndex }),
+              managerButton('Move down', 'move-chapter-down', { 'data-chapter-index': chapterIndex }),
+              managerButton('Delete', 'delete-chapter', { 'data-chapter-index': chapterIndex }),
+            );
+            chapterCard.append(chapterHeader);
+
+            if (editingChapterIndex === chapterIndex) {
+              const editor = outlineEl('div', 'gm-storyline-wizard__manager-fields');
+              [['title', 'Chapter title'], ['summary', 'Chapter summary'], ['themes', 'Themes (comma separated)']].forEach(([key, label]) => {
+                const field = outlineEl('label', 'gm-storyline-wizard__card-field');
+                field.append(outlineEl('span', '', label));
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.className = 'form-text';
+                input.value = rowValue(chapterRow, key);
+                input.setAttribute('data-manager-field', key);
+                input.setAttribute('data-chapter-index', String(chapterIndex));
+                input.setAttribute('data-manager-focus', `chapter:${chapterIndex}:${key}`);
+                field.append(input);
+                editor.append(field);
+              });
+              editor.append(managerButton('Done', 'rename-chapter', { 'data-chapter-index': chapterIndex }, 'btn btn-primary btn-sm'));
+              chapterCard.append(editor);
+            }
+
+            if (blockedDeleteChapterIndex === chapterIndex) {
+              const notice = outlineEl('div', 'gm-storyline-wizard__manager-notice');
+              notice.setAttribute('data-chapter-delete-blocked', '');
+              notice.append(outlineEl(
+                'p',
+                '',
+                `“${managerChapterLabel(chapterRow, chapterIndex)}” still contains ${chapterScenes.length} scene(s). Reassign them to another chapter before deleting it.`,
+              ));
+              const actions = outlineEl('div', 'gm-storyline-wizard__card-actions');
+              const reassign = document.createElement('select');
+              reassign.className = 'form-select';
+              reassign.setAttribute('data-manager-reassign', '');
+              reassign.append(new Option('Choose a chapter…', ''));
+              chapters.forEach((otherRow, otherIndex) => {
+                if (otherIndex === chapterIndex) return;
+                reassign.append(new Option(managerChapterLabel(otherRow, otherIndex), String(otherIndex)));
+              });
+              actions.append(
+                reassign,
+                managerButton('Reassign scenes and delete', 'reassign-delete', {}, 'btn btn-primary btn-sm'),
+                managerButton('Cancel', 'cancel-delete'),
+              );
+              notice.append(actions);
+              chapterCard.append(notice);
+            }
+
+            const sceneList = outlineEl('div', 'gm-storyline-wizard__scene-list');
+            chapterScenes.forEach((sceneRow) => {
+              const sceneIndexInRows = scenes.indexOf(sceneRow);
+              sceneList.append(renderSceneCard(
+                sceneRow,
+                sceneIndexInRows,
+                chapters,
+                scenes,
+                taskRows,
+                isTaskPlayable,
+                tasksInScene,
+              ));
+            });
+            if (chapterScenes.length === 0) {
+              sceneList.append(outlineEl('p', 'gm-storyline-wizard__outline-meta', 'No scenes in this chapter yet.'));
+            }
+            chapterCard.append(sceneList);
+            fragment.append(chapterCard);
+          });
+
+          const orphanScenes = scenes.filter((sceneRow) => !chapterIds.has(rowValue(sceneRow, 'chapter_id')));
+          if (orphanScenes.length > 0) {
+            const orphanCard = outlineEl('article', 'gm-storyline-wizard__chapter-card gm-storyline-wizard__chapter-card--unassigned');
+            const orphanHeader = outlineEl('header', 'gm-storyline-wizard__chapter-header');
+            orphanHeader.append(
+              outlineEl('strong', 'gm-storyline-wizard__chapter-title', 'Scenes without a chapter'),
+              outlineEl('span', 'gm-storyline-wizard__outline-meta', `${orphanScenes.length} scene(s)`),
+            );
+            orphanCard.append(orphanHeader);
+            const orphanList = outlineEl('div', 'gm-storyline-wizard__scene-list');
+            orphanScenes.forEach((sceneRow) => {
+              const sceneIndexInRows = scenes.indexOf(sceneRow);
+              orphanList.append(renderSceneCard(
+                sceneRow,
+                sceneIndexInRows,
+                chapters,
+                scenes,
+                taskRows,
+                isTaskPlayable,
+                tasksInScene,
+              ));
+            });
+            orphanCard.append(orphanList);
+            fragment.append(orphanCard);
+          }
+
+          if (chapters.length === 0 && scenes.length === 0) {
+            fragment.append(outlineEl('p', 'gm-storyline-wizard__outline-meta', 'No chapters or scenes yet. Add a chapter to begin.'));
+          }
+
+          manager.replaceChildren(fragment);
+          if (focusKey) {
+            const next = manager.querySelector(`[data-manager-focus="${focusKey}"]`);
+            if (next) {
+              next.focus();
+              if (next instanceof HTMLInputElement) {
+                try {
+                  next.setSelectionRange(next.value.length, next.value.length);
+                } catch (error) {
+                  // Non-text inputs cannot select a range.
+                }
+              }
+            }
+          }
+        }
+
+        function scheduleChapterSceneManager() {
+          clearTimeout(chapterSceneManagerTimer);
+          chapterSceneManagerTimer = setTimeout(renderChapterSceneManager, 150);
+        }
+
         function renderQuestOutline() {
           if (!questOutlineEl) {
             return;
@@ -4707,6 +5352,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           questRows.forEach((questRow, questIndex) => {
             const questId = rowValue(questRow, 'task_id');
             const card = outlineEl('article', 'gm-storyline-wizard__outline-card');
+            card.setAttribute('data-quest-card', questId);
             const header = document.createElement('header');
             const validation = outlineEl(
               'span',
@@ -4730,6 +5376,100 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             if (!questId) {
               questFields.append(boundField('Quest ID', questRow, 'task_id', `q${questIndex}:task_id`, { placeholder: 'clear-the-mill' }));
             }
+            const chapterRowsForScene = outlineRows('chapters');
+            const sceneRowsForScene = outlineRows('scenes');
+            const sceneField = outlineEl('label', 'gm-storyline-wizard__card-field gm-storyline-wizard__card-field--wide');
+            sceneField.append(outlineEl('span', '', 'Scene (grouped by chapter)'));
+            const sceneSelect = document.createElement('select');
+            sceneSelect.className = 'form-select';
+            sceneSelect.setAttribute('data-task-scene-select', '');
+            sceneSelect.dataset.outlineFocus = `q${questIndex}:scene_id`;
+            sceneSelect.append(new Option('No scene', ''));
+            const chapterLabelFor = (chapterRow, fallbackIndex) => rowValue(chapterRow, 'title')
+              || rowValue(chapterRow, 'chapter_id')
+              || `Chapter ${fallbackIndex + 1}`;
+            chapterRowsForScene.forEach((chapterRow, chapterIdx) => {
+              const chapterId = rowValue(chapterRow, 'chapter_id');
+              const group = document.createElement('optgroup');
+              group.label = chapterLabelFor(chapterRow, chapterIdx);
+              sceneRowsForScene.forEach((sceneRow) => {
+                if (rowValue(sceneRow, 'chapter_id') !== chapterId) return;
+                const value = rowValue(sceneRow, 'scene_id');
+                const label = rowValue(sceneRow, 'title') || value || '(unnamed scene)';
+                group.append(new Option(label, value));
+              });
+              if (group.children.length) sceneSelect.append(group);
+            });
+            const knownChapterIds = new Set(chapterRowsForScene.map((row) => rowValue(row, 'chapter_id')));
+            const ungroupedScenes = sceneRowsForScene.filter((row) => !knownChapterIds.has(rowValue(row, 'chapter_id')));
+            if (ungroupedScenes.length) {
+              const group = document.createElement('optgroup');
+              group.label = 'Unassigned scenes';
+              ungroupedScenes.forEach((sceneRow) => {
+                const value = rowValue(sceneRow, 'scene_id');
+                group.append(new Option(rowValue(sceneRow, 'title') || value || '(unnamed scene)', value));
+              });
+              sceneSelect.append(group);
+            }
+            const currentSceneId = rowValue(questRow, 'scene_id');
+            if (currentSceneId && !sceneRowsForScene.some((row) => rowValue(row, 'scene_id') === currentSceneId)) {
+              sceneSelect.append(new Option(`${currentSceneId} (missing scene)`, currentSceneId));
+            }
+            sceneSelect.value = currentSceneId;
+            sceneSelect.addEventListener('change', () => {
+              markDraftDirty();
+              const chosenScene = outlineRows('scenes')
+                .find((row) => sceneSelect.value !== '' && rowValue(row, 'scene_id') === sceneSelect.value);
+              if (chosenScene) {
+                const chosenChapterId = rowValue(chosenScene, 'chapter_id');
+                if (chosenChapterId) setRowValue(questRow, 'chapter_id', chosenChapterId);
+              }
+              refreshObjectEditorLinks();
+              scheduleChapterSceneManager();
+            });
+            sceneField.append(sceneSelect);
+            questFields.append(sceneField);
+            const createSceneActions = outlineEl('div', 'gm-storyline-wizard__card-actions');
+            const createSceneButton = outlineButton('Create scene here', () => {
+              const chapterRowsNow = outlineRows('chapters');
+              const sceneRowsNow = outlineRows('scenes');
+              let targetChapterId = rowValue(questRow, 'chapter_id') || (chapterRowsNow[0] ? rowValue(chapterRowsNow[0], 'chapter_id') : '') || '';
+              if (!targetChapterId) {
+                const allocateChapter = createIdentifierAllocator(chapterRowsNow.map((row) => rowValue(row, 'chapter_id')));
+                targetChapterId = allocateChapter('chapter', 'chapter');
+                const newChapterRow = addCollectionRow('chapters', {
+                  chapter_id: targetChapterId,
+                  order: chapterRowsNow.length + 1,
+                  title: '',
+                  summary: '',
+                  themes: '',
+                });
+                if (newChapterRow?.parentElement) refreshRowOrder(newChapterRow.parentElement);
+              }
+              const allocateScene = createIdentifierAllocator(sceneRowsNow.map((row) => rowValue(row, 'scene_id')));
+              const sceneId = allocateScene(`${rowValue(questRow, 'task_id') || 'quest'}-scene`, 'scene');
+              const newSceneRow = addCollectionRow('scenes', {
+                chapter_id: targetChapterId,
+                scene_id: sceneId,
+                order: sceneRowsNow.length + 1,
+                title: '',
+                trigger: sceneRowsNow.length === 0 ? 'storyline_entry' : 'previous_scene_complete',
+                trigger_condition: '',
+                room_ids: '',
+              });
+              if (newSceneRow?.parentElement) {
+                refreshRowOrder(newSceneRow.parentElement);
+              }
+              setRowValue(questRow, 'scene_id', sceneId);
+              if (targetChapterId) setRowValue(questRow, 'chapter_id', targetChapterId);
+              markDraftDirty();
+              refreshObjectEditorLinks();
+              renderChapterSceneManager();
+              renderQuestOutline();
+            });
+            createSceneButton.setAttribute('data-create-scene-here', '');
+            createSceneActions.append(createSceneButton);
+            questFields.append(createSceneActions);
             questFields.append(
               boundField('Goal — what the players are trying to achieve', questRow, 'goal_text', `q${questIndex}:goal_text`, {
                 wide: true,
@@ -5091,11 +5831,21 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         // cards; typing does not, so the field being typed in keeps its caret.
         wizard.addEventListener('change', scheduleQuestOutline);
         renderQuestOutline();
+        renderChapterSceneManager();
+        ['chapters', 'scenes', 'task_entries'].forEach((collection) => {
+          const target = wizard.querySelector(`[data-rows="${collection}"]`);
+          if (target) {
+            new MutationObserver(scheduleChapterSceneManager).observe(target, { childList: true });
+          }
+        });
 
         wizard.addEventListener('input', (event) => {
           // Typing in a row redraws the cards; typing in a card must not.
           if (!(questOutlineEl && questOutlineEl.contains(document.activeElement))) {
             scheduleQuestOutline();
+          }
+          if (event.target instanceof Element && event.target.closest('[data-rows="chapters"], [data-rows="scenes"]')) {
+            scheduleChapterSceneManager();
           }
           if (event.target instanceof Element && event.target.closest('.gm-storyline-wizard__row') && activeStep === maxStep) {
             refreshPreview();
@@ -5118,6 +5868,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           if (row) {
             updateCollectionRowHeadline(row.closest('[data-rows]')?.getAttribute('data-rows'), row);
           }
+          scheduleChapterSceneManager();
         });
         [['[data-defer-all]', true], ['[data-restore-all]', false]].forEach(([selector, checked]) => {
           wizard.querySelector(selector)?.addEventListener('click', () => {

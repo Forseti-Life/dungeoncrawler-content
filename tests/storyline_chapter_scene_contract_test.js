@@ -165,8 +165,8 @@ assert(
   'scene review reads scenes with legacy fallback and formats typed trigger objects safely',
 );
 assert(
-  /gm-storyline-builder:\s*\n\s+version:\s+20261217-quest-model-q14-1\b/.test(libraries),
-  'builder library version is bumped for Q14',
+  /gm-storyline-builder:\s*\n\s+version:\s+20261217-quest-model-q16-1\b/.test(libraries),
+  'builder library version is bumped for Q16',
 );
 
 process.exitCode = failed ? 1 : 0;

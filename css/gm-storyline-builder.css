@@ -1320,3 +1320,100 @@
   gap: 0.5rem;
 }
 .gm-storyline-wizard__outline-card > .btn { justify-self: start; }
+
+/* Q16: chapter and scene manager */
+.gm-storyline-wizard__chapter-manager {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.gm-storyline-wizard__chapter-card {
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.6rem;
+  background: #f8fafc;
+}
+
+.gm-storyline-wizard__chapter-card--unassigned {
+  border-style: dashed;
+}
+
+.gm-storyline-wizard__chapter-header,
+.gm-storyline-wizard__scene-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.gm-storyline-wizard__chapter-title {
+  font-size: 1rem;
+  margin-right: auto;
+}
+
+.gm-storyline-wizard__scene-list {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.gm-storyline-wizard__scene-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  padding: 0.7rem;
+  background: #ffffff;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.gm-storyline-wizard__scene-title {
+  margin-right: auto;
+}
+
+.gm-storyline-wizard__scene-completeness {
+  font-size: 0.8rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.gm-storyline-wizard__manager-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.5rem;
+}
+
+.gm-storyline-wizard__manager-notice {
+  border: 1px solid #f59e0b;
+  border-radius: 0.4rem;
+  padding: 0.6rem;
+  background: #fffbeb;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.gm-storyline-wizard__scene-annotations {
+  border: 1px dashed #cbd5e1;
+  border-radius: 0.4rem;
+  padding: 0.4rem 0.6rem;
+}
+
+.gm-storyline-wizard__scene-annotations > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.gm-storyline-wizard__scene-hosted {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.gm-storyline-wizard__scene-hosted h5 {
+  margin: 0 0.4rem 0 0;
+  font-size: 0.85rem;
+}
