@@ -8234,7 +8234,7 @@ class StorylineAuthoringDraftService {
           'description' => trim((string) ($row['foreshadowing_note'] ?? '')),
         ]] : [],
         'relationship_changes' => array_values(array_filter((array) ($row['relationship_changes'] ?? []), 'is_array')),
-      ];
+      ] + $this->sceneTriggerAnalysisFields($canonical_scene);
     }
     return [
       'schema_version' => 'storyline-narrative-authoring-v1',
@@ -8242,6 +8242,31 @@ class StorylineAuthoringDraftService {
       'conflicts' => array_values(array_filter((array) ($flow['conflicts'] ?? []), 'is_array')),
       'branch_choices' => array_values(array_filter((array) ($flow['branch_choices'] ?? []), 'is_array')),
     ];
+  }
+
+  /**
+   * Deterministic display projection of a scene's qualified trigger.
+   */
+  private function sceneTriggerAnalysisFields(array $scene): array {
+    $gate = is_array($scene['gates'][0] ?? NULL) ? $scene['gates'][0] : [];
+    $trigger = is_array($scene['trigger'] ?? NULL) ? $scene['trigger'] : [];
+    $trigger_type = strtolower(trim((string) ($gate['trigger_type'] ?? $trigger['type'] ?? '')));
+    if (!in_array($trigger_type, ['storyline_entry', 'previous_scene_complete'], TRUE)) {
+      return [];
+    }
+    $fields = [
+      'trigger_type' => $trigger_type,
+      'progression_gate' => trim((string) ($gate['progression_gate'] ?? $gate['trigger'] ?? '')) ?: $this->sceneGateText(['type' => $trigger_type]),
+    ];
+    $trigger_ref = trim((string) ($gate['trigger_ref'] ?? $trigger['ref_id'] ?? ''));
+    if ($trigger_ref !== '') {
+      $fields['trigger_ref'] = $trigger_ref;
+    }
+    $trigger_condition = trim((string) ($gate['trigger_condition'] ?? $trigger['condition'] ?? ''));
+    if ($trigger_condition !== '') {
+      $fields['trigger_condition'] = $trigger_condition;
+    }
+    return $fields;
   }
 
   /**

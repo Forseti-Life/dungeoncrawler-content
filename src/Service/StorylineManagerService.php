@@ -5288,9 +5288,15 @@ class StorylineManagerService {
     $here = $current_chapter_id === '' ? [] : $this->getQuestIdsForPosition($storyline_data, $current_chapter_id, $current_scene_id);
     $open_here = array_filter($open_nodes, static fn(array $node): bool => in_array((string) $node['quest_id'], $here, TRUE));
     if ($quest_nodes !== [] && $open_here === [] && $status !== 'completed') {
-      if ($open_nodes !== []) {
-        $next_chapter_id = (string) ($open_nodes[0]['chapter_id'] ?? '');
-        $next_scene_id = (string) ($open_nodes[0]['scene_id'] ?? '');
+      $scene_eligibility = $this->evaluateSceneTriggerEligibility($storyline_data, $status, $quest_state_map);
+      $eligible_open_nodes = array_values(array_filter($open_nodes, static function (array $node) use ($scene_eligibility): bool {
+        $scene_id = trim((string) ($node['scene_id'] ?? ''));
+        return $scene_id === '' || ($scene_eligibility[$scene_id] ?? TRUE);
+      }));
+      $blocked_open_nodes = count($eligible_open_nodes) < count($open_nodes);
+      if ($eligible_open_nodes !== []) {
+        $next_chapter_id = (string) ($eligible_open_nodes[0]['chapter_id'] ?? '');
+        $next_scene_id = (string) ($eligible_open_nodes[0]['scene_id'] ?? '');
         if ($next_chapter_id !== '' && ($next_chapter_id !== $current_chapter_id || $next_scene_id !== $current_scene_id)) {
           $current_chapter_id = $next_chapter_id;
           $current_scene_id = $next_scene_id;
@@ -5303,7 +5309,7 @@ class StorylineManagerService {
           ];
         }
       }
-      else {
+      elseif (!$blocked_open_nodes) {
         // Nothing is open. The story is over when a quest that leads
         // nowhere further has succeeded; otherwise it waits (a failed
         // quest, or a choice not yet made).
@@ -5336,6 +5342,89 @@ class StorylineManagerService {
       'status' => $status,
       'events' => $events,
     ];
+  }
+
+  /**
+   * Reads the qualified scene trigger type from canonical scene gates.
+   */
+  protected function sceneTriggerType(array $scene): string {
+    $gate = is_array($scene['gates'][0] ?? NULL) ? $scene['gates'][0] : [];
+    $type = strtolower(trim((string) ($gate['trigger_type'] ?? '')));
+    if ($type === '' && is_array($scene['trigger'] ?? NULL)) {
+      $type = strtolower(trim((string) ($scene['trigger']['type'] ?? '')));
+    }
+    return $type;
+  }
+
+  /**
+   * Ordered scenes with their chapter and previous scene.
+   *
+   * @return array<int, array{chapter_id: string, scene: array, previous: ?array}>
+   */
+  protected function orderedSceneTriggerSlots(array $storyline_data): array {
+    $slots = [];
+    $previous = NULL;
+    foreach (array_values(array_filter((array) ($storyline_data['chapters'] ?? []), 'is_array')) as $chapter) {
+      $chapter_id = trim((string) ($chapter['chapter_id'] ?? ''));
+      foreach (array_values(array_filter((array) ($chapter['scenes'] ?? []), 'is_array')) as $scene) {
+        $slots[] = ['chapter_id' => $chapter_id, 'scene' => $scene, 'previous' => $previous];
+        $previous = $scene;
+      }
+    }
+    return $slots;
+  }
+
+  /**
+   * Whether every quest in a scene has completed.
+   */
+  protected function sceneQuestsComplete(array $scene, array $quest_state_map, array $completed_scene_ids = []): bool {
+    $scene_id = trim((string) ($scene['scene_id'] ?? ''));
+    if ($scene_id !== '' && in_array($scene_id, $completed_scene_ids, TRUE)) {
+      return TRUE;
+    }
+    $quest_ids = array_values(array_filter(array_map('strval', (array) ($scene['quest_ids'] ?? []))));
+    if ($quest_ids === []) {
+      return FALSE;
+    }
+    foreach ($quest_ids as $quest_id) {
+      if (strtolower(trim((string) ($quest_state_map[$quest_id] ?? ''))) !== 'completed') {
+        return FALSE;
+      }
+    }
+    return TRUE;
+  }
+
+  /**
+   * Deterministic scene-trigger eligibility: scene ID => can activate now.
+   *
+   * Scenes without an explicit qualified trigger keep legacy implicit
+   * sequential progression.
+   *
+   * @return array<string, bool>
+   */
+  protected function evaluateSceneTriggerEligibility(array $storyline_data, string $status, array $quest_state_map): array {
+    $variables = is_array($storyline_data['variables'] ?? NULL) ? $storyline_data['variables'] : [];
+    $completed_scene_ids = array_values(array_filter(array_map('strval', (array) ($variables['completed_scene_ids'] ?? []))));
+    $eligibility = [];
+    foreach ($this->orderedSceneTriggerSlots($storyline_data) as $slot) {
+      $scene = $slot['scene'];
+      $scene_id = trim((string) ($scene['scene_id'] ?? ''));
+      if ($scene_id === '') {
+        continue;
+      }
+      $type = $this->sceneTriggerType($scene);
+      if ($type === 'storyline_entry') {
+        $eligibility[$scene_id] = $status === 'active';
+        continue;
+      }
+      if ($type === 'previous_scene_complete') {
+        $previous = $slot['previous'];
+        $eligibility[$scene_id] = is_array($previous) && $this->sceneQuestsComplete($previous, $quest_state_map, $completed_scene_ids);
+        continue;
+      }
+      $eligibility[$scene_id] = TRUE;
+    }
+    return $eligibility;
   }
 
   /**
@@ -6410,7 +6499,274 @@ class StorylineManagerService {
       ];
     }
 
+    $errors = array_merge(
+      $errors,
+      $this->validateSceneTriggerProgressionGraph($storyline_data, $findings),
+      $this->validateHiddenApproachReachability($storyline_data, $findings),
+    );
+
     return array_values(array_unique($errors));
+  }
+
+  /**
+   * Scene trigger reachability, completion branches, and dead ends.
+   *
+   * @return array<int, string>
+   */
+  protected function validateSceneTriggerProgressionGraph(array $storyline_data, array &$findings = []): array {
+    $errors = [];
+    $slots = $this->orderedSceneTriggerSlots($storyline_data);
+    if ($slots === []) {
+      return $errors;
+    }
+    $scene_ids = [];
+    $scene_order = [];
+    $scene_chapter = [];
+    $has_explicit_trigger = FALSE;
+    foreach ($slots as $slot) {
+      $scene_id = trim((string) ($slot['scene']['scene_id'] ?? ''));
+      if ($scene_id === '') {
+        continue;
+      }
+      $scene_ids[$scene_id] = TRUE;
+      $scene_order[] = $scene_id;
+      $scene_chapter[$scene_id] = $slot['chapter_id'];
+      if (in_array($this->sceneTriggerType($slot['scene']), ['storyline_entry', 'previous_scene_complete'], TRUE)) {
+        $has_explicit_trigger = TRUE;
+      }
+    }
+    if ($scene_ids === [] || (!$has_explicit_trigger && count($scene_ids) < 2)) {
+      return $errors;
+    }
+    $edges = [];
+    for ($index = 0; $index + 1 < count($scene_order); $index++) {
+      $from = $scene_order[$index];
+      $to = $scene_order[$index + 1];
+      $next_scene = $slots[$index + 1]['scene'] ?? [];
+      $next_type = $this->sceneTriggerType($next_scene);
+      if ($next_type === '' || $next_type === 'previous_scene_complete') {
+        $edges[$from][$to] = TRUE;
+      }
+    }
+    foreach (array_values(array_filter((array) ($storyline_data['questline']['quest_nodes'] ?? []), 'is_array')) as $node) {
+      $source_scene_id = trim((string) ($node['scene_id'] ?? ''));
+      $source_quest_id = trim((string) ($node['quest_id'] ?? ''));
+      foreach (array_values(array_filter((array) ($node['choices'] ?? []), 'is_array')) as $choice) {
+        $terminal = (bool) ($choice['terminal'] ?? FALSE);
+        $target_scene_id = trim((string) ($choice['target_scene_id'] ?? ''));
+        if (!$terminal && $target_scene_id !== '' && $has_explicit_trigger && !isset($scene_ids[$target_scene_id])) {
+          $choice_key = trim((string) ($choice['choice_id'] ?? ''));
+          $message = "Branch choice '{$choice_key}' on quest '{$source_quest_id}' targets unknown scene '{$target_scene_id}'.";
+          $errors[] = $message;
+          $findings[] = [
+            'severity' => 'error',
+            'code' => 'scene_branch_target_unknown',
+            'message' => $message,
+            'entity_type' => 'storyline_scene',
+            'entity_id' => $target_scene_id,
+            'task_id' => $source_quest_id,
+          ];
+        }
+        if (!$terminal && $target_scene_id !== '' && isset($scene_ids[$target_scene_id]) && isset($scene_ids[$source_scene_id])) {
+          $edges[$source_scene_id][$target_scene_id] = TRUE;
+        }
+      }
+    }
+    $entry_scene_id = $scene_order[0] ?? '';
+    $entry_scene = $slots[0]['scene'] ?? [];
+    if ($entry_scene_id !== '' && $this->sceneTriggerType($entry_scene) === 'previous_scene_complete') {
+      $message = "Entry scene '{$entry_scene_id}' cannot use trigger 'previous_scene_complete' because no previous scene exists.";
+      $errors[] = $message;
+      $findings[] = [
+        'severity' => 'error',
+        'code' => 'scene_entry_trigger_invalid',
+        'message' => $message,
+        'entity_type' => 'storyline_scene',
+        'entity_id' => $entry_scene_id,
+      ];
+    }
+    foreach (array_values(array_filter((array) ($storyline_data['questline']['storyline_choices'] ?? []), 'is_array')) as $choice) {
+      $terminal = (bool) ($choice['terminal'] ?? FALSE);
+      $target_scene_id = trim((string) ($choice['target_scene_id'] ?? ''));
+      if (!$terminal && $target_scene_id !== '' && isset($scene_ids[$target_scene_id]) && isset($scene_ids[$entry_scene_id])) {
+        $edges[$entry_scene_id][$target_scene_id] = TRUE;
+      }
+    }
+    $reachable = [];
+    $stack = [$entry_scene_id];
+    while ($stack !== []) {
+      $current = array_pop($stack);
+      if (!is_string($current) || $current === '' || !isset($scene_ids[$current]) || isset($reachable[$current])) {
+        continue;
+      }
+      $reachable[$current] = TRUE;
+      foreach (array_keys($edges[$current] ?? []) as $next) {
+        if (!isset($reachable[$next])) {
+          $stack[] = $next;
+        }
+      }
+    }
+    foreach ($scene_order as $scene_id) {
+      if (!isset($reachable[$scene_id])) {
+        $message = "Scene '{$scene_id}' is not reachable from the storyline entry.";
+        $errors[] = $message;
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'scene_unreachable',
+          'message' => $message,
+          'entity_type' => 'storyline_scene',
+          'entity_id' => $scene_id,
+        ];
+      }
+    }
+    $sinks = [];
+    foreach ($scene_order as $scene_id) {
+      if (($edges[$scene_id] ?? []) === []) {
+        $sinks[] = $scene_id;
+      }
+    }
+    $reaches_sink = [];
+    $reverse = [];
+    foreach ($edges as $from => $targets) {
+      foreach (array_keys($targets) as $to) {
+        $reverse[$to][] = $from;
+      }
+    }
+    $sink_stack = $sinks;
+    while ($sink_stack !== []) {
+      $current = array_pop($sink_stack);
+      if (!is_string($current) || $current === '' || isset($reaches_sink[$current])) {
+        continue;
+      }
+      $reaches_sink[$current] = TRUE;
+      foreach ($reverse[$current] ?? [] as $predecessor) {
+        if (!isset($reaches_sink[$predecessor])) {
+          $sink_stack[] = $predecessor;
+        }
+      }
+    }
+    foreach ($scene_order as $scene_id) {
+      if (isset($reachable[$scene_id]) && !isset($reaches_sink[$scene_id])) {
+        $message = "Scene '{$scene_id}' has no progression path to storyline completion (dead end).";
+        $errors[] = $message;
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'scene_dead_end',
+          'message' => $message,
+          'entity_type' => 'storyline_scene',
+          'entity_id' => $scene_id,
+        ];
+      }
+    }
+    return $errors;
+  }
+
+  /**
+   * Hidden-route reveal reachability for discoverable approaches.
+   *
+   * @return array<int, string>
+   */
+  protected function validateHiddenApproachReachability(array $storyline_data, array &$findings = []): array {
+    $errors = [];
+    $approaches = [];
+    $objective_owner = [];
+    foreach (array_values(array_filter((array) ($storyline_data['questline']['quest_nodes'] ?? []), 'is_array')) as $node) {
+      $quest_id = trim((string) ($node['quest_id'] ?? ''));
+      foreach (array_values(array_filter((array) ($node['choices'] ?? []), 'is_array')) as $choice) {
+        $approach = $choice['approach'] ?? NULL;
+        if (!is_array($approach)) {
+          continue;
+        }
+        $approach_id = trim((string) ($approach['approach_id'] ?? $choice['choice_id'] ?? ''));
+        if ($approach_id === '') {
+          continue;
+        }
+        $visibility = strtolower(trim((string) ($approach['visibility'] ?? 'known')));
+        if ($visibility === '') {
+          $visibility = 'known';
+        }
+        $record = [
+          'task_id' => $quest_id,
+          'approach_id' => $approach_id,
+          'visibility' => $visibility,
+          'objective_ids' => array_values(array_filter(array_map('strval', (array) ($approach['objective_ids'] ?? [])))),
+          'reveal_when' => is_array($approach['reveal_when'] ?? NULL) ? $approach['reveal_when'] : NULL,
+        ];
+        $approaches[] = $record;
+        foreach ($record['objective_ids'] as $objective_id) {
+          if ($objective_id !== '' && !isset($objective_owner[$objective_id])) {
+            $objective_owner[$objective_id] = count($approaches) - 1;
+          }
+        }
+      }
+    }
+    if ($approaches === []) {
+      return $errors;
+    }
+    foreach ($approaches as $index => $approach) {
+      if ($approach['visibility'] !== 'discoverable' || !is_array($approach['reveal_when'])) {
+        continue;
+      }
+      $reveal_objective_id = trim((string) ($approach['reveal_when']['objective_id'] ?? ''));
+      if ($reveal_objective_id === '') {
+        continue;
+      }
+      $label = "Approach '{$approach['approach_id']}' on quest '{$approach['task_id']}'";
+      if (in_array($reveal_objective_id, $approach['objective_ids'], TRUE)) {
+        $message = "{$label} reveals from objective '{$reveal_objective_id}' that it grants itself; the hidden route can never be discovered.";
+        $errors[] = $message;
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'hidden_route_unreachable',
+          'message' => $message,
+          'entity_type' => 'storyline_quest_approach',
+          'entity_id' => $approach['approach_id'],
+          'task_id' => $approach['task_id'],
+        ];
+        continue;
+      }
+      if (!isset($objective_owner[$reveal_objective_id])) {
+        continue;
+      }
+      $visited = [$index => TRUE];
+      $current_index = $objective_owner[$reveal_objective_id];
+      $cycle = FALSE;
+      while (TRUE) {
+        if (isset($visited[$current_index])) {
+          $cycle = TRUE;
+          break;
+        }
+        $visited[$current_index] = TRUE;
+        $current = $approaches[$current_index];
+        if ($current['visibility'] === 'known') {
+          break;
+        }
+        if (!is_array($current['reveal_when'])) {
+          break;
+        }
+        if (is_array($current['reveal_when']['touchpoint'] ?? NULL)) {
+          break;
+        }
+        $next_reveal = trim((string) ($current['reveal_when']['objective_id'] ?? ''));
+        if ($next_reveal === '' || !isset($objective_owner[$next_reveal])) {
+          break;
+        }
+        $current_index = $objective_owner[$next_reveal];
+      }
+      if ($cycle) {
+        $message = "{$label} is revealed only through a cycle of hidden routes and can never be discovered.";
+        $errors[] = $message;
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'hidden_route_unreachable',
+          'message' => $message,
+          'entity_type' => 'storyline_quest_approach',
+          'entity_id' => $approach['approach_id'],
+          'task_id' => $approach['task_id'],
+        ];
+      }
+    }
+    return $errors;
   }
 
   /**
