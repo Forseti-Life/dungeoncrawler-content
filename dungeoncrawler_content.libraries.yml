@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261218-quest-composite-q08-1
+  version: 20261218-quest-composite-q08-2
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:

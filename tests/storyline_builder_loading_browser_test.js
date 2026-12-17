@@ -158,6 +158,17 @@ async function main() {
       assert.equal(await state.locator('progress').isVisible(), true);
       moduleGate.release();
       await page.waitForFunction(() => document.querySelector('[data-gm-storyline-wizard]').dataset.gmStorylineInitialized === 'true');
+      await page.evaluate(() => {
+        const wizard = document.querySelector('[data-gm-storyline-wizard]');
+        const lists = [...document.querySelectorAll('[data-reference-list]')];
+        const panels = [...document.querySelectorAll('[data-step-panel]')];
+        if (lists.length !== 2 || lists.some(list => !wizard.contains(list))) {
+          throw new Error('Reference lists must render inside the storyline wizard');
+        }
+        if (panels.length !== 9 || panels.some(panel => !wizard.contains(panel))) {
+          throw new Error('All step panels must render inside the storyline wizard');
+        }
+      });
       return {
         page, state, dataGate, historyGate, siteGate,
         setSiteStatus: status => { siteStatus = status; },

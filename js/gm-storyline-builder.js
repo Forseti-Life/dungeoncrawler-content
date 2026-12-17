@@ -2747,6 +2747,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           };
           Object.entries(lists).forEach(([name, entries]) => {
             const list = wizard.querySelector(`[data-reference-list="${name}"]`);
+            if (!list) {
+              return;
+            }
             // Rebuilding an open suggestion list on every keystroke closes it.
             const signature = JSON.stringify(entries);
             if (list.dataset.signature === signature) {

@@ -1251,7 +1251,8 @@ HTML;
               <label>Antagonistic force <textarea class="form-textarea" rows="3" data-field="adventure_antagonistic_force" placeholder="Who or what actively opposes the journey?"></textarea></label>
               <label>Mentor or guide <textarea class="form-textarea" rows="3" data-field="adventure_mentor_guide" placeholder="Who supplies the initial knowledge, map, or tool?"></textarea></label>
               <label>Boon or MacGuffin <textarea class="form-textarea" rows="3" data-field="adventure_boon_macguffin" placeholder="What tangible object of desire drives the quest?"></textarea></label>
-            </details>
+            </div>
+          </details>
             <h4 class="gm-storyline-wizard__section-title">Scenes, conflicts, and relationships</h4>
             <div class="gm-storyline-wizard__collection" data-collection="chapters">
             <div class="gm-storyline-wizard__collection-header"><h4>Chapters</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="chapters">Add chapter</button></div>
@@ -1289,7 +1290,6 @@ HTML;
               <input type="text" class="form-text" placeholder="Foreshadows scene ID" aria-label="Foreshadows scene ID" data-col-field="foreshadows_scene_id">
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
-          </div></template>
           </div>
           <div class="gm-storyline-wizard__collection" data-collection="conflict_entries">
             <div class="gm-storyline-wizard__collection-header"><h4>Conflict arcs</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="conflict_entries">Add conflict</button></div>
