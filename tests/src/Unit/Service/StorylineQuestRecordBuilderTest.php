@@ -1242,6 +1242,160 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->builder()->questRecord(['task_id' => 'lonely-task'], [], [], 'the-clans-blight');
   }
 
+  public function testTaskRowErrorsRejectChildIdsSharedAcrossRows(): void {
+    $builder = $this->builder();
+    $first = [
+      'objective_id' => 'search-deck',
+      'type' => 'composite',
+      'children' => [
+        [
+          'objective_id' => 'collect-rock',
+          'type' => 'collect',
+          'item' => 'rock',
+          'required' => 1,
+        ],
+      ],
+    ];
+    $second = [
+      'objective_id' => 'search-cabin',
+      'type' => 'composite',
+      'children' => [
+        [
+          'objective_id' => 'collect-rock',
+          'type' => 'collect',
+          'item' => 'rock',
+          'required' => 1,
+        ],
+      ],
+    ];
+    $this->assertSame([], $builder->rowErrors($first));
+    $this->assertSame([], $builder->rowErrors($second));
+    $this->assertSame(
+      ["Objective 'search-cabin' has duplicate child objective_id 'collect-rock'."],
+      $builder->taskRowErrors([$first, $second]),
+    );
+    $collides_with_top_level = [
+      'objective_id' => 'search-wreck',
+      'type' => 'composite',
+      'children' => [
+        [
+          'objective_id' => 'search-deck',
+          'type' => 'explore',
+          'location' => 'deck',
+        ],
+      ],
+    ];
+    $this->assertSame(
+      ["Objective 'search-wreck' has duplicate child objective_id 'search-deck'."],
+      $builder->taskRowErrors([$first, $collides_with_top_level]),
+    );
+    $second['children'][0]['objective_id'] = 'collect-rock-two';
+    $this->assertSame([], $builder->taskRowErrors([$first, $second]));
+  }
+
+  public function testCompositeObjectiveProjectsNestedChildrenInPhases(): void {
+    $builder = $this->builder();
+    $row = [
+      'objective_id' => 'search-wreck',
+      'type' => 'composite',
+      'description' => 'Search the wreck for the surviving crew.',
+      'next_step' => 'Split up and search every deck.',
+      'children' => [
+        [
+          'objective_id' => 'collect-rock',
+          'type' => 'collect',
+          'description' => 'Collect the glowing rock.',
+          'item' => 'glowing rock',
+          'required' => 2,
+        ],
+        [
+          'objective_id' => 'search-cabin',
+          'type' => 'composite',
+          'description' => 'Search the captain cabin.',
+          'children' => [
+            [
+              'objective_id' => 'explore-bunk',
+              'type' => 'explore',
+              'description' => 'Look under the bunk.',
+              'location' => 'captain-cabin',
+              'search_narration' => 'A loose plank hides a logbook.',
+            ],
+          ],
+        ],
+      ],
+    ];
+    $phase = $builder->objectivePhases([$row]);
+    $objective = $phase[0]['objectives'][0];
+    $this->assertSame('composite', $objective['type']);
+    $this->assertSame('all_children', $objective['completion_criteria']['kind']);
+    $this->assertCount(2, $objective['children']);
+    $this->assertSame('collect', $objective['children'][0]['type']);
+    $this->assertSame('glowing rock', $objective['children'][0]['item']);
+    $this->assertSame(2, $objective['children'][0]['target_count']);
+    $this->assertSame('count', $objective['children'][0]['completion_criteria']['kind']);
+    $this->assertSame('composite', $objective['children'][1]['type']);
+    $this->assertSame('all_children', $objective['children'][1]['completion_criteria']['kind']);
+    $this->assertSame('captain-cabin', $objective['children'][1]['children'][0]['location_id']);
+    $this->assertSame('explore', $objective['children'][1]['children'][0]['type']);
+    $this->assertSame('A loose plank hides a logbook.', $objective['children'][1]['children'][0]['search_narration']);
+    $this->assertSame([], ObjectiveTypeTestFactory::service()->validateObjectivePhases($phase));
+    $this->assertSame([], $builder->rowErrors($row));
+  }
+
+  public function testCompositeRowErrorsReportNestedContractViolations(): void {
+    $builder = $this->builder();
+    $collect = ['objective_id' => 'collect-rock', 'type' => 'collect', 'item' => 'rock', 'required' => 1];
+    $explore = ['objective_id' => 'explore-cabin', 'type' => 'explore', 'location' => 'cabin'];
+    $composite = ['objective_id' => 'search-wreck', 'type' => 'composite', 'children' => [$collect]];
+
+    $this->assertSame([], $builder->rowErrors($composite));
+    $this->assertStringContainsString(
+      'requires at least one child objective',
+      implode('; ', $builder->rowErrors(['children' => []] + $composite)),
+    );
+    $this->assertStringContainsString(
+      'child objective must be an object',
+      implode('; ', $builder->rowErrors(['children' => ['bad']] + $composite)),
+    );
+    $this->assertStringContainsString(
+      "duplicate child objective_id 'collect-rock'",
+      implode('; ', $builder->rowErrors(['children' => [$collect, $collect]] + $composite)),
+    );
+    $cycle = $composite;
+    $cycle['children'] = [$composite];
+    $this->assertStringContainsString(
+      "cyclic child ownership for objective 'search-wreck'",
+      implode('; ', $builder->rowErrors($cycle)),
+    );
+    $this->assertStringContainsString(
+      "has type 'collect', which does not support children",
+      implode('; ', $builder->rowErrors(['children' => [$explore]] + $collect)),
+    );
+    $this->assertStringContainsString(
+      "children must be a list of child objective objects",
+      implode('; ', $builder->rowErrors(['type' => 'escort', 'destination' => 'cabin', 'children' => 'bad'] + [
+        'objective_id' => 'escort-guide',
+      ])),
+    );
+    $this->assertStringContainsString(
+      "Objective 'collect-rock' has type 'collect', which counts progress",
+      implode('; ', $builder->rowErrors(['children' => [['required' => 0] + $collect]] + $composite)),
+    );
+    $this->assertStringContainsString(
+      "Objective 'collect-rock' sets search_narration, which only an explore objective uses.",
+      implode('; ', $builder->rowErrors(['children' => [['search_narration' => 'hint'] + $collect]] + $composite)),
+    );
+    $this->assertStringContainsString(
+      "Objective 'collect-rock' has type 'collect' but sets 'target'",
+      implode('; ', $builder->rowErrors(['children' => [['target' => 'goblin'] + $collect]] + $composite)),
+    );
+    $this->assertStringContainsString(
+      "Objective 'mystery-child' has type 'mystery', which a storyline objective row cannot express",
+      implode('; ', $builder->rowErrors(['children' => [['objective_id' => 'mystery-child', 'type' => 'mystery']]] + $composite)),
+    );
+    $this->assertSame([], $builder->rowErrors(['children' => [$collect, $explore]] + $composite));
+  }
+
   private function builder(): StorylineQuestRecordBuilder {
     return new StorylineQuestRecordBuilder(ObjectiveTypeTestFactory::service());
   }

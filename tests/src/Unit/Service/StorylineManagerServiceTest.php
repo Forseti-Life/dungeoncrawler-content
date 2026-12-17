@@ -1909,7 +1909,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
     ], ['inform-the-captain', 'escort-north', 'report-back', 'count-heads'], $findings);
     $joined = implode("\n", $errors);
 
-    $this->assertStringContainsString("Objective 'vague' has no type. Set type to one of: collect, kill, investigate, interact, explore, escort.", $joined);
+    $this->assertStringContainsString("Objective 'vague' has no type. Set type to one of: collect, kill, investigate, interact, explore, escort, composite.", $joined);
     $this->assertStringContainsString('missing required field destination', $joined);
     $this->assertStringContainsString('next_step HOW trigger is required', $joined);
     $this->assertStringContainsString("Objective 'wrong-kind' has kind 'combat', but type 'kill' completes by 'count'.", $joined);
@@ -1932,6 +1932,47 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->objectiveRow('win-a-stranger', 'ask-a-stranger', ['requires_check' => 'request', 'target' => 'stranger']),
     ], ['ask-a-stranger'], $findings);
     $this->assertContains('request_target_unknown', array_column($findings, 'code'));
+  }
+
+  /**
+   * A child objective ID belongs to one composite row, never two.
+   *
+   * @covers ::validateStorylineBuilderObjectives
+   */
+  public function testBuilderCompositeChildIdsSharedAcrossRowsAreRejected(): void {
+    $findings = [];
+    $this->validateBuilderObjectives([
+      $this->compositeObjectiveRow('search-deck', 'search-wreck', 'shared-child'),
+      $this->compositeObjectiveRow('search-cabin', 'search-wreck', 'shared-child'),
+    ], ['search-wreck'], $findings);
+    $duplicate = array_values(array_filter(
+      $findings,
+      static fn(array $finding): bool => $finding['code'] === 'storyline_objective_contract_invalid',
+    ));
+    $this->assertCount(1, $duplicate);
+    $this->assertSame('search-wreck', $duplicate[0]['entity_id']);
+    $this->assertSame('', $duplicate[0]['objective_id']);
+    $this->assertStringContainsString("Objective 'search-cabin' has duplicate child objective_id 'shared-child'.", $duplicate[0]['message']);
+  }
+
+  /**
+   * A composite builder objective row with one child objective.
+   */
+  private function compositeObjectiveRow(string $objective_id, string $task_id, string $child_id): array {
+    return [
+      'objective_id' => $objective_id,
+      'task_id' => $task_id,
+      'type' => 'composite',
+      'description' => 'Search the wreck.',
+      'next_step' => 'Search the wreck.',
+      'children' => [[
+        'objective_id' => $child_id,
+        'type' => 'collect',
+        'item' => 'rock',
+        'description' => 'Collect the rock.',
+        'required' => 1,
+      ]],
+    ];
   }
 
   /**

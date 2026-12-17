@@ -63,13 +63,13 @@ class CanonicalCatalogServiceTest extends UnitTestCase {
     $this->assertSame('1.0.0', $set['set_version']);
     $this->assertSame('objective-type-options-v1', $set['schema_version']);
     $active = $service->entries('objective_types');
-    $this->assertCount(6, $active);
-    $this->assertNotContains('composite', array_column($active, 'entry_key'));
+    $this->assertCount(7, $active);
+    $this->assertContains('composite', array_column($active, 'entry_key'));
     $all = $service->entries('objective_types', TRUE);
     $this->assertCount(7, $all);
     $this->assertContains('composite', array_column($all, 'entry_key'));
-    $this->assertSame('deprecated', $service->entry('objective_types', 'composite', TRUE)['status']);
-    $this->assertNull($service->entry('objective_types', 'composite'));
+    $this->assertSame('active', $service->entry('objective_types', 'composite', TRUE)['status']);
+    $this->assertNotNull($service->entry('objective_types', 'composite'));
     $this->assertSame('count', $service->assertEntry('objective_types', 'collect')['payload']['handler']);
     $this->assertSame(7, (int) $this->database->query('SELECT COUNT(*) FROM {dc_canonical_catalog_entries}')->fetchField());
   }

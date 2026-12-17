@@ -12,7 +12,7 @@ class ObjectiveTypeService {
   /**
    * Canonical order for objective row types authored by storyline consumers.
    */
-  public const AUTHORING_TYPE_ORDER = ['collect', 'kill', 'investigate', 'interact', 'explore', 'escort'];
+  public const AUTHORING_TYPE_ORDER = ['collect', 'kill', 'investigate', 'interact', 'explore', 'escort', 'composite'];
 
   /**
    * Actor-target types that accept anchored entities instead of roster actors.
@@ -203,12 +203,12 @@ class ObjectiveTypeService {
       if ($this->isDeprecatedStatus($status)) {
         continue;
       }
+      $type = strtolower(trim((string) ($definition['type'] ?? '')));
       $nested_only = ($definition['status_check']['mode'] ?? NULL) === 'all_children'
         || ($definition['default_completion_criteria']['kind'] ?? NULL) === 'all_children';
-      if ($nested_only) {
+      if ($nested_only && $type !== 'composite') {
         continue;
       }
-      $type = strtolower(trim((string) ($definition['type'] ?? '')));
       if ($type !== '') {
         $active[] = $type;
       }
@@ -520,6 +520,20 @@ class ObjectiveTypeService {
    *   Validation errors.
    */
   public function validateObjectiveDefinition(array $objective, string $path = 'objective'): array {
+    $seen_ids = [];
+    return $this->validateObjectiveNode($objective, $path, [], $seen_ids);
+  }
+
+  /**
+   * Validate one objective node, including inline composite children.
+   *
+   * @param array<string, bool> $ancestor_ids
+   * @param array<string, bool> $seen_ids
+   *
+   * @return array<int, string>
+   *   Validation errors.
+   */
+  private function validateObjectiveNode(array $objective, string $path, array $ancestor_ids, array &$seen_ids): array {
     $errors = [];
     $type = trim((string) ($objective['type'] ?? ''));
     if ($type === '') {
@@ -532,6 +546,7 @@ class ObjectiveTypeService {
       $errors[] = "{$path}: unsupported objective type {$type}";
       return $errors;
     }
+    $canonical_type = strtolower(trim((string) ($definition['type'] ?? $type)));
 
     foreach ((array) ($definition['object_contract']['required_fields'] ?? []) as $field) {
       $value = $objective[$field] ?? NULL;
@@ -550,14 +565,72 @@ class ObjectiveTypeService {
     if (!array_key_exists('completion_criteria', $objective) || !is_array($objective['completion_criteria'])) {
       $errors[] = "{$path}: missing required field completion_criteria";
     }
-
-    $children = $this->extractNestedObjectiveDefinitions($objective);
-    if ($children !== [] && empty($definition['supports_children'])) {
-      $errors[] = "{$path}: objective type {$type} does not support children";
+    elseif ($canonical_type === 'composite' && ($objective['completion_criteria']['kind'] ?? '') !== 'all_children') {
+      $errors[] = "{$path}: composite objective completion_criteria.kind must be all_children";
     }
 
-    foreach ($children as $index => $child_objective) {
-      $errors = array_merge($errors, $this->validateObjectiveDefinition($child_objective, "{$path}.children[{$index}]"));
+    $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+    $raw_children = $objective['children'] ?? NULL;
+    $children_present = $raw_children !== NULL && $raw_children !== '' && $raw_children !== [];
+    if ($canonical_type === 'composite') {
+      if (!is_array($raw_children) || $raw_children === []) {
+        $errors[] = "{$path}: composite objective requires at least one child objective";
+        return $errors;
+      }
+      if ($objective_id !== '') {
+        $ancestor_ids[$objective_id] = TRUE;
+      }
+      foreach ($raw_children as $index => $child_objective) {
+        $child_path = "{$path}.children[{$index}]";
+        if (!is_array($child_objective)) {
+          $errors[] = "{$child_path}: child objective must be an object";
+          continue;
+        }
+        $child_id = trim((string) ($child_objective['objective_id'] ?? ''));
+        if ($child_id !== '') {
+          if (isset($ancestor_ids[$child_id])) {
+            $errors[] = "{$child_path}: cyclic child ownership for objective {$child_id}";
+          }
+          elseif (isset($seen_ids[$child_id])) {
+            $errors[] = "{$child_path}: duplicate child objective_id {$child_id}";
+          }
+          $seen_ids[$child_id] = TRUE;
+        }
+        $errors = array_merge($errors, $this->validateObjectiveNode($child_objective, $child_path, $ancestor_ids, $seen_ids));
+      }
+      return $errors;
+    }
+
+    if ($children_present) {
+      if (!is_array($raw_children)) {
+        $errors[] = "{$path}: objective type {$type} does not support children";
+      }
+      elseif (empty($definition['supports_children'])) {
+        $errors[] = "{$path}: objective type {$type} does not support children";
+      }
+      else {
+        if ($objective_id !== '') {
+          $ancestor_ids[$objective_id] = TRUE;
+        }
+        foreach ($raw_children as $index => $child_objective) {
+          $child_path = "{$path}.children[{$index}]";
+          if (!is_array($child_objective)) {
+            $errors[] = "{$child_path}: child objective must be an object";
+            continue;
+          }
+          $child_id = trim((string) ($child_objective['objective_id'] ?? ''));
+          if ($child_id !== '') {
+            if (isset($ancestor_ids[$child_id])) {
+              $errors[] = "{$child_path}: cyclic child ownership for objective {$child_id}";
+            }
+            elseif (isset($seen_ids[$child_id])) {
+              $errors[] = "{$child_path}: duplicate child objective_id {$child_id}";
+            }
+            $seen_ids[$child_id] = TRUE;
+          }
+          $errors = array_merge($errors, $this->validateObjectiveNode($child_objective, $child_path, $ancestor_ids, $seen_ids));
+        }
+      }
     }
 
     return $errors;
@@ -571,6 +644,7 @@ class ObjectiveTypeService {
    */
   public function validateObjectivePhases(array $phases, string $path = 'objectives_schema'): array {
     $errors = [];
+    $seen_ids = [];
     foreach ($phases as $phase_index => $phase) {
       if (!is_array($phase)) {
         $errors[] = "{$path}[{$phase_index}]: phase must be an object";
@@ -588,7 +662,15 @@ class ObjectiveTypeService {
           $errors[] = "{$path}[{$phase_index}].objectives[{$objective_index}]: objective must be an object";
           continue;
         }
-        $errors = array_merge($errors, $this->validateObjectiveDefinition($objective, "{$path}[{$phase_index}].objectives[{$objective_index}]"));
+        $objective_path = "{$path}[{$phase_index}].objectives[{$objective_index}]";
+        $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+        if ($objective_id !== '') {
+          if (isset($seen_ids[$objective_id])) {
+            $errors[] = "{$objective_path}: duplicate objective_id {$objective_id}";
+          }
+          $seen_ids[$objective_id] = TRUE;
+        }
+        $errors = array_merge($errors, $this->validateObjectiveNode($objective, $objective_path, [], $seen_ids));
       }
     }
 

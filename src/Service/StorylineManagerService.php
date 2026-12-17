@@ -7328,8 +7328,12 @@ class StorylineManagerService {
         continue;
       }
       $typed = TRUE;
+      $per_row_errors = [];
       foreach ($task_rows as $row) {
         $row_errors = $builder->rowErrors($row);
+        foreach ($row_errors as $row_error) {
+          $per_row_errors[$row_error] = TRUE;
+        }
         foreach ($row_errors as $row_error) {
           $field = NULL;
           $code = 'storyline_objective_contract_invalid';
@@ -7368,6 +7372,21 @@ class StorylineManagerService {
           );
         }
         $typed = $typed && StorylineQuestRecordBuilder::hasExpressibleType($row);
+      }
+      foreach (array_diff($builder->taskRowErrors($task_rows), array_keys($per_row_errors)) as $task_row_error) {
+        $report(
+          'storyline_objective_contract_invalid',
+          $task_row_error,
+          [
+            'entity_type' => 'storyline_quest_objective',
+            'entity_id' => (string) $task_id,
+            'objective_id' => '',
+            'phase_index' => 0,
+            'objective_index' => NULL,
+            'field' => NULL,
+            'owner' => 'storyline_draft',
+          ],
+        );
       }
       if (!$typed) {
         // Without a type there is no objective to check further yet.

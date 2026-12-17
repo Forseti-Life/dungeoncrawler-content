@@ -3448,6 +3448,113 @@ class StorylineDraftPatchTest extends UnitTestCase {
   }
 
   /**
+   * Composite child rows without IDs receive draft-scoped identities, including
+   * children nested under a composite child, while preset IDs are kept.
+   *
+   * @covers ::prepareOperationIdentities
+   */
+  public function testCompositeAppendAllocatesNestedChildObjectiveIds(): void {
+    $service = (new \ReflectionClass(StorylineAuthoringDraftService::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'prepareOperationIdentities');
+    $method->setAccessible(TRUE);
+    $payload = ['process_flow' => ['objectives' => [[
+      'objective_id' => 'draft-draft-1-objective-collect-glowing-rock',
+    ]]]];
+    $operations = [[
+      'type' => 'append',
+      'path' => '/process_flow/objectives',
+      'value' => [
+        'objective_id' => '',
+        'task_id' => 'search-wreck',
+        'type' => 'composite',
+        'description' => 'Search the wreck',
+        'children' => [
+          ['objective_id' => '', 'type' => 'collect', 'item' => 'rock', 'required' => 1, 'description' => 'Collect Glowing Rock'],
+          [
+            'objective_id' => '',
+            'type' => 'composite',
+            'description' => 'Search the cabin',
+            'children' => [
+              ['objective_id' => '', 'type' => 'explore', 'location' => 'bunk', 'description' => 'Look under the bunk'],
+              ['objective_id' => 'keep-existing', 'type' => 'explore', 'location' => 'deck', 'description' => 'Stand watch'],
+            ],
+          ],
+        ],
+      ],
+    ], [
+      'type' => 'append',
+      'path' => '/process_flow/tasks',
+      'value' => ['task_id' => '', 'goal_text' => 'Search the wreck'],
+    ]];
+    [$resolved, $allocated] = $method->invoke($service, 'draft-1', $payload, $operations);
+    $value = $resolved[0]['value'];
+    $this->assertSame('draft-draft-1-objective-search-the-wreck', $value['objective_id']);
+    $this->assertSame('draft-draft-1-objective-collect-glowing-rock-2', $value['children'][0]['objective_id']);
+    $this->assertSame('draft-draft-1-objective-search-the-cabin', $value['children'][1]['objective_id']);
+    $this->assertSame('draft-draft-1-objective-look-under-the-bunk', $value['children'][1]['children'][0]['objective_id']);
+    $this->assertSame('keep-existing', $value['children'][1]['children'][1]['objective_id']);
+    $this->assertSame('draft-draft-1-task-search-the-wreck', $resolved[1]['value']['task_id']);
+    $this->assertSame([
+      ['operation_index' => 0, 'field' => 'objective_id', 'id' => 'draft-draft-1-objective-search-the-wreck'],
+      ['operation_index' => 0, 'field' => 'children[0].objective_id', 'id' => 'draft-draft-1-objective-collect-glowing-rock-2'],
+      ['operation_index' => 0, 'field' => 'children[1].objective_id', 'id' => 'draft-draft-1-objective-search-the-cabin'],
+      ['operation_index' => 0, 'field' => 'children[1].children[0].objective_id', 'id' => 'draft-draft-1-objective-look-under-the-bunk'],
+      ['operation_index' => 1, 'field' => 'task_id', 'id' => 'draft-draft-1-task-search-the-wreck'],
+    ], $allocated);
+  }
+
+  /**
+   * The authoring contract exposes composite children so GM tools can append
+   * nested objectives against the same schema the validator enforces.
+   */
+  public function testAuthoringContractPublishesCompositeChildrenConstraint(): void {
+    $contract = StorylineAuthoringDraftService::collectionAuthoringContract();
+    $objective = $contract['/process_flow/objectives'];
+    $this->assertContains('children', $objective['allowed_fields']);
+    $this->assertSame([
+      'type' => 'array',
+      'description' => 'composite only. The nested child objective objects completed in any order; every child objective_id is owned only by this composite.',
+      'items_schema_ref' => 'objective',
+      'min_items' => 1,
+    ], $objective['field_constraints']['children']);
+  }
+
+  /**
+   * Publishing rejects child objective IDs owned by more than one composite,
+   * before any canonical quest record is written.
+   */
+  public function testPublishRejectsCompositeChildIdsSharedAcrossRows(): void {
+    [$service, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $payload->payload['process_flow']['objectives'] = [
+      [
+        'task_id' => 'report-in', 'objective_id' => 'search-deck', 'type' => 'composite',
+        'description' => 'Search the deck.', 'next_step' => 'Search the deck.',
+        'children' => [[
+          'objective_id' => 'shared-child', 'type' => 'collect', 'item' => 'rock',
+          'description' => 'Collect the rock.', 'required' => 1,
+        ]],
+      ],
+      [
+        'task_id' => 'report-in', 'objective_id' => 'search-cabin', 'type' => 'composite',
+        'description' => 'Search the cabin.', 'next_step' => 'Search the cabin.',
+        'children' => [[
+          'objective_id' => 'shared-child', 'type' => 'collect', 'item' => 'rock',
+          'description' => 'Collect the rock.', 'required' => 1,
+        ]],
+      ],
+    ];
+    try {
+      $service->publishDraftQuestTemplates('draft-1', 1, ['report-in']);
+      $this->fail('Child IDs shared across composite rows must not publish.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertStringContainsString('storyline_publication_quest_objective_invalid:report-in:', $exception->getMessage());
+      $this->assertStringContainsString("Objective 'search-cabin' has duplicate child objective_id 'shared-child'.", $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+  }
+
+  /**
    * Standalone task publishing returns scoped receipts and never claims the
    * storyline publication or changes the draft status.
    */

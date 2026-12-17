@@ -946,6 +946,22 @@ class QuestStructureValidatorService {
     $objective_children = [];
     $seen_objective_ids = [];
     $seen_objective_entries = [];
+    $top_level_ids = [];
+    foreach ($objective_rows as $objective) {
+      if (!is_array($objective)) {
+        continue;
+      }
+      $top_level_id = trim((string) ($objective['objective_id'] ?? ''));
+      if ($top_level_id !== '') {
+        $top_level_ids[$top_level_id] = TRUE;
+      }
+    }
+    $objective_graph = [
+      'top_ids' => $top_level_ids,
+      'all_ids' => $top_level_ids,
+      'inline_owner' => [],
+      'children' => [],
+    ];
     foreach ($objective_rows as $idx => $objective) {
       $objective_id = trim((string) ($objective['objective_id'] ?? ''));
       if ($objective_id === '' || isset($seen_objective_ids[$objective_id])) {
@@ -954,7 +970,7 @@ class QuestStructureValidatorService {
       if ($objective_id !== '') {
         $seen_objective_ids[$objective_id] = TRUE;
       }
-      $result = $this->evaluateObjective($objective, "process_flow.{$objectives_key}[$idx]", $objective_id, $ctx, $findings);
+      $result = $this->evaluateObjective($objective, "process_flow.{$objectives_key}[$idx]", $objective_id, $ctx, $findings, $objective_graph);
       if ($objective_id !== '') {
         $seen_objective_entries[$objective_id] = $objective;
         $objective_valid[$objective_id] = empty($result['missing']);
@@ -965,21 +981,25 @@ class QuestStructureValidatorService {
       }
     }
 
-    // Composite child cycles.
-    foreach ($objective_children as $objective_id => $children) {
+    // Composite child references and cycles.
+    foreach ($objective_graph['children'] as $objective_id => $children) {
       $state = [];
       foreach ($children as $child_id) {
-        if (!isset($seen_objective_ids[$child_id])) {
+        if (!isset($objective_graph['all_ids'][$child_id])) {
           $this->add($findings, $this->finding('composite_children_invalid', 'error', "process_flow.$objectives_key.objective:$objective_id.children", "Composite objective '$objective_id' references unknown child '$child_id'.", 'objective', $objective_id));
+          if (isset($objective_valid[$objective_id])) {
+            $objective_valid[$objective_id] = FALSE;
+            $objective_missing[$objective_id][] = 'composite_children_invalid';
+          }
+        }
+      }
+      $has_cycle = $this->detectChildrenCycle($objective_id, $objective_graph['children'], $state);
+      if ($has_cycle) {
+        $this->add($findings, $this->finding('composite_children_invalid', 'error', "process_flow.$objectives_key.objective:$objective_id.children", "Composite objective '$objective_id' has a cyclic child dependency.", 'objective', $objective_id));
+        if (isset($objective_valid[$objective_id])) {
           $objective_valid[$objective_id] = FALSE;
           $objective_missing[$objective_id][] = 'composite_children_invalid';
         }
-      }
-      $has_cycle = $this->detectChildrenCycle($objective_id, $objective_children, $state);
-      if ($has_cycle) {
-        $this->add($findings, $this->finding('composite_children_invalid', 'error', "process_flow.$objectives_key.objective:$objective_id.children", "Composite objective '$objective_id' has a cyclic child dependency.", 'objective', $objective_id));
-        $objective_valid[$objective_id] = FALSE;
-        $objective_missing[$objective_id][] = 'composite_children_invalid';
       }
     }
 
@@ -1503,9 +1523,12 @@ class QuestStructureValidatorService {
   /**
    * Evaluate a single objective row.
    */
-  private function evaluateObjective(array $objective, string $path, string $objective_id, array $ctx, array &$findings): array {
+  private function evaluateObjective(array $objective, string $path, string $objective_id, array $ctx, array &$findings, array &$objective_graph = []): array {
     $missing = [];
     $children_ids = [];
+    if (!isset($objective_graph['top_ids'])) {
+      $objective_graph = ['top_ids' => [], 'all_ids' => [], 'inline_owner' => [], 'children' => []];
+    }
     [$definitions, $aliases] = $this->objectiveRegistry();
 
     $type_raw = strtolower(trim((string) ($objective['type'] ?? '')));
@@ -1636,16 +1659,55 @@ class QuestStructureValidatorService {
         $missing[] = 'composite_children_invalid';
       }
       else {
-        foreach ($children as $child) {
+        $local_child_ids = [];
+        $malformed = FALSE;
+        foreach ($children as $child_index => $child) {
           $child_id = is_string($child) ? trim($child) : (is_array($child) ? trim((string) ($child['objective_id'] ?? '')) : '');
+          if (!is_string($child) && !is_array($child)) {
+            $malformed = TRUE;
+          }
+          if (is_array($child) && $child_id === '') {
+            $malformed = TRUE;
+          }
           if ($child_id !== '') {
             $children_ids[] = $child_id;
+            $objective_graph['all_ids'][$child_id] = TRUE;
+            if (isset($local_child_ids[$child_id])) {
+              $this->add($findings, $this->finding('composite_children_invalid', 'error', $composite_path, "Composite objective '$objective_id' has duplicate child '$child_id'.", 'objective', $objective_id));
+              $missing[] = 'composite_children_invalid';
+            }
+            else {
+              $local_child_ids[$child_id] = TRUE;
+              if ($child_id !== $objective_id && isset($objective_graph['top_ids'][$child_id])) {
+                $this->add($findings, $this->finding('composite_children_invalid', 'error', $composite_path, "Composite objective '$objective_id' references child '$child_id', which is also a top-level objective.", 'objective', $objective_id));
+                $missing[] = 'composite_children_invalid';
+              }
+              elseif (isset($objective_graph['inline_owner'][$child_id]) && $objective_graph['inline_owner'][$child_id] !== $objective_id) {
+                $existing_owner = $objective_graph['inline_owner'][$child_id];
+                $this->add($findings, $this->finding('composite_children_invalid', 'error', $composite_path, "Composite objective '$objective_id' references child '$child_id', which is already owned by composite objective '$existing_owner'.", 'objective', $objective_id));
+                $missing[] = 'composite_children_invalid';
+              }
+            }
+          }
+          if (is_array($child)) {
+            if ($child_id !== '' && !isset($objective_graph['inline_owner'][$child_id])) {
+              $objective_graph['inline_owner'][$child_id] = $objective_id;
+            }
+            $child_result = $this->evaluateObjective($child, "{$path}.children[{$child_index}]", $child_id, $ctx, $findings, $objective_graph);
+            $missing = array_merge($missing, $child_result['missing']);
           }
         }
-        if ($children_ids === []) {
+        if ($malformed) {
           $this->add($findings, $this->finding('composite_children_invalid', 'error', $composite_path, "Composite objective '$objective_id' children are malformed.", 'objective', $objective_id));
           $missing[] = 'composite_children_invalid';
         }
+        elseif ($children_ids === []) {
+          $this->add($findings, $this->finding('composite_children_invalid', 'error', $composite_path, "Composite objective '$objective_id' children are malformed.", 'objective', $objective_id));
+          $missing[] = 'composite_children_invalid';
+        }
+      }
+      if ($objective_id !== '' && $children_ids !== []) {
+        $objective_graph['children'][$objective_id] = array_values(array_unique($children_ids));
       }
     }
 

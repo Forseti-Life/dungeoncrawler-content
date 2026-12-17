@@ -1453,7 +1453,7 @@ HTML;
             <template data-row-template="objective_entries"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--objective">
               <input type="text" class="form-text" placeholder="Objective ID" data-col-field="objective_id">
               <input type="text" class="form-text" placeholder="Task ID this objective belongs to" aria-label="Task ID this objective belongs to" data-col-field="task_id">
-              <select class="form-select" aria-label="What the players do" data-col-field="type"><option value="">Type…</option><option value="interact">interact (target)</option><option value="escort">escort (destination)</option><option value="explore">explore (location)</option><option value="investigate">investigate (target)</option><option value="kill">kill (target, count)</option><option value="collect">collect (item, count)</option></select>
+              <select class="form-select" aria-label="What the players do" data-col-field="type"><option value="">Type…</option><option value="interact">interact (target)</option><option value="escort">escort (destination)</option><option value="explore">explore (location)</option><option value="investigate">investigate (target)</option><option value="kill">kill (target, count)</option><option value="collect">collect (item, count)</option><option value="composite">composite (children)</option></select>
               <input type="text" class="form-text" placeholder="What the players do next" aria-label="What the players do next" data-col-field="next_step">
               <input type="text" class="form-text" placeholder="Target ID (interact, investigate, kill)" aria-label="Target ID" data-col-field="target">
               <input type="text" class="form-text" placeholder="Player-facing target label" aria-label="Player-facing target label" data-col-field="target_label">
@@ -1465,10 +1465,11 @@ HTML;
               <input type="text" class="form-text" maxlength="1000" placeholder="Wayfinding hint" aria-label="Wayfinding hint" data-col-field="wayfinding_hint">
               <input type="text" class="form-text" maxlength="1000" placeholder="Fixed discovery text (requires Search)" aria-label="Fixed discovery text for an explicit Search" data-col-field="search_narration">
               <input type="text" class="form-text" placeholder="Destination ID (escort)" aria-label="Destination ID" data-col-field="destination">
-              <select class="form-select" aria-label="Completion kind (set by type)" data-col-field="kind"><option value="">Kind (from type)</option><option value="count">count</option><option value="flag">flag</option></select>
+              <select class="form-select" aria-label="Completion kind (set by type)" data-col-field="kind"><option value="">Kind (from type)</option><option value="count">count</option><option value="flag">flag</option><option value="all_children">all_children</option></select>
               <input type="text" class="form-text" placeholder="Metric" data-col-field="metric">
               <input type="text" class="form-text" placeholder="Description" data-col-field="description">
               <input type="text" class="form-text" placeholder="Count needed (kill, collect)" aria-label="Count needed" data-col-field="required">
+              <textarea class="form-textarea" rows="2" placeholder='Children JSON (composite): [{"objective_id":"...","type":"...","description":"..."}]' aria-label="Child objectives (JSON)" data-col-field="children"></textarea>
               <input type="hidden" data-col-field="approach_id">
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>

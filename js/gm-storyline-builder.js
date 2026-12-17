@@ -296,6 +296,49 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
     return '';
   }
 
+  function parseObjectiveChildren(raw) {
+    if (Array.isArray(raw)) {
+      return raw;
+    }
+    const text = String(raw ?? '').trim();
+    if (text === '') {
+      return [];
+    }
+    try {
+      const parsed = JSON.parse(text);
+      return Array.isArray(parsed) ? parsed : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function collectObjectiveChildIds(raw) {
+    const children = parseObjectiveChildren(raw);
+    if (!Array.isArray(children)) {
+      return [];
+    }
+    return children.flatMap((child) => (
+      child && typeof child === 'object' && !Array.isArray(child)
+        ? [String(child.objective_id || '').trim(), ...collectObjectiveChildIds(child.children)]
+        : []
+    )).filter((value) => value !== '');
+  }
+
+  function objectiveNodeIsValid(node) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) {
+      return false;
+    }
+    const type = String(node.type || '').trim();
+    if (type === '' || String(node.description || '').trim() === '') {
+      return false;
+    }
+    if (type !== 'composite') {
+      return true;
+    }
+    const children = parseObjectiveChildren(node.children);
+    return Array.isArray(children) && children.length > 0 && children.every(objectiveNodeIsValid);
+  }
+
   function parseStateChanges(raw) {
     return parseLines(raw).map((line) => {
       const [key = '', operation = '', ...valueParts] = line.split('|').map((part) => part.trim());
@@ -515,7 +558,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           branch_actor_effect_entries: ['choice_id', 'actor_id', 'interaction', 'reaction', 'effect', 'state_changes'],
           branch_environment_effect_entries: ['choice_id', 'target_type', 'target_id', 'effect', 'state_changes'],
           branch_storyline_effect_entries: ['choice_id', 'target_type', 'target_id', 'source_actor_id', 'operation', 'effect', 'follow_up_required', 'state_changes'],
-          objective_entries: ['objective_id', 'task_id', 'approach_id', 'type', 'next_step', 'target', 'target_label', 'target_aliases', 'requires_check', 'item', 'location', 'location_id', 'wayfinding_hint', 'search_narration', 'destination', 'kind', 'metric', 'description', 'required'],
+          objective_entries: ['objective_id', 'task_id', 'approach_id', 'type', 'next_step', 'target', 'target_label', 'target_aliases', 'requires_check', 'item', 'location', 'location_id', 'wayfinding_hint', 'search_narration', 'destination', 'kind', 'metric', 'description', 'required', 'children'],
           institution_entries: ['domain', 'name', 'description', 'purpose', 'seat_id', 'leader_actor_id', 'parent_institution_id'],
           actor_entries: ['contact_id', 'actor_id', 'role', 'display_name', 'motivation', 'dialogue', 'knowledge', 'attitude', 'alignment', 'availability', 'chapter_id', 'scene_id', 'location_id'],
           dungeon_entries: ['dungeon_id', 'chapter_id', 'purpose', 'entrance_room'],
@@ -2354,15 +2397,58 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           const conflictDraftRows = listFromCollection('conflict_entries', collections.conflict_entries);
           const conflictIdFor = createIdentifierAllocator(conflictDraftRows.map((conflict) => conflict.conflict_id));
           const objectiveDraftRows = listFromCollection('objective_entries', collections.objective_entries);
-          const objectiveIdFor = createIdentifierAllocator(objectiveDraftRows.map((objective) => objective.objective_id));
+          const objectiveIdFor = createIdentifierAllocator([
+            ...objectiveDraftRows.map((objective) => objective.objective_id),
+            ...objectiveDraftRows.flatMap((objective) => collectObjectiveChildIds(objective.children)),
+          ]);
+          const normalizeChildObjective = (raw, index) => {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+              return null;
+            }
+            const child = {};
+            ['type', 'next_step', 'search_narration', 'target', 'target_label', 'item', 'location', 'location_id', 'wayfinding_hint', 'destination', 'requires_check', 'kind', 'metric', 'description'].forEach((key) => {
+              if (raw[key] !== undefined && raw[key] !== null) {
+                child[key] = String(raw[key]).trim();
+              }
+            });
+            child.objective_id = String(raw.objective_id || '').trim()
+              || objectiveIdFor(child.description || child.metric || `child-${index + 1}`, `${storylineId}-objective`);
+            const targetAliases = Array.isArray(raw.target_aliases)
+              ? raw.target_aliases.map((alias) => String(alias).trim()).filter((alias) => alias !== '')
+              : parseCommaList(raw.target_aliases);
+            if (targetAliases.length > 0) {
+              child.target_aliases = targetAliases;
+            }
+            if (raw.required !== undefined && raw.required !== null) {
+              child.required = typeof raw.required === 'boolean' ? raw.required : String(raw.required).trim();
+            }
+            const nestedChildren = parseObjectiveChildren(raw.children);
+            if (Array.isArray(nestedChildren) && nestedChildren.length > 0) {
+              const normalizedNested = nestedChildren
+                .map((nested, nestedIndex) => normalizeChildObjective(nested, nestedIndex))
+                .filter(Boolean);
+              if (normalizedNested.length > 0) {
+                child.children = normalizedNested;
+              }
+            }
+            return child;
+          };
           const resolvedObjectives = objectiveDraftRows.map((objective, index) => {
-            const { approach_id: stagedApproachId, ...fields } = objective;
-            return {
+            const { approach_id: stagedApproachId, children: rawChildren, ...fields } = objective;
+            const parsedChildren = parseObjectiveChildren(rawChildren);
+            const resolvedChildren = Array.isArray(parsedChildren)
+              ? parsedChildren.map((child, childIndex) => normalizeChildObjective(child, childIndex)).filter(Boolean)
+              : [];
+            const resolved = {
               ...fields,
               objective_id: objective.objective_id || objectiveIdFor(objective.description || objective.metric || `objective-${index + 1}`, `${storylineId}-objective`),
               target_aliases: parseCommaList(objective.target_aliases),
               staged_approach_id: stagedApproachId,
             };
+            if (resolvedChildren.length > 0) {
+              resolved.children = resolvedChildren;
+            }
+            return resolved;
           });
           const actorEntries = entriesFromCollection('actor_entries', collections.actor_entries);
           const actorDraftRows = actorEntries.map(({ item }) => item);
@@ -2491,16 +2577,30 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               }
             });
           });
+          const cleanObjectiveRow = (row) => {
+            const cleaned = { ...row };
+            if (cleaned.type === '') {
+              delete cleaned.type;
+            }
+            if (Array.isArray(cleaned.children)) {
+              const children = cleaned.children.map(cleanObjectiveRow);
+              if (children.length > 0) {
+                cleaned.children = children;
+              } else {
+                delete cleaned.children;
+              }
+            } else {
+              delete cleaned.children;
+            }
+            return cleaned;
+          };
           const objectives = resolvedObjectives.map((objective) => {
             const { staged_approach_id: stagedApproachId, ...fields } = objective;
             const row = {
               ...fields,
               task_id: objectiveOwner.get(objective.objective_id) || fields.task_id || '',
             };
-            if (row.type === '') {
-              delete row.type;
-            }
-            return row;
+            return cleanObjectiveRow(row);
           });
           resolvedApproaches.forEach((entry) => {
             entry.task.approaches.push(entry.approach);
@@ -3248,6 +3348,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               ...objective,
               approach_id: objectiveApproach.get(objective?.objective_id || '') || '',
               target_aliases: Array.isArray(objective.target_aliases) ? objective.target_aliases.join(', ') : (objective.target_aliases || ''),
+              children: Array.isArray(objective?.children) && objective.children.length > 0
+                ? JSON.stringify(objective.children)
+                : '',
             }))],
             ['institution_entries', savedInstitutions],
             ['actor_entries', payload?.objects?.actors?.generation_specs || []],
@@ -5227,7 +5330,17 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             if (!approachesByTask.has(taskId)) approachesByTask.set(taskId, []);
             approachesByTask.get(taskId).push(row);
           });
-          const isObjectiveValid = (row) => rowValue(row, 'type') !== '' && rowValue(row, 'description') !== '';
+          const isObjectiveValid = (row) => {
+            const type = rowValue(row, 'type');
+            if (type === '' || rowValue(row, 'description') === '') {
+              return false;
+            }
+            if (type !== 'composite') {
+              return true;
+            }
+            const children = parseObjectiveChildren(rowValue(row, 'children'));
+            return Array.isArray(children) && children.length > 0 && children.every(objectiveNodeIsValid);
+          };
           // Approximates QuestStructureValidatorService task playability: a goal,
           // at least one valid objective, and each approach naming objectives of
           // this task.

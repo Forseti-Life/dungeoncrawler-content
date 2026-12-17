@@ -45,13 +45,13 @@ const allTypes = seed.entries.map((e) => e.payload.type);
 const schemaTypes = schema.$defs.objective.properties.type.enum;
 const legacyTypes = legacy.objective_options.map((o) => o.type);
 
-assert(active.includes('composite') === false, 'catalog marks composite outside active authoring types');
-assert(deprecated.includes('composite'), 'catalog explicitly marks composite deprecated');
+assert(active.includes('composite'), 'catalog marks composite active after D1 approval');
+assert(!deprecated.includes('composite'), 'catalog no longer marks composite deprecated');
 assert(
   JSON.stringify([...active].sort()) === JSON.stringify([...schemaTypes].sort()),
   'draft schema objective.type enum equals catalog active types',
 );
-assert(schemaTypes.includes('composite') === false, 'draft schema does not silently accept deprecated composite');
+assert(schemaTypes.includes('composite'), 'draft schema accepts approved composite authoring');
 assert(
   JSON.stringify([...allTypes].sort()) === JSON.stringify([...legacyTypes].sort()),
   'legacy objective options match full catalog type inventory',

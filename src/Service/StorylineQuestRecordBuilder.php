@@ -22,6 +22,7 @@ final class StorylineQuestRecordBuilder {
     'interact' => ['target' => ['target'], 'location' => ['location', 'location_id']],
     'explore' => ['location' => ['location', 'location_id']],
     'escort' => ['destination' => ['destination', 'destination_id'], 'location' => ['location', 'location_id']],
+    'composite' => [],
   ];
 
   /**
@@ -195,6 +196,16 @@ final class StorylineQuestRecordBuilder {
       }
       $objective['completion_criteria'] = $criteria;
     }
+    $raw_children = $row['children'] ?? NULL;
+    if (is_array($raw_children) && $raw_children !== []) {
+      $children = [];
+      foreach (array_values(array_filter($raw_children, 'is_array')) as $child_row) {
+        $children[] = $this->objective($child_row);
+      }
+      if ($children !== []) {
+        $objective['children'] = $children;
+      }
+    }
     return $objective;
   }
 
@@ -216,6 +227,51 @@ final class StorylineQuestRecordBuilder {
    * @return array<int, string>
    */
   public function rowErrors(array $row): array {
+    $seen_ids = [];
+    return $this->rowErrorsNode($row, [], $seen_ids);
+  }
+
+  /**
+   * Contract errors across every objective row of one task.
+   *
+   * Child objective IDs share one ownership namespace across all top-level
+   * rows of a task, including the top-level objective IDs themselves.
+   *
+   * @param array<int, mixed> $rows
+   *
+   * @return array<int, string>
+   *   Contract errors.
+   */
+  public function taskRowErrors(array $rows): array {
+    $seen_ids = [];
+    $valid_rows = [];
+    foreach ($rows as $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      $valid_rows[] = $row;
+      $objective_id = trim((string) ($row['objective_id'] ?? ''));
+      if ($objective_id !== '') {
+        $seen_ids[$objective_id] = TRUE;
+      }
+    }
+    $errors = [];
+    foreach ($valid_rows as $row) {
+      $errors = array_merge($errors, $this->rowErrorsNode($row, [], $seen_ids));
+    }
+    return array_values(array_unique($errors));
+  }
+
+  /**
+   * Recursive contract errors for one draft objective row and its children.
+   *
+   * @param array<string, bool> $ancestor_ids
+   * @param array<string, bool> $seen_ids
+   *
+   * @return array<int, string>
+   *   Contract errors.
+   */
+  private function rowErrorsNode(array $row, array $ancestor_ids, array &$seen_ids): array {
     $errors = [];
     $objective_id = trim((string) ($row['objective_id'] ?? ''));
     $type = strtolower(trim((string) ($row['type'] ?? '')));
@@ -269,7 +325,48 @@ final class StorylineQuestRecordBuilder {
     foreach (array_keys(self::DRAFT_TARGET_FIELDS) as $other_type) {
       foreach (array_keys(self::DRAFT_TARGET_FIELDS[$other_type]) as $draft_field) {
         if (!isset(self::DRAFT_TARGET_FIELDS[$type][$draft_field]) && trim((string) ($row[$draft_field] ?? '')) !== '') {
-          $errors[] = "Objective '{$objective_id}' has type '{$type}' but sets '{$draft_field}', which that type does not use. Use '" . implode("', '", array_keys(self::DRAFT_TARGET_FIELDS[$type])) . "'.";
+          $allowed_fields = array_keys(self::DRAFT_TARGET_FIELDS[$type]);
+          $message = "Objective '{$objective_id}' has type '{$type}' but sets '{$draft_field}', which that type does not use.";
+          if ($allowed_fields !== []) {
+            $message .= " Use '" . implode("', '", $allowed_fields) . "'.";
+          }
+          $errors[] = $message;
+        }
+      }
+    }
+    $raw_children = $row['children'] ?? NULL;
+    $children_present = $raw_children !== NULL && $raw_children !== '' && $raw_children !== [];
+    if ($type === 'composite' && (!is_array($raw_children) || $raw_children === [])) {
+      $errors[] = "Objective '{$objective_id}' has type 'composite' and requires at least one child objective.";
+    }
+    elseif ($children_present && $type !== 'composite' && $type !== 'escort') {
+      $errors[] = "Objective '{$objective_id}' has type '{$type}', which does not support children.";
+    }
+    elseif ($children_present) {
+      if (!is_array($raw_children)) {
+        $errors[] = "Objective '{$objective_id}' children must be a list of child objective objects.";
+      }
+      else {
+        $child_ancestors = $ancestor_ids;
+        if ($objective_id !== '') {
+          $child_ancestors[$objective_id] = TRUE;
+        }
+        foreach ($raw_children as $child_row) {
+          if (!is_array($child_row)) {
+            $errors[] = "Objective '{$objective_id}' child objective must be an object.";
+            continue;
+          }
+          $child_id = trim((string) ($child_row['objective_id'] ?? ''));
+          if ($child_id !== '') {
+            if (isset($child_ancestors[$child_id])) {
+              $errors[] = "Objective '{$objective_id}' has cyclic child ownership for objective '{$child_id}'.";
+            }
+            elseif (isset($seen_ids[$child_id])) {
+              $errors[] = "Objective '{$objective_id}' has duplicate child objective_id '{$child_id}'.";
+            }
+            $seen_ids[$child_id] = TRUE;
+          }
+          $errors = array_merge($errors, $this->rowErrorsNode($child_row, $child_ancestors, $seen_ids));
         }
       }
     }

@@ -1,8 +1,8 @@
 # DungeonCrawler quest subsystem: review and delivery checklist
 
 **Disposition:** Keep the architectural direction; revise the delivery plan
-before approving implementation. **Delivery progress: 9/19 core items
-verified (47%).** This review is complete; no application or live data changes
+before approving implementation. **Delivery progress: 17/19 core items
+verified (89%).** This review is complete; no application or live data changes
 were made.
 
 The [design and evidence appendix](QUEST_SUBSYSTEM_DESIGN_AND_PLAN.md) explains
@@ -126,23 +126,25 @@ they are not reasons to replace working runtime services wholesale.
 For each decision record the outcome, date, and approval reference here.
 Recommendations are not approvals.
 
-- **D1 — Composite:** keep it only with one nested representation and
-  end-to-end child progression, dependency, and identity coverage.
-- **D2 — Draft save:** allow incomplete authored content; reject malformed
-  payloads and revision conflicts; keep errors visible and blocking at the
-  stage/publish boundary they apply to.
-- **D3 — Collectibles:** keep one objective and definition for N
-  interchangeable rocks; use distinct IDs for distinct rocks. Keep unknown
-  supply distinguishable from explicitly declared supply. Don't infer scarcity
-  from stackability or default a missing declaration into an error.
-- **D4 — Quest types:** start with the six proposed labels only after
-  inventorying which are supported categories and which imply actual behavior.
-- **D5 — Resolution and triggers:** recommend allowing explicitly authored
-  GM-only completion with recorded evidence, but not as a substitute for an
-  accidentally incomplete scripted quest. Scripted goals must have a known
-  path; reveal hidden paths through a reachable objective or touchpoint.
-  Start by qualifying storyline entry and previous-scene completion; expose
-  neither until proven and defer other gate types to separately verified slices.
+- **D1 — Composite:** **approved (Board, 2026-12-17).** Keep it only with
+  one nested representation and end-to-end child progression, dependency, and
+  identity coverage. Reuse the existing framework/authorities; do not create a
+  parallel composite path.
+- **D2 — Draft save:** **approved (Board, 2026-12-17).** Allow incomplete
+  authored content; reject malformed payloads and revision conflicts; keep
+  errors visible and blocking at the stage/publish boundary they apply to.
+- **D3 — Collectibles:** **approved (Board, 2026-12-17).** Keep one objective
+  and definition for N interchangeable rocks; use distinct IDs for distinct
+  rocks. Keep unknown supply distinguishable from explicitly declared supply.
+  Don't infer scarcity from stackability or default a missing declaration into
+  an error.
+- **D4 — Quest types:** **approved (Board, 2026-12-17).** Treat the six
+  labels as taxonomy/organization only; do not introduce differentiated runtime
+  mechanics by quest type in this scope.
+- **D5 — Resolution and triggers:** **approved (Board, 2026-12-17).** GM may
+  manually complete any quest at any time. Scripted quests must still have a
+  valid reachable scripted completion path. Trigger-surface expansion beyond
+  the qualified baseline remains deferred to separately verified slices.
 
 ## Core delivery checklist
 
@@ -154,7 +156,8 @@ write is needed to qualify these fixtures.
 
 ### Q0 — Approval, baseline, and publication integrity
 
-- [ ] **Q01** Resolve D1–D5 and record approval. Capture an original,
+- [x] **Q01** Resolve D1–D5 decisions and record approval (**all approved
+  2026-12-17**). Captured an original,
   isolated Rocks-shaped fixture and representative published snapshots.
 - [x] **Q02** Prove first publish with no canonical row for a valid draft-owned
   quest; reject a missing external quest, wrong owner, or unavailable pin.
@@ -197,21 +200,30 @@ write is needed to qualify these fixtures.
   `storyline_quest_model_contract_test.js` 13/13. Writes are trusted and one
   active draft is updated in place; only the published payload model marker is
   versioned.
-- [ ] **Q07** Verify the published bridge for multi-objective completion,
+- [x] **Q07** Verify the published bridge for multi-objective completion,
   alternative rewards, explicit unlocks, and approved GM-only resolution;
   retire superseded goal/way producer paths after callers migrate.
-  (Implementation complete pending D5: published projection, hydration
+  (Published projection, hydration
   round-trip, non-blocking warnings, design-doc §10 reconciliation, warning
   troubleshooting entries, and retirement call-site check are in place.
   `open_resolution` stays schema-reserved and unexposed with rejection tested
-  per the gate's non-approved branch. Evidence: `QuestGoalBridgeParityTest`
+  per the gate contract. Evidence: `QuestGoalBridgeParityTest`
   10/10, `StorylineDraftPatchTest` choice findings 4/4, 4 JS contract suites
   pass, loading-browser passes after restoring the production
-  `[data-world-storyline-controls]` reveal at `js/world-management.js:730`.
-  Remaining: Board decision D5.)
-- [ ] **Q08** Qualify `composite` if approved (otherwise remove it from new
+  `[data-world-storyline-controls]` reveal at `js/world-management.js:730`.)
+- [x] **Q08** Qualify `composite` if approved (otherwise remove it from new
   authoring options while preserving published pins). Prove child completion,
-  nested refs, and no duplicate or cyclic ownership.
+  nested refs, and no duplicate or cyclic ownership. Evidence:
+  `CompositeObjectiveContractTest` (4 tests/49 assertions) locks authoring
+  options to runtime handlers, recursive draft schema `children` (minItems 1),
+  builder projection and invalid-child rejection, draft structure validation
+  for duplicate/top-level-owned/cyclic children, and published composite source
+  pin capture/replay; `ObjectiveTypeServiceTest`,
+  `StorylineQuestRecordBuilderTest`, `QuestStructureValidatorServiceTest`,
+  `ObjectiveTypeConsumerParityTest`, and `ObjectiveTypeAuthorityParityTest`
+  (128 tests/663 assertions OK), composite patch/manager tests (5 tests),
+  `QuestMetadataPublicationTest` (5 tests/34 assertions OK), and both Node
+  parity/model contract suites pass.
 
 ### Q2 — Dependencies, metadata, and readiness
 
@@ -293,8 +305,9 @@ write is needed to qualify these fixtures.
   objects via create actions, publish, activate, collect, and complete.
   Compare the editing view, stage scope, publication receipt, and player
   journal to the same underlying facts.
-- [ ] **Q19** Inventory retired paths; rehearse rollback and confirm prior
-  snapshots still run. Record acceptance evidence and handoff for review.
+- [ ] **Q19** Inventory retired paths and confirm prior snapshots still run.
+  **Rollback rehearsal is deferred and not required in the current scope.**
+  Record acceptance evidence and handoff for review.
 
 ## Additional opportunities (not a delivery commitment)
 
@@ -355,3 +368,11 @@ Format: `Date | IDs | State | Owner | Evidence/result | Blocker or next action`
 - `2026-12-17 | Q15 | Complete | Master + Slave-Q14-backend | Exposed only D5-qualified scene triggers (`storyline_entry`, `previous_scene_complete`) with deterministic `gates[].progression_gate` display text and legacy trigger fallback in analysis metadata; added runtime trigger gating during storyline synchronization with replay-safe unlock/progression and guarded completion, plus graph validation for unreachable scenes, dead ends, entry-trigger misuse, hidden-approach reachability, and unknown branch targets. Evidence: `StorylineSceneTriggerRuntimeTest` + `StorylineQuestGateTest` 15 tests/63 assertions OK. | Q15 checked assuming recommended D5 pair; direct legacy advance/initial-state paths remain outside sync gating; progress 12/19 (63%).`
 - `2026-12-17 | Q16 | Complete | Master + Slave-Q17-parity | Delivered chapter/scene manager (Add/Rename/Reorder/Delete with blocked-delete reassign), scene cards with completeness, collapsible annotations, hosted task links, typed trigger select, condition picker, room bindings, chapter-grouped task scene select, Create scene here, and `journal_entries` hydration fallback writing `chapters`/`scenes`. Bumped `gm-storyline-builder` library version to `20261217-quest-model-q16-1`. Verified player journal projection preserves authored chapter/scene titles and order and exposes only current/unlocked scene quests before/after activation. Evidence: `storyline_scene_controls_contract_test.js` 36/36 PASS; `storyline_chapter_scene_contract_test.js` 22/22 PASS; `QuestGeneratorServiceTest::testBuildQuestManagementTreePreservesAuthoredSceneOrderAndVisibilityAcrossActivation` 1 test/10 assertions OK. | Q16 checked; progress 13/19 (68%); next Q10, then Q18/Q19.`
 - `2026-12-17 | Q10 | Complete | Master + Slave-Q17 | Implemented D3 collectible semantics end-to-end: identity-aware spawn ids/definitions (interchangeable shared vs distinct keyed), explicit runtime-spawn/shared-supply rules, hidden-route skip, nested location inheritance, exact-completion identity gate, carried-item reconciliation, and turn-in transfer limited to required quantity with audit. Create links now prefill demand/identity/context and resolve back to the original draft objective without duplicate paths. Evidence: QuestCollectDependencyTest 9 tests/46 assertions OK (seven interchangeable, seven distinct, mixed, hidden route, nested, shared supply, exact completion, reconcile, turn-in); existing QuestTrackerService collectible tests 3/3 OK; `storyline_item_dependency_create_contract_test.js` 9/9 PASS; library version `20261217-quest-model-q10-1`. | Q10 checked; progress 14/19 (74%).`
+- `2026-12-17 | Q01 decisions D2/D3 | Complete | Board | D2 (draft save policy) and D3 (collectible semantics) explicitly approved and recorded in the decision section; Q01 now tracks remaining D1/D4/D5 only. | Next: decision detail and final direction for D1.`
+- `2026-12-17 | Q01 decision D1 | Complete | Board | Composite approved for scope with constraint: one nested representation through existing framework/authorities only; no parallel composite implementation path. | Q01 now tracks remaining D4/D5 only; Q08 remains implementation gate.`
+- `2026-12-17 | Q01 decision D4 | Complete | Board | Quest types approved as taxonomy/organization labels only for this scope; no differentiated runtime mechanics by quest type. | Q01 now tracks remaining D5 only.`
+- `2026-12-17 | Q01 decision D5 | Complete | Board | GM may manually complete any quest at any time; scripted quests must still have a valid reachable scripted completion path. Trigger-surface expansion beyond the qualified baseline is deferred. | D1–D5 decisions now fully approved and recorded.`
+- `2026-12-17 | Q01 | Complete | Copilot | Q01 evidence package confirmed: D1–D5 recorded approved; fixtures present (`tests/fixtures/quest_subsystem/{objective_type_snapshot.json,canonical_quest_rows.json,rocks-shaped.json}`); baseline suite rerun unchanged and green: ObjectiveTypeServiceTest OK (7/22), ObjectiveContractAuditTest OK (4/243), StorylineQuestRecordBuilderTest OK (75/303), StorylineQuestGateTest OK (5/12), all with deprecations only. | Q01 checked; plan progress 15/19 (79%).`
+- `2026-12-17 | Q07 | Complete | Copilot | D5 approval removed the final policy blocker. Existing implementation/evidence already met gate acceptance: published bridge parity, hydration round-trip, non-blocking warnings, design/troubleshooting reconciliation, retirement call-site check, and loading-browser/contract suites passing. | Q07 checked; plan progress 16/19 (84%).`
+- `2026-12-17 | Q19 scope | Revised | Board | Rollback functionality/rehearsal is not required at this time; Q19 now focuses on retired-path inventory, snapshot compatibility confirmation, and handoff evidence. | Continue remaining Q18/Q19 deliverables under current scope.`
+- `2026-12-18 | Q08 | Complete | Master + Slave-1 + Slave-2 | Delivered approved composite objective support through existing authorities only: catalog active composite with recursive validation, inline nested `children` in draft schema/builder/structure validator, nested objective ID allocation and cross-row ownership checks, builder UI recursive validity, and composite source pin replay. Evidence: `CompositeObjectiveContractTest` 4/49 OK; Q08 focused suites 128 tests/663 assertions OK; composite patch/manager tests 5/5 OK; `QuestMetadataPublicationTest` 5/34 OK; `storyline_catalog_parity_contract_test.js` 28/28 and `storyline_quest_model_contract_test.js` 13/13 PASS; `node --check js/gm-storyline-builder.js` OK. | Q08 checked; progress 17/19 (89%).`

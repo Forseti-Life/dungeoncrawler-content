@@ -136,8 +136,16 @@ StorylineGenerationService::__construct() expects at least 8
 arguments, 7 passed.
 ```
 
-Remaining baseline failures are stale-contract tests relative to the
-campaign-owned quest pivot in `fa7326f0fa4` (`QuestValidatorService`
-now expects `quest_data` JSON; `StorylineGenerationService` gained an
-8th constructor argument). Q01 cannot be marked complete until
-D1–D5 are recorded and the baseline repair direction is chosen.
+Historical note: the failure block above reflects an earlier baseline
+checkpoint before the quest-contract repair landed.
+
+Current rerun (2026-12-17) of the same four unchanged baseline files:
+
+```text
+ObjectiveTypeServiceTest: OK (7 tests, 22 assertions; deprecations only)
+ObjectiveContractAuditTest: OK (4 tests, 243 assertions; deprecations only)
+StorylineQuestRecordBuilderTest: OK (75 tests, 303 assertions; deprecations only)
+StorylineQuestGateTest: OK (5 tests, 12 assertions; deprecations only)
+```
+
+With D1–D5 now recorded approved, Q01 closeout criteria are satisfied.

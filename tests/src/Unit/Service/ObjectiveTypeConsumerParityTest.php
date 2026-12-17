@@ -93,7 +93,7 @@ class ObjectiveTypeConsumerParityTest extends UnitTestCase {
       }
     }
 
-    $this->assertSame($active_types, $service->getPlayerInteractionTypes());
+    $this->assertSame(array_values(array_diff($active_types, ['composite'])), $service->getPlayerInteractionTypes());
     $this->assertSame($deprecated_types, $service->getDeprecatedObjectiveTypes());
     $this->assertSame($expected_handlers, $service->getObjectiveTypeHandlerMap());
     $this->assertSame($expected_completion_kinds, $service->getCompletionKinds());
@@ -111,14 +111,14 @@ class ObjectiveTypeConsumerParityTest extends UnitTestCase {
     foreach ($service->getObjectiveTypeOptionsWithMetadata(TRUE) as $option) {
       $metadata_by_type[strtolower((string) $option['type'])] = $option;
     }
-    $this->assertTrue($metadata_by_type['composite']['deprecated']);
-    $this->assertSame('deprecated', $service->getObjectiveTypeStatus('composite'));
-    $this->assertTrue($service->isObjectiveTypeDeprecated('objective'));
-    $this->assertFalse($service->isAuthoringObjectiveType('composite'));
+    $this->assertFalse($metadata_by_type['composite']['deprecated']);
+    $this->assertSame('active', $service->getObjectiveTypeStatus('composite'));
+    $this->assertFalse($service->isObjectiveTypeDeprecated('objective'));
+    $this->assertTrue($service->isAuthoringObjectiveType('composite'));
 
     $authoring = $service->getAuthoringObjectiveTypeSlugs();
     $this->assertEqualsCanonicalizing($active_types, $authoring);
-    $this->assertNotContains('composite', $authoring);
+    $this->assertContains('composite', $authoring);
     $expected_order = array_values(array_intersect(ObjectiveTypeService::AUTHORING_TYPE_ORDER, $active_types));
     $this->assertSame($expected_order, $authoring);
 
@@ -131,7 +131,13 @@ class ObjectiveTypeConsumerParityTest extends UnitTestCase {
     $schema = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/config/schemas/storyline_authoring_draft.schema.json'), TRUE, 512, JSON_THROW_ON_ERROR);
     $schema_types = $schema['$defs']['objective']['properties']['type']['enum'];
     $this->assertEqualsCanonicalizing($active_types, $schema_types);
-    $this->assertNotContains('composite', $schema_types);
+    $this->assertContains('composite', $schema_types);
+    $this->assertSame(
+      ['type' => 'array', 'minItems' => 1, 'items' => ['$ref' => '#/$defs/objective']],
+      $schema['$defs']['objective']['properties']['children']['type'] === 'array'
+        ? array_intersect_key($schema['$defs']['objective']['properties']['children'], ['type' => TRUE, 'minItems' => TRUE, 'items' => TRUE])
+        : []
+    );
 
     $legacy = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/config/objective_type_options.json'), TRUE, 512, JSON_THROW_ON_ERROR);
     $legacy_types = array_map(fn(array $option): string => strtolower((string) $option['type']), $legacy['objective_options']);
@@ -192,9 +198,8 @@ class ObjectiveTypeConsumerParityTest extends UnitTestCase {
     $this->assertSame("Objective 'o1' has no type. Set type to one of: {$expected}.", $missing[0]);
 
     $composite = $builder->rowErrors(['objective_id' => 'o2', 'type' => 'composite', 'children' => []]);
-    $this->assertStringContainsString("type 'composite'", $composite[0]);
-    $this->assertStringContainsString('deprecated', $composite[0]);
-    $this->assertStringContainsString('Allowed: ' . $expected, $composite[0]);
+    $this->assertSame("Objective 'o2' has type 'composite' and requires at least one child objective.", $composite[0]);
+    $this->assertStringNotContainsString('deprecated', $composite[0]);
 
     $unknown = $builder->rowErrors(['objective_id' => 'o3', 'type' => 'teleport']);
     $this->assertStringContainsString('cannot express', $unknown[0]);

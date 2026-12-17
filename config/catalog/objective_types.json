@@ -305,7 +305,7 @@
       "label": "Composite",
       "description": "A parent objective completed by finishing all nested child objectives.",
       "sort_order": 6,
-      "status": "deprecated",
+      "status": "active",
       "payload": {
         "type": "composite",
         "label": "Composite",

@@ -819,7 +819,7 @@ class StorylineAuthoringDraftService {
         'An outcome that can happen at any point in the story (the clan is destroyed or scattered, a patron dies, the escort fails) is one storyline-wide choice: a branch choice with no source_task_id, authored once, never a copy on each task. When the state can be measured, give its trigger a when: {subject_type: institution, subject_id: <institution_id>, measure: members_lost, at_least: <share from above 0 to 1; 1 is all, 0.5 is half>} for a group whose members are dead or have fled the room; {subject_type: actor, subject_id: <actor_id>, measure: dead, fled or lost}; {subject_type: task, subject_id: <task_id>, measure: completed, failed or superseded}. The engine then resolves the choice on its own when the state comes true; without when the narrator decides from the condition text. Its target_task_id and target_scene_id name the follow-up (report back to the quest giver); the quests of that scene are offered when it fires. To close the quests the story has moved past, give the choice a storyline effect with target_type storyline, target_id storyline and operation redirect (every other open quest closes as superseded: no reward, no penalty), or lock or resolve on single tasks.',
         'Institutions come before the cast. A group the story is about is a row in /objects/institutions with its domain, name, description, purpose in this story, seat (a room or site of this storyline), leader (a cast member), parent and stances toward the other institutions. There are five domains: state (a nation or realm, with its law and military), place (a settlement, district or region), kin (a culture, tribe, clan, house or family), organization (a faction, guild, order, school, company or covert group) and faith. Finer grain is nesting, not more domains: give an institution the parent_institution_id of the one it is part of, to any depth (household in clan in tribe in culture; team in department in company; squad in company in army in nation). The order is fixed: a state may sit only inside a state; a place inside a place or state; kin inside kin, a place or a state; an organization or faith inside anything. Institutions with the same parent are peers. Before defining one, look for it with find_existing_institutions and reuse its exact domain and name when it exists: the same domain and name is the same institution everywhere. Its institution_id is derived from the domain and name; never write one by hand, reference a new row with $draft_ref.',
         'Tie cast members to institutions they belong to, by institution_id, with standing leader, exile or ally where it is not a plain member (define the institution in /objects/institutions first when the story has none that fits). Tie a cast member to its innermost institution only: membership is inherited upward. Record actual personal ties in /objects/actors/relationships with an attitude and bond such as spouse, parent, child, sibling, rival, mentor or serves. A creature tied to a place need not have an invented personal relationship. Give applicable actors their alignment (LG, NG, CG, LN, N, CN, LE, NE or CE); it makes the actor a member of the alignment institutions Lawful or Chaotic, Good or Evil, and Neutral, which are never added to /objects/institutions. Ancestry and class are not affiliations; they come from the sheet. Do not invent personal ties.',
-        'For new append rows, omit generated identity fields and let the authority allocate collision-free, draft-scoped IDs. When binding an existing canonical item, supply its verified canonical item_id instead.',
+        'For new append rows, omit generated identity fields and let the authority allocate collision-free, draft-scoped IDs. Composite objectives carry their child objectives inline in children; omit child objective_id values too, since the authority allocates each child within its composite. When binding an existing canonical item, supply its verified canonical item_id instead.',
         'Give related new rows internal batch keys and link them with $draft_ref values; never ask the author to supply keys or IDs.',
         'Keep existing IDs when renaming or editing content; only rebind references when the author requests that change.',
         'Use the grounded room-site binding plan; never infer physical sites from narrative chapter order.',
@@ -917,6 +917,18 @@ class StorylineAuthoringDraftService {
       }
       if ($one_of_types !== []) {
         $constraint['allowed_types'] = array_values(array_unique($one_of_types));
+      }
+      if (is_array($property['items'] ?? NULL)) {
+        $items = $property['items'];
+        if (is_string($items['type'] ?? NULL)) {
+          $constraint['items_type'] = $items['type'];
+        }
+        if (is_string($items['$ref'] ?? NULL)) {
+          $constraint['items_schema_ref'] = (string) basename($items['$ref']);
+        }
+      }
+      if (is_int($property['minItems'] ?? NULL)) {
+        $constraint['min_items'] = $property['minItems'];
       }
       if ($constraint !== []) {
         $constraints[(string) $field] = $constraint;
@@ -3952,6 +3964,13 @@ class StorylineAuthoringDraftService {
           $valid_contracts++;
         }
         $type = strtolower(trim((string) ($objective['type'] ?? '')));
+        if ($type === 'composite') {
+          $children = $objective['children'] ?? NULL;
+          if ($contract_ok && is_array($children) && $children !== []) {
+            $valid_actions++;
+          }
+          continue;
+        }
         $anchor_fields = match ($type) {
           'collect' => ['item', 'target', 'location_id', 'location'],
           'escort' => ['destination', 'destination_id', 'location_id', 'location'],
@@ -5482,6 +5501,33 @@ class StorylineAuthoringDraftService {
         }
         $allocated[] = ['operation_index' => $index, 'field' => $field, 'id' => $row[$field]];
       }
+      if ($path === '/process_flow/objectives' && is_array($row['children'] ?? NULL)) {
+        $allocate_children = static function (array &$children, string $trail) use (&$allocate_children, $allocate, $index, &$allocated): void {
+          foreach ($children as $child_index => &$child) {
+            if (!is_array($child)) {
+              continue;
+            }
+            if (!array_key_exists('objective_id', $child) || $child['objective_id'] === '' || $child['objective_id'] === NULL) {
+              $seed = $child['description'] ?? $child['type'] ?? $child['target'] ?? $child['item']
+                ?? $child['location'] ?? $child['destination'] ?? ('child-' . ($child_index + 1));
+              if (!is_string($seed)) {
+                throw new \InvalidArgumentException('storyline_draft_identity_seed_invalid:' . $index);
+              }
+              $child['objective_id'] = $allocate('objective', $seed);
+              $allocated[] = [
+                'operation_index' => $index,
+                'field' => $trail . "[$child_index].objective_id",
+                'id' => $child['objective_id'],
+              ];
+            }
+            if (is_array($child['children'] ?? NULL)) {
+              $allocate_children($child['children'], $trail . "[$child_index].children");
+            }
+          }
+          unset($child);
+        };
+        $allocate_children($row['children'], 'children');
+      }
       unset($row);
     }
     unset($operation);
@@ -6404,10 +6450,7 @@ class StorylineAuthoringDraftService {
         continue;
       }
       $task_rows = $rows_by_task[$task_id] ?? [];
-      $row_errors = array_values(array_unique(array_merge(
-        [],
-        ...array_map(static fn(array $row): array => $builder->rowErrors($row), $task_rows),
-      )));
+      $row_errors = $builder->taskRowErrors($task_rows);
       if ($row_errors !== []) {
         throw new \InvalidArgumentException(
           'storyline_publication_quest_objective_invalid:' . $task_id . ':' . implode(' | ', $row_errors)

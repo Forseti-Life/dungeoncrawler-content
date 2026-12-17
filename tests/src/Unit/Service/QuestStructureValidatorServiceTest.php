@@ -517,48 +517,88 @@ class QuestStructureValidatorServiceTest extends UnitTestCase {
 
   public function testCompositeObjectives(): void {
     $validator = $this->validator();
-    $draft = $this->baseDraft();
-    $draft['payload']['process_flow']['tasks'][0]['approaches'][0]['objective_ids'] = ['objective-child', 'objective-composite'];
-    $draft['payload']['process_flow']['objectives'][0] = [
+    $child = [
       'objective_id' => 'objective-child',
-      'task_id' => 'task-rock',
       'type' => 'collect',
       'description' => 'Child.',
       'item' => 'item-rock',
       'required' => 1,
     ];
-    $draft['payload']['process_flow']['objectives'][] = [
-      'objective_id' => 'objective-composite',
-      'task_id' => 'task-rock',
-      'type' => 'composite',
-      'description' => 'Combined.',
-      'children' => [],
+    $draft = $this->baseDraft();
+    $draft['payload']['process_flow']['tasks'][0]['approaches'][0]['objective_ids'] = ['objective-composite'];
+    $draft['payload']['process_flow']['objectives'] = [
+      [
+        'objective_id' => 'objective-composite',
+        'task_id' => 'task-rock',
+        'type' => 'composite',
+        'description' => 'Combined.',
+        'children' => [],
+      ],
     ];
     $empty_result = $validator->validateDraft($draft);
     $empty = $this->findFinding($empty_result, 'composite_children_invalid', 'process_flow.objectives.objective:objective-composite.children');
     $this->assertNotNull($empty);
     $this->assertSame("Composite objective 'objective-composite' must have at least one child objective.", $empty['message']);
 
-    $unknown_draft = $draft;
-    $unknown_draft['payload']['process_flow']['objectives'][1]['children'] = ['objective-missing'];
-    $unknown_result = $validator->validateDraft($unknown_draft);
-    $unknown = $this->findFinding($unknown_result, 'composite_children_invalid', 'process_flow.objectives.objective:objective-composite.children');
-    $this->assertNotNull($unknown);
-    $this->assertSame("Composite objective 'objective-composite' references unknown child 'objective-missing'.", $unknown['message']);
+    $valid = $draft;
+    $valid['payload']['process_flow']['objectives'][0]['children'] = [$child];
+    $valid_result = $validator->validateDraft($valid);
+    $this->assertTrue($valid_result['valid'], 'Inline composite children must validate.');
 
-    $cycle_draft = $draft;
-    $cycle_draft['payload']['process_flow']['objectives'][1]['children'] = ['objective-child'];
-    $cycle_draft['payload']['process_flow']['objectives'][] = [
+    $nested = $valid;
+    $nested['payload']['process_flow']['objectives'][0]['children'] = [[
+      'objective_id' => 'objective-nested',
+      'type' => 'composite',
+      'description' => 'Nested combined.',
+      'children' => [$child],
+    ]];
+    $nested_result = $validator->validateDraft($nested);
+    $this->assertTrue($nested_result['valid'], 'Nested inline composite children must validate.');
+
+    $missing_child_target = $valid;
+    $missing_child_target['payload']['process_flow']['objectives'][0]['children'][0]['item'] = 'item-missing';
+    $missing_target_result = $validator->validateDraft($missing_child_target);
+    $child_item = $this->findFinding($missing_target_result, 'objective_item_spec_missing', 'process_flow.objectives[0].children[0].item');
+    $this->assertNotNull($child_item);
+    $this->assertStringContainsString("item specification for 'item-missing'", $child_item['message']);
+
+    $duplicate = $valid;
+    $duplicate['payload']['process_flow']['objectives'][0]['children'][] = $child;
+    $duplicate_result = $validator->validateDraft($duplicate);
+    $duplicate_finding = $this->findFinding($duplicate_result, 'composite_children_invalid', 'process_flow.objectives.objective:objective-composite.children');
+    $this->assertNotNull($duplicate_finding);
+    $this->assertSame("Composite objective 'objective-composite' has duplicate child 'objective-child'.", $duplicate_finding['message']);
+
+    $top_level_collision = $valid;
+    $top_collision_child = $child;
+    $top_collision_child['task_id'] = 'task-rock';
+    $top_level_collision['payload']['process_flow']['objectives'][] = $top_collision_child;
+    $top_level_collision['payload']['process_flow']['tasks'][0]['approaches'][0]['objective_ids'][] = 'objective-child';
+    $collision_result = $validator->validateDraft($top_level_collision);
+    $collision = $this->findFinding($collision_result, 'composite_children_invalid', 'process_flow.objectives.objective:objective-composite.children');
+    $this->assertNotNull($collision);
+    $this->assertSame("Composite objective 'objective-composite' references child 'objective-child', which is also a top-level objective.", $collision['message']);
+
+    $multi_owner = $valid;
+    $multi_owner['payload']['process_flow']['objectives'][] = [
       'objective_id' => 'objective-other-composite',
       'task_id' => 'task-rock',
       'type' => 'composite',
-      'description' => 'Cyclic.',
-      'children' => ['objective-composite'],
+      'description' => 'Other combined.',
+      'children' => [$child],
     ];
-    $cycle_draft['payload']['process_flow']['objectives'][1]['children'] = ['objective-other-composite'];
-    $cycle_draft['payload']['process_flow']['tasks'][0]['approaches'][0]['objective_ids'][] = 'objective-other-composite';
-    $cycle_result = $validator->validateDraft($cycle_draft);
-    $cycle = $this->findFinding($cycle_result, 'composite_children_invalid', 'process_flow.objectives.objective:objective-composite.children');
+    $multi_owner['payload']['process_flow']['tasks'][0]['approaches'][0]['objective_ids'][] = 'objective-other-composite';
+    $multi_owner_result = $validator->validateDraft($multi_owner);
+    $ownership = $this->findFinding($multi_owner_result, 'composite_children_invalid', 'process_flow.objectives.objective:objective-other-composite.children');
+    $this->assertNotNull($ownership);
+    $this->assertSame("Composite objective 'objective-other-composite' references child 'objective-child', which is already owned by composite objective 'objective-composite'.", $ownership['message']);
+
+    $cyclic = $valid;
+    $cyclic_child = $child;
+    $cyclic_child['objective_id'] = 'objective-composite';
+    $cyclic['payload']['process_flow']['objectives'][0]['children'] = [$cyclic_child];
+    $cyclic_result = $validator->validateDraft($cyclic);
+    $cycle = $this->findFinding($cyclic_result, 'composite_children_invalid', 'process_flow.objectives.objective:objective-composite.children');
     $this->assertNotNull($cycle);
     $this->assertSame("Composite objective 'objective-composite' has a cyclic child dependency.", $cycle['message']);
   }
