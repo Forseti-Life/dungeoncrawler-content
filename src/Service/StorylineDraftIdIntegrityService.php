@@ -23,6 +23,7 @@ final class StorylineDraftIdIntegrityService {
     'goal' => 'goal_id',
     'scene' => 'scene_id',
     'chapter' => 'chapter_id',
+    'item' => 'item_id',
   ];
 
   public function __construct(
@@ -315,6 +316,16 @@ final class StorylineDraftIdIntegrityService {
         'path' => '/process_flow/journal_entries/' . $index . '/scene_id',
       ];
     }
+    foreach ((array) ($payload['objects']['items']['generation_specs'] ?? []) as $index => $item) {
+      if (!is_array($item)) {
+        continue;
+      }
+      $rows[] = [
+        'kind' => 'item',
+        'id' => (string) ($item['item_id'] ?? ''),
+        'path' => '/objects/items/generation_specs/' . $index . '/item_id',
+      ];
+    }
     return $this->withChapterRows($payload, $rows);
   }
 
@@ -381,17 +392,21 @@ final class StorylineDraftIdIntegrityService {
       $identity_paths[$row['path']] = $row['kind'];
     }
     $walk = function (mixed $value, string $path, string $key = '', ?array $parent = NULL) use (&$walk, &$references, &$identity_paths): void {
-      $kind = $this->referenceKind($key, $parent);
+      $kind = $this->referenceKind($key, $parent, $path);
       if (is_array($value)) {
         if ($kind !== NULL && array_is_list($value)) {
           foreach ($value as $index => $child) {
+            $child_path = $path . '/' . $index;
             if (is_string($child) && trim($child) !== '') {
               $references[] = [
                 'kind' => $kind,
                 'value' => trim($child),
-                'path' => $path . '/' . $index,
+                'path' => $child_path,
                 'identity' => FALSE,
               ];
+            }
+            elseif (is_array($child)) {
+              $walk($child, $child_path, (string) $index, $value);
             }
           }
           return;
@@ -420,7 +435,7 @@ final class StorylineDraftIdIntegrityService {
   /**
    * Maps one field key to its target identity kind.
    */
-  private function referenceKind(string $key, ?array $parent): ?string {
+  private function referenceKind(string $key, ?array $parent, string $path = ''): ?string {
     $direct = [
       'task_id' => 'task',
       'unlocks_after' => 'task',
@@ -439,9 +454,15 @@ final class StorylineDraftIdIntegrityService {
       'target_scene_id' => 'scene',
       'foreshadows_scene_id' => 'scene',
       'chapter_id' => 'chapter',
+      'item_id' => 'item',
+      'item' => 'item',
+      'prerequisite_ids' => 'item',
     ];
     if (isset($direct[$key])) {
       return $direct[$key];
+    }
+    if ($key === 'items' && str_ends_with($path, '/rewards/items')) {
+      return 'item';
     }
     if ($key === 'target_id') {
       $type = (string) ($parent['target_type'] ?? '');
@@ -515,6 +536,17 @@ final class StorylineDraftIdIntegrityService {
       throw new \InvalidArgumentException('storyline_draft_id_kind_invalid:' . $kind);
     }
     if ($kind === 'chapter') {
+      return $this->stripReferences($payload, $kind, $id_value);
+    }
+    if ($kind === 'item') {
+      if (isset($payload['objects']['items']['generation_specs'])
+        && is_array($payload['objects']['items']['generation_specs'])) {
+        $payload['objects']['items']['generation_specs'] = array_values(array_filter(
+          $payload['objects']['items']['generation_specs'],
+          static fn(mixed $item): bool => !is_array($item)
+            || (string) ($item['item_id'] ?? '') !== $id_value,
+        ));
+      }
       return $this->stripReferences($payload, $kind, $id_value);
     }
     $nested = $this->nestedIdentities($payload, $kind, $id_value);
@@ -627,15 +659,19 @@ final class StorylineDraftIdIntegrityService {
       if (isset($keep_paths[$path])) {
         return;
       }
-      $target_kind = $this->referenceKind($key, $parent);
+      $target_kind = $this->referenceKind($key, $parent, $path);
       if ($target_kind === $kind && is_array($value) && array_is_list($value)) {
         $kept = [];
-        foreach ($value as $child) {
+        foreach ($value as $index => &$child) {
           if (is_string($child) && $child === $id_value) {
             continue;
           }
+          if (is_array($child)) {
+            $walk($child, $path . '/' . $index, (string) $index, $value);
+          }
           $kept[] = $child;
         }
+        unset($child);
         $value = array_values($kept);
         return;
       }
@@ -645,7 +681,7 @@ final class StorylineDraftIdIntegrityService {
       }
       if (is_array($value)) {
         foreach ($value as $child_key => &$child) {
-          $child_path = $path . '/' . $child_key;
+          $child_path = $path . '/' . str_replace('~', '~0', str_replace('/', '~1', (string) $child_key));
           $walk($child, $child_path, (string) $child_key, $value);
         }
         unset($child);
@@ -656,7 +692,8 @@ final class StorylineDraftIdIntegrityService {
         continue;
       }
       foreach ($payload[$section] as $key => &$child) {
-        $walk($child, '/' . $section . '/' . $key, (string) $key, $payload[$section]);
+        $child_path = '/' . $section . '/' . str_replace('~', '~0', str_replace('/', '~1', (string) $key));
+        $walk($child, $child_path, (string) $key, $payload[$section]);
       }
       unset($child);
     }
@@ -667,15 +704,19 @@ final class StorylineDraftIdIntegrityService {
    * Rewrites every matching reference value in one pass.
    */
   private function rewriteReferences(array $payload, string $kind, string $old_id, string $new_id, int &$rewritten): array {
-    $walk = function (mixed &$value, string $key, ?array $parent) use (&$walk, $kind, $old_id, $new_id, &$rewritten): void {
-      $target_kind = $this->referenceKind($key, $parent);
+    $walk = function (mixed &$value, string $path, string $key, ?array $parent) use (&$walk, $kind, $old_id, $new_id, &$rewritten): void {
+      $target_kind = $this->referenceKind($key, $parent, $path);
       if ($target_kind === $kind && is_array($value) && array_is_list($value)) {
-        foreach ($value as $index => $child) {
+        foreach ($value as $index => &$child) {
           if (is_string($child) && $child === $old_id) {
-            $value[$index] = $new_id;
+            $child = $new_id;
             $rewritten++;
           }
+          elseif (is_array($child)) {
+            $walk($child, $path . '/' . $index, (string) $index, $value);
+          }
         }
+        unset($child);
         return;
       }
       if ($target_kind === $kind && is_string($value)) {
@@ -687,7 +728,8 @@ final class StorylineDraftIdIntegrityService {
       }
       if (is_array($value)) {
         foreach ($value as $child_key => &$child) {
-          $walk($child, (string) $child_key, $value);
+          $child_path = $path . '/' . str_replace('~', '~0', str_replace('/', '~1', (string) $child_key));
+          $walk($child, $child_path, (string) $child_key, $value);
         }
         unset($child);
       }
@@ -698,7 +740,8 @@ final class StorylineDraftIdIntegrityService {
         continue;
       }
       foreach ($payload[$section] as $key => &$child) {
-        $walk($child, (string) $key, $payload[$section]);
+        $child_path = '/' . $section . '/' . str_replace('~', '~0', str_replace('/', '~1', (string) $key));
+        $walk($child, $child_path, (string) $key, $payload[$section]);
       }
       unset($child);
     }

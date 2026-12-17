@@ -127,6 +127,34 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
     ];
   }
 
+  private function itemPayload(): array {
+    $payload = $this->payload();
+    $payload['schema_version'] = 'journal-model-v1';
+    $payload['metadata']['publication_pins'] = [['kind' => 'item', 'id' => 'item-stone']];
+    $payload['objects']['items']['generation_specs'][0] = [
+      'item_id' => 'item-stone',
+      'purpose' => 'Quest stone.',
+      'quest_id' => 'task-rock',
+      'scene_id' => 'scene-hall',
+      'chapter_id' => 'chapter-one',
+      'prerequisite_ids' => ['item-seed'],
+    ];
+    $payload['objects']['items']['generation_specs'][] = [
+      'item_id' => 'item-seed',
+      'purpose' => 'Seed item.',
+      'prerequisite_ids' => 'item-stone',
+    ];
+    $payload['process_flow']['objectives'][0]['type'] = 'collect';
+    $payload['process_flow']['objectives'][0]['item'] = 'item-stone';
+    $payload['process_flow']['tasks'][0]['approaches'][0]['rewards'] = [
+      'items' => [
+        'item-stone',
+        ['item_id' => 'item-stone', 'quantity' => 2],
+      ],
+    ];
+    return $payload;
+  }
+
   public function testValidDraftHasNoFindings(): void {
     $this->assertSame([], $this->service()->findings($this->payload()));
   }
@@ -253,6 +281,7 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
       ['choice', 'choice-enter'],
       ['scene', 'scene-hall'],
       ['chapter', 'chapter-one'],
+      ['item', 'item-stone'],
     ] as [$kind, $id]) {
       $this->assertTrue(
         $service->identityExists($payload, $kind, $id),
@@ -559,6 +588,272 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
       ->getConstant('FINDING_FIX_ROUTES');
     foreach (['draft_id_malformed', 'draft_id_reserved_word', 'draft_id_tombstoned', 'draft_id_duplicate', 'orphan_reference'] as $code) {
       $this->assertSame('draft_operation', $finding_routes[$code]);
+    }
+  }
+
+  public function testItemReferencesResolveAcrossObjectivesRewardsAndPrerequisites(): void {
+    $service = $this->service();
+    $payload = $this->itemPayload();
+    $this->assertSame([], $service->findings($payload));
+    $this->assertTrue($service->identityExists($payload, 'item', 'item-stone'));
+    $this->assertTrue($service->identityExists($payload, 'item', 'item-seed'));
+    $referrers = $service->referrers($payload, 'item', 'item-stone');
+    sort($referrers);
+    $this->assertSame([
+      '/objects/items/generation_specs/1/prerequisite_ids',
+      '/process_flow/objectives/0/item',
+      '/process_flow/tasks/0/approaches/0/rewards/items/0',
+      '/process_flow/tasks/0/approaches/0/rewards/items/1/item_id',
+    ], $referrers);
+    $this->assertContains(
+      '/objects/items/generation_specs/0/quest_id',
+      $service->referrers($payload, 'task', 'task-rock'),
+    );
+  }
+
+  public function testUnknownItemReferencesReportExactOrphans(): void {
+    $service = $this->service();
+    $payload = $this->itemPayload();
+    $payload['objects']['items']['generation_specs'][1]['prerequisite_ids'] = 'item-ghost';
+    $payload['process_flow']['objectives'][0]['item'] = 'item-missing';
+    $payload['process_flow']['tasks'][0]['approaches'][0]['rewards']['items'] = [
+      'item-lost',
+      ['item_id' => 'item-gone', 'quantity' => 1],
+    ];
+    $expected = [
+      '/objects/items/generation_specs/1/prerequisite_ids' => 'item-ghost',
+      '/process_flow/objectives/0/item' => 'item-missing',
+      '/process_flow/tasks/0/approaches/0/rewards/items/0' => 'item-lost',
+      '/process_flow/tasks/0/approaches/0/rewards/items/1/item_id' => 'item-gone',
+    ];
+    $orphans = [];
+    foreach ($service->findings($payload) as $finding) {
+      if ($finding['code'] === 'orphan_reference') {
+        $orphans[$finding['path']] = $finding;
+      }
+    }
+    ksort($orphans);
+    ksort($expected);
+    $this->assertSame(array_keys($expected), array_keys($orphans));
+    foreach ($expected as $path => $orphan_id) {
+      $finding = $orphans[$path];
+      $this->assertSame('error', $finding['severity']);
+      $this->assertSame('item', $finding['entity_type']);
+      $this->assertSame($orphan_id, $finding['entity_id']);
+      $this->assertSame(
+        sprintf('Reference to item "%s" at %s does not match any item in this draft.', $orphan_id, $path),
+        $finding['message'],
+      );
+    }
+  }
+
+  public function testMalformedReservedAndTombstonedItemIdentifiersReportExactFindings(): void {
+    $service = $this->service();
+    $payload = $this->payload();
+    $payload['objects']['items']['generation_specs'][0]['item_id'] = 'Bad_Item';
+    $malformed = array_values(array_filter(
+      $service->findings($payload),
+      static fn(array $finding): bool => $finding['code'] === 'draft_id_malformed',
+    ));
+    $this->assertCount(1, $malformed);
+    $this->assertSame('error', $malformed[0]['severity']);
+    $this->assertSame('item', $malformed[0]['entity_type']);
+    $this->assertSame('Bad_Item', $malformed[0]['entity_id']);
+    $this->assertSame('/objects/items/generation_specs/0/item_id', $malformed[0]['path']);
+    $this->assertSame(
+      'Identifier "Bad_Item" (item) must be 2-96 lowercase letters, digits, and single hyphens.',
+      $malformed[0]['message'],
+    );
+
+    $reserved = $service->identifierFindings('item', 'item', $this->itemPayload());
+    $this->assertCount(1, $reserved);
+    $this->assertSame('error', $reserved[0]['severity']);
+    $this->assertSame('draft_id_reserved_word', $reserved[0]['code']);
+    $this->assertSame('item', $reserved[0]['entity_type']);
+    $this->assertSame('item', $reserved[0]['entity_id']);
+    $this->assertSame('item-item', $reserved[0]['suggestion']);
+    $this->assertSame('Identifier "item" (item) is a reserved word; use "item-item".', $reserved[0]['message']);
+
+    $tombstoned_payload = $this->payload();
+    $tombstoned_payload['metadata']['tombstones'][] = ['kind' => 'item', 'id' => 'item-stone'];
+    $tombstoned = array_values(array_filter(
+      $service->findings($tombstoned_payload),
+      static fn(array $finding): bool => $finding['code'] === 'draft_id_tombstoned',
+    ));
+    $this->assertCount(1, $tombstoned);
+    $this->assertSame('error', $tombstoned[0]['severity']);
+    $this->assertSame('item', $tombstoned[0]['entity_type']);
+    $this->assertSame('item-stone', $tombstoned[0]['entity_id']);
+    $this->assertSame('/objects/items/generation_specs/0/item_id', $tombstoned[0]['path']);
+  }
+
+  public function testRemoveIdentityForItemDropsSpecAndDanglingReferences(): void {
+    $service = $this->service();
+    $payload = $service->removeIdentity($this->itemPayload(), 'item', 'item-stone');
+    $this->assertFalse($service->identityExists($payload, 'item', 'item-stone'));
+    $this->assertTrue($service->identityExists($payload, 'item', 'item-seed'));
+    $this->assertSame(['item-seed'], array_column($payload['objects']['items']['generation_specs'], 'item_id'));
+    $this->assertSame('', $payload['objects']['items']['generation_specs'][0]['prerequisite_ids']);
+    $this->assertSame('', $payload['process_flow']['objectives'][0]['item']);
+    $this->assertSame(
+      [['item_id' => '', 'quantity' => 2]],
+      $payload['process_flow']['tasks'][0]['approaches'][0]['rewards']['items'],
+    );
+    $this->assertSame([], $service->referrers($payload, 'item', 'item-stone'));
+    $this->assertSame('journal-model-v1', $payload['schema_version']);
+    $this->assertSame([['kind' => 'item', 'id' => 'item-stone']], $payload['metadata']['publication_pins']);
+    foreach ($service->findings($payload) as $finding) {
+      $this->assertNotSame('orphan_reference', $finding['code']);
+    }
+  }
+
+  public function testRemoveReferencesForItemKeepsSpecWhileClearingReferences(): void {
+    $service = $this->service();
+    $payload = $service->removeReferences($this->itemPayload(), 'item', 'item-stone');
+    $this->assertTrue($service->identityExists($payload, 'item', 'item-stone'));
+    $this->assertSame('item-stone', $payload['objects']['items']['generation_specs'][0]['item_id']);
+    $this->assertSame([], $service->referrers($payload, 'item', 'item-stone'));
+    $this->assertSame('', $payload['objects']['items']['generation_specs'][1]['prerequisite_ids']);
+    $this->assertSame('', $payload['process_flow']['objectives'][0]['item']);
+    $this->assertSame(
+      [['item_id' => '', 'quantity' => 2]],
+      $payload['process_flow']['tasks'][0]['approaches'][0]['rewards']['items'],
+    );
+    $this->assertSame([], $service->findings($payload));
+  }
+
+  public function testRenameItemRewritesAllReferencesAndPreservesPublishedPins(): void {
+    $service = $this->service();
+    $authoring = $this->authoringService($service, $this->draft($this->itemPayload()));
+    $result = $authoring->renameDraftIdentifier('draft-test', 3, 'item', 'item-stone', 'item-moon');
+    $this->assertSame(1, $authoring->saves);
+    $this->assertSame(4, $result['draft']['revision']);
+    $this->assertSame(['kind' => 'item', 'old_id' => 'item-stone', 'new_id' => 'item-moon'], $result['renamed']);
+    $this->assertSame(4, $result['referrers']);
+    $this->assertSame(5, $result['references_rewritten']);
+    $payload = $result['draft']['payload'];
+    $this->assertTrue($service->identityExists($payload, 'item', 'item-moon'));
+    $this->assertFalse($service->identityExists($payload, 'item', 'item-stone'));
+    $this->assertSame('item-moon', $payload['objects']['items']['generation_specs'][0]['item_id']);
+    $this->assertSame('item-moon', $payload['objects']['items']['generation_specs'][1]['prerequisite_ids']);
+    $this->assertSame('item-moon', $payload['process_flow']['objectives'][0]['item']);
+    $this->assertSame(
+      ['item-moon', ['item_id' => 'item-moon', 'quantity' => 2]],
+      $payload['process_flow']['tasks'][0]['approaches'][0]['rewards']['items'],
+    );
+    $this->assertSame([], $service->referrers($payload, 'item', 'item-stone'));
+    $this->assertTrue($service->identityExists($payload, 'item', 'item-seed'));
+    $this->assertSame([], $service->findings($payload));
+    $this->assertSame('journal-model-v1', $payload['schema_version']);
+    $this->assertSame([['kind' => 'item', 'id' => 'item-stone']], $payload['metadata']['publication_pins']);
+  }
+
+  public function testItemRenameRejectsReservedAndMalformedTargets(): void {
+    $integrity = $this->service();
+    foreach (['item' => 'draft_id_reserved_word', 'Bad_Item' => 'draft_id_malformed'] as $candidate => $code) {
+      $authoring = $this->authoringService($integrity, $this->draft($this->itemPayload()));
+      try {
+        $authoring->renameDraftIdentifier('draft-test', 3, 'item', 'item-stone', $candidate);
+        $this->fail('Expected invalid item identifier rejection.');
+      }
+      catch (StorylineDraftValidationException $exception) {
+        $this->assertSame('storyline_draft_identifier_invalid', $exception->getMessage());
+        $findings = $exception->getFindings();
+        $this->assertContains($code, array_column($findings, 'code'));
+        foreach ($findings as $finding) {
+          $this->assertSame('item', $finding['entity_type']);
+        }
+      }
+      $this->assertSame(0, $authoring->saves);
+    }
+  }
+
+  public function testDeleteReferencedItemRequiresResolutionAndHonorsModes(): void {
+    $integrity = $this->service();
+    $blocked = $this->authoringService($integrity, $this->draft($this->itemPayload()));
+    try {
+      $blocked->resolveDraftIdentityRemoval('draft-test', 3, 'item', 'item-stone');
+      $this->fail('Expected item delete resolution requirement.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_draft_delete_requires_unlink_resolution', $exception->getMessage());
+    }
+    $this->assertSame(0, $blocked->saves);
+
+    $keep = $this->authoringService($integrity, $this->draft($this->itemPayload()));
+    $kept = $keep->resolveDraftIdentityRemoval('draft-test', 3, 'item', 'item-stone', 'unlink_and_keep');
+    $this->assertSame(1, $keep->saves);
+    $this->assertSame('unlink_and_keep', $kept['removed']['mode']);
+    $this->assertSame(4, $kept['referrers_unlinked']);
+    $kept_payload = $kept['draft']['payload'];
+    $this->assertTrue($integrity->identityExists($kept_payload, 'item', 'item-stone'));
+    $this->assertSame([], $integrity->referrers($kept_payload, 'item', 'item-stone'));
+    $this->assertSame('', $kept_payload['process_flow']['objectives'][0]['item']);
+    $this->assertSame([], $integrity->tombstones($kept_payload));
+
+    $delete = $this->authoringService($integrity, $this->draft($this->itemPayload()));
+    $deleted = $delete->resolveDraftIdentityRemoval('draft-test', 3, 'item', 'item-stone', 'unlink_and_delete');
+    $this->assertSame(1, $delete->saves);
+    $this->assertSame('unlink_and_delete', $deleted['removed']['mode']);
+    $this->assertSame(4, $deleted['referrers_unlinked']);
+    $saved = $deleted['draft']['payload'];
+    $this->assertFalse($integrity->identityExists($saved, 'item', 'item-stone'));
+    $this->assertTrue($integrity->identityExists($saved, 'item', 'item-seed'));
+    $this->assertSame([], $integrity->referrers($saved, 'item', 'item-stone'));
+    $this->assertSame(
+      [['kind' => 'item', 'id' => 'item-stone']],
+      $deleted['tombstones'],
+    );
+    foreach ($deleted['findings'] as $finding) {
+      $this->assertNotSame('orphan_reference', $finding['code']);
+    }
+
+    $reuse = $this->authoringService($integrity, $deleted['draft']);
+    try {
+      $reuse->renameDraftIdentifier('draft-test', 4, 'item', 'item-seed', 'item-stone');
+      $this->fail('Expected item tombstone reuse rejection.');
+    }
+    catch (StorylineDraftValidationException $exception) {
+      $this->assertContains('draft_id_tombstoned', array_column($exception->getFindings(), 'code'));
+    }
+    $this->assertSame(0, $reuse->saves);
+  }
+
+  public function testRemoveReferencesPreservesEscapedChapterIdentityPaths(): void {
+    $service = $this->service();
+    $payload = [
+      'metadata' => ['tombstones' => []],
+      'process_flow' => [
+        'weird~section' => [
+          'nested/key' => [
+            'chapter_id' => 'chapter-escape',
+            'scene_id' => 'scene-escape',
+          ],
+        ],
+        'tasks' => [[
+          'task_id' => 'task-escape',
+          'chapter_id' => 'chapter-escape',
+          'goal' => ['goal_id' => 'task-escape-goal'],
+          'approaches' => [],
+        ]],
+        'objectives' => [],
+        'branch_choices' => [],
+        'journal_entries' => [['scene_id' => 'scene-escape']],
+      ],
+      'objects' => [],
+    ];
+    $this->assertSame(
+      ['/process_flow/tasks/0/chapter_id'],
+      $service->referrers($payload, 'chapter', 'chapter-escape'),
+    );
+    $kept = $service->removeReferences($payload, 'chapter', 'chapter-escape');
+    $this->assertSame('chapter-escape', $kept['process_flow']['weird~section']['nested/key']['chapter_id']);
+    $this->assertSame('scene-escape', $kept['process_flow']['weird~section']['nested/key']['scene_id']);
+    $this->assertSame('', $kept['process_flow']['tasks'][0]['chapter_id']);
+    $this->assertSame('task-escape', $kept['process_flow']['tasks'][0]['task_id']);
+    $this->assertSame('scene-escape', $kept['process_flow']['journal_entries'][0]['scene_id']);
+    foreach ($service->findings($kept) as $finding) {
+      $this->assertNotSame('orphan_reference', $finding['code']);
     }
   }
 
