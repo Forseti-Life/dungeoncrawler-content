@@ -19,6 +19,36 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
       .filter((line) => line !== '');
   }
 
+  function scopedFindingStep(finding) {
+    const refType = String(finding?.object_ref?.type || finding?.entity_type || '').toLowerCase();
+    if (['task', 'approach', 'objective', 'choice', 'branch', 'branch_choice', 'decision'].includes(refType)) return 2;
+    if (refType === 'institution') return 3;
+    if (['actor', 'contact'].includes(refType)) return 4;
+    if (['district', 'room', 'dungeon'].includes(refType)) return 5;
+    if (refType === 'world') return 6;
+    if (refType === 'item') return 7;
+    const path = String(finding?.path || '');
+    if (path.startsWith('/process_flow') || path.startsWith('/objectives')) return 2;
+    if (path.startsWith('/institutions')) return 3;
+    if (path.startsWith('/actors')) return 4;
+    if (path.startsWith('/districts') || path.startsWith('/rooms') || path.startsWith('/dungeons')) return 5;
+    if (path.startsWith('/world')) return 6;
+    if (path.startsWith('/items')) return 7;
+    return 8;
+  }
+
+  function matchReviewableWarning(status, message, finding) {
+    const rows = status?.reviewable_warnings || {};
+    const findingId = String(finding?.id || '');
+    if (findingId && Object.prototype.hasOwnProperty.call(rows, findingId)) {
+      return [findingId, rows[findingId]];
+    }
+    const entries = Object.entries(rows);
+    const exact = entries.filter(([, row]) => String(row?.message || '').trim() === String(message).trim());
+    const code = String(finding?.code || '');
+    return exact.find(([, row]) => !code || !row?.code || String(row.code) === code) || exact[0] || [];
+  }
+
   function validationFindingsForStep(status, step) {
     const stages = Array.isArray(status?.validation_stages) ? status.validation_stages : [];
     const mapping = {
@@ -44,16 +74,40 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           findingsByMessage.set(finding.message, finding);
         }
       });
-      (stage.errors || []).forEach((message) => messages.push({
-        severity: 'error',
-        message,
-        finding: findingsByMessage.get(String(message)) || null,
-      }));
-      (stage.warnings || []).forEach((message) => messages.push({
-        severity: 'warning',
-        message,
-        finding: findingsByMessage.get(String(message)) || null,
-      }));
+      const stageMessages = new Set();
+      (stage.errors || []).forEach((message) => {
+        stageMessages.add(String(message));
+        messages.push({
+          severity: 'error',
+          message,
+          finding: findingsByMessage.get(String(message)) || null,
+        });
+      });
+      (stage.warnings || []).forEach((message) => {
+        stageMessages.add(String(message));
+        messages.push({
+          severity: 'warning',
+          message,
+          finding: findingsByMessage.get(String(message)) || null,
+        });
+      });
+      // Accepted or scoped findings stay visible even when the server filters
+      // them out of the plain warnings list.
+      findingsByMessage.forEach((finding, message) => {
+        if (stageMessages.has(message)) return;
+        messages.push({
+          severity: finding.severity === 'error' ? 'error' : 'warning',
+          message,
+          finding,
+        });
+      });
+    });
+    Object.values(status?.reviewable_warnings || {}).forEach((row) => {
+      if (row?.accepted !== true || typeof row.message !== 'string') return;
+      const message = row.message;
+      if (scopedFindingStep(row) !== Number(step)) return;
+      if (messages.some((entry) => String(entry.message).trim() === message.trim())) return;
+      messages.push({ severity: 'warning', message, finding: row });
     });
     const filtered = Number(step) === 3
       ? messages.filter(({ message }) => /institution/i.test(message))
@@ -673,35 +727,105 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           if (!validationListEl) {
             return;
           }
+          const reviewableWarnings = storylineWarningStatus?.reviewable_warnings
+            && typeof storylineWarningStatus.reviewable_warnings === 'object'
+            ? storylineWarningStatus.reviewable_warnings
+            : (validation?.reviewable_warnings && typeof validation.reviewable_warnings === 'object' ? validation.reviewable_warnings : {});
+          const appendWarningAction = (warningItem, message, finding) => {
+            const warning = matchReviewableWarning({ reviewable_warnings: reviewableWarnings }, message, finding);
+            if (!warning.length) return;
+            const [warningId, row] = warning;
+            const action = document.createElement('button');
+            action.type = 'button';
+            action.className = 'btn btn-secondary btn-sm';
+            action.dataset.sectionWarningAction = '';
+            action.dataset.editorWarningId = warningId;
+            action.textContent = row.accepted ? 'Reopen warning' : 'Accept warning';
+            const availability = warningAvailability();
+            action.disabled = availability.disabled || pendingWarningIds.has(warningId);
+            if (availability.disabled) action.title = availability.notice;
+            action.addEventListener('click', () => decideWarning(warningId, row.accepted, storylineWarningStatus));
+            warningItem.append(document.createTextNode(' '), action);
+          };
           if (stages.length === 0) {
             const item = document.createElement('li');
             item.className = 'gm-storyline-wizard__validation-item';
             item.textContent = 'No stage findings returned.';
             validationListEl.appendChild(item);
-            return;
+            if (Object.keys(reviewableWarnings).length === 0) return;
           }
+          const renderedWarnings = new Set();
           stages.forEach((stage) => {
             const stageName = String(stage?.stage || 'unknown_stage');
             const stageItem = document.createElement('li');
             stageItem.className = `gm-storyline-wizard__validation-item gm-storyline-wizard__validation-item--${stage?.valid ? 'ok' : 'error'}`;
             stageItem.textContent = `${stageName}: ${stage?.valid ? 'pass' : 'fail'} (${Number(stage?.error_count || 0)} error${Number(stage?.error_count || 0) === 1 ? '' : 's'})`;
             validationListEl.appendChild(stageItem);
+            const findings = Array.isArray(stage?.findings) ? stage.findings : [];
+            const findForMessage = (message) => findings.find(
+              (finding) => String(finding?.message || '').trim() === String(message).trim(),
+            ) || null;
+            const renderedMessages = new Set();
             if (!stage?.valid && Array.isArray(stage?.errors)) {
               stage.errors.forEach((error) => {
+                const message = typeof error === 'string' ? error : String(error?.message || error || '');
+                renderedMessages.add(message.trim());
                 const errorItem = document.createElement('li');
                 errorItem.className = 'gm-storyline-wizard__validation-item gm-storyline-wizard__validation-item--error';
-                errorItem.textContent = `↳ ${stageName}: ${String(error)}`;
+                errorItem.textContent = `↳ ${stageName}: ${message}`;
                 validationListEl.appendChild(errorItem);
               });
             }
             if (Array.isArray(stage?.warnings)) {
               stage.warnings.forEach((warning) => {
+                const message = typeof warning === 'string' ? warning : String(warning?.message || warning || '');
+                renderedMessages.add(message.trim());
+                renderedWarnings.add(message.trim());
                 const warningItem = document.createElement('li');
                 warningItem.className = 'gm-storyline-wizard__validation-item gm-storyline-wizard__validation-item--warning';
-                warningItem.textContent = `↳ ${stageName}: ${String(warning)}`;
+                warningItem.textContent = `↳ ${stageName}: ${message}`;
+                appendWarningAction(warningItem, message, findForMessage(message));
                 validationListEl.appendChild(warningItem);
               });
             }
+            findings.forEach((finding) => {
+              if (!finding || typeof finding !== 'object' || typeof finding.message !== 'string') return;
+              const message = finding.message;
+              if (!message.trim() || renderedMessages.has(message.trim())) return;
+              renderedMessages.add(message.trim());
+              const isError = finding.severity === 'error';
+              const findingItem = document.createElement('li');
+              findingItem.className = `gm-storyline-wizard__validation-item gm-storyline-wizard__validation-item--${isError ? 'error' : 'warning'}`;
+              findingItem.textContent = `↳ ${stageName}: ${message}`;
+              if (!isError) {
+                renderedWarnings.add(message.trim());
+                appendWarningAction(findingItem, message, finding);
+              }
+              validationListEl.appendChild(findingItem);
+            });
+          });
+          const stageForMessage = (message) => {
+            const candidates = [
+              ...stages,
+              ...(Array.isArray(storylineWarningStatus?.validation_stages) ? storylineWarningStatus.validation_stages : []),
+            ];
+            const match = candidates.find((stage) => [
+              ...(Array.isArray(stage?.warnings) ? stage.warnings : []),
+              ...(Array.isArray(stage?.errors) ? stage.errors : []),
+              ...(Array.isArray(stage?.findings) ? stage.findings.map((finding) => finding?.message) : []),
+            ].some((candidate) => String(typeof candidate === 'string' ? candidate : candidate?.message || '').trim() === message.trim()));
+            return match ? String(match.stage || 'unknown_stage') : 'warning_review';
+          };
+          Object.entries(reviewableWarnings).forEach(([warningId, row]) => {
+            const message = String(row?.message || '').trim();
+            if (!message || renderedWarnings.has(message)) return;
+            renderedWarnings.add(message);
+            const stageName = stageForMessage(message);
+            const warningItem = document.createElement('li');
+            warningItem.className = 'gm-storyline-wizard__validation-item gm-storyline-wizard__validation-item--warning';
+            warningItem.textContent = `↳ ${stageName}: ${row.message}`;
+            appendWarningAction(warningItem, row.message, { ...row, id: warningId });
+            validationListEl.appendChild(warningItem);
           });
         }
 
@@ -1412,9 +1536,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               label.textContent = severity === 'error' ? 'Error: ' : 'Warning: ';
               item.append(label, document.createTextNode(String(message)));
               if (severity === 'warning') {
-                const warning = Object.entries(status?.reviewable_warnings || {})
-                  .find(([, row]) => String(row?.message || '').trim() === String(message).trim());
-                if (warning) {
+                const warning = matchReviewableWarning(status, message, finding);
+                if (warning.length) {
                   const [warningId, row] = warning;
                   const action = document.createElement('button');
                   action.type = 'button';
@@ -1614,6 +1737,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           draftLifecycle = String(draft.status || '');
           draftTemplateId = String(draft.published_template_id || draft.source_template_id || '');
           draftDirty = false;
+          statusRefreshFailed = false;
           applyDraftOwnershipState();
           updateDraftUrl();
           refreshStorylineImagePanel();
@@ -2469,6 +2593,46 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
 
         let refreshingDraftStatus = false;
         let lastDraftStatusRefreshAt = 0;
+        let statusRefreshFailed = false;
+
+        function statusValidationSummary(status) {
+          const stages = Array.isArray(status?.validation_stages) ? status.validation_stages : [];
+          return {
+            valid: status?.canonical_valid === true,
+            error_count: Number(status?.error_count || 0),
+            warning_count: Number(status?.warning_count || 0),
+            stages,
+          };
+        }
+
+        function renderStatusRefreshFailure(message) {
+          statusRefreshFailed = true;
+          const failure = {
+            draft_id: draftId,
+            revision: draftRevision,
+            canonical_valid: false,
+            error_count: 1,
+            warning_count: 0,
+            refresh_error: message,
+            validation_stages: [{
+              stage: 'status_refresh',
+              route: 'draft_operation',
+              valid: false,
+              error_count: 1,
+              warning_count: 0,
+              errors: [message],
+              warnings: [],
+              pending_publication: [],
+              findings: [{ code: 'status_refresh_failed', severity: 'error', message, path: '', object_ref: null, actions: [] }],
+            }],
+            stages: [],
+            checklist: [],
+            missing_content: ['Draft status refresh failed. Reload the page to retrieve current findings.'],
+          };
+          renderValidationResult(statusValidationSummary(failure));
+          renderCurrentState(failure, storylineStatusElements);
+          setDraftStatus('Draft status refresh failed. Reload the page to retrieve current findings.');
+        }
 
         async function refreshCurrentDraftState() {
           if (refreshingDraftStatus || !draftId || viewedRevision !== null || draftDirty || assistantBusy || storylineLoading) {
@@ -2488,6 +2652,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           try {
             const response = await fetch(loadUrl, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(60000) });
             if (!response.ok) {
+              if (draftId === requestedDraftId && viewedRevision === null && !draftDirty) {
+                renderStatusRefreshFailure(`Draft status refresh failed (HTTP ${response.status}). Reload the page to retrieve current findings.`);
+              }
               return;
             }
             const payload = await response.json().catch(() => ({}));
@@ -2499,8 +2666,14 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               return;
             }
             renderCurrentState(draft.current_state, storylineStatusElements);
+            if (statusRefreshFailed) {
+              statusRefreshFailed = false;
+              renderValidationResult(statusValidationSummary(draft.current_state));
+            }
           } catch (error) {
-            // Keep the last rendered status when a background refresh fails.
+            if (draftId === requestedDraftId && viewedRevision === null && !draftDirty) {
+              renderStatusRefreshFailure(`Draft status refresh failed: ${error?.message || 'network error'}. Reload the page to retrieve current findings.`);
+            }
           } finally {
             refreshingDraftStatus = false;
           }
@@ -3297,12 +3470,14 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             const errors = Array.isArray(error.findings)
               ? error.findings.map((finding) => `${finding.pointer || '/'}: ${finding.message || finding.code}`)
               : [];
-            renderValidationResult(errors.length ? {
-              error_count: errors.length,
+            const failureMessage = String(error?.message || 'unknown error');
+            const failureErrors = errors.length ? errors : [failureMessage];
+            renderValidationResult({
+              error_count: failureErrors.length,
               warning_count: 0,
-              stages: [{ stage: 'draft_save', valid: false, error_count: errors.length, errors }],
-            } : null);
-            setPublishStatus(`Validation could not complete: ${error.message}`, 'error');
+              stages: [{ stage: 'draft_save', valid: false, error_count: failureErrors.length, errors: failureErrors }],
+            });
+            setPublishStatus(`Validation could not complete: ${failureMessage}`, 'error');
             renderCurrentState(null, storylineStatusElements);
             return null;
           }
@@ -3830,6 +4005,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         function warningAvailability() {
           if (warningNeedsRefresh) {
             return { disabled: true, notice: 'The server may still be processing the decision. Reload the page before trying again.' };
+          }
+          if (statusRefreshFailed) {
+            return { disabled: true, notice: 'Draft status refresh failed. Reload the page before reviewing warnings.' };
           }
           if (storylineLoading || (assistantBusy && !warningQueueActive)) {
             return { disabled: true, notice: 'Waiting on the storyline editor and server to finish the current operation.' };
