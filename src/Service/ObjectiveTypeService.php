@@ -7,10 +7,16 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 class ObjectiveTypeService {
 
+  private const COMPLETION_KINDS = ['count', 'flag', 'all_children'];
+
   /**
-   * Cached objective type registry payload.
+   * Captured objective type registry payload for historical replay.
    */
   protected ?array $objectiveTypeRegistry = NULL;
+
+  public function __construct(
+    protected ?CanonicalCatalogService $catalog = NULL,
+  ) {}
 
   /**
    * Captures registry content for a candidate, not publication attestation.
@@ -18,7 +24,7 @@ class ObjectiveTypeService {
   public function describeStorylineObjectiveTypeSource(StateValidationService $validation): array {
     $snapshot = [
       'schema_version' => 'storyline-objective-type-source-v1',
-      'registry' => $this->loadObjectiveTypeRegistry(),
+      'registry' => $this->loadObjectiveTypeRegistry(TRUE),
     ];
     $pin = [
       'snapshot' => $snapshot,
@@ -61,7 +67,7 @@ class ObjectiveTypeService {
    * Return the canonical objective type options.
    */
   public function getObjectiveTypeOptions(): array {
-    $registry = $this->loadObjectiveTypeRegistry();
+    $registry = $this->loadObjectiveTypeRegistry(TRUE);
     return array_values(array_filter(is_array($registry['objective_options'] ?? NULL) ? $registry['objective_options'] : [], 'is_array'));
   }
 
@@ -261,8 +267,8 @@ class ObjectiveTypeService {
     }
 
     $kind = strtolower(trim((string) ($criteria['kind'] ?? $default['kind'] ?? 'flag')));
-    if (!in_array($kind, ['count', 'flag', 'all_children'], TRUE)) {
-      $kind = (string) ($default['kind'] ?? 'flag');
+    if (!in_array($kind, self::COMPLETION_KINDS, TRUE)) {
+      throw new \InvalidArgumentException('objective_completion_kind_unknown:' . $kind);
     }
 
     $normalized = [
@@ -344,6 +350,11 @@ class ObjectiveTypeService {
         $metric = trim((string) ($status_check['metric'] ?? 'completed')) ?: 'completed';
         $objective[$metric] = TRUE;
         break;
+
+      default:
+        throw new \LogicException(
+          'objective_status_check_mode_unknown:' . $this->determineObjectiveType($objective) . ':' . $mode
+        );
     }
   }
 
@@ -413,22 +424,29 @@ class ObjectiveTypeService {
   }
 
   /**
-   * Load the canonical objective type registry from disk.
+   * Load the objective type registry from the captured pin or the catalog.
    */
-  protected function loadObjectiveTypeRegistry(): array {
+  protected function loadObjectiveTypeRegistry(bool $include_deprecated = FALSE): array {
     if ($this->objectiveTypeRegistry !== NULL) {
       return $this->objectiveTypeRegistry;
     }
-
-    $path = dirname(__DIR__, 2) . '/config/objective_type_options.json';
-    if (!file_exists($path)) {
-      $this->objectiveTypeRegistry = ['schema_version' => 'objective-type-options-v1', 'objective_options' => []];
-      return $this->objectiveTypeRegistry;
+    if ($this->catalog === NULL) {
+      throw new \LogicException('objective_type_canonical_catalog_missing');
     }
-
-    $decoded = json_decode((string) file_get_contents($path), TRUE);
-    $this->objectiveTypeRegistry = is_array($decoded) ? $decoded : ['schema_version' => 'objective-type-options-v1', 'objective_options' => []];
-    return $this->objectiveTypeRegistry;
+    $set = $this->catalog->set(CanonicalCatalogService::SET_OBJECTIVE_TYPES);
+    $options = [];
+    foreach ($this->catalog->entries(CanonicalCatalogService::SET_OBJECTIVE_TYPES, $include_deprecated) as $entry) {
+      $payload = $entry['payload'];
+      if (!is_array($payload)) {
+        throw new \UnexpectedValueException('objective_type_catalog_payload_invalid:' . $entry['entry_key']);
+      }
+      unset($payload['handler']);
+      $options[] = $payload;
+    }
+    return [
+      'schema_version' => $set['schema_version'],
+      'objective_options' => $options,
+    ];
   }
 
 }

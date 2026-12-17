@@ -4665,6 +4665,22 @@ class StorylineManagerService {
 
     $chapters = $this->normalizeChapterDefinitions($definition['chapters'] ?? []);
     $linked_quests = $this->buildLinkedQuestMap($chapters);
+    foreach ((array) ($definition['linked_quests'] ?? []) as $quest_key => $quest_link) {
+      if (!is_array($quest_link)) {
+        continue;
+      }
+      $quest_id = trim((string) ($quest_link['quest_id'] ?? $quest_key));
+      if ($quest_id === '') {
+        continue;
+      }
+      $existing = $linked_quests[$quest_id] ?? [];
+      $linked_quests[$quest_id] = [
+        'quest_id' => $quest_id,
+        'chapter_id' => trim((string) ($quest_link['chapter_id'] ?? $existing['chapter_id'] ?? '')),
+        'scene_id' => trim((string) ($quest_link['scene_id'] ?? $existing['scene_id'] ?? '')),
+        'status' => trim((string) ($quest_link['status'] ?? $existing['status'] ?? '')) ?: 'available',
+      ];
+    }
     $questline = $this->normalizeAuthoredQuestlineDefinition($definition['questline'] ?? NULL, $chapters, $linked_quests);
     $asset_references = $this->buildAssetReferenceMap($definition, $chapters, $linked_quests);
     $entry_point = is_array($definition['metadata']['generated_outline']['entry_point'] ?? NULL)
@@ -6784,7 +6800,7 @@ class StorylineManagerService {
     // A storyline authored in the Storyline Builder carries its objectives as
     // rows; its quest records are written from those rows at publication.
     $builder = $storyline_data['metadata']['storyline_builder'] ?? NULL;
-    if ($payload_type === 'definition' && is_array($builder) && array_key_exists('objective_completion_criteria', $builder)) {
+    if ($payload_type === 'definition' && is_array($builder) && (array_key_exists('objectives', $builder) || array_key_exists('objective_completion_criteria', $builder))) {
       return $this->validateStorylineBuilderObjectives($storyline_data, $link_findings);
     }
 
@@ -6901,8 +6917,9 @@ class StorylineManagerService {
         $nodes[$task_id] = $node;
       }
     }
+    $builder = $storyline_data['metadata']['storyline_builder'] ?? [];
     $rows = array_values(array_filter(
-      (array) ($storyline_data['metadata']['storyline_builder']['objective_completion_criteria'] ?? []),
+      (array) ($builder['objectives'] ?? $builder['objective_completion_criteria'] ?? []),
       'is_array'
     ));
     $seen_objective_ids = [];
@@ -7653,10 +7670,10 @@ class StorylineManagerService {
       return $generated_quest_phases[$quest_id] ?? NULL;
     }
     $builder = $storyline_data['metadata']['storyline_builder'] ?? NULL;
-    if (!is_array($builder) || !array_key_exists('objective_completion_criteria', $builder)) {
+    if (!is_array($builder) || (!array_key_exists('objectives', $builder) && !array_key_exists('objective_completion_criteria', $builder))) {
       return $this->loadQuestTemplateObjectivePhases($quest_id);
     }
-    $rows = StorylineQuestRecordBuilder::rowsByTask(array_values(array_filter((array) $builder['objective_completion_criteria'], 'is_array')))[$quest_id] ?? [];
+    $rows = StorylineQuestRecordBuilder::rowsByTask(array_values(array_filter((array) ($builder['objectives'] ?? $builder['objective_completion_criteria'] ?? []), 'is_array')))[$quest_id] ?? [];
     $rows = array_values(array_filter($rows, [StorylineQuestRecordBuilder::class, 'hasExpressibleType']));
     return $rows === [] ? NULL : (new StorylineQuestRecordBuilder($this->objectiveTypeService))->objectivePhases($rows);
   }
@@ -8459,6 +8476,13 @@ class StorylineManagerService {
         $definition['linked_quests'] ?? [],
         $source_storyline_template_id,
         $findings,
+        array_values(array_filter(
+          is_array($definition['metadata']['draft_owned_quest_ids'] ?? NULL)
+            ? $definition['metadata']['draft_owned_quest_ids']
+            : [],
+          static fn($id): bool => is_string($id) && trim($id) !== '',
+        )),
+        $this->collectStorylineQuestVersionPins($definition),
       )
     );
 
@@ -8728,10 +8752,51 @@ class StorylineManagerService {
   }
 
   /**
-   * Validate canonical quest-to-storyline ownership for linked quests.
+   * Confirm a pinned canonical quest publication exists.
+   */
+  protected function canonicalQuestVersionAvailable(string $quest_template_id, string $version): bool {
+    $schema = $this->database->schema();
+    if (!$schema->tableExists('dc_canonical_quest_publications')) {
+      return FALSE;
+    }
+    $row = $this->database->select('dc_canonical_quest_publications', 'p')
+      ->fields('p', ['template_id'])
+      ->condition('template_id', $quest_template_id)
+      ->condition('version', $version)
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
+    return $row !== FALSE && trim((string) $row) !== '';
+  }
+
+  /**
+   * Collect pinned canonical versions declared by a storyline definition.
+   *
+   * @return array<string, string>
+   *   Quest template id keyed pin versions.
+   */
+  protected function collectStorylineQuestVersionPins(array $definition): array {
+    $pins = [];
+    foreach ((array) ($definition['metadata']['quest_source_captures'] ?? []) as $capture) {
+      if (!is_array($capture)) {
+        continue;
+      }
+      $quest_id = trim((string) ($capture['quest_id'] ?? ''));
+      $version = trim((string) ($capture['version'] ?? ''));
+      if ($quest_id !== '' && $version !== '') {
+        $pins[$quest_id] = $version;
+      }
+    }
+    return $pins;
+  }
+
+  /**
+   * Validate canonical quest rows backing storyline linked quests.
    *
    * @param array<string, mixed> $linked_quests
    *   Storyline linked_quests map.
+   * @param array<string, string> $quest_version_pins
+   *   Pinned canonical versions keyed by quest template id.
    *
    * @return array<int, string>
    *   Validation errors.
@@ -8741,7 +8806,13 @@ class StorylineManagerService {
     array $linked_quests,
     string $source_storyline_template_id = '',
     array &$findings = [],
+    array $draft_owned_quest_ids = [],
+    array $quest_version_pins = [],
   ): array {
+    $draft_owned = [];
+    foreach ($draft_owned_quest_ids as $draft_owned_id) {
+      $draft_owned[trim((string) $draft_owned_id)] = TRUE;
+    }
     $storyline_template_id = trim($storyline_template_id);
     if ($storyline_template_id === '') {
       return [];
@@ -8802,8 +8873,12 @@ class StorylineManagerService {
 
     $errors = [];
     foreach (array_keys($quest_template_ids) as $quest_template_id) {
+      $is_draft_owned = isset($draft_owned[$quest_template_id]);
       $row = $row_map[$quest_template_id] ?? NULL;
       if (!is_array($row)) {
+        if ($is_draft_owned) {
+          continue;
+        }
         $message = "Linked quest '{$quest_template_id}' is missing from canonical quest templates.";
         $errors[] = $message;
         $findings[] = [
@@ -8827,6 +8902,33 @@ class StorylineManagerService {
       $story_impact_storyline_id = trim((string) ($story_impact['storyline_id'] ?? ''));
       if ($story_impact_storyline_id !== '' && !isset($allowed_storyline_ids[$story_impact_storyline_id])) {
         $errors[] = "Linked quest '{$quest_template_id}' has story_impact.storyline_id '{$story_impact_storyline_id}' but storyline template is '{$storyline_template_id}'.";
+      }
+
+      if ($is_draft_owned) {
+        continue;
+      }
+      $pinned_version = trim((string) ($quest_version_pins[$quest_template_id] ?? ''));
+      if ($pinned_version === '') {
+        $message = "Linked quest '{$quest_template_id}' is missing a pinned canonical quest version.";
+        $errors[] = $message;
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'linked_quest_pin_unavailable',
+          'message' => $message,
+          'quest_id' => $quest_template_id,
+        ];
+        continue;
+      }
+      if (!$this->canonicalQuestVersionAvailable($quest_template_id, $pinned_version)) {
+        $message = "Linked quest '{$quest_template_id}' pinned version '{$pinned_version}' is unavailable in canonical quest publications.";
+        $errors[] = $message;
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'linked_quest_pin_unavailable',
+          'message' => $message,
+          'quest_id' => $quest_template_id,
+          'version' => $pinned_version,
+        ];
       }
     }
 

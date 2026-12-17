@@ -11,6 +11,7 @@ use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\State\StateInterface;
 use Drupal\dungeoncrawler_content\Exception\StorylineDraftValidationException;
+use Drupal\dungeoncrawler_content\Exception\StorylineQuestModelMigrationException;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 
 /**
@@ -110,7 +111,7 @@ class StorylineAuthoringDraftService {
     '/process_flow/journal_entries' => ['scene_id' => 'scene'],
     '/process_flow/tasks' => ['task_id' => 'task'],
     '/process_flow/branch_choices' => ['choice_id' => 'choice', 'decision_id' => 'decision'],
-    '/process_flow/objective_completion_criteria' => ['objective_id' => 'objective'],
+    '/process_flow/objectives' => ['objective_id' => 'objective'],
     '/process_flow/conflicts' => ['conflict_id' => 'conflict'],
     '/objects/actors/generation_specs' => ['actor_id' => 'actor', 'contact_id' => 'contact'],
     '/objects/dungeons/generation_specs' => ['dungeon_id' => 'dungeon'],
@@ -276,6 +277,10 @@ class StorylineAuthoringDraftService {
    */
   private function validateAuthoredQuestlineEdgeProjection(array $payload, array $definition): array {
     $warnings = [];
+    $quest_id_map = is_array($definition['metadata']['quest_id_map'] ?? NULL)
+      ? $definition['metadata']['quest_id_map']
+      : [];
+    $scoped_to_raw = array_flip(array_filter($quest_id_map, 'is_string'));
     $projected_nodes = [];
     foreach (array_values(array_filter((array) ($definition['questline']['quest_nodes'] ?? []), 'is_array')) as $node) {
       $quest_id = trim((string) ($node['quest_id'] ?? ''));
@@ -285,11 +290,15 @@ class StorylineAuthoringDraftService {
     }
     foreach (array_values(array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array')) as $task) {
       $task_id = trim((string) ($task['task_id'] ?? ''));
-      if ($task_id === '' || !isset($projected_nodes[$task_id])) {
+      $scoped_id = $quest_id_map[$task_id] ?? $task_id;
+      if ($task_id === '' || !isset($projected_nodes[$scoped_id])) {
         continue;
       }
       $authored = $this->normalizeCsvReferences($task['unlocks_after'] ?? []);
-      $projected = $this->normalizeCsvReferences($projected_nodes[$task_id]['unlocks_after'] ?? []);
+      $projected = array_values(array_map(
+        fn(string $reference): string => $scoped_to_raw[$reference] ?? $reference,
+        $this->normalizeCsvReferences($projected_nodes[$scoped_id]['unlocks_after'] ?? []),
+      ));
       sort($authored);
       sort($projected);
       if ($authored !== [] && $authored !== $projected) {
@@ -311,6 +320,8 @@ class StorylineAuthoringDraftService {
    */
   private function authoredChoiceFindings(array $payload): array {
     $tasks = array_values(array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array'));
+    $branch_rows = array_values(array_filter((array) ($payload['process_flow']['branch_choices'] ?? []), 'is_array'));
+    $links = $this->linkTaskApproachesToBranchChoices($tasks, $branch_rows);
     $task_ids = array_fill_keys(array_map(static fn(array $task): string => trim((string) ($task['task_id'] ?? '')), $tasks), TRUE);
     $findings = [];
     $choice_targets = [];
@@ -321,25 +332,86 @@ class StorylineAuthoringDraftService {
       'task' => $task_ids,
     ];
     $same_outcome = [];
+    $approaches_by_id = [];
+    foreach ($tasks as $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      foreach (array_values(array_filter((array) ($task['approaches'] ?? []), 'is_array')) as $approach) {
+        $approach_id = trim((string) ($approach['approach_id'] ?? ''));
+        if ($approach_id !== '') {
+          $approaches_by_id[$approach_id] = [
+            'task_id' => $task_id,
+            'decision_choice_id' => trim((string) ($approach['decision_choice_id'] ?? '')),
+          ];
+        }
+      }
+    }
+    $choices_by_id = [];
     foreach (array_values(array_filter((array) ($payload['process_flow']['branch_choices'] ?? []), 'is_array')) as $choice) {
-      $source = trim((string) ($choice['source_task_id'] ?? ''));
-      $label = trim((string) ($choice['label'] ?? ''));
-      if (isset($choice['approach']['rewards'])) {
+      $choice_id = trim((string) ($choice['choice_id'] ?? ''));
+      if ($choice_id !== '') {
+        $choices_by_id[$choice_id] = $choice;
+      }
+    }
+    foreach ($approaches_by_id as $approach_id => $approach) {
+      $linked = $approach['decision_choice_id'];
+      if ($linked === '') {
+        continue;
+      }
+      $choice = $choices_by_id[$linked] ?? NULL;
+      $choice_approach = trim((string) ($choice['approach_id'] ?? ''));
+      if ($choice === NULL || $choice_approach !== $approach_id) {
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'approach_decision_choice_conflict',
+          'entity_type' => 'task_approach',
+          'task_id' => $approach['task_id'],
+          'approach_id' => $approach_id,
+          'message' => sprintf("The way '%s' points at decision choice '%s', but that choice does not point back at the way.", $approach_id, $linked),
+        ];
+      }
+    }
+    foreach ($choices_by_id as $choice_id => $choice) {
+      $choice_approach = trim((string) ($choice['approach_id'] ?? ''));
+      if ($choice_approach === '') {
+        continue;
+      }
+      $approach = $approaches_by_id[$choice_approach] ?? NULL;
+      if ($approach === NULL || $approach['decision_choice_id'] !== '' && $approach['decision_choice_id'] !== $choice_id) {
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'approach_decision_choice_conflict',
+          'entity_type' => 'branch_choice',
+          'choice_id' => $choice_id,
+          'approach_id' => $choice_approach,
+          'message' => sprintf("The decision choice '%s' points at way '%s', but that way does not point back at the choice.", $choice_id, $choice_approach),
+        ];
+      }
+    }
+    foreach ($tasks as $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      foreach (array_values(array_filter((array) ($task['approaches'] ?? []), 'is_array')) as $approach) {
+        if (!isset($approach['rewards'])) {
+          continue;
+        }
+        $approach_label = trim((string) ($approach['label'] ?? ''));
         try {
-          QuestRewardContract::validate($choice['approach']['rewards'], $label);
+          QuestRewardContract::validate($approach['rewards'], $approach_label);
         }
         catch (\RuntimeException $exception) {
           $findings[] = [
             'severity' => 'error',
-            'code' => 'choice_approach_rewards_invalid',
-            'entity_type' => 'storyline_choice',
-            'choice_id' => trim((string) ($choice['choice_id'] ?? '')),
-            'decision_id' => trim((string) ($choice['decision_id'] ?? '')),
-            'task_id' => $source,
-            'message' => "The choice '{$label}' has an invalid replacement reward: " . $exception->getMessage(),
+            'code' => 'approach_rewards_invalid',
+            'entity_type' => 'task_approach',
+            'task_id' => $task_id,
+            'approach_id' => trim((string) ($approach['approach_id'] ?? '')),
+            'message' => "The way '{$approach_label}' of task '{$task_id}' has an invalid replacement reward: " . $exception->getMessage(),
           ];
         }
       }
+    }
+    foreach ($branch_rows as $branch_index => $choice) {
+      $source = trim((string) ($choice['source_task_id'] ?? ''));
+      $label = trim((string) ($choice['label'] ?? ''));
       $when = $choice['trigger']['when'] ?? NULL;
       if (is_array($when) && isset($subjects[(string) ($when['subject_type'] ?? '')])
         && !isset($subjects[(string) $when['subject_type']][(string) ($when['subject_id'] ?? '')])) {
@@ -352,8 +424,13 @@ class StorylineAuthoringDraftService {
         ];
       }
       // The same outcome written on several tasks is one storyline state.
+      $terminal = $this->normalizeBranchTerminal($choice['terminal'] ?? FALSE);
       $target = trim((string) ($choice['target_task_id'] ?? ''));
-      if ($source !== '' && $target !== '' && !$this->normalizeBranchTerminal($choice['terminal'] ?? FALSE)) {
+      $linked = $links['branch_to_approach'][$branch_index] ?? NULL;
+      if ($linked !== NULL && $target === '' && !$terminal) {
+        $target = trim((string) ($linked['approach']['target_task_id'] ?? ''));
+      }
+      if ($source !== '' && $target !== '' && !$terminal) {
         $same_outcome[$target][$source] = $label;
       }
       if ($source === '') {
@@ -371,8 +448,26 @@ class StorylineAuthoringDraftService {
         continue;
       }
       $choice_targets[$source] ??= [];
-      if (!$this->normalizeBranchTerminal($choice['terminal'] ?? FALSE)) {
-        $choice_targets[$source][trim((string) ($choice['target_task_id'] ?? ''))] = TRUE;
+      if (!$terminal) {
+        $choice_targets[$source][$target] = TRUE;
+      }
+    }
+    foreach ($tasks as $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      $linked_branches = $links['by_task'][$task_id] ?? [];
+      foreach (array_values(array_filter((array) ($task['approaches'] ?? []), 'is_array')) as $approach) {
+        $approach_id = trim((string) ($approach['approach_id'] ?? ''));
+        if ($approach_id === '' || isset($linked_branches[$approach_id]) || $task_id === '') {
+          continue;
+        }
+        $terminal = $this->normalizeBranchTerminal($approach['terminal'] ?? FALSE);
+        $target = trim((string) ($approach['target_task_id'] ?? ''));
+        if ($terminal || $target === '' || $target === $task_id) {
+          continue;
+        }
+        $label = trim((string) ($approach['label'] ?? ''));
+        $same_outcome[$target][$task_id] = $label !== '' ? $label : $approach_id;
+        $choice_targets[$task_id][$target] = TRUE;
       }
     }
     // An escort is lost when the one escorted is. A failed task opens
@@ -385,7 +480,7 @@ class StorylineAuthoringDraftService {
       }
     }
     $can_fail = [];
-    foreach (array_filter((array) ($payload['process_flow']['objective_completion_criteria'] ?? []), 'is_array') as $objective) {
+    foreach (array_filter((array) ($payload['process_flow']['objectives'] ?? []), 'is_array') as $objective) {
       if (($objective['type'] ?? '') === 'escort') {
         $can_fail[trim((string) ($objective['task_id'] ?? ''))] = TRUE;
       }
@@ -439,6 +534,100 @@ class StorylineAuthoringDraftService {
         ),
       ];
     }
+    // Writes are trusted, so projection hazards stay visible as warnings.
+    $runtime_signatures = [];
+    $record_signature = static function (array &$signatures, string $task_id, string $label, string $type, string $condition, string $interaction, bool $terminal, string $target, string $ref): void {
+      if ($task_id === '') {
+        return;
+      }
+      $signature = implode('|', [
+        mb_strtolower($label),
+        $type,
+        mb_strtolower($condition),
+        $interaction,
+        $terminal ? 'terminal' : $target,
+      ]);
+      $signatures[$signature]['label'] = $label;
+      $signatures[$signature]['tasks'][$task_id][$ref] = TRUE;
+    };
+    foreach ($tasks as $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      $linked_branches = $links['by_task'][$task_id] ?? [];
+      foreach (array_values(array_filter((array) ($task['approaches'] ?? []), 'is_array')) as $approach) {
+        $approach_id = trim((string) ($approach['approach_id'] ?? ''));
+        if ($approach_id === '' || isset($linked_branches[$approach_id]) || $task_id === '') {
+          continue;
+        }
+        $terminal = $this->normalizeBranchTerminal($approach['terminal'] ?? FALSE);
+        $target = trim((string) ($approach['target_task_id'] ?? ''));
+        if ($terminal || $target === $task_id) {
+          $target = '';
+        }
+        $label = trim((string) ($approach['label'] ?? ''));
+        if ($label === '') {
+          $label = trim((string) ($approach['outcome_label'] ?? ''));
+        }
+        $objective_ids = $this->normalizeCsvReferences($approach['objective_ids'] ?? []);
+        if ($objective_ids === []) {
+          $findings[] = [
+            'severity' => 'warning',
+            'code' => 'choice_trigger_source_missing',
+            'entity_type' => 'task_approach',
+            'task_id' => $task_id,
+            'approach_id' => $approach_id,
+            'message' => sprintf("The way '%s' of task '%s' names no objective, so the choice it becomes has no objective to trigger it. Link at least one objective to the way.", $label !== '' ? $label : $approach_id, $task_id),
+          ];
+        }
+        $record_signature($runtime_signatures, $task_id, $label, 'objective_result', 'completed', 'complete', $terminal, $target, 'approach:' . $approach_id);
+      }
+    }
+    foreach ($branch_rows as $branch_index => $choice) {
+      $source = trim((string) ($choice['source_task_id'] ?? ''));
+      if ($source === '' || !isset($task_ids[$source])) {
+        continue;
+      }
+      $label = trim((string) ($choice['label'] ?? ''));
+      $choice_id = trim((string) ($choice['choice_id'] ?? ''));
+      $trigger = $this->normalizeBranchTrigger($choice['trigger'] ?? []);
+      if ($trigger['type'] === 'objective_result' && $trigger['source_id'] === '') {
+        $findings[] = [
+          'severity' => 'warning',
+          'code' => 'choice_trigger_source_missing',
+          'entity_type' => 'branch_choice',
+          'task_id' => $source,
+          'choice_id' => $choice_id,
+          'message' => sprintf("The choice '%s' on task '%s' waits on an objective result but names no objective as its trigger source. Point its trigger source_id at the objective it waits on.", $label, $source),
+        ];
+      }
+      $terminal = $this->normalizeBranchTerminal($choice['terminal'] ?? FALSE);
+      $target = trim((string) ($choice['target_task_id'] ?? ''));
+      $linked = $links['branch_to_approach'][$branch_index] ?? NULL;
+      if ($linked !== NULL && $target === '' && !$terminal) {
+        $target = trim((string) ($linked['approach']['target_task_id'] ?? ''));
+      }
+      if ($terminal || $target === $source) {
+        $target = '';
+      }
+      if ($label !== '' || $trigger['condition'] !== '') {
+        $record_signature($runtime_signatures, $source, $label, $trigger['type'], $trigger['condition'], $trigger['interaction'], $terminal, $target, 'choice:' . $choice_id);
+      }
+    }
+    foreach ($runtime_signatures as $signature => $group) {
+      if (count($group['tasks']) < 2) {
+        continue;
+      }
+      $findings[] = [
+        'severity' => 'warning',
+        'code' => 'choice_clone_signature_risk',
+        'label' => $group['label'],
+        'task_ids' => array_map('strval', array_keys($group['tasks'])),
+        'message' => sprintf(
+          "The choice '%s' appears on %d tasks with the same trigger and outcome. A condition that applies across the story is one storyline-wide choice (a branch choice with no source task); the published runtime rejects copies that share a label and outcome across tasks.",
+          $group['label'] !== '' ? $group['label'] : '(unlabeled)',
+          count($group['tasks']),
+        ),
+      ];
+    }
     return $findings;
   }
 
@@ -457,7 +646,7 @@ class StorylineAuthoringDraftService {
         'To add a character the author names, use bind_library_characters; it looks the character up and saves the cast row. Before inventing a character, search the character library with find_library_characters. When a library character fits, bind it by its actor_id instead of inventing one, and offer the matches to the author when the choice is theirs. A quest giver or hook is a library character whenever one fits.',
         'Use additional_attributes on a cast row for scalar facts or nonempty lists of scalar facts this storyline adds to an actor. Existing actor values are preserved.',
         'A character new to the story is placed: its location_id names a district or a reusable room placed in that district.',
-        'Optional paths have three forms; pick by what differs. Different ways to reach the same goal are approaches of one task: give the task a goal_text and one choice per way, each with an approach naming the objectives it uses; finishing any one finishes the task. Different directions for the story are choices that lead to different tasks; routes may rejoin, and a task several routes lead to opens when any one of them succeeds. Something that can happen at any time is one storyline-wide choice. There is no optional objective: every objective row is a required step of its task, so never mark one required false; make it an approach or its own task. A task without choices leads to the next task in the list, so list order is story order. Only success opens what follows: a failed or superseded task opens nothing, so a story that must continue after a failure needs a choice that says where it goes (a storyline-wide choice with when {subject_type: task, measure: failed}).',
+        'Optional paths have three forms; pick by what differs. Different ways to reach the same goal are approaches of one task: give the task a goal {goal_id, text, completion: any_approach} and one row in its approaches list per way, each naming the objectives it uses; finishing any one finishes the task. Different directions for the story are choices that lead to different tasks; routes may rejoin, and a task several routes lead to opens when any one of them succeeds. Something that can happen at any time is one storyline-wide choice. There is no optional objective: every objective row is a required step of its task, so never mark one required false; make it an approach or its own task. A task without choices leads to the next task in the list, so list order is story order. Only success opens what follows: a failed or superseded task opens nothing, so a story that must continue after a failure needs a choice that says where it goes (a storyline-wide choice with when {subject_type: task, measure: failed}).',
         'An outcome that can happen at any point in the story (the clan is destroyed or scattered, a patron dies, the escort fails) is one storyline-wide choice: a branch choice with no source_task_id, authored once, never a copy on each task. When the state can be measured, give its trigger a when: {subject_type: institution, subject_id: <institution_id>, measure: members_lost, at_least: <share from above 0 to 1; 1 is all, 0.5 is half>} for a group whose members are dead or have fled the room; {subject_type: actor, subject_id: <actor_id>, measure: dead, fled or lost}; {subject_type: task, subject_id: <task_id>, measure: completed, failed or superseded}. The engine then resolves the choice on its own when the state comes true; without when the narrator decides from the condition text. Its target_task_id and target_scene_id name the follow-up (report back to the quest giver); the quests of that scene are offered when it fires. To close the quests the story has moved past, give the choice a storyline effect with target_type storyline, target_id storyline and operation redirect (every other open quest closes as superseded: no reward, no penalty), or lock or resolve on single tasks.',
         'Institutions come before the cast. A group the story is about is a row in /objects/institutions with its domain, name, description, purpose in this story, seat (a room or site of this storyline), leader (a cast member), parent and stances toward the other institutions. There are five domains: state (a nation or realm, with its law and military), place (a settlement, district or region), kin (a culture, tribe, clan, house or family), organization (a faction, guild, order, school, company or covert group) and faith. Finer grain is nesting, not more domains: give an institution the parent_institution_id of the one it is part of, to any depth (household in clan in tribe in culture; team in department in company; squad in company in army in nation). The order is fixed: a state may sit only inside a state; a place inside a place or state; kin inside kin, a place or a state; an organization or faith inside anything. Institutions with the same parent are peers. Before defining one, look for it with find_existing_institutions and reuse its exact domain and name when it exists: the same domain and name is the same institution everywhere. Its institution_id is derived from the domain and name; never write one by hand, reference a new row with $draft_ref.',
         'Tie cast members to institutions they belong to, by institution_id, with standing leader, exile or ally where it is not a plain member (define the institution in /objects/institutions first when the story has none that fits). Tie a cast member to its innermost institution only: membership is inherited upward. Record actual personal ties in /objects/actors/relationships with an attitude and bond such as spouse, parent, child, sibling, rival, mentor or serves. A creature tied to a place need not have an invented personal relationship. Give applicable actors their alignment (LG, NG, CG, LN, N, CN, LE, NE or CE); it makes the actor a member of the alignment institutions Lawful or Chaotic, Good or Evil, and Neutral, which are never added to /objects/institutions. Ancestry and class are not affiliations; they come from the sheet. Do not invent personal ties.',
@@ -502,7 +691,8 @@ class StorylineAuthoringDraftService {
       '/process_flow/journal_entries' => 'journal_entry',
       '/process_flow/tasks' => 'task',
       '/process_flow/branch_choices' => 'branch_choice',
-      '/process_flow/objective_completion_criteria' => 'objective',
+      '/process_flow/objectives' => 'objective',
+      '/process_flow/tasks/*/approaches' => 'approach',
       '/process_flow/conflicts' => 'conflict',
       '/objects/actors/generation_specs' => 'actor',
       '/objects/actors/relationships' => 'actor_relationship',
@@ -597,8 +787,15 @@ class StorylineAuthoringDraftService {
         'types' => StorylineManagerService::STORYLINE_BRANCH_TRIGGER_TYPES,
       ],
       'approach' => [
-        'description' => 'Optional on a task choice; marks it as a way to achieve that task goal.',
-        'required_fields' => ['visibility', 'outcome_label'],
+        'description' => 'Authored on the task at /process_flow/tasks/*/approaches, not on branch choices. Each row is a way to achieve the task goal; a branch choice that enacts it sets approach_id to the approach and the approach sets decision_choice_id to the choice. Both sides must agree when both are present.',
+        'draft_path' => '/process_flow/tasks/*/approaches',
+        'required_fields' => ['approach_id', 'label', 'visibility', 'outcome_label'],
+        'linked_decision_fields' => [
+          'decision_choice_id' => 'choice_id of the branch choice in the same task that enacts this approach; empty when the approach has no separate decision.',
+          'target_task_id' => 'Task this approach leads to when chosen; empty when terminal.',
+          'target_scene_id' => 'Scene of the target task; empty when terminal.',
+          'terminal' => 'True when this approach ends the storyline.',
+        ],
         'visibility' => [
           'known' => 'Visible to players from the start.',
           'discoverable' => 'Hidden until reveal_when occurs.',
@@ -660,7 +857,7 @@ class StorylineAuthoringDraftService {
         'A decision has one or more choices on one source task. One choice is a fixed outcome with its trigger and effects; never invent a second choice to pad it.',
         'A choice with an empty source_task_id is storyline-wide: a condition that can fire from any task, authored once. The same choice repeated on several tasks is rejected.',
         'A task with choices continues only where its choices lead; its unlocks_to is not used. A condition that should not replace the normal continuation is a storyline-wide choice.',
-        'A goal needs a known approach or explicitly enabled open_resolution. Every approach must include visibility and outcome_label; only discoverable approaches use reveal_when. Do not assign one objective to multiple approaches.',
+        'Every task that states a goal carries its ways in task.approaches; task.goal.completion is any_approach. A goal needs a known approach or explicitly enabled open_resolution. Every approach must include approach_id, label, visibility and outcome_label; only discoverable approaches use reveal_when. Do not assign one objective to multiple approaches. Objectives list their owning task in task_id; membership is carried by the approach objective_ids list.',
         'A task that is done only when an actor is persuaded (agrees to help, agrees to join the party) has an interact objective on that actor with requires_check set to request. It completes when a player\'s Request, a Diplomacy check made harder or easier by the actor\'s attitude, succeeds; talking alone does not complete it. Do not model persuasion as a choice.',
         'An explore objective with search_narration completes on an explicit Search in its location, not on arrival. Write the fixed reveal in search_narration and put only the player instruction in next_step.',
         'Actors who travel with the party are added by the players in the camp and marching-order setup once they agree; a storyline does not add them.',
@@ -688,7 +885,7 @@ class StorylineAuthoringDraftService {
     }
     $template_id = trim((string) $template_id);
     $payload = [
-      'schema_version' => 'storyline-authoring-draft-v1',
+      'schema_version' => 'journal-model-v1',
       'storyline_id' => '',
       'title' => '',
       'description' => '',
@@ -705,7 +902,7 @@ class StorylineAuthoringDraftService {
         'journal_entries' => [],
         'tasks' => [],
         'branch_choices' => [],
-        'objective_completion_criteria' => [],
+        'objectives' => [],
         'conflicts' => [],
         'narrative_architecture' => $this->emptyNarrativeArchitecture(),
       ],
@@ -1103,7 +1300,9 @@ class StorylineAuthoringDraftService {
     }
     $draft['current_revision'] = (int) $draft['revision'];
     $draft['revision'] = (int) $row['revision'];
-    $draft['payload'] = $this->decodePayload((string) $row['draft_payload']);
+    $draft['payload'] = $this->migrateQuestModelPayload(
+      $this->decodePayload((string) $row['draft_payload'])
+    );
     $draft['payload_hash'] = (string) $row['payload_hash'];
     $draft['updated_at'] = (int) $row['created_at'];
     $draft['updated_by_uid'] = (int) $row['owner_uid'];
@@ -1315,7 +1514,7 @@ class StorylineAuthoringDraftService {
       $this->buildTemplateDefinitionFromDraftPayload($payload)
     );
     $builder = new StorylineQuestRecordBuilder($this->objectiveTypes);
-    $rows = StorylineQuestRecordBuilder::rowsByTask((array) ($payload['process_flow']['objective_completion_criteria'] ?? []));
+    $rows = StorylineQuestRecordBuilder::rowsByTask((array) ($payload['process_flow']['objectives'] ?? []));
     $sources = [];
     $captures = [];
     foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $task) {
@@ -1325,8 +1524,9 @@ class StorylineAuthoringDraftService {
       foreach (['tags', 'prerequisites', 'objectives_schema', 'rewards_schema', 'story_impact'] as $field) {
         $record[$field] = json_encode($record[$field], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
       }
-      $sources[$quest_id] = $record;
-      $captures[] = ['quest_id' => $quest_id, 'version' => $version];
+      $projected_quest_id = (string) $record['template_id'];
+      $sources[$projected_quest_id] = $record;
+      $captures[] = ['quest_id' => $projected_quest_id, 'version' => $version];
     }
     $definition['metadata']['quest_capture_contract'] = 'draft-v1';
     $definition['metadata']['quest_source_captures'] = $captures;
@@ -1506,22 +1706,27 @@ class StorylineAuthoringDraftService {
     $warnings = array_values(array_filter((array) ($validation['warnings'] ?? []), static fn($warning): bool => is_string($warning) && trim($warning) !== ''));
     $pending_publication = [];
     $pending_messages = [];
+    $pending_stage = [];
     if (is_array($stages['entity_type_contracts'] ?? NULL)) {
-      [$pending_publication, $pending_messages] = self::draftPendingPublication(
+      [$pending_publication, $pending_messages, $pending_stage] = self::draftPendingPublication(
         $draft['payload'] ?? [],
         $stages,
+        (string) ($definition['template_id'] ?? ''),
       );
     }
     foreach ($stages as $stage_key => $stage_result) {
       $errors = array_values(array_filter((array) ($stage_result['errors'] ?? []), static fn($error): bool => is_string($error) && trim($error) !== ''));
       $stage_warnings = array_values(array_filter((array) ($stage_result['warnings'] ?? []), static fn($warning): bool => is_string($warning) && trim($warning) !== ''));
       $stage_pending = [];
-      if ((string) $stage_key === 'entity_type_contracts' && $pending_messages !== []) {
+      if ($pending_messages !== []) {
         $errors = array_values(array_filter(
           $errors,
           static fn(string $message): bool => !isset($pending_messages[$message]),
         ));
-        $stage_pending = $pending_publication;
+        $stage_pending = array_values(array_filter(
+          $pending_publication,
+          static fn(array $entry): bool => ($pending_stage[$entry['message'] ?? ''] ?? '') === (string) $stage_key,
+        ));
       }
       if (!in_array((string) $stage_key, self::BLOCKING_VALIDATION_STAGES, TRUE)
         && !($profile === 'publication' && array_key_exists($stage_key, $validation['stages']))) {
@@ -1558,6 +1763,7 @@ class StorylineAuthoringDraftService {
       self::pendingPublicationItemIds(
         $draft['payload'] ?? [],
         ['pending_publication' => $pending_publication, 'stages' => $stage_summaries],
+        (string) ($definition['template_id'] ?? ''),
       ),
     );
     $validation = [
@@ -1580,12 +1786,28 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Resolve the storyline template ID used to scope task-owned references.
+   */
+  private function pendingPublicationStorylineId(array $payload, array $validation): string {
+    $template_id = $validation['definition']['template_id'] ?? NULL;
+    if (is_string($template_id) && trim($template_id) !== '') {
+      return trim($template_id);
+    }
+    return $this->sanitizeIdentifier((string) ($payload['storyline_id'] ?? $payload['title'] ?? ''));
+  }
+
+  /**
    * Separates clean draft-owned references from real canonical failures.
    *
-   * @return array{0: array<int, array{entity_type: string, entity_id: string, message: string}>, 1: array<string, true>}
+   * @return array{
+   *   0: array<int, array{entity_type: string, entity_id: string, message: string}>,
+   *   1: array<string, true>,
+   *   2: array<string, string>
+   * }
+   *   Pending publication messages, their lookup map, and message-to-stage map.
    */
-  private static function draftPendingPublication(array $payload, array $stages): array {
-    $owned = ['npc' => [], 'district' => [], 'item' => [], 'room' => []];
+  private static function draftPendingPublication(array $payload, array $stages, string $storyline_id): array {
+    $owned = ['npc' => [], 'district' => [], 'item' => [], 'room' => [], 'quest' => []];
     foreach ((array) ($payload['objects']['actors']['generation_specs'] ?? []) as $row) {
       $id = trim((string) ($row['actor_id'] ?? ''));
       if ($id !== '') {
@@ -1610,6 +1832,35 @@ class StorylineAuthoringDraftService {
         $owned['room'][$id] = trim((string) ($row['narrative'] ?? 'New room grouping')) ?: 'New room grouping';
       }
     }
+    $task_rows = array_values(array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array'));
+    $task_ids = array_values(array_filter(
+      array_map(static fn(array $row): string => trim((string) ($row['task_id'] ?? '')), $task_rows),
+      static fn(string $id): bool => $id !== '',
+    ));
+    if ($task_ids !== [] && trim($storyline_id) === '') {
+      throw new \LogicException('storyline_draft_pending_publication_storyline_id_missing');
+    }
+    $quest_id_map = $task_ids !== [] ? self::questIdMapForTemplate($storyline_id, $task_rows) : [];
+    $quest_scoped_to_raw = [];
+    foreach ($task_rows as $row) {
+      $id = trim((string) ($row['task_id'] ?? ''));
+      if ($id !== '') {
+        $scoped_id = $quest_id_map[$id] ?? $id;
+        $quest_scoped_to_raw[$scoped_id] = $id;
+        $label = trim((string) ($row['goal']['text'] ?? $row['goal_text'] ?? $row['title'] ?? ''));
+        $owned['quest'][$scoped_id] = $label !== '' ? $label : ucwords(str_replace(['-', '_'], ' ', $id));
+      }
+    }
+    $resolve_owned_quest = static function (string $quest_id) use ($owned, $quest_id_map): ?string {
+      if (isset($owned['quest'][$quest_id])) {
+        return $quest_id;
+      }
+      $mapped = $quest_id_map[$quest_id] ?? NULL;
+      if ($mapped !== NULL && isset($owned['quest'][$mapped])) {
+        return $mapped;
+      }
+      return NULL;
+    };
     $other_messages = [];
     foreach ($stages as $stage_key => $stage) {
       if ((string) $stage_key === 'entity_type_contracts') {
@@ -1630,6 +1881,7 @@ class StorylineAuthoringDraftService {
     }
     $pending = [];
     $messages = [];
+    $message_stage = [];
     $seen = [];
     foreach ((array) ($stages['entity_type_contracts']['errors'] ?? []) as $message) {
       if (!is_string($message)
@@ -1638,13 +1890,27 @@ class StorylineAuthoringDraftService {
       }
       $entity_type = strtolower(trim($match[1]));
       $entity_id = trim($match[2]);
-      if (!isset($owned[$entity_type][$entity_id])) {
-        continue;
+      if ($entity_type === 'quest') {
+        $resolved = $resolve_owned_quest($entity_id);
+        if ($resolved === NULL) {
+          continue;
+        }
+        $raw_id = $quest_scoped_to_raw[$resolved] ?? $entity_id;
+        $entity_id = $resolved;
+        $needs_work = array_filter(
+          $other_messages,
+          static fn(string $other): bool => str_contains($other, $entity_id) || str_contains($other, $raw_id),
+        );
       }
-      $needs_work = array_filter(
-        $other_messages,
-        static fn(string $other): bool => str_contains($other, $entity_id),
-      );
+      else {
+        if (!isset($owned[$entity_type][$entity_id])) {
+          continue;
+        }
+        $needs_work = array_filter(
+          $other_messages,
+          static fn(string $other): bool => str_contains($other, $entity_id),
+        );
+      }
       if ($needs_work !== []) {
         continue;
       }
@@ -1655,6 +1921,7 @@ class StorylineAuthoringDraftService {
       }
       $seen[$key] = TRUE;
       $messages[$message] = TRUE;
+      $message_stage[$message] = 'entity_type_contracts';
       $pending[] = [
         'entity_type' => $entity_type,
         'entity_id' => $entity_id,
@@ -1665,7 +1932,42 @@ class StorylineAuthoringDraftService {
         ),
       ];
     }
-    return [$pending, $messages];
+    foreach ((array) ($stages['cross_references']['errors'] ?? []) as $message) {
+      if (!is_string($message)
+        || preg_match("/^Linked quest '([^']+)' is missing from canonical quest templates\.$/u", $message, $match) !== 1) {
+        continue;
+      }
+      $quest_id = trim($match[1]);
+      $scoped_id = $resolve_owned_quest($quest_id);
+      if ($scoped_id === NULL) {
+        continue;
+      }
+      $needs_work = array_filter(
+        $other_messages,
+        static fn(string $other): bool => $other !== $message
+          && (str_contains($other, $quest_id) || str_contains($other, $scoped_id)),
+      );
+      if ($needs_work !== []) {
+        continue;
+      }
+      $key = 'quest:' . $scoped_id;
+      if (isset($seen[$key])) {
+        $messages[$message] = TRUE;
+        continue;
+      }
+      $seen[$key] = TRUE;
+      $messages[$message] = TRUE;
+      $message_stage[$message] = 'cross_references';
+      $pending[] = [
+        'entity_type' => 'quest',
+        'entity_id' => $scoped_id,
+        'message' => sprintf(
+          '%s (quest) is authored and pending canonical publication.',
+          rtrim((string) $owned['quest'][$scoped_id], '.'),
+        ),
+      ];
+    }
+    return [$pending, $messages, $message_stage];
   }
 
   /**
@@ -1673,7 +1975,7 @@ class StorylineAuthoringDraftService {
    *
    * @return array<string, true>
    */
-  private static function pendingPublicationItemIds(array $payload, array $validation): array {
+  private static function pendingPublicationItemIds(array $payload, array $validation, string $storyline_id): array {
     if (($validation['profile'] ?? '') === 'not_run') {
       return [];
     }
@@ -1693,8 +1995,27 @@ class StorylineAuthoringDraftService {
         $entries = array_merge($entries, is_array($stage['pending_publication'] ?? NULL) ? $stage['pending_publication'] : []);
       }
     }
+    $has_quest_entry = FALSE;
+    foreach ($entries as $entry) {
+      if (is_array($entry)
+        && ($entry['entity_type'] ?? '') === 'quest'
+        && trim((string) ($entry['entity_id'] ?? '')) !== '') {
+        $has_quest_entry = TRUE;
+        break;
+      }
+    }
+    $has_quest_task = FALSE;
+    foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $row) {
+      if (is_array($row) && trim((string) ($row['task_id'] ?? '')) !== '') {
+        $has_quest_task = TRUE;
+        break;
+      }
+    }
+    if (($has_quest_entry || $has_quest_task) && trim($storyline_id) === '') {
+      throw new \LogicException('storyline_draft_pending_publication_storyline_id_missing');
+    }
     if ($entries === [] && $stage_map !== []) {
-      [$derived] = self::draftPendingPublication($payload, $stage_map);
+      [$derived] = self::draftPendingPublication($payload, $stage_map, $storyline_id);
       $entries = $derived;
     }
     $ids = [];
@@ -1785,7 +2106,11 @@ class StorylineAuthoringDraftService {
       $validation = $run['validation'];
       $live_hierarchy = $this->draftHierarchyStatus(
         $projected,
-        self::pendingPublicationItemIds($projected['payload'] ?? [], $validation),
+        self::pendingPublicationItemIds(
+          $projected['payload'] ?? [],
+          $validation,
+          $this->pendingPublicationStorylineId($projected['payload'] ?? [], $validation),
+        ),
       );
       if (!$this->hierarchySnapshotMatches($validation['hierarchy'] ?? NULL, $live_hierarchy)) {
         $profile = in_array(($run['profile'] ?? ''), ['editing', 'publication'], TRUE) ? (string) $run['profile'] : 'editing';
@@ -2017,13 +2342,26 @@ class StorylineAuthoringDraftService {
    */
   public function summarizeDraftBranching(string $draft_id): array {
     $definition = $this->previewTemplateDefinition($draft_id);
+    $quest_id_map = is_array($definition['metadata']['quest_id_map'] ?? NULL)
+      ? $definition['metadata']['quest_id_map']
+      : [];
+    $raw_by_scoped = array_flip(array_filter($quest_id_map, 'is_string'));
+    $raw_quest_id = static fn(string $id): string => $id !== '' && isset($raw_by_scoped[$id])
+      ? (string) $raw_by_scoped[$id]
+      : $id;
     $decisions = [];
     $choice_count = 0;
     $terminal_count = 0;
     $follow_up_count = 0;
     foreach (array_values(array_filter((array) ($definition['questline']['quest_nodes'] ?? []), 'is_array')) as $node) {
-      $source_task_id = trim((string) ($node['quest_id'] ?? ''));
+      $source_task_id = $raw_quest_id(trim((string) ($node['quest_id'] ?? '')));
       foreach (array_values(array_filter((array) ($node['choices'] ?? []), 'is_array')) as $choice) {
+        if (is_string($choice['target_quest_id'] ?? NULL)) {
+          $choice['target_quest_id'] = $raw_quest_id(trim($choice['target_quest_id']));
+        }
+        if (is_string($choice['target_task_id'] ?? NULL)) {
+          $choice['target_task_id'] = $raw_quest_id(trim($choice['target_task_id']));
+        }
         $decision_id = trim((string) ($choice['decision_id'] ?? ''));
         if ($decision_id === '') {
           continue;
@@ -2046,6 +2384,12 @@ class StorylineAuthoringDraftService {
       }
     }
     foreach (array_values(array_filter((array) ($definition['questline']['storyline_choices'] ?? []), 'is_array')) as $choice) {
+      if (is_string($choice['target_quest_id'] ?? NULL)) {
+        $choice['target_quest_id'] = $raw_quest_id(trim($choice['target_quest_id']));
+      }
+      if (is_string($choice['target_task_id'] ?? NULL)) {
+        $choice['target_task_id'] = $raw_quest_id(trim($choice['target_task_id']));
+      }
       $decision_id = trim((string) ($choice['decision_id'] ?? ''));
       if ($decision_id === '') {
         continue;
@@ -2238,7 +2582,7 @@ class StorylineAuthoringDraftService {
       $scenes = array_column($list($flow['journal_entries'] ?? []), NULL, 'scene_id');
       $tasks_by_scene = [];
       foreach ($list($flow['tasks'] ?? []) as $task) {
-        $goal = trim((string) ($task['goal_text'] ?? ''));
+        $goal = trim((string) ($task['goal']['text'] ?? $task['goal_text'] ?? ''));
         if ($goal !== '') {
           $tasks_by_scene[(string) ($task['scene_id'] ?? '')][] = $goal;
         }
@@ -2255,7 +2599,7 @@ class StorylineAuthoringDraftService {
         }
       }
       $objectives_by_place = [];
-      foreach ($list($flow['objective_completion_criteria'] ?? []) as $objective) {
+      foreach ($list($flow['objectives'] ?? []) as $objective) {
         foreach (['location', 'destination', 'target'] as $field) {
           $place = trim((string) ($objective[$field] ?? ''));
           if ($place !== '' && trim((string) ($objective['description'] ?? '')) !== '') {
@@ -2883,6 +3227,38 @@ class StorylineAuthoringDraftService {
         ];
       }
     }
+    $process_flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $task_ids = [];
+    foreach ((array) ($process_flow['tasks'] ?? []) as $task) {
+      if (is_array($task) && trim((string) ($task['task_id'] ?? '')) !== '') {
+        $task_ids[trim((string) $task['task_id'])] = TRUE;
+      }
+    }
+    $item_dependencies = [];
+    foreach (array_filter((array) ($process_flow['objectives'] ?? []), 'is_array') as $objective) {
+      $type = strtolower(trim((string) ($objective['type'] ?? '')));
+      $item_ref = trim((string) ($objective['item'] ?? $objective['item_id'] ?? $objective['target_item_id'] ?? $objective['required_item_id'] ?? ''));
+      if ($item_ref === '' && in_array($type, ['collect', 'gather', 'acquire', 'retrieve', 'deliver', 'item'], TRUE)) {
+        $item_ref = trim((string) ($objective['target'] ?? ''));
+      }
+      if ($item_ref === '') {
+        continue;
+      }
+      $task_id = trim((string) ($objective['task_id'] ?? $objective['quest_id'] ?? ''));
+      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+      $key = $task_id . ':' . $objective_id;
+      $required = trim((string) ($objective['required'] ?? $objective['quantity'] ?? ''));
+      $item_dependencies[$item_ref]['required_by'][$key] = [
+        'item' => $item_ref,
+        'task_id' => $task_id,
+        'objective_id' => $objective_id,
+        'required' => $required,
+        'source' => 'objective',
+      ];
+      if (ctype_digit($required) && (int) $required > 0) {
+        $item_dependencies[$item_ref]['required_count'] = max((int) ($item_dependencies[$item_ref]['required_count'] ?? 0), (int) $required);
+      }
+    }
     foreach (['items' => (array) ($objects['items']['generation_specs'] ?? []),
       'institutions' => (array) ($objects['institutions'] ?? [])] as $type => $entries) {
       foreach (array_filter($entries, 'is_array') as $entry) {
@@ -2893,8 +3269,19 @@ class StorylineAuthoringDraftService {
         )) === count($fields);
         $percent = $complete ? 100 : 0;
         $pending = FALSE;
+        $dependency = [];
         if ($type === 'items') {
           $item_id = trim((string) ($entry['item_id'] ?? ''));
+          $quest_id = trim((string) ($entry['quest_id'] ?? ''));
+          if ($quest_id !== '' && isset($task_ids[$quest_id])) {
+            $item_dependencies[$item_id]['required_by']['quest:' . $quest_id] ??= [
+              'task_id' => $quest_id,
+              'objective_id' => '',
+              'required' => '',
+              'source' => 'quest',
+            ];
+          }
+          $dependency = $item_dependencies[$item_id] ?? [];
           $pending = $item_id !== '' && isset($pending_item_ids[$item_id]);
           if ($pending) {
             $percent = $complete ? 50 : 0;
@@ -2903,8 +3290,14 @@ class StorylineAuthoringDraftService {
         }
         $groups[$type][] = $percent;
         if ($type === 'items') {
+          $required_by = array_values($dependency['required_by'] ?? []);
           $item_statuses[] = [
             'item_id' => (string) ($entry['item_id'] ?? ''),
+            'purpose' => (string) ($entry['purpose'] ?? ''),
+            'quest_id' => trim((string) ($entry['quest_id'] ?? '')),
+            'dependent' => $required_by !== [],
+            'required_count' => (int) ($dependency['required_count'] ?? 0),
+            'required_by' => $required_by,
             'completion_percent' => $percent,
             'valid' => $complete,
             'pending_publication' => $pending,
@@ -3171,7 +3564,7 @@ class StorylineAuthoringDraftService {
     $rows = static fn(mixed $value): array => array_values(array_filter((array) $value, 'is_array'));
     $scenes = $rows($flow['journal_entries'] ?? []);
     $tasks = $rows($flow['tasks'] ?? []);
-    $objectives = $rows($flow['objective_completion_criteria'] ?? []);
+    $objectives = $rows($flow['objectives'] ?? []);
     $choices = $rows($flow['branch_choices'] ?? []);
     $checks = [];
     $metrics = [
@@ -3310,9 +3703,10 @@ class StorylineAuthoringDraftService {
         'detail' => sprintf('%d/%d linked', $valid_objective_links, count($objectives)),
       ];
 
-      $types = isset($this->objectiveTypes) && $this->objectiveTypes !== NULL
-        ? $this->objectiveTypes
-        : new ObjectiveTypeService();
+      if ($this->objectiveTypes === NULL) {
+        throw new \LogicException('storyline_objective_type_service_missing');
+      }
+      $types = $this->objectiveTypes;
       $builder = new StorylineQuestRecordBuilder($types);
       $valid_contracts = 0;
       $valid_actions = 0;
@@ -3533,7 +3927,7 @@ class StorylineAuthoringDraftService {
         'tasks' => count($rows($process_flow['tasks'] ?? [])),
         'choices' => count($rows($process_flow['branch_choices'] ?? [])),
         'decisions' => count($decision_choice_counts),
-        'objectives' => count($rows($process_flow['objective_completion_criteria'] ?? [])),
+        'objectives' => count($rows($process_flow['objectives'] ?? [])),
         'conflicts' => count($rows($process_flow['conflicts'] ?? [])),
         'actors' => count($rows($objects['actors']['generation_specs'] ?? [])),
         'dungeons' => count($rows($objects['dungeons']['generation_specs'] ?? [])),
@@ -3544,7 +3938,11 @@ class StorylineAuthoringDraftService {
         'adventure_requirements_complete' => $narrative['requirements_complete'],
         'progression_checks_deferred' => count($deferred),
       ];
-      $pending_item_ids = self::pendingPublicationItemIds($payload, $validation);
+      $pending_item_ids = self::pendingPublicationItemIds(
+        $payload,
+        $validation,
+        $this->pendingPublicationStorylineId($payload, $validation),
+      );
       $pending_items_count = count(array_filter(
         $rows($objects['items']['generation_specs'] ?? []),
         static function (array $row) use ($pending_item_ids): bool {
@@ -3995,6 +4393,7 @@ class StorylineAuthoringDraftService {
     $payload = self::withoutEmptyActorAttributes($payload);
     // Every save goes through here, the builder form included.
     $payload = self::rebindChangedIdentities($draft['payload'] ?? [], self::withInstitutionSubjectIds($payload));
+    $payload = $this->migrateQuestModelPayload($payload);
     self::assertRemovedPlacesAreUnreferenced($draft['payload'] ?? [], $payload);
     $this->assertDraftPayloadValid($payload);
     $updated_at = $this->time->getRequestTime();
@@ -4162,6 +4561,7 @@ class StorylineAuthoringDraftService {
     }
 
     $before = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $before = $this->migrateQuestModelPayload($before);
     [$operations, $allocated_ids] = $this->prepareOperationIdentities($draft_id, $before, array_values($operations));
     $after = $before;
     $changes = [];
@@ -4216,36 +4616,46 @@ class StorylineAuthoringDraftService {
       }
     }
     $previous_rewards = [];
-    foreach ($before['process_flow']['branch_choices'] ?? [] as $choice) {
-      if (is_array($choice) && isset($choice['decision_id'], $choice['choice_id'])) {
-        $key = json_encode([$choice['decision_id'], $choice['choice_id']], JSON_THROW_ON_ERROR);
-        $previous_rewards[$key] = $choice['approach']['rewards'] ?? NULL;
+    foreach ($before['process_flow']['tasks'] ?? [] as $task) {
+      if (!is_array($task)) {
+        continue;
+      }
+      foreach ($task['approaches'] ?? [] as $approach) {
+        if (is_array($approach) && isset($task['task_id'], $approach['approach_id'])) {
+          $key = json_encode([$task['task_id'], $approach['approach_id']], JSON_THROW_ON_ERROR);
+          $previous_rewards[$key] = $approach['rewards'] ?? NULL;
+        }
       }
     }
-    foreach ($after['process_flow']['branch_choices'] ?? [] as $index => $choice) {
-      if (!is_array($choice) || !isset($choice['decision_id'], $choice['choice_id'])
-        || !is_array($choice['approach']['rewards'] ?? NULL)) {
+    foreach ($after['process_flow']['tasks'] ?? [] as $task_index => $task) {
+      if (!is_array($task) || !isset($task['task_id'])) {
         continue;
       }
-      $reward = $choice['approach']['rewards'];
-      if ($reward !== [] && array_is_list($reward)) {
-        continue;
-      }
-      $key = json_encode([$choice['decision_id'], $choice['choice_id']], JSON_THROW_ON_ERROR);
-      $previous = $previous_rewards[$key] ?? NULL;
-      if ($reward === $previous) {
-        continue;
-      }
-      $prior_fields = is_array($previous) && ($previous === [] || !array_is_list($previous)) ? $previous : [];
-      $completed = QuestRewardContract::completeAuthoredReward($reward, $prior_fields);
-      if ($completed !== $reward) {
-        $after['process_flow']['branch_choices'][$index]['approach']['rewards'] = $completed;
-        $changes[] = [
-          'type' => 'set',
-          'path' => '/process_flow/branch_choices/' . $index . '/approach/rewards',
-          'before' => $reward,
-          'after' => $completed,
-        ];
+      foreach ($task['approaches'] ?? [] as $approach_index => $approach) {
+        if (!is_array($approach) || !isset($approach['approach_id'])
+          || !is_array($approach['rewards'] ?? NULL)) {
+          continue;
+        }
+        $reward = $approach['rewards'];
+        if ($reward !== [] && array_is_list($reward)) {
+          continue;
+        }
+        $key = json_encode([$task['task_id'], $approach['approach_id']], JSON_THROW_ON_ERROR);
+        $previous = $previous_rewards[$key] ?? NULL;
+        if ($reward === $previous) {
+          continue;
+        }
+        $prior_fields = is_array($previous) && ($previous === [] || !array_is_list($previous)) ? $previous : [];
+        $completed = QuestRewardContract::completeAuthoredReward($reward, $prior_fields);
+        if ($completed !== $reward) {
+          $after['process_flow']['tasks'][$task_index]['approaches'][$approach_index]['rewards'] = $completed;
+          $changes[] = [
+            'type' => 'set',
+            'path' => '/process_flow/tasks/' . $task_index . '/approaches/' . $approach_index . '/rewards',
+            'before' => $reward,
+            'after' => $completed,
+          ];
+        }
       }
     }
     if (($after['storyline_id'] ?? '') === '') {
@@ -4262,6 +4672,7 @@ class StorylineAuthoringDraftService {
     }
     $after = self::withoutEmptyActorAttributes($after);
     $after = self::rebindChangedIdentities($before, self::withInstitutionSubjectIds($after));
+    $after = $this->migrateQuestModelPayload($after);
     self::assertRemovedPlacesAreUnreferenced($before, $after);
     $this->assertDraftPayloadValid($after);
     if ($after === $before) {
@@ -4563,7 +4974,7 @@ class StorylineAuthoringDraftService {
         $users[$place][] = 'entrance of site ' . trim((string) ($dungeon['dungeon_id'] ?? ''));
       }
     }
-    foreach ((array) ($after['process_flow']['objective_completion_criteria'] ?? []) as $objective) {
+    foreach ((array) ($after['process_flow']['objectives'] ?? []) as $objective) {
       foreach (['location', 'destination'] as $field) {
         $place = trim((string) ($objective[$field] ?? ''));
         if (isset($removed[$place])) {
@@ -4651,7 +5062,7 @@ class StorylineAuthoringDraftService {
         if (array_key_exists($field, $row) && $row[$field] !== '') {
           continue;
         }
-        $seed = $row['display_name'] ?? $row['title'] ?? $row['label'] ?? $row['goal_text'] ?? $row['purpose'] ?? $row['description'] ?? $key ?? $kind;
+        $seed = $row['display_name'] ?? $row['title'] ?? $row['label'] ?? $row['goal']['text'] ?? $row['goal_text'] ?? $row['purpose'] ?? $row['description'] ?? $key ?? $kind;
         if (!is_string($seed)) {
           throw new \InvalidArgumentException('storyline_draft_identity_seed_invalid:' . $index);
         }
@@ -5438,8 +5849,9 @@ class StorylineAuthoringDraftService {
       if (!is_string($storyline_id) || $storyline_id === '' || trim($storyline_id) !== $storyline_id) {
         throw new \LogicException('storyline_draft_quest_template_storyline_id_missing');
       }
-      $pin = $this->questTemplates->recordCurrentStorylineQuestSource($quest_id, $version, $storyline_id, $expected_hash);
-      return ['quest_id' => $quest_id, 'version' => $version, 'source_hash' => $pin['snapshot_hash']];
+      $projected_quest_id = StorylineQuestRecordBuilder::scopedQuestId($storyline_id, $quest_id);
+      $pin = $this->questTemplates->recordCurrentStorylineQuestSource($projected_quest_id, $version, $storyline_id, $expected_hash);
+      return ['quest_id' => $projected_quest_id, 'version' => $version, 'source_hash' => $pin['snapshot_hash']];
     }
     catch (\Throwable $exception) {
       $transaction->rollBack();
@@ -5495,7 +5907,7 @@ class StorylineAuthoringDraftService {
       'draft_revision' => $current_revision,
     ];
     $quest_records = $this->publishTaskQuestRecords($payload, (string) $definition['template_id']);
-    $quest_captures = $this->questSourceCaptures($quest_records, $payload);
+    $quest_captures = $this->questSourceCaptures($quest_records, $payload, (string) $definition['template_id']);
     $definition['metadata']['quest_source_captures'] = $quest_captures;
     $definition['metadata']['quest_capture_contract'] = 'published-v1';
     $actor_captures = (new StorylineRealizationService($this->database))->captureStorylineActorVersions($definition);
@@ -5555,7 +5967,7 @@ class StorylineAuthoringDraftService {
   /**
    * Projects task-write receipts without claiming full object publication.
    */
-  private function questSourceCaptures(array $quest_records, array $payload): array {
+  private function questSourceCaptures(array $quest_records, array $payload, string $storyline_id): array {
     $captures = [];
     foreach ($quest_records as $record) {
       $id = $record['template_id'] ?? NULL;
@@ -5569,7 +5981,11 @@ class StorylineAuthoringDraftService {
     }
     $captures = array_values($captures);
     $tasks = array_values(array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array'));
-    $expected = array_map(static fn(array $task): string => trim((string) ($task['task_id'] ?? '')), $tasks);
+    $quest_id_map = self::questIdMapForTemplate($storyline_id, $tasks);
+    $expected = array_map(
+      fn(array $task): string => $this->scopedQuestReference($quest_id_map, trim((string) ($task['task_id'] ?? ''))),
+      $tasks
+    );
     if (array_column($captures, 'quest_id') !== $expected) {
       throw new \UnexpectedValueException('storyline_publication_quest_source_receipt_invalid');
     }
@@ -5587,17 +6003,31 @@ class StorylineAuthoringDraftService {
       throw new \LogicException('storyline_publication_quest_record_writer_unavailable');
     }
     $builder = new StorylineQuestRecordBuilder($this->objectiveTypes);
-    $rows_by_task = StorylineQuestRecordBuilder::rowsByTask((array) ($payload['process_flow']['objective_completion_criteria'] ?? []));
+    $rows_by_task = StorylineQuestRecordBuilder::rowsByTask((array) ($payload['process_flow']['objectives'] ?? []));
     $receipts = [];
     foreach (array_values(array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array')) as $task) {
       $task_id = trim((string) ($task['task_id'] ?? ''));
       if ($create_task_ids !== NULL && !in_array($task_id, $create_task_ids, TRUE)) {
         continue;
       }
-      $record = $builder->questRecord($task, $rows_by_task[$task_id] ?? [], $payload, $storyline_id);
+      $task_rows = $rows_by_task[$task_id] ?? [];
+      $row_errors = array_values(array_unique(array_merge(
+        [],
+        ...array_map(static fn(array $row): array => $builder->rowErrors($row), $task_rows),
+      )));
+      if ($row_errors !== []) {
+        throw new \InvalidArgumentException(
+          'storyline_publication_quest_objective_invalid:' . $task_id . ':' . implode(' | ', $row_errors)
+        );
+      }
+      $record = $builder->questRecord($task, $task_rows, $payload, $storyline_id);
       $receipt = $this->questTemplates->saveStorylineQuestRecord($record, $create_task_ids !== NULL);
+      $receipt_version = $receipt['version'] ?? NULL;
+      $receipt_hash = $receipt['source_hash'] ?? NULL;
       if (($receipt['template_id'] ?? NULL) !== $record['template_id']
-        || ($create_task_ids === NULL && ($receipt['version'] ?? NULL) !== $record['version'])) {
+        || !is_string($receipt_version) || $receipt_version === ''
+        || ($create_task_ids === NULL && $receipt_version !== $record['version'])
+        || !is_string($receipt_hash) || preg_match('/^[a-f0-9]{64}$/D', $receipt_hash) !== 1) {
         throw new \UnexpectedValueException('storyline_publication_quest_source_receipt_invalid');
       }
       if ($create_task_ids === NULL) {
@@ -5631,6 +6061,8 @@ class StorylineAuthoringDraftService {
     $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
     $journal = array_values(array_filter((array) ($process_flow['journal_entries'] ?? []), 'is_array'));
     $tasks = array_values(array_filter((array) ($process_flow['tasks'] ?? []), 'is_array'));
+    $quest_id_map = self::questIdMapForTemplate($template_id, $tasks);
+    $draft_owned_quest_ids = array_values(array_unique(array_values($quest_id_map)));
     $actors = array_values(array_filter((array) (($objects['actors']['generation_specs'] ?? [])), 'is_array'));
     $dungeons = array_values(array_filter((array) (($objects['dungeons']['generation_specs'] ?? [])), 'is_array'));
     $rooms = array_values(array_filter((array) (($objects['rooms']['generation_specs'] ?? [])), 'is_array'));
@@ -5677,14 +6109,14 @@ class StorylineAuthoringDraftService {
       $task_id = trim((string) ($task['task_id'] ?? ''));
       $scene_id = trim((string) ($task['scene_id'] ?? $journal[$task_index]['scene_id'] ?? ''));
       if ($task_id !== '' && $scene_id !== '') {
-        $tasks_by_scene[$scene_id][] = $task_id;
+        $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
       }
     }
     foreach ($items as $item) {
       $task_id = trim((string) ($item['quest_id'] ?? ''));
       $scene_id = trim((string) ($item['scene_id'] ?? ''));
       if ($task_id !== '' && $scene_id !== '') {
-        $tasks_by_scene[$scene_id][] = $task_id;
+        $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
       }
     }
 
@@ -5870,7 +6302,7 @@ class StorylineAuthoringDraftService {
           'chapter_id' => trim((string) ($item['chapter_id'] ?? '')),
           'scene_id' => trim((string) ($item['scene_id'] ?? '')),
           'link_data' => [
-            'quest_id' => trim((string) ($item['quest_id'] ?? '')),
+            'quest_id' => $this->scopedQuestReference($quest_id_map, (string) ($item['quest_id'] ?? '')),
             'actor_id' => trim((string) ($item['actor_id'] ?? '')),
             'prerequisite_ids' => $this->normalizeCsvReferences($item['prerequisite_ids'] ?? []),
             'reward' => trim((string) ($item['reward'] ?? '')),
@@ -5922,7 +6354,7 @@ class StorylineAuthoringDraftService {
             'ending' => trim((string) ($payload['ending'] ?? '')),
           ],
           'narrative_architecture' => $this->normalizeNarrativeArchitecture($process_flow['narrative_architecture'] ?? []),
-          'objective_completion_criteria' => array_values(array_filter((array) ($process_flow['objective_completion_criteria'] ?? []), 'is_array')),
+          'objectives' => array_values(array_filter((array) ($process_flow['objectives'] ?? []), 'is_array')),
           'institutions' => array_values(array_filter((array) ($objects['institutions'] ?? []), 'is_array')),
           'actor_validation_criteria' => array_values(array_filter((array) (($objects['actors']['validation_criteria'] ?? [])), static fn ($value): bool => is_scalar($value) || is_array($value))),
           'room_validation_criteria' => array_values(array_filter((array) (($objects['rooms']['validation_criteria'] ?? [])), static fn ($value): bool => is_scalar($value) || is_array($value))),
@@ -5931,13 +6363,17 @@ class StorylineAuthoringDraftService {
           'validation_orchestration' => array_values(array_filter((array) ($payload['orchestration']['validation'] ?? []), static fn ($value): bool => is_scalar($value) || is_array($value))),
         ],
         'storyline_analysis' => $this->buildStorylineAnalysisMetadata($payload, $all_scene_rows),
+        'draft_owned_quest_ids' => $draft_owned_quest_ids,
+        'quest_id_map' => $quest_id_map,
       ],
       'chapters' => array_values($chapter_rows),
       'questline' => $this->buildQuestlineFromTaskRows(
+        $template_id,
         $tasks,
         array_values(array_filter((array) ($process_flow['branch_choices'] ?? []), 'is_array')),
-        array_values(array_filter((array) ($process_flow['objective_completion_criteria'] ?? []), 'is_array')),
+        array_values(array_filter((array) ($process_flow['objectives'] ?? []), 'is_array')),
       ),
+      'linked_quests' => $this->synchronizeLinkedQuestsWithTasks($template_id, [], $tasks),
       'contacts' => $contacts,
       'asset_references' => $asset_references,
     ];
@@ -5957,10 +6393,119 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Build the raw task ID to scoped canonical quest ID map for a template.
+   */
+  private static function questIdMapForTemplate(string $template_id, array $tasks): array {
+    if (trim($template_id) === '') {
+      throw new \InvalidArgumentException('storyline_draft_quest_identity_template_id_required');
+    }
+    $map = [];
+    $scoped_owners = [];
+    foreach ($tasks as $task) {
+      if (!is_array($task)) {
+        continue;
+      }
+      $raw = trim((string) ($task['task_id'] ?? ''));
+      if ($raw === '') {
+        continue;
+      }
+      if (isset($map[$raw])) {
+        continue;
+      }
+      $scoped = StorylineQuestRecordBuilder::scopedQuestId($template_id, $raw);
+      if (isset($scoped_owners[$scoped]) && $scoped_owners[$scoped] !== $raw) {
+        throw new \InvalidArgumentException(
+          'storyline_draft_quest_identity_collision:' . $template_id . ':' . $scoped_owners[$scoped] . ':' . $raw
+        );
+      }
+      $scoped_owners[$scoped] = $raw;
+      $map[$raw] = $scoped;
+    }
+    return $map;
+  }
+
+  /**
+   * Resolve one projected canonical quest ID back to its raw authored task ID.
+   *
+   * @param array $scoped_to_raw
+   *   Scoped quest ID to raw authored task ID map.
+   * @param array $known_quest_ids
+   *   Keyed set of raw IDs accepted verbatim (legacy raw tasks and external linked quests).
+   */
+  private function rawQuestIdFromTemplate(array $scoped_to_raw, string $value, array $known_quest_ids = []): string {
+    $value = trim($value);
+    if ($value === '') {
+      return '';
+    }
+    if (isset($scoped_to_raw[$value])) {
+      return $scoped_to_raw[$value];
+    }
+    if (in_array($value, $scoped_to_raw, TRUE)) {
+      return $value;
+    }
+    if ($scoped_to_raw === [] || isset($known_quest_ids[$value])) {
+      return $value;
+    }
+    throw new \UnexpectedValueException('storyline_template_quest_identity_unmapped:' . $value);
+  }
+
+  /**
+   * Resolve a projected canonical quest reference to its scoped ID when owned.
+   */
+  private function scopedQuestReference(array $quest_id_map, string $value): string {
+    $value = trim($value);
+    if ($value !== '' && isset($quest_id_map[$value])) {
+      return $quest_id_map[$value];
+    }
+    return $value;
+  }
+
+  /**
+   * Read the stored raw-to-scoped quest map from canonical template metadata.
+   */
+  private function templateQuestIdMap(array $template): array {
+    $stored = $template['metadata']['quest_id_map'] ?? [];
+    if (!is_array($stored)) {
+      return [];
+    }
+    $map = [];
+    foreach ($stored as $raw => $scoped) {
+      if (!is_scalar($raw) || !is_string($scoped)) {
+        continue;
+      }
+      $raw = trim((string) $raw);
+      $scoped = trim($scoped);
+      if ($raw === '' || $scoped === '') {
+        continue;
+      }
+      $map[$raw] = $scoped;
+    }
+    return $map;
+  }
+
+  /**
    * Project canonical storyline fields into draft row-oriented authoring sections.
    */
   private function hydrateDraftRowsFromCanonicalTemplate(array $payload, array $template_data): array {
     $chapters = array_values(array_filter((array) ($template_data['chapters'] ?? []), 'is_array'));
+    $scoped_to_raw = array_flip($this->templateQuestIdMap($template_data));
+    $known_quest_ids = [];
+    $builder_tasks = $template_data['metadata']['storyline_builder']['tasks'] ?? [];
+    foreach (is_array($builder_tasks) ? $builder_tasks : [] as $builder_task) {
+      if (!is_array($builder_task)) {
+        continue;
+      }
+      $raw_id = trim((string) ($builder_task['task_id'] ?? ''));
+      if ($raw_id !== '') {
+        $known_quest_ids[$raw_id] = TRUE;
+      }
+    }
+    foreach ((array) ($template_data['linked_quests'] ?? []) as $linked_key => $linked) {
+      $linked_key = trim((string) $linked_key);
+      if ($linked_key !== '' && !isset($scoped_to_raw[$linked_key])) {
+        $known_quest_ids[$linked_key] = TRUE;
+      }
+    }
     $journal_rows = [];
     $task_rows = [];
     foreach ($chapters as $chapter) {
@@ -5983,7 +6528,7 @@ class StorylineAuthoringDraftService {
         ];
         foreach (array_values(array_filter((array) ($scene['quest_ids'] ?? []), 'is_string')) as $quest_id) {
           $task_rows[] = [
-            'task_id' => $quest_id,
+            'task_id' => $this->rawQuestIdFromTemplate($scoped_to_raw, $quest_id, $known_quest_ids),
             'scene_id' => (string) ($scene['scene_id'] ?? ''),
             'owner' => 'party',
             'requirement' => '',
@@ -5997,31 +6542,105 @@ class StorylineAuthoringDraftService {
     if ($quest_nodes !== []) {
       $task_rows = [];
       foreach ($quest_nodes as $node) {
-        $task_rows[] = [
-          'task_id' => (string) ($node['quest_id'] ?? ''),
-          'chapter_id' => (string) ($node['chapter_id'] ?? ''),
-          'scene_id' => (string) ($node['scene_id'] ?? ''),
-          'status' => (string) ($node['status'] ?? 'available'),
-          'unlocks_after' => implode(', ', array_values(array_filter((array) ($node['unlocks_after'] ?? []), 'is_string'))),
-          'unlocks_to' => implode(', ', array_values(array_filter((array) ($node['unlocks_to'] ?? []), 'is_string'))),
-          'unlock_condition' => (string) ($node['unlock_condition'] ?? ''),
-        ] + (is_array($node['goal'] ?? NULL) ? [
-          'goal_text' => (string) $node['goal']['goal_text'],
-          'gm_notes' => (string) $node['goal']['gm_notes'],
-          'open_resolution' => (bool) $node['goal']['open_resolution'],
-        ] : []);
+        $node_quest_id = $this->rawQuestIdFromTemplate($scoped_to_raw, (string) ($node['quest_id'] ?? ''), $known_quest_ids);
+        $map_references = fn($references): array => array_map(
+          fn(string $reference): string => $this->rawQuestIdFromTemplate($scoped_to_raw, $reference, $known_quest_ids),
+          array_values(array_filter((array) $references, 'is_string'))
+        );
+        $approaches = [];
+        $decision_rows = [];
         foreach (array_values(array_filter((array) ($node['choices'] ?? []), 'is_array')) as $choice) {
-          $branch_rows[] = (is_array($choice['approach'] ?? NULL) ? ['approach' => $choice['approach']] : []) + [
-            'decision_id' => (string) ($choice['decision_id'] ?? ''),
-            'source_task_id' => (string) ($node['quest_id'] ?? ''),
-            'choice_id' => (string) ($choice['choice_id'] ?? ''),
+          $choice_id = (string) ($choice['choice_id'] ?? '');
+          $decision_id = (string) ($choice['decision_id'] ?? '');
+          $projected_approach = is_array($choice['approach'] ?? NULL) ? $choice['approach'] : NULL;
+          $linked_approach_id = '';
+          if ($projected_approach !== NULL) {
+            $projection_suffix = '';
+            if (str_starts_with($decision_id, 'decision-') && str_starts_with($choice_id, 'choice-')) {
+              $decision_suffix = substr($decision_id, strlen('decision-'));
+              if ($decision_suffix !== '' && $decision_suffix === substr($choice_id, strlen('choice-'))) {
+                $projection_suffix = $decision_suffix;
+              }
+            }
+            $is_projection_choice = $projection_suffix !== '';
+            $approach_id = 'approach-' . $node_quest_id . '-' . (count($approaches) + 1);
+            if ($is_projection_choice) {
+              $approach_prefix = 'approach-' . $node_quest_id . '-';
+              if (str_starts_with($projection_suffix, $approach_prefix)) {
+                $projected_reference = substr($projection_suffix, strlen($approach_prefix));
+                if ($projected_reference !== '') {
+                  $approach_id = $projected_reference;
+                }
+              }
+              elseif ($projection_suffix === 'complete-' . $node_quest_id) {
+                $approach_id = 'complete';
+              }
+            }
+            else {
+              $linked_approach_id = trim((string) ($projected_approach['approach_id'] ?? ''));
+            }
+            $approaches[] = [
+              'approach_id' => $approach_id,
+              'label' => (string) ($choice['label'] ?? ''),
+              'visibility' => (string) ($projected_approach['visibility'] ?? 'known'),
+              'outcome_label' => (string) ($projected_approach['outcome_label'] ?? ''),
+              'objective_ids' => array_values(array_filter((array) ($projected_approach['objective_ids'] ?? []), 'is_string')),
+              'target_task_id' => $this->rawQuestIdFromTemplate($scoped_to_raw, (string) ($projected_approach['target_quest_id'] ?? $choice['target_quest_id'] ?? ''), $known_quest_ids),
+              'target_scene_id' => (string) ($projected_approach['target_scene_id'] ?? $choice['target_scene_id'] ?? ''),
+              'terminal' => !empty($projected_approach['terminal']) || !empty($choice['terminal']),
+              'decision_choice_id' => $is_projection_choice ? NULL : $choice_id,
+            ] + (isset($projected_approach['reveal_when']) && is_array($projected_approach['reveal_when'])
+              ? ['reveal_when' => $projected_approach['reveal_when']]
+              : []) + (isset($projected_approach['rewards']) && is_array($projected_approach['rewards'])
+              ? ['rewards' => $projected_approach['rewards']]
+              : []);
+            if ($is_projection_choice) {
+              continue;
+            }
+          }
+          $decision_rows[] = [
+            'decision_id' => $decision_id,
+            'source_task_id' => $node_quest_id,
+            'choice_id' => $choice_id,
             'label' => (string) ($choice['label'] ?? ''),
             'trigger' => is_array($choice['trigger'] ?? NULL) ? $choice['trigger'] : [],
             'effects' => is_array($choice['effects'] ?? NULL) ? $choice['effects'] : [],
-            'target_task_id' => (string) ($choice['target_quest_id'] ?? ''),
+            'target_task_id' => $this->rawQuestIdFromTemplate($scoped_to_raw, (string) ($choice['target_quest_id'] ?? ''), $known_quest_ids),
             'target_scene_id' => (string) ($choice['target_scene_id'] ?? ''),
             'terminal' => !empty($choice['terminal']),
-          ];
+          ] + ($linked_approach_id !== '' ? ['approach_id' => $linked_approach_id] : []);
+        }
+        foreach ($decision_rows as $decision_index => $decision_row) {
+          if (($decision_row['approach_id'] ?? '') !== '') {
+            continue;
+          }
+          foreach ($approaches as $approach_row) {
+            if (($approach_row['decision_choice_id'] ?? NULL) === $decision_row['choice_id']) {
+              $decision_rows[$decision_index]['approach_id'] = (string) $approach_row['approach_id'];
+              break;
+            }
+          }
+        }
+        $task_rows[] = [
+          'task_id' => $node_quest_id,
+          'chapter_id' => (string) ($node['chapter_id'] ?? ''),
+          'scene_id' => (string) ($node['scene_id'] ?? ''),
+          'status' => (string) ($node['status'] ?? 'available'),
+          'unlocks_after' => implode(', ', $map_references($node['unlocks_after'] ?? [])),
+          'unlocks_to' => implode(', ', $map_references($node['unlocks_to'] ?? [])),
+          'unlock_condition' => (string) ($node['unlock_condition'] ?? ''),
+          'goal' => [
+            'goal_id' => 'goal-' . $node_quest_id,
+            'text' => (string) ($node['goal']['goal_text'] ?? ''),
+            'completion' => 'any_approach',
+          ],
+          'approaches' => $approaches,
+        ] + (is_array($node['goal'] ?? NULL) ? array_filter([
+          'gm_notes' => (string) ($node['goal']['gm_notes'] ?? ''),
+          'open_resolution' => isset($node['goal']['open_resolution']) ? (bool) $node['goal']['open_resolution'] : NULL,
+        ], static fn($value): bool => $value !== NULL && $value !== '') : []);
+        foreach ($decision_rows as $decision_row) {
+          $branch_rows[] = $decision_row;
         }
       }
     }
@@ -6091,7 +6710,7 @@ class StorylineAuthoringDraftService {
         'acquisition' => (string) ($reference['notes'] ?? ''),
         'chapter_id' => (string) ($reference['chapter_id'] ?? ''),
         'scene_id' => (string) ($reference['scene_id'] ?? ''),
-        'quest_id' => (string) ($reference['link_data']['quest_id'] ?? ''),
+        'quest_id' => $this->rawQuestIdFromTemplate($scoped_to_raw, (string) ($reference['link_data']['quest_id'] ?? ''), $known_quest_ids),
         'actor_id' => (string) ($reference['link_data']['actor_id'] ?? ''),
         'prerequisite_ids' => implode(', ', array_values(array_filter((array) ($reference['link_data']['prerequisite_ids'] ?? []), 'is_string'))),
         'reward' => (string) ($reference['link_data']['reward'] ?? ''),
@@ -6117,11 +6736,12 @@ class StorylineAuthoringDraftService {
     $payload['process_flow']['journal_entries'] = $journal_rows;
     $payload['process_flow']['tasks'] = $task_rows;
     $payload['process_flow']['branch_choices'] = $branch_rows;
-    $payload['process_flow']['objective_completion_criteria'] = array_values(
-      array_filter(
-        (array) ($builder['objective_completion_criteria'] ?? []),
-        'is_array'
-      )
+    $payload['process_flow']['objectives'] = array_map(
+      function (array $objective) use ($scoped_to_raw, $known_quest_ids): array {
+        $objective['task_id'] = $this->rawQuestIdFromTemplate($scoped_to_raw, (string) ($objective['task_id'] ?? ''), $known_quest_ids);
+        return $objective;
+      },
+      array_values(array_filter((array) ($builder['objectives'] ?? []), 'is_array'))
     );
     $payload['process_flow']['conflicts'] = array_values(array_filter((array) ($analysis['conflicts'] ?? []), 'is_array'));
     $payload['process_flow']['narrative_architecture'] = $this->normalizeNarrativeArchitecture($builder['narrative_architecture'] ?? []);
@@ -6361,7 +6981,7 @@ class StorylineAuthoringDraftService {
     }
     $template['metadata']['generated_outline']['entry_point']['introduction_path'] = $introduction_path;
     $template['metadata']['storyline_builder']['institutions'] = array_values(array_filter((array) ($payload['objects']['institutions'] ?? []), 'is_array'));
-    $template['metadata']['storyline_builder']['objective_completion_criteria'] = array_values(array_filter((array) ($payload['process_flow']['objective_completion_criteria'] ?? []), 'is_array'));
+    $template['metadata']['storyline_builder']['objectives'] = array_values(array_filter((array) ($payload['process_flow']['objectives'] ?? []), 'is_array'));
     $template['metadata']['storyline_builder']['narrative_architecture'] = $this->normalizeNarrativeArchitecture(
       $payload['process_flow']['narrative_architecture'] ?? []
     );
@@ -6370,14 +6990,20 @@ class StorylineAuthoringDraftService {
     $template['metadata']['storyline_builder']['item_validation_criteria'] = array_values((array) ($payload['objects']['items']['validation_criteria'] ?? []));
     $template['metadata']['storyline_builder']['generation_orchestration'] = array_values((array) ($payload['orchestration']['generation'] ?? []));
     $template['metadata']['storyline_builder']['validation_orchestration'] = array_values((array) ($payload['orchestration']['validation'] ?? []));
-    $template = $this->applyCanonicalTemplateProcessFlowEdits($payload, $template);
     $task_rows = array_values(array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array'));
+    $storyline_id = (string) $template['template_id'];
+    $quest_id_map = self::questIdMapForTemplate($storyline_id, $task_rows);
+    $template['metadata']['quest_id_map'] = $quest_id_map;
+    $template = $this->applyCanonicalTemplateProcessFlowEdits($payload, $template);
     $template['questline'] = $this->buildQuestlineFromTaskRows(
+      $storyline_id,
       $task_rows,
       array_values(array_filter((array) ($payload['process_flow']['branch_choices'] ?? []), 'is_array')),
-      array_values(array_filter((array) ($payload['process_flow']['objective_completion_criteria'] ?? []), 'is_array')),
+      array_values(array_filter((array) ($payload['process_flow']['objectives'] ?? []), 'is_array')),
     );
+    $template['metadata']['draft_owned_quest_ids'] = array_values(array_unique(array_values($quest_id_map)));
     $template['linked_quests'] = $this->synchronizeLinkedQuestsWithTasks(
+      $storyline_id,
       is_array($template['linked_quests'] ?? NULL) ? $template['linked_quests'] : [],
       $task_rows,
     );
@@ -6397,43 +7023,94 @@ class StorylineAuthoringDraftService {
   /**
    * Build the explicit authored quest graph represented by task rows.
    */
-  private function buildQuestlineFromTaskRows(array $tasks, array $branch_choices = [], array $objectives = []): array {
+  private function buildQuestlineFromTaskRows(string $storyline_id, array $tasks, array $branch_choices = [], array $objectives = []): array {
+    $task_rows = array_values(array_filter($tasks, 'is_array'));
+    $branch_rows = array_values(array_filter($branch_choices, 'is_array'));
+    $links = $this->linkTaskApproachesToBranchChoices($task_rows, $branch_rows);
+    $quest_id_map = self::questIdMapForTemplate($storyline_id, $task_rows);
     $nodes = [];
     $ordered_ids = [];
-    foreach (array_values(array_filter($tasks, 'is_array')) as $task) {
-      $quest_id = trim((string) ($task['task_id'] ?? ''));
-      if ($quest_id === '') {
+    $raw_task_ids = [];
+    foreach ($task_rows as $task) {
+      $raw_task_id = trim((string) ($task['task_id'] ?? ''));
+      if ($raw_task_id === '') {
         continue;
       }
+      $quest_id = $this->scopedQuestReference($quest_id_map, $raw_task_id);
       $ordered_ids[] = $quest_id;
+      $raw_task_ids[] = $raw_task_id;
       $nodes[] = [
         'quest_id' => $quest_id,
         'chapter_id' => trim((string) ($task['chapter_id'] ?? '')),
         'scene_id' => trim((string) ($task['scene_id'] ?? '')),
         'status' => trim((string) ($task['status'] ?? 'available')) ?: 'available',
         'unlocks_after' => [],
-        'unlocks_to' => $this->normalizeCsvReferences($task['unlocks_to'] ?? []),
+        'unlocks_to' => array_values(array_map(
+          fn(string $reference): string => $this->scopedQuestReference($quest_id_map, $reference),
+          $this->normalizeCsvReferences($task['unlocks_to'] ?? []),
+        )),
         'unlock_condition' => trim((string) ($task['unlock_condition'] ?? '')),
         // Several routes in: any one opens it unless the author asks for all.
         'prerequisite_mode' => ($task['prerequisite_mode'] ?? '') === 'all' ? 'all' : 'any',
         'goal' => $this->normalizeTaskGoal($task),
         'choices' => [],
       ];
+      $linked_branches = $links['by_task'][$raw_task_id] ?? [];
+      foreach (array_values(array_filter((array) ($task['approaches'] ?? []), 'is_array')) as $approach) {
+        $approach_id = trim((string) ($approach['approach_id'] ?? ''));
+        if ($approach_id === '' || isset($linked_branches[$approach_id])) {
+          continue;
+        }
+        $objective_ids = $this->normalizeCsvReferences($approach['objective_ids'] ?? []);
+        $projected_approach = $this->normalizeChoiceApproach($approach);
+        $projected_id = 'approach-' . $raw_task_id . '-' . $approach_id;
+        $label = trim((string) ($approach['label'] ?? ''));
+        if ($label === '') {
+          $label = $projected_approach['outcome_label'];
+        }
+        $nodes[array_key_last($nodes)]['choices'][] = [
+          'decision_id' => 'decision-' . $projected_id,
+          'choice_id' => 'choice-' . $projected_id,
+          'label' => $label,
+          'trigger' => [
+            'type' => 'objective_result',
+            'condition' => 'completed',
+            'interaction' => 'complete',
+            'source_id' => $objective_ids[0] ?? '',
+          ],
+          'effects' => $this->normalizeBranchEffects([
+            'summary' => trim((string) ($approach['outcome_label'] ?? $approach['label'] ?? '')),
+          ]),
+          'target_quest_id' => $this->scopedQuestReference($quest_id_map, (string) ($approach['target_task_id'] ?? '')),
+          'target_scene_id' => trim((string) ($approach['target_scene_id'] ?? '')),
+          'terminal' => $this->normalizeBranchTerminal($approach['terminal'] ?? FALSE),
+          'approach' => $projected_approach,
+        ];
+      }
     }
     $node_indexes = [];
     foreach ($nodes as $index => $node) {
       $node_indexes[$node['quest_id']] = $index;
     }
     $storyline_choices = [];
-    foreach (array_values(array_filter($branch_choices, 'is_array')) as $choice) {
-      $source_quest_id = trim((string) ($choice['source_task_id'] ?? ''));
+    foreach ($branch_rows as $branch_index => $choice) {
+      $source_quest_id = $this->scopedQuestReference($quest_id_map, (string) ($choice['source_task_id'] ?? ''));
       // A source that names no existing task cannot be placed; validateDraft
       // reports it as choice_source_task_unknown.
       if ($source_quest_id !== '' && !isset($node_indexes[$source_quest_id])) {
         continue;
       }
-      $target_quest_id = trim((string) ($choice['target_task_id'] ?? ''));
+      $target_quest_id = $this->scopedQuestReference($quest_id_map, (string) ($choice['target_task_id'] ?? ''));
+      $target_scene_id = trim((string) ($choice['target_scene_id'] ?? ''));
       $terminal = $this->normalizeBranchTerminal($choice['terminal'] ?? FALSE);
+      $linked = $links['branch_to_approach'][$branch_index] ?? NULL;
+      if ($linked !== NULL && $target_quest_id === '' && !$terminal) {
+        $approach = $linked['approach'];
+        $target_quest_id = $this->scopedQuestReference($quest_id_map, (string) ($approach['target_task_id'] ?? ''));
+        if ($target_quest_id !== '' && $target_scene_id === '') {
+          $target_scene_id = trim((string) ($approach['target_scene_id'] ?? ''));
+        }
+      }
       $projected_choice = [
         'decision_id' => trim((string) ($choice['decision_id'] ?? '')),
         'choice_id' => trim((string) ($choice['choice_id'] ?? '')),
@@ -6441,9 +7118,12 @@ class StorylineAuthoringDraftService {
         'trigger' => $this->normalizeBranchTrigger($choice['trigger'] ?? []),
         'effects' => $this->normalizeBranchEffects($choice['effects'] ?? []),
         'target_quest_id' => $target_quest_id,
-        'target_scene_id' => trim((string) ($choice['target_scene_id'] ?? '')),
+        'target_scene_id' => $target_scene_id,
         'terminal' => $terminal,
-      ] + (is_array($choice['approach'] ?? NULL) ? ['approach' => $this->normalizeChoiceApproach($choice['approach'])] : []);
+      ];
+      if ($linked !== NULL) {
+        $projected_choice['approach'] = $this->normalizeChoiceApproach($linked['approach']);
+      }
       if ($source_quest_id === '') {
         $storyline_choices[] = $projected_choice;
       }
@@ -6464,15 +7144,17 @@ class StorylineAuthoringDraftService {
         continue;
       }
       $quest_id = (string) $node['quest_id'];
-      $objective_ids = array_values(array_unique($objectives_by_task[$quest_id] ?? []));
+      $raw_task_id = (string) ($raw_task_ids[$index] ?? '');
+      $objective_ids = array_values(array_unique($objectives_by_task[$raw_task_id] ?? []));
       if ($objective_ids === []) {
         continue;
       }
       $goal_text = trim((string) $node['goal']['goal_text']);
       $next_id = (string) ($nodes[$index + 1]['quest_id'] ?? '');
+      $projected_id = 'complete-' . $raw_task_id;
       $node['choices'][] = [
-        'decision_id' => 'auto-complete-' . $quest_id,
-        'choice_id' => 'complete-' . $quest_id,
+        'decision_id' => 'decision-' . $projected_id,
+        'choice_id' => 'choice-' . $projected_id,
         'label' => $goal_text,
         'trigger' => [
           'type' => 'objective_result',
@@ -6496,14 +7178,12 @@ class StorylineAuthoringDraftService {
       if ($node['choices'] === []) {
         continue;
       }
-      $current_quest_id = $node['quest_id'];
-      $node['unlocks_to'] = array_values(array_unique(array_filter(array_map(
-        static fn(array $choice): string => (!$choice['terminal'] && $choice['target_quest_id'] !== $current_quest_id)
-          ? $choice['target_quest_id']
-          : '',
-        $node['choices'],
-      ))));
-      $node['unlock_condition'] = 'player_choice';
+      // Runtime requires unlocks_to to equal a node's non-terminal choice
+      // targets exactly. Authored destinations that match are preserved.
+      $node['unlocks_to'] = $this->choiceTargetsForNode($node);
+      if ($node['unlock_condition'] === '') {
+        $node['unlock_condition'] = 'player_choice';
+      }
     }
     unset($node);
     foreach ($nodes as $index => &$node) {
@@ -6539,15 +7219,90 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Normalize author-entered terminal flags without truthy-string ambiguity.
+   * Links a task's approaches to decision choices that point at them.
+   *
+   * @return array{by_task: array<string, array<string, int>>, branch_to_approach: array<int, array{task_id: string, approach_id: string, approach: array}>}
    */
+  private function linkTaskApproachesToBranchChoices(array $tasks, array $branch_choices): array {
+    $by_task = [];
+    $branch_to_approach = [];
+    $used = [];
+    foreach ($tasks as $task) {
+      if (!is_array($task)) {
+        continue;
+      }
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      if ($task_id === '') {
+        continue;
+      }
+      foreach (array_values(array_filter((array) ($task['approaches'] ?? []), 'is_array')) as $approach) {
+        $approach_id = trim((string) ($approach['approach_id'] ?? ''));
+        if ($approach_id === '') {
+          continue;
+        }
+        $decision_choice_id = trim((string) ($approach['decision_choice_id'] ?? ''));
+        foreach ($branch_choices as $branch_index => $choice) {
+          if (!is_array($choice) || isset($used[$branch_index])) {
+            continue;
+          }
+          if (trim((string) ($choice['source_task_id'] ?? '')) !== $task_id) {
+            continue;
+          }
+          $branch_approach_id = trim((string) ($choice['approach_id'] ?? ''));
+          $linked = $branch_approach_id !== ''
+            ? $branch_approach_id === $approach_id
+            : ($decision_choice_id !== '' && trim((string) ($choice['choice_id'] ?? '')) === $decision_choice_id);
+          if (!$linked) {
+            continue;
+          }
+          $used[$branch_index] = TRUE;
+          $by_task[$task_id][$approach_id] = $branch_index;
+          $branch_to_approach[$branch_index] = [
+            'task_id' => $task_id,
+            'approach_id' => $approach_id,
+            'approach' => $approach,
+          ];
+          break;
+        }
+      }
+    }
+
+    return ['by_task' => $by_task, 'branch_to_approach' => $branch_to_approach];
+  }
+
+  /**
+   * The unique non-terminal destinations a node's choices lead to.
+   *
+   * @return string[]
+   */
+  private function choiceTargetsForNode(array $node): array {
+    $current_quest_id = (string) ($node['quest_id'] ?? '');
+    $targets = [];
+    foreach ((array) ($node['choices'] ?? []) as $choice) {
+      if (!is_array($choice) || $this->normalizeBranchTerminal($choice['terminal'] ?? FALSE)) {
+        continue;
+      }
+      $target = trim((string) ($choice['target_quest_id'] ?? ''));
+      if ($target === '' || $target === $current_quest_id) {
+        continue;
+      }
+      $targets[] = $target;
+    }
+
+    return array_values(array_unique($targets));
+  }
+
   /**
    * The goal a task states, or NULL when it states none.
+   *
+   * Published goal blocks carry only these three fields; draft-only goal_id
+   * and completion stay in the draft model.
    *
    * @return array{goal_text:string, gm_notes:string, open_resolution:bool}|null
    */
   private function normalizeTaskGoal(array $task): ?array {
-    $goal_text = trim((string) ($task['goal_text'] ?? ''));
+    $goal = is_array($task['goal'] ?? NULL) ? $task['goal'] : [];
+    $goal_text = trim((string) ($goal['text'] ?? $task['goal_text'] ?? ''));
     if ($goal_text === '') {
       return NULL;
     }
@@ -6560,24 +7315,34 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * A choice's approach fields in the shape QuestGoalContract reads.
+   * A choice's approach fields in the published approach shape.
    */
   private function normalizeChoiceApproach(array $approach): array {
+    $visibility = strtolower(trim((string) ($approach['visibility'] ?? '')));
+    if (!in_array($visibility, ['known', 'discoverable', 'secret'], TRUE)) {
+      $visibility = 'known';
+    }
+    $label = trim((string) ($approach['label'] ?? ''));
+    $outcome_label = trim((string) ($approach['outcome_label'] ?? ''));
     $normalized = [
-      'visibility' => (string) ($approach['visibility'] ?? ''),
-      'outcome_label' => trim((string) ($approach['outcome_label'] ?? '')),
+      'visibility' => $visibility,
+      'outcome_label' => $outcome_label !== '' ? $outcome_label : $label,
       'objective_ids' => $this->normalizeCsvReferences($approach['objective_ids'] ?? []),
     ];
-    if (isset($approach['reveal_when'])) {
+    if ($visibility === 'discoverable' && is_array($approach['reveal_when'] ?? NULL)) {
       $normalized['reveal_when'] = $approach['reveal_when'];
     }
-    if (isset($approach['rewards'])) {
-      $normalized['rewards'] = $approach['rewards'];
+    $rewards = $approach['rewards'] ?? NULL;
+    if (is_array($rewards) && ($rewards === [] || !array_is_list($rewards))) {
+      $normalized['rewards'] = QuestRewardContract::completeAuthoredReward($rewards);
     }
 
     return $normalized;
   }
 
+  /**
+   * Normalize author-entered terminal flags without truthy-string ambiguity.
+   */
   private function normalizeBranchTerminal(mixed $value): bool {
     if (is_bool($value)) {
       return $value;
@@ -6696,6 +7461,10 @@ class StorylineAuthoringDraftService {
     }
     unset($chapter);
 
+    $quest_id_map = $this->templateQuestIdMap($template);
+    if ($quest_id_map === [] && $task_rows !== []) {
+      throw new \LogicException('storyline_draft_quest_id_map_missing');
+    }
     $tasks_by_scene = [];
     foreach ($task_rows as $task_index => $row) {
       $task_id = trim((string) ($row['task_id'] ?? ''));
@@ -6703,13 +7472,13 @@ class StorylineAuthoringDraftService {
       if ($task_id === '' || $scene_id === '') {
         throw new \InvalidArgumentException('storyline_draft_task_scene_required');
       }
-      $tasks_by_scene[$scene_id][] = $task_id;
+      $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
     }
     foreach ($item_rows as $row) {
       $task_id = trim((string) ($row['quest_id'] ?? ''));
       $scene_id = trim((string) ($row['scene_id'] ?? ''));
       if ($task_id !== '' && $scene_id !== '') {
-        $tasks_by_scene[$scene_id][] = $task_id;
+        $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
       }
     }
 
@@ -7010,6 +7779,7 @@ class StorylineAuthoringDraftService {
       $reference['link_data']['narrative'] = $narrative;
       $asset_refs[] = $reference;
     }
+    $quest_id_map = $this->templateQuestIdMap($template);
     foreach ($item_rows as $row) {
       $item_id = trim((string) ($row['item_id'] ?? ''));
       if ($item_id === '') {
@@ -7027,7 +7797,7 @@ class StorylineAuthoringDraftService {
       $reference['notes'] = $acquisition;
       $reference['chapter_id'] = trim((string) ($row['chapter_id'] ?? ''));
       $reference['scene_id'] = trim((string) ($row['scene_id'] ?? ''));
-      $reference['link_data']['quest_id'] = trim((string) ($row['quest_id'] ?? ''));
+      $reference['link_data']['quest_id'] = $this->scopedQuestReference($quest_id_map, (string) ($row['quest_id'] ?? ''));
       $reference['link_data']['actor_id'] = trim((string) ($row['actor_id'] ?? ''));
       $reference['link_data']['prerequisite_ids'] = $this->normalizeCsvReferences($row['prerequisite_ids'] ?? []);
       $reference['link_data']['reward'] = trim((string) ($row['reward'] ?? ''));
@@ -7063,14 +7833,50 @@ class StorylineAuthoringDraftService {
   /**
    * Synchronize linked_quests map with authored task rows.
    */
-  private function synchronizeLinkedQuestsWithTasks(array $existing_linked_quests, array $task_rows): array {
+  private function synchronizeLinkedQuestsWithTasks(string $storyline_id, array $existing_linked_quests, array $task_rows): array {
+    $task_rows = array_values(array_filter($task_rows, 'is_array'));
+    $quest_id_map = self::questIdMapForTemplate($storyline_id, $task_rows);
+    $owned_raw = array_fill_keys(array_keys($quest_id_map), TRUE);
+    $owned_scoped = array_fill_keys(array_values($quest_id_map), TRUE);
     $linked_quests = [];
-    foreach ($task_rows as $row) {
-      $quest_id = trim((string) ($row['task_id'] ?? ''));
+    foreach ($existing_linked_quests as $source_key => $link) {
+      if (!is_array($link)) {
+        continue;
+      }
+      $source_key = trim((string) $source_key);
+      $quest_id = trim((string) ($link['quest_id'] ?? $source_key));
       if ($quest_id === '') {
         continue;
       }
-      $existing = is_array($existing_linked_quests[$quest_id] ?? NULL) ? $existing_linked_quests[$quest_id] : [];
+      // Owned quest links are rebuilt below from the authored task rows.
+      if (isset($owned_raw[$quest_id]) || isset($owned_scoped[$quest_id])
+        || isset($owned_raw[$source_key]) || isset($owned_scoped[$source_key])) {
+        continue;
+      }
+      $linked_quests[$quest_id] = array_replace([
+        'chapter_id' => '',
+        'scene_id' => '',
+        'status' => 'available',
+      ], $link, [
+        'quest_id' => $quest_id,
+        'chapter_id' => trim((string) ($link['chapter_id'] ?? '')),
+        'scene_id' => trim((string) ($link['scene_id'] ?? '')),
+        'status' => trim((string) ($link['status'] ?? '')) ?: 'available',
+      ]);
+    }
+    foreach ($task_rows as $row) {
+      $raw_task_id = trim((string) ($row['task_id'] ?? ''));
+      if ($raw_task_id === '') {
+        continue;
+      }
+      $quest_id = $this->scopedQuestReference($quest_id_map, $raw_task_id);
+      $existing = [];
+      if (is_array($existing_linked_quests[$quest_id] ?? NULL)) {
+        $existing = $existing_linked_quests[$quest_id];
+      }
+      elseif (is_array($existing_linked_quests[$raw_task_id] ?? NULL)) {
+        $existing = $existing_linked_quests[$raw_task_id];
+      }
       $linked_quests[$quest_id] = array_replace($existing, [
         'quest_id' => $quest_id,
         'chapter_id' => trim((string) ($row['chapter_id'] ?? $existing['chapter_id'] ?? '')),
@@ -7120,6 +7926,632 @@ class StorylineAuthoringDraftService {
     ]);
   }
 
+  /**
+   * Upgrades a stored draft payload to the unified goal/approach model.
+   *
+   * Pure read-time normalization: legacy payloads are rewritten in memory
+   * only, and the next save writes the unified shape. Repeat calls return
+   * byte-identical payloads. Ambiguous or conflicting mixed shapes raise
+   * migration findings instead of guessing.
+   *
+   * @throws \Drupal\dungeoncrawler_content\Exception\StorylineQuestModelMigrationException
+   */
+  private function migrateQuestModelPayload(array $payload): array {
+    $flow = $payload['process_flow'] ?? NULL;
+    if (!is_array($flow)) {
+      return $payload;
+    }
+    $has_legacy_objectives = array_key_exists(
+      'objective_completion_criteria', $flow);
+    $has_objectives = array_key_exists('objectives', $flow);
+    $needs_migration = ($payload['schema_version'] ?? '')
+      !== 'journal-model-v1'
+      || $has_legacy_objectives
+      || !$has_objectives;
+    if (!$needs_migration && is_array($flow['tasks'] ?? NULL)) {
+      foreach ($flow['tasks'] as $task) {
+        if (!is_array($task)) {
+          continue;
+        }
+        if (array_key_exists('goal_text', $task)
+          || !array_key_exists('approaches', $task)) {
+          $needs_migration = TRUE;
+          break;
+        }
+      }
+    }
+    if (!$needs_migration && is_array($flow['branch_choices'] ?? NULL)) {
+      foreach ($flow['branch_choices'] as $choice) {
+        if (is_array($choice)
+          && array_key_exists('approach', $choice)
+          && $choice['approach'] !== NULL) {
+          $needs_migration = TRUE;
+          break;
+        }
+      }
+    }
+    if (!$needs_migration) {
+      return $payload;
+    }
+    $findings = [];
+    $tasks = $this->questMigrationRows(
+      $flow, 'tasks', '/process_flow/tasks', $findings);
+    $choices = $this->questMigrationRows(
+      $flow, 'branch_choices', '/process_flow/branch_choices', $findings);
+    $legacy_objectives = $has_legacy_objectives
+      ? $this->questMigrationRows(
+        $flow,
+        'objective_completion_criteria',
+        '/process_flow/objective_completion_criteria',
+        $findings)
+      : [];
+    $unified_objectives = $has_objectives
+      ? $this->questMigrationRows(
+        $flow, 'objectives', '/process_flow/objectives', $findings)
+      : [];
+    if ($findings !== []) {
+      $this->failQuestModelMigration($findings);
+    }
+    $objectives = $unified_objectives;
+    if ($legacy_objectives !== []) {
+      if ($unified_objectives !== []
+        && $this->canonicalMigrationValue($legacy_objectives)
+          !== $this->canonicalMigrationValue($unified_objectives)) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_objectives_conflict',
+          '/process_flow',
+          'Both objective_completion_criteria and objectives hold rows.');
+      }
+      if ($unified_objectives === []) {
+        $objectives = $legacy_objectives;
+      }
+    }
+    $task_index_by_id = [];
+    foreach ($tasks as $index => $task) {
+      if (!is_array($task)) {
+        continue;
+      }
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      if ($task_id === '') {
+        continue;
+      }
+      if (isset($task_index_by_id[$task_id])) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_task_duplicate',
+          '/process_flow/tasks/' . $index,
+          sprintf("Task '%s' is authored more than once.", $task_id),
+          ['task_id' => $task_id]);
+        continue;
+      }
+      $task_index_by_id[$task_id] = $index;
+    }
+    $objective_index_by_id = [];
+    foreach ($objectives as $index => $objective) {
+      if (!is_array($objective)) {
+        continue;
+      }
+      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+      if ($objective_id === '') {
+        continue;
+      }
+      if (isset($objective_index_by_id[$objective_id])) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_objective_duplicate',
+          '/process_flow/objectives/' . $index,
+          sprintf("Objective '%s' is authored more than once.",
+            $objective_id),
+          ['objective_id' => $objective_id]);
+        continue;
+      }
+      $objective_index_by_id[$objective_id] = $index;
+    }
+    $goal_text_by_task = [];
+    foreach ($tasks as $index => &$task) {
+      if (!is_array($task)) {
+        continue;
+      }
+      $pointer = '/process_flow/tasks/' . $index;
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      $legacy_goal = is_scalar($task['goal_text'] ?? NULL)
+        ? trim((string) $task['goal_text'])
+        : '';
+      $goal = $task['goal'] ?? NULL;
+      if ($goal !== NULL && !is_array($goal)) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_goal_invalid',
+          $pointer . '/goal',
+          'Task goal must be an object.');
+        $goal = NULL;
+      }
+      $goal_text = is_array($goal)
+        ? trim((string) ($goal['text'] ?? ''))
+        : '';
+      if ($goal_text !== '' && $legacy_goal !== ''
+        && $goal_text !== $legacy_goal) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_goal_conflict',
+          $pointer . '/goal_text',
+          sprintf(
+            "Task goal_text '%s' disagrees with goal.text '%s'.",
+            $legacy_goal,
+            $goal_text),
+          ['task_id' => $task_id]);
+      }
+      if ($goal_text === '' && $legacy_goal !== '') {
+        $goal = is_array($goal) ? $goal : [];
+        $goal['text'] = $legacy_goal;
+        $goal_text = $legacy_goal;
+      }
+      if (is_array($goal)) {
+        if (trim((string) ($goal['goal_id'] ?? '')) === ''
+          && $task_id !== '') {
+          $goal = ['goal_id' => 'goal-' . $task_id] + $goal;
+        }
+        if (trim((string) ($goal['completion'] ?? '')) === '') {
+          $goal['completion'] = 'any_approach';
+        }
+        $task['goal'] = $goal;
+      }
+      unset($task['goal_text']);
+      if (array_key_exists('approaches', $task)
+        && !is_array($task['approaches'])) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_approaches_invalid',
+          $pointer . '/approaches',
+          'Task approaches must be a list.');
+        $task['approaches'] = [];
+      }
+      if (!array_key_exists('approaches', $task)) {
+        $task['approaches'] = [];
+      }
+      $goal_text_by_task[$task_id] = $goal_text;
+    }
+    unset($task);
+    $claimed_owner = [];
+    $task_claimed = [];
+    $approach_ids_by_task = [];
+    foreach ($tasks as $tindex => &$task) {
+      if (!is_array($task) || $task['approaches'] === []) {
+        continue;
+      }
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      foreach ($task['approaches'] as $aindex => &$approach) {
+        $apointer = "/process_flow/tasks/$tindex/approaches/$aindex";
+        if (!is_array($approach)) {
+          $findings[] = $this->questMigrationFinding(
+            'quest_migration_approach_invalid',
+            $apointer,
+            'Each approach must be an object.');
+          continue;
+        }
+        $approach_id = trim((string) ($approach['approach_id'] ?? ''));
+        if ($approach_id === '') {
+          $findings[] = $this->questMigrationFinding(
+            'quest_migration_approach_id_missing',
+            $apointer . '/approach_id',
+            'Each approach needs a non-empty approach_id.');
+        }
+        elseif (isset($approach_ids_by_task[$task_id][$approach_id])) {
+          $findings[] = $this->questMigrationFinding(
+            'quest_migration_approach_duplicate',
+            $apointer . '/approach_id',
+            sprintf(
+              "Approach '%s' is authored more than once on task '%s'.",
+              $approach_id,
+              $task_id),
+            ['task_id' => $task_id, 'approach_id' => $approach_id]);
+        }
+        else {
+          $approach_ids_by_task[$task_id][$approach_id] = TRUE;
+        }
+        $objective_ids = $this->normalizeCsvReferences(
+          $approach['objective_ids'] ?? []);
+        foreach ($objective_ids as $objective_id) {
+          if (isset($claimed_owner[$objective_id])) {
+            $findings[] = $this->questMigrationFinding(
+              'quest_migration_objective_multiple_approaches',
+              $apointer . '/objective_ids',
+              sprintf(
+                "Objective '%s' belongs to more than one approach.",
+                $objective_id),
+              ['objective_id' => $objective_id]);
+            continue;
+          }
+          $claimed_owner[$objective_id] = [
+            $tindex,
+            $aindex,
+            $approach_id,
+          ];
+          $task_claimed[$task_id] = TRUE;
+        }
+      }
+      unset($approach);
+    }
+    unset($task);
+    foreach ($choices as $cindex => &$choice) {
+      if (!is_array($choice)) {
+        continue;
+      }
+      $cpointer = '/process_flow/branch_choices/' . $cindex;
+      $source_task_id = trim((string) ($choice['source_task_id'] ?? ''));
+      if (array_key_exists('approach', $choice)
+        && $choice['approach'] !== NULL
+        && !is_array($choice['approach'])) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_choice_approach_invalid',
+          $cpointer . '/approach',
+          'Legacy choice approach must be an object.');
+        continue;
+      }
+      if (is_array($choice['approach'] ?? NULL)) {
+        $legacy = $choice['approach'];
+        if (!isset($task_index_by_id[$source_task_id])) {
+          $findings[] = $this->questMigrationFinding(
+            'quest_migration_choice_source_unknown',
+            $cpointer . '/source_task_id',
+            sprintf(
+              "Choice source task '%s' does not exist.",
+              $source_task_id),
+            ['source_task_id' => $source_task_id]);
+        }
+        else {
+          $task_index = $task_index_by_id[$source_task_id];
+          $choice_id = trim((string) ($choice['choice_id'] ?? ''));
+          $approach_id = trim((string) ($legacy['approach_id'] ?? ''));
+          if ($approach_id === '') {
+            $approach_id = $choice_id !== ''
+              ? $choice_id
+              : sprintf(
+                'approach-%s-choice-%d',
+                $source_task_id,
+                $cindex + 1);
+          }
+          $linked = trim((string) ($choice['approach_id'] ?? ''));
+          if ($linked !== '' && $linked !== $approach_id) {
+            $findings[] = $this->questMigrationFinding(
+              'quest_migration_choice_approach_link_conflict',
+              $cpointer . '/approach_id',
+              sprintf(
+                "Choice approach_id '%s' disagrees with legacy approach '%s'.",
+                $linked,
+                $approach_id),
+              ['task_id' => $source_task_id, 'approach_id' => $approach_id]);
+          }
+          $built = $this->buildApproachFromLegacyChoice(
+            $choice, $legacy, $approach_id);
+          $existing_index = NULL;
+          foreach ($tasks[$task_index]['approaches'] as $aindex => $candidate) {
+            if (is_array($candidate)
+              && trim((string) ($candidate['approach_id'] ?? ''))
+                === $approach_id) {
+              $existing_index = $aindex;
+              break;
+            }
+          }
+          if ($existing_index !== NULL
+            && $tasks[$task_index]['approaches'][$existing_index] != $built) {
+            $findings[] = $this->questMigrationFinding(
+              'quest_migration_approach_conflict',
+              $cpointer . '/approach',
+              sprintf(
+                "Legacy choice approach '%s' disagrees with the task approach.",
+                $approach_id),
+              ['task_id' => $source_task_id, 'approach_id' => $approach_id]);
+          }
+          if ($existing_index === NULL) {
+            $tasks[$task_index]['approaches'][] = $built;
+            $approach_index =
+              count($tasks[$task_index]['approaches']) - 1;
+          }
+          else {
+            $approach_index = $existing_index;
+          }
+          foreach ($built['objective_ids'] as $objective_id) {
+            $owner = $claimed_owner[$objective_id] ?? NULL;
+            if ($owner !== NULL
+              && $owner[0] === $task_index
+              && $owner[2] === $approach_id) {
+              continue;
+            }
+            if ($owner !== NULL) {
+              $findings[] = $this->questMigrationFinding(
+                'quest_migration_objective_multiple_approaches',
+                $cpointer . '/approach/objective_ids',
+                sprintf(
+                  "Objective '%s' belongs to more than one approach.",
+                  $objective_id),
+                ['objective_id' => $objective_id]);
+              continue;
+            }
+            $claimed_owner[$objective_id] = [
+              $task_index,
+              $approach_index,
+              $approach_id,
+            ];
+            $task_claimed[$source_task_id] = TRUE;
+          }
+          $choice['approach_id'] = $approach_id;
+        }
+        unset($choice['approach']);
+      }
+      else {
+        if (array_key_exists('approach', $choice)) {
+          unset($choice['approach']);
+        }
+        $linked = trim((string) ($choice['approach_id'] ?? ''));
+        if ($linked !== '' && isset($task_index_by_id[$source_task_id])) {
+          $found = FALSE;
+          foreach ($tasks[$task_index_by_id[$source_task_id]]['approaches']
+            as $candidate) {
+            if (is_array($candidate)
+              && trim((string) ($candidate['approach_id'] ?? ''))
+                === $linked) {
+              $found = TRUE;
+              break;
+            }
+          }
+          if (!$found) {
+            $findings[] = $this->questMigrationFinding(
+              'quest_migration_choice_approach_unknown',
+              $cpointer . '/approach_id',
+              sprintf(
+                "Choice links to unknown approach '%s' on task '%s'.",
+                $linked,
+                $source_task_id),
+              ['task_id' => $source_task_id, 'approach_id' => $linked]);
+          }
+        }
+      }
+    }
+    unset($choice);
+    foreach ($claimed_owner as $objective_id => $owner) {
+      if (isset($objective_index_by_id[$objective_id])) {
+        continue;
+      }
+      $findings[] = $this->questMigrationFinding(
+        'quest_migration_objective_unknown',
+        "/process_flow/tasks/{$owner[0]}/approaches/{$owner[1]}",
+        sprintf("Approach references unknown objective '%s'.",
+          $objective_id),
+        ['objective_id' => $objective_id]);
+    }
+    $unreferenced_by_task = [];
+    foreach ($objectives as $oindex => &$objective) {
+      if (!is_array($objective)) {
+        continue;
+      }
+      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+      if ($objective_id === '') {
+        continue;
+      }
+      $optr = '/process_flow/objectives/' . $oindex;
+      $objective_task_id = trim((string) ($objective['task_id'] ?? ''));
+      if (isset($claimed_owner[$objective_id])) {
+        $owner_task_index = $claimed_owner[$objective_id][0];
+        $owner_task_id = trim(
+          (string) ($tasks[$owner_task_index]['task_id'] ?? ''));
+        if ($objective_task_id === '') {
+          $objective['task_id'] = $owner_task_id;
+        }
+        elseif (!isset($task_index_by_id[$objective_task_id])) {
+          $findings[] = $this->questMigrationFinding(
+            'quest_migration_objective_task_unknown',
+            $optr . '/task_id',
+            sprintf(
+              "Objective task_id '%s' does not exist.",
+              $objective_task_id),
+            ['objective_id' => $objective_id]);
+        }
+        elseif ($objective_task_id !== $owner_task_id) {
+          $findings[] = $this->questMigrationFinding(
+            'quest_migration_objective_task_mismatch',
+            $optr . '/task_id',
+            sprintf(
+              "Objective '%s' is owned by an approach of task '%s' but its task_id is '%s'.",
+              $objective_id,
+              $owner_task_id,
+              $objective_task_id),
+            [
+              'objective_id' => $objective_id,
+              'task_id' => $owner_task_id,
+            ]);
+        }
+        continue;
+      }
+      if ($objective_task_id === ''
+        || !isset($task_index_by_id[$objective_task_id])) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_objective_unowned',
+          $optr . '/task_id',
+          sprintf(
+            "Objective '%s' has no approach and no known task.",
+            $objective_id),
+          ['objective_id' => $objective_id]);
+        continue;
+      }
+      $unreferenced_by_task[$objective_task_id][] = $objective_id;
+    }
+    unset($objective);
+    foreach ($unreferenced_by_task as $task_id => $objective_ids) {
+      $task_index = $task_index_by_id[$task_id];
+      if (!empty($task_claimed[$task_id])) {
+        foreach ($objective_ids as $objective_id) {
+          $optr = '/process_flow/objectives/'
+            . ($objective_index_by_id[$objective_id] ?? 0);
+          $findings[] = $this->questMigrationFinding(
+            'quest_migration_objective_unassigned',
+            $optr,
+            sprintf(
+              "Objective '%s' is not claimed by any approach of task '%s', which already has claimed objectives.",
+              $objective_id,
+              $task_id),
+            ['objective_id' => $objective_id, 'task_id' => $task_id]);
+        }
+        continue;
+      }
+      $used_ids = [];
+      foreach ($tasks[$task_index]['approaches'] as $candidate) {
+        if (is_array($candidate)) {
+          $used_ids[trim((string) ($candidate['approach_id'] ?? ''))] = TRUE;
+        }
+      }
+      $approach_id = 'approach-' . $task_id . '-primary';
+      $suffix = 2;
+      while (isset($used_ids[$approach_id])) {
+        $approach_id = 'approach-' . $task_id . '-primary-' . $suffix++;
+      }
+      $goal_text = $goal_text_by_task[$task_id] ?? '';
+      $tasks[$task_index]['approaches'][] = [
+        'approach_id' => $approach_id,
+        'label' => $goal_text !== '' ? $goal_text : 'Main path',
+        'visibility' => 'known',
+        'objective_ids' => array_values($objective_ids),
+        'outcome_label' => $goal_text !== ''
+          ? $goal_text
+          : 'Complete the task',
+      ];
+    }
+    if ($findings !== []) {
+      $this->failQuestModelMigration($findings);
+    }
+    $next_flow = [];
+    foreach ($flow as $key => $value) {
+      if ($key === 'objective_completion_criteria') {
+        $next_flow['objectives'] = array_values($objectives);
+      }
+      elseif ($key === 'objectives') {
+        $next_flow['objectives'] = array_values($objectives);
+      }
+      else {
+        $next_flow[$key] = $value;
+      }
+    }
+    $next_flow['tasks'] = $tasks;
+    $next_flow['branch_choices'] = $choices;
+    if (!array_key_exists('objectives', $next_flow)) {
+      $next_flow['objectives'] = array_values($objectives);
+    }
+    $payload['process_flow'] = $next_flow;
+    $payload['schema_version'] = 'journal-model-v1';
+    return $payload;
+  }
+
+  /**
+   * Reads a process_flow row collection for migration.
+   */
+  private function questMigrationRows(
+    array $flow,
+    string $key,
+    string $pointer,
+    array &$findings
+  ): array {
+    if (!array_key_exists($key, $flow)) {
+      return [];
+    }
+    $rows = $flow[$key];
+    if (!is_array($rows) || !array_is_list($rows)) {
+      $findings[] = $this->questMigrationFinding(
+        'quest_migration_collection_invalid',
+        $pointer,
+        sprintf("Field '%s' must be a list of rows.", $key));
+      return [];
+    }
+    foreach ($rows as $index => $row) {
+      if (!is_array($row) || ($row !== [] && array_is_list($row))) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_row_invalid',
+          $pointer . '/' . $index,
+          'Each row must be an object.');
+      }
+    }
+    return $rows;
+  }
+
+  /**
+   * Builds a task approach entry from a legacy choice-owned approach block.
+   */
+  private function buildApproachFromLegacyChoice(
+    array $choice,
+    array $approach,
+    string $approach_id
+  ): array {
+    $label = trim((string) ($approach['label'] ?? $choice['label'] ?? ''));
+    $visibility = trim((string) ($approach['visibility'] ?? ''));
+    if ($visibility === '') {
+      $visibility = 'known';
+    }
+    $outcome = trim((string) ($approach['outcome_label'] ?? ''));
+    if ($outcome === '') {
+      $outcome = $label;
+    }
+    $built = [
+      'approach_id' => $approach_id,
+      'label' => $label,
+      'visibility' => $visibility,
+      'objective_ids' => array_values(
+        $this->normalizeCsvReferences($approach['objective_ids'] ?? [])),
+      'outcome_label' => $outcome,
+    ];
+    if (is_array($approach['reveal_when'] ?? NULL)
+      && $approach['reveal_when'] !== []) {
+      $built['reveal_when'] = $approach['reveal_when'];
+    }
+    if (is_array($approach['rewards'] ?? NULL)
+      && $approach['rewards'] !== []) {
+      $built['rewards'] = $approach['rewards'];
+    }
+    foreach (['target_task_id', 'target_scene_id'] as $field) {
+      if (is_string($choice[$field] ?? NULL)
+        && trim($choice[$field]) !== '') {
+        $built[$field] = trim($choice[$field]);
+      }
+    }
+    if (array_key_exists('terminal', $choice)) {
+      $built['terminal'] = $choice['terminal'];
+    }
+    $choice_id = trim((string) ($choice['choice_id'] ?? ''));
+    if ($choice_id !== '') {
+      $built['decision_choice_id'] = $choice_id;
+    }
+    return $built;
+  }
+
+  /**
+   * Returns a stable canonical encoding for equality comparisons.
+   */
+  private function canonicalMigrationValue(mixed $value): string {
+    return (string) json_encode(
+      $value,
+      JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  }
+
+  /**
+   * Builds one migration finding entry.
+   */
+  private function questMigrationFinding(
+    string $code,
+    string $pointer,
+    string $message,
+    array $context = []
+  ): array {
+    return [
+      'code' => $code,
+      'pointer' => $pointer,
+      'message' => $message,
+    ] + $context;
+  }
+
+  /**
+   * Raises the quest model migration exception with collected findings.
+   */
+  private function failQuestModelMigration(array $findings): never {
+    $codes = array_values(array_unique(array_column($findings, 'code')));
+    throw new StorylineQuestModelMigrationException(
+      'storyline_quest_model_migration_conflict:'
+        . implode(',', $codes),
+      $findings);
+  }
+
   private function loadDraftRow(string $draft_id): ?array {
     $query = $this->database->select(self::TABLE, 'd');
     $query->leftJoin(self::REVISION_TABLE, 'r', 'r.draft_id = d.draft_id AND r.revision = d.revision');
@@ -7155,6 +8587,7 @@ class StorylineAuthoringDraftService {
     if (!is_array($payload['process_flow'] ?? NULL)) {
       $payload['process_flow'] = [];
     }
+    $payload = $this->migrateQuestModelPayload($payload);
     $payload['process_flow']['narrative_architecture'] = $this->normalizeNarrativeArchitecture(
       $payload['process_flow']['narrative_architecture'] ?? []
     );

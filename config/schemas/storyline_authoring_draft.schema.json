@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "storyline-authoring-draft-v1",
+  "$id": "journal-model-v1",
   "title": "Storyline authoring draft",
   "type": "object",
   "additionalProperties": true,
@@ -16,7 +16,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "storyline-authoring-draft-v1"
+      "const": "journal-model-v1"
     },
     "storyline_id": {
       "type": "string"
@@ -57,7 +57,10 @@
     },
     "entry_introduction_path": {
       "type": "string",
-      "enum": ["direct", "brokered"]
+      "enum": [
+        "direct",
+        "brokered"
+      ]
     },
     "entry_location_id": {
       "type": "string"
@@ -70,7 +73,7 @@
       "required": [
         "journal_entries",
         "tasks",
-        "objective_completion_criteria",
+        "objectives",
         "conflicts",
         "narrative_architecture"
       ],
@@ -93,8 +96,9 @@
             "$ref": "#/$defs/branch_choice"
           }
         },
-        "objective_completion_criteria": {
+        "objectives": {
           "type": "array",
+          "description": "Quest objectives of this storyline. Membership in a task's way of achieving the goal is authoritative only through that approach's objective_ids; each objective belongs to exactly one approach.",
           "items": {
             "$ref": "#/$defs/objective"
           }
@@ -107,6 +111,13 @@
         },
         "narrative_architecture": {
           "$ref": "#/$defs/narrative_architecture"
+        },
+        "objective_completion_criteria": {
+          "type": "array",
+          "description": "Legacy read-only input. Migrated to process_flow.objectives on load; never written going forward.",
+          "items": {
+            "$ref": "#/$defs/objective"
+          }
         }
       }
     },
@@ -225,15 +236,34 @@
     "storyline_dependency": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["template_id"],
+      "required": [
+        "template_id"
+      ],
       "anyOf": [
-        { "required": ["version"] },
-        { "required": ["publication_id"] }
+        {
+          "required": [
+            "version"
+          ]
+        },
+        {
+          "required": [
+            "publication_id"
+          ]
+        }
       ],
       "properties": {
-        "template_id": { "type": "string", "minLength": 1 },
-        "version": { "type": "string", "minLength": 1 },
-        "publication_id": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        "template_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "publication_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
       }
     },
     "string_or_string_array": {
@@ -534,16 +564,50 @@
         "task_id": {
           "type": "string"
         },
+        "goal": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The single goal of this task. Its ways of achieving it are task.approaches.",
+          "required": [
+            "goal_id",
+            "text",
+            "completion"
+          ],
+          "properties": {
+            "goal_id": {
+              "type": "string",
+              "description": "Stable identity of this goal within the storyline draft."
+            },
+            "text": {
+              "type": "string",
+              "description": "What the players are trying to achieve in this quest, in their words."
+            },
+            "completion": {
+              "type": "string",
+              "enum": [
+                "any_approach"
+              ],
+              "description": "How the goal completes. When one way's full criteria are satisfied, any_approach completes the goal."
+            }
+          }
+        },
         "goal_text": {
           "type": "string",
-          "description": "What the players are trying to achieve in this quest, in their words. Setting it makes the quest goal-based: its choices marked as approaches are the ways to achieve it."
+          "description": "Legacy read-only input. What the players are trying to achieve in this quest, in their words; migrated to task.goal.text on load. Never written going forward."
+        },
+        "approaches": {
+          "type": "array",
+          "description": "Ways of achieving this task's goal. Any one satisfied way completes the goal.",
+          "items": {
+            "$ref": "#/$defs/approach"
+          }
         },
         "gm_notes": {
           "type": "string",
           "description": "What only the Game Master should know about this goal. Never shown to players."
         },
         "open_resolution": {
-          "description": "Whether a way nobody authored may also achieve the goal.",
+          "description": "Reserved pending Board decision D5. Whether a way nobody authored may also achieve the goal. Not exposed in authoring until D5 is recorded.",
           "oneOf": [
             {
               "type": "boolean"
@@ -573,8 +637,121 @@
         },
         "prerequisite_mode": {
           "type": "string",
-          "enum": ["any", "all"],
+          "enum": [
+            "any",
+            "all"
+          ],
           "description": "When several tasks lead here: any (default) opens it after one of them succeeds; all waits for every one."
+        }
+      }
+    },
+    "approach": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One authored way of achieving a task's goal. Satisfying its objective_ids completes the goal this way.",
+      "required": [
+        "approach_id",
+        "label",
+        "visibility",
+        "outcome_label"
+      ],
+      "properties": {
+        "approach_id": {
+          "type": "string",
+          "description": "Stable identity of this way within the storyline draft."
+        },
+        "label": {
+          "type": "string",
+          "description": "Player-facing name of this way of achieving the goal."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": [
+            "known",
+            "discoverable",
+            "secret"
+          ],
+          "description": "known: players see it from the start. discoverable: hidden until reveal_when happens. secret: never shown before it is used."
+        },
+        "reveal_when": {
+          "description": "Discoverable only. Either {objective_id} (revealed when that objective completes) or {touchpoint:{objective_type, ref}} (revealed when that game event happens, for example interacting with an actor).",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "objective_id"
+              ],
+              "properties": {
+                "objective_id": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "touchpoint"
+              ],
+              "properties": {
+                "touchpoint": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "objective_type",
+                    "ref"
+                  ],
+                  "properties": {
+                    "objective_type": {
+                      "type": "string"
+                    },
+                    "ref": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "objective_ids": {
+          "description": "Objectives of the task that make up this way. Leave empty when only the Game Master can judge it achieved.",
+          "$ref": "#/$defs/string_or_string_array"
+        },
+        "outcome_label": {
+          "type": "string",
+          "description": "What players read once the goal is achieved this way."
+        },
+        "rewards": {
+          "type": "object",
+          "description": "Replaces the quest reward when the goal is achieved this way: {xp, gold, items}, and optionally reputation: [{institution, amount}] naming an institution of the library by slug or institution ID."
+        },
+        "target_task_id": {
+          "type": "string",
+          "description": "Quest this way leads to when used."
+        },
+        "target_scene_id": {
+          "type": "string",
+          "description": "Scene this way leads to when used."
+        },
+        "terminal": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "This way ends the storyline."
+        },
+        "decision_choice_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Links to the branch_choices decision that drives this way, when one exists."
         }
       }
     },
@@ -591,7 +768,7 @@
       "properties": {
         "approach": {
           "type": "object",
-          "description": "Present when this choice is a way of achieving its source task's goal. Resolving it completes that quest.",
+          "description": "Legacy read-only input. Present when this choice was authored as a way of achieving its source task's goal; migrated to task.approaches on load. Never written going forward.",
           "additionalProperties": false,
           "required": [
             "visibility",
@@ -623,6 +800,10 @@
               "description": "Replaces the quest reward when the goal is achieved this way: {xp, gold, items}, and optionally reputation: [{institution, amount}] naming an institution of the library by slug or institution ID."
             }
           }
+        },
+        "approach_id": {
+          "type": "string",
+          "description": "Optional link from this decision to one way (task.approaches[].approach_id) of achieving its source task's goal."
         },
         "decision_id": {
           "type": "string"
@@ -917,7 +1098,7 @@
         },
         "task_id": {
           "type": "string",
-          "description": "The task this objective is a required step of. Objectives of one task are completed in row order."
+          "description": "The task that owns the approach this objective belongs to. Membership is authoritative only through the owning approach's objective_ids; task_id must equal the owning approach's task and is kept for runtime."
         },
         "type": {
           "type": "string",
@@ -1041,12 +1222,18 @@
         "resolved_scene_ids": {
           "type": "array",
           "uniqueItems": true,
-          "items": {"type": "string", "minLength": 1}
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "open_thread_scene_ids": {
           "type": "array",
           "uniqueItems": true,
-          "items": {"type": "string", "minLength": 1}
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "status": {
           "enum": [
@@ -1097,11 +1284,25 @@
           "description": "Scalar or nonempty scalar-list attributes added to a reused campaign actor without replacing existing values.",
           "additionalProperties": {
             "anyOf": [
-              {"type": ["string", "number", "boolean", "null"]},
+              {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
               {
                 "type": "array",
                 "minItems": 1,
-                "items": {"type": ["string", "number", "boolean", "null"]}
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
               }
             ]
           }

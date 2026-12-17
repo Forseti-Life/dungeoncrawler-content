@@ -27,33 +27,84 @@
     }
   },
   "stages": {
-    "schema": {"route": "draft_operation", "resolver": "generic"},
-    "definition_completeness": {"route": "draft_operation", "resolver": "generic"},
-    "cross_references": {"route": "canonical_definition", "resolver": "generic"},
-    "questline_progression": {"route": "draft_operation", "resolver": "generic"},
-    "narrative_analysis": {"route": "draft_operation", "resolver": "generic"},
-    "navigation_progression": {"route": "draft_operation", "resolver": "generic"},
-    "objective_control_chain": {"route": "draft_operation", "resolver": "generic"},
-    "entity_type_contracts": {"route": "canonical_definition", "resolver": "generic"},
-    "task_contracts": {"route": "draft_operation", "resolver": "generic"},
-    "objective_playability": {"route": "draft_operation", "resolver": "generic"},
-    "entity_linkage": {"route": "draft_operation", "resolver": "generic"},
-    "district_contracts": {"route": "dungeon_editor", "resolver": "generic"},
-    "authored_room_district_bindings": {"route": "dungeon_editor", "resolver": "generic"},
-    "actor_character_sheets": {"route": "actor_sheet_build", "resolver": "generic"},
-    "authored_questline_edges": {"route": "draft_operation", "resolver": "generic"}
+    "schema": {
+      "route": "draft_operation",
+      "resolver": "generic"
+    },
+    "definition_completeness": {
+      "route": "draft_operation",
+      "resolver": "generic"
+    },
+    "cross_references": {
+      "route": "canonical_definition",
+      "resolver": "generic"
+    },
+    "questline_progression": {
+      "route": "draft_operation",
+      "resolver": "generic"
+    },
+    "narrative_analysis": {
+      "route": "draft_operation",
+      "resolver": "generic"
+    },
+    "navigation_progression": {
+      "route": "draft_operation",
+      "resolver": "generic"
+    },
+    "objective_control_chain": {
+      "route": "draft_operation",
+      "resolver": "generic"
+    },
+    "entity_type_contracts": {
+      "route": "canonical_definition",
+      "resolver": "generic"
+    },
+    "task_contracts": {
+      "route": "draft_operation",
+      "resolver": "generic"
+    },
+    "objective_playability": {
+      "route": "draft_operation",
+      "resolver": "generic"
+    },
+    "entity_linkage": {
+      "route": "draft_operation",
+      "resolver": "generic"
+    },
+    "district_contracts": {
+      "route": "dungeon_editor",
+      "resolver": "generic"
+    },
+    "authored_room_district_bindings": {
+      "route": "dungeon_editor",
+      "resolver": "generic"
+    },
+    "actor_character_sheets": {
+      "route": "actor_sheet_build",
+      "resolver": "generic"
+    },
+    "authored_questline_edges": {
+      "route": "draft_operation",
+      "resolver": "generic"
+    }
   },
   "findings": {
     "storyline_entry_quest_giver_missing": {
       "resolver": "storyline_entry_quest_giver",
       "route": "draft_operation",
-      "fields": ["entry_actor_id", "role"],
+      "fields": [
+        "entry_actor_id",
+        "role"
+      ],
       "verification": "same_object"
     },
     "storyline_quest_goal_invalid": {
       "resolver": "storyline_quest_goal",
       "route": "draft_operation",
-      "fields": ["goal_text", "open_resolution", "approach"],
+      "fields": [
+        "goal",
+        "approaches"
+      ],
       "verification": "same_object"
     },
     "linked_quest_template_missing": {
@@ -68,82 +119,116 @@
       "fields": [],
       "verification": "selected_code"
     },
-    "choice_approach_rewards_invalid": {
+    "approach_rewards_invalid": {
       "resolver": "storyline_choice_reward",
       "route": "draft_operation",
-      "fields": ["approach"],
+      "fields": [
+        "approach"
+      ],
       "verification": "same_object"
     },
     "DCV_OBJ_PLAYABILITY_MISSING_TARGET_LABEL": {
       "resolver": "storyline_quest_objective",
       "route": "draft_operation",
-      "fields": ["target_label", "target_aliases"],
+      "fields": [
+        "target_label",
+        "target_aliases"
+      ],
       "verification": "same_object"
     },
     "DCV_OBJ_PLAYABILITY_MISSING_TARGET_ALIASES": {
       "resolver": "storyline_quest_objective",
       "route": "draft_operation",
-      "fields": ["target_label", "target_aliases"],
+      "fields": [
+        "target_label",
+        "target_aliases"
+      ],
       "verification": "same_object"
     },
     "DCV_OBJ_PLAYABILITY_MISSING_WAYFINDING_HINT": {
       "resolver": "storyline_quest_objective",
       "route": "draft_operation",
-      "fields": ["wayfinding_hint"],
+      "fields": [
+        "wayfinding_hint"
+      ],
       "verification": "same_object"
     },
     "DCV_OBJ_PLAYABILITY_MISSING_ACTION_ANCHOR": {
       "resolver": "storyline_quest_objective",
       "route": "draft_operation",
-      "fields": ["target", "location", "destination"],
+      "fields": [
+        "target",
+        "location",
+        "destination"
+      ],
       "verification": "selected_code"
     },
     "DCV_OBJECTIVE_TYPE_FIELD_CONFLICT": {
       "resolver": "storyline_quest_objective",
       "route": "draft_operation",
-      "fields": ["target", "item", "location", "destination", "required"],
+      "fields": [
+        "target",
+        "item",
+        "location",
+        "destination",
+        "required"
+      ],
       "verification": "same_object"
     },
     "DCV_OBJECTIVE_NONCOUNT_REQUIRED": {
       "resolver": "storyline_quest_objective",
       "route": "draft_operation",
-      "fields": ["required"],
+      "fields": [
+        "required"
+      ],
       "verification": "same_object"
     },
     "DCV_STORYLINE_PRIMARY_CHAPTER_MISMATCH": {
       "resolver": "storyline_chapter_reference",
       "route": "draft_operation",
-      "fields": ["chapter_id"],
+      "fields": [
+        "chapter_id"
+      ],
       "verification": "same_object"
     },
     "DCV_STORYLINE_CONTACT_CHAPTER_UNKNOWN": {
       "resolver": "storyline_chapter_reference",
       "route": "draft_operation",
-      "fields": ["chapter_id"],
+      "fields": [
+        "chapter_id"
+      ],
       "verification": "same_object"
     },
     "DCV_STORYLINE_ASSET_CHAPTER_UNKNOWN": {
       "resolver": "storyline_chapter_reference",
       "route": "draft_operation",
-      "fields": ["chapter_id"],
+      "fields": [
+        "chapter_id"
+      ],
       "verification": "same_object"
     },
     "DCV_STORYLINE_ENTRY_CHAPTER_UNKNOWN": {
       "resolver": "storyline_chapter_reference",
       "route": "draft_operation",
-      "fields": ["chapter_id"],
+      "fields": [
+        "chapter_id"
+      ],
       "verification": "same_object"
     },
     "DCV_STORYLINE_ENTRY_SCENE_CHAPTER_MISMATCH": {
       "resolver": "storyline_chapter_reference",
       "route": "draft_operation",
-      "fields": ["chapter_id"],
+      "fields": [
+        "chapter_id"
+      ],
       "verification": "same_object"
     },
     "DCV_STORYLINE_ENTRY_LOCATION_CHAPTER_MISMATCH": {
       "resolver": "storyline_chapter_reference",
       "route": "draft_operation",
-      "fields": ["chapter_id"],
+      "fields": [
+        "chapter_id"
+      ],
       "verification": "same_object"
     },
     "DCV_CANONICAL_ROOM_MISSING": {
@@ -179,19 +264,25 @@
     "DCV_ACTOR_RUNTIME_MATERIALIZATION_MISSING_ACTOR": {
       "resolver": "storyline_actor_materialization",
       "route": "draft_operation",
-      "fields": ["actor_id"],
+      "fields": [
+        "actor_id"
+      ],
       "verification": "same_object"
     },
     "DCV_ACTOR_RUNTIME_MATERIALIZATION_MISSING_LOCATION": {
       "resolver": "storyline_actor_materialization",
       "route": "draft_operation",
-      "fields": ["location_id"],
+      "fields": [
+        "location_id"
+      ],
       "verification": "same_object"
     },
     "DCV_ACTOR_RUNTIME_MATERIALIZATION_LOCATION_UNANCHORED": {
       "resolver": "storyline_actor_materialization",
       "route": "draft_operation",
-      "fields": ["location_id"],
+      "fields": [
+        "location_id"
+      ],
       "verification": "same_object"
     },
     "actor_sheet_missing": {
@@ -203,25 +294,55 @@
     "DCV_STORYLINE_ENTRY_BROKER_REQUIRED": {
       "resolver": "storyline_entry_broker",
       "route": "draft_operation",
-      "fields": ["entry_broker_id", "entry_introduction_path"],
+      "fields": [
+        "entry_broker_id",
+        "entry_introduction_path"
+      ],
       "verification": "same_object"
     },
     "DCV_STORYLINE_ENTRY_BROKER_UNKNOWN": {
       "resolver": "storyline_entry_broker",
       "route": "draft_operation",
-      "fields": ["entry_broker_id", "entry_introduction_path"],
+      "fields": [
+        "entry_broker_id",
+        "entry_introduction_path"
+      ],
       "verification": "same_object"
     },
     "DCV_STORYLINE_ENTRY_BROKER_ROLE": {
       "resolver": "storyline_entry_broker",
       "route": "draft_operation",
-      "fields": ["entry_broker_id"],
+      "fields": [
+        "entry_broker_id"
+      ],
       "verification": "same_object"
     },
     "actor_home_missing": {
       "resolver": "storyline_actor_home",
       "route": "draft_operation",
-      "fields": ["affiliations"],
+      "fields": [
+        "affiliations"
+      ],
+      "verification": "same_object"
+    },
+    "choice_trigger_source_missing": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "task_id",
+        "task_approach_id",
+        "branch_choice_id"
+      ],
+      "verification": "same_object"
+    },
+    "choice_clone_signature_risk": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "task_id",
+        "approach_id",
+        "label"
+      ],
       "verification": "same_object"
     }
   },

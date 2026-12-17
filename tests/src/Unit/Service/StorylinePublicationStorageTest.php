@@ -988,7 +988,7 @@ final class StorylinePublicationStorageTest extends UnitTestCase {
     $base = [
       'template_id' => 'story', 'version' => '1',
       'questline' => ['quest_nodes' => [['quest_id' => 'bell', 'goal' => 'Find the bell']]],
-      'metadata' => ['storyline_builder' => ['objective_completion_criteria' => [
+      'metadata' => ['storyline_builder' => ['objectives' => [
         ['task_id' => 'bell', 'objective_id' => 'one', 'description' => 'Find it'],
         ['task_id' => 'other', 'objective_id' => 'other-objective'],
       ]]],
@@ -996,8 +996,8 @@ final class StorylinePublicationStorageTest extends UnitTestCase {
     $next = $base;
     $next['version'] = '2';
     $next['questline']['quest_nodes'][0]['goal'] = 'Ring the bell';
-    $next['metadata']['storyline_builder']['objective_completion_criteria'][0]['description'] = 'Ring it';
-    $next['metadata']['storyline_builder']['objective_completion_criteria'][] = ['task_id' => 'bell', 'objective_id' => 'two'];
+    $next['metadata']['storyline_builder']['objectives'][0]['description'] = 'Ring it';
+    $next['metadata']['storyline_builder']['objectives'][] = ['task_id' => 'bell', 'objective_id' => 'two'];
     $storage->recordPublished('story', $base);
     $storage->recordPublished('story', $next);
     $empty = $next;

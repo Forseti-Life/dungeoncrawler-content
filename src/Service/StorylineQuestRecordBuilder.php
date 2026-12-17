@@ -195,6 +195,41 @@ final class StorylineQuestRecordBuilder {
   }
 
   /**
+   * The canonical quest template ID one draft task is published under.
+   *
+   * Derived from the storyline template ID and the raw draft task identity,
+   * never from display text. The hash suffix keeps IDs unique across
+   * storylines even when sanitization or truncation would collide.
+   */
+  public static function scopedQuestId(string $storyline_id, string $task_id): string {
+    $storyline_id = trim($storyline_id);
+    $task_id = trim($task_id);
+    if ($storyline_id === '' || $task_id === '') {
+      throw new \InvalidArgumentException('storyline_quest_record_identity_required');
+    }
+    $storyline_part = self::sanitizeIdentityPart($storyline_id);
+    $task_part = self::sanitizeIdentityPart($task_id);
+    $base = ($storyline_part === '' ? 'storyline' : $storyline_part)
+      . '-'
+      . ($task_part === '' ? 'quest' : $task_part);
+    $hash = substr(hash('sha256', $storyline_id . "\0" . $task_id), 0, 8);
+    $max_base = 100 - 1 - strlen($hash);
+    if (strlen($base) > $max_base) {
+      $base = rtrim(substr($base, 0, $max_base), '-');
+      if ($base === '') {
+        $base = 'quest';
+      }
+    }
+    return $base . '-' . $hash;
+  }
+
+  private static function sanitizeIdentityPart(string $value): string {
+    $value = strtolower(trim($value));
+    $value = preg_replace('/[^a-z0-9]+/', '-', $value) ?? '-';
+    return trim($value, '-');
+  }
+
+  /**
    * The quest record one task is published as.
    *
    * @param array $task
@@ -214,7 +249,9 @@ final class StorylineQuestRecordBuilder {
     if ($task_rows === []) {
       throw new \DomainException('storyline_quest_record_objective_required:' . $task_id);
     }
-    $goal = trim((string) ($task['goal_text'] ?? ''));
+    $goal = trim((string) (is_array($task['goal'] ?? NULL)
+      ? ($task['goal']['text'] ?? '')
+      : ($task['goal_text'] ?? '')));
     $name = $goal !== '' ? $goal : ucfirst(trim(str_replace(['-', '_'], ' ', $task_id)));
     $description = $goal !== ''
       ? $goal
@@ -243,7 +280,7 @@ final class StorylineQuestRecordBuilder {
     $entry_location_id = trim((string) ($payload['entry_location_id'] ?? ''));
 
     return [
-      'template_id' => $task_id,
+      'template_id' => self::scopedQuestId($storyline_id, $task_id),
       'version' => '1.0.0',
       'name' => mb_substr($name, 0, 255),
       'description' => $description,

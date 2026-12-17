@@ -51,7 +51,7 @@ final class LoadExistingQuestsTool implements EditorGmToolInterface {
     }
     $rows_per_task = array_count_values(array_filter(array_map(
       static fn(mixed $row): string => is_array($row) ? trim((string) ($row['task_id'] ?? '')) : '',
-      (array) ($flow['objective_completion_criteria'] ?? []),
+      (array) ($flow['objectives'] ?? []),
     )));
     $described = $this->quests->describeQuests($wanted !== '' ? [$wanted] : $task_ids, $version);
     $quests = $described['quests'];

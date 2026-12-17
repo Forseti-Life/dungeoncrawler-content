@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Tests\dungeoncrawler_content\Support\ObjectiveTypeTestFactory;
 use Drupal\Core\Database\Connection;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
@@ -40,7 +41,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $logger_factory,
       $this->createMock(NumberGenerationService::class),
       $this->createMock(StateValidationService::class),
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
     ) extends QuestGeneratorService {
       public function generateAndNormalize(array $objective): array {
         return $this->normalizeQuestObjective($this->generateObjectiveNode($objective, ['contact' => 'guide'], []));
@@ -184,7 +185,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $logger_factory,
       $this->createMock(NumberGenerationService::class),
       $state_validation,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       NULL, NULL, NULL, NULL, NULL, $quest_templates,
     );
   }
@@ -331,7 +332,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $logger_factory,
       $this->createMock(NumberGenerationService::class),
       $state_validation,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       NULL, NULL, NULL, NULL, NULL, $authority,
     );
     $quest_pin = $authority->describeStorylineQuestSource('quest', '1.0.0');
@@ -968,7 +969,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
     $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
     $service = new QuestGeneratorService(
       $db, $logger_factory, $this->createMock(NumberGenerationService::class),
-      $this->createMock(StateValidationService::class), new ObjectiveTypeService(),
+      $this->createMock(StateValidationService::class), ObjectiveTypeTestFactory::service(),
       NULL, NULL, NULL, NULL, NULL, new CanonicalQuestTemplateService($db),
     );
     $previous_container = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
@@ -1038,7 +1039,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
     $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
     $validation = $this->createMock(StateValidationService::class);
     $validation->method('validateObjectiveTypeOptions')->willReturn(['valid' => TRUE]);
-    $objective_types = new class extends ObjectiveTypeService {
+    $objective_types = new class(ObjectiveTypeTestFactory::catalog()) extends ObjectiveTypeService {
 
       /**
        * Simulates the registry changing after capture.
@@ -1162,7 +1163,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $logger_factory,
       $number_generation,
       $state_validation,
-      new \Drupal\dungeoncrawler_content\Service\ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
     ) extends QuestGeneratorService {
       public function exposedGenerateObjectiveNode(array $objective_schema, array $variables = [], array $context = []): array {
         return $this->generateObjectiveNode($objective_schema, $variables, $context);
@@ -1220,7 +1221,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $logger_factory,
       $this->createMock(NumberGenerationService::class),
       $state_validation,
-      new ObjectiveTypeService()
+      ObjectiveTypeTestFactory::service()
     ) extends QuestGeneratorService {
       public function exposedGenerateObjectiveNode(array $objective_schema, array $variables = [], array $context = []): array {
         return $this->generateObjectiveNode($objective_schema, $variables, $context);
@@ -1460,7 +1461,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $logger_factory,
       $this->createMock(NumberGenerationService::class),
       $state_validation,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
     ) extends QuestGeneratorService {
       protected function resolveObjectiveReferenceLabel(array $quest_row, string $value, ?array $reference_labels = NULL): string {
         return match ($value) {
@@ -1511,7 +1512,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $logger_factory,
       $this->createMock(NumberGenerationService::class),
       $state_validation,
-      new ObjectiveTypeService()
+      ObjectiveTypeTestFactory::service()
     ) extends QuestGeneratorService {
       protected function loadCanonicalObjectiveMapForTemplate(?string $template_id, ?string $version = NULL): array {
         if ($template_id !== 'ltba-clear-the-tomb') {

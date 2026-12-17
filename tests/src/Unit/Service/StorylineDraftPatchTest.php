@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Tests\dungeoncrawler_content\Support\ObjectiveTypeTestFactory;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\SelectInterface;
@@ -390,7 +391,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'district_room_validation' => [
         'errors' => ['District "new-district" is not validation-clean.'],
       ],
-    ]);
+    ], '');
 
     $this->assertSame([[
       'entity_type' => 'item',
@@ -437,6 +438,84 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertContains('Every item is created canonically and attached', $state['missing_content']);
     $this->assertSame(50, $state['hierarchy']['group_completion_percent']['items']);
     $this->assertFalse($state['hierarchy']['items'][0]['valid']);
+  }
+
+  public function testHierarchyRecordsTaskDependenciesOnPendingItems(): void {
+    $item_id = 'draft-1-item-rocks';
+    [$service] = $this->fixture(static function (array $draft) use ($item_id): array {
+      $draft['payload']['objects']['actors']['generation_specs'] = [];
+      $draft['payload']['objects']['actors']['relationships'] = [];
+      $draft['payload']['objects']['items']['generation_specs'] = [[
+        'item_id' => $item_id,
+        'purpose' => 'A collectible rock. The quest requires 7.',
+        'quest_id' => 'task-rocks',
+      ]];
+      $draft['payload']['process_flow']['tasks'] = [[
+        'task_id' => 'task-rocks',
+        'status' => 'available',
+        'goal_text' => 'Collect all 7 rocks',
+      ]];
+      $draft['payload']['process_flow']['objectives'] = [[
+        'objective_id' => 'objective-collect-rocks',
+        'task_id' => 'task-rocks',
+        'type' => 'collect',
+        'item' => $item_id,
+        'required' => '7',
+        'description' => 'Collect all 7 rocks',
+      ]];
+      return $draft;
+    });
+    $state = $service->summarizeDraftState($service->getDraft('draft-1'), [
+      'valid' => FALSE,
+      'profile' => 'editing',
+      'error_count' => 0,
+      'warning_count' => 0,
+      'pending_publication' => [[
+        'entity_type' => 'item',
+        'entity_id' => $item_id,
+        'message' => 'A collectible rock. The quest requires 7 (item) is authored and pending canonical publication.',
+      ]],
+      'stages' => [],
+      'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
+    ]);
+    $row = $state['hierarchy']['items'][0];
+    $this->assertTrue($row['pending_publication']);
+    $this->assertTrue($row['dependent']);
+    $this->assertSame(7, $row['required_count']);
+    $this->assertSame('task-rocks', $row['quest_id']);
+    $this->assertSame('A collectible rock. The quest requires 7.', $row['purpose']);
+    $required_by = array_column($row['required_by'], NULL, 'source');
+    $this->assertSame($item_id, $required_by['objective']['item'] ?? NULL);
+    $this->assertSame('task-rocks', $required_by['objective']['task_id']);
+    $this->assertSame('objective-collect-rocks', $required_by['objective']['objective_id']);
+    $this->assertSame('7', $required_by['objective']['required']);
+    $this->assertSame('task-rocks', $required_by['quest']['task_id']);
+  }
+
+  public function testHierarchyMarksIndependentPendingItemAsNotDependent(): void {
+    $item_id = 'draft-1-item-trinket';
+    [$service] = $this->fixture(static function (array $draft) use ($item_id): array {
+      $draft['payload']['objects']['actors']['generation_specs'] = [];
+      $draft['payload']['objects']['actors']['relationships'] = [];
+      $draft['payload']['objects']['items']['generation_specs'] = [[
+        'item_id' => $item_id,
+        'purpose' => 'A flavour trinket.',
+      ]];
+      return $draft;
+    });
+    $state = $service->summarizeDraftState($service->getDraft('draft-1'), [
+      'valid' => FALSE,
+      'profile' => 'editing',
+      'error_count' => 0,
+      'warning_count' => 0,
+      'pending_publication' => [],
+      'stages' => [],
+      'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
+    ]);
+    $row = $state['hierarchy']['items'][0];
+    $this->assertFalse($row['dependent']);
+    $this->assertSame([], $row['required_by']);
+    $this->assertSame(0, $row['required_count']);
   }
 
   public function testStageFiveIgnoresPendingItemHierarchyAverage(): void {
@@ -530,6 +609,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $service = (new \ReflectionClass(StorylineAuthoringDraftService::class))->newInstanceWithoutConstructor();
     $questline = $method->invoke(
       $service,
+      'story',
       [[
         'task_id' => 'available',
         'chapter_id' => 'chapter',
@@ -773,7 +853,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'metadata' => [],
     ]);
 
-    $this->assertSame([], $payload['process_flow']['objective_completion_criteria']);
+    $this->assertSame([], $payload['process_flow']['objectives']);
   }
 
   /**
@@ -840,7 +920,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
         ['room_id' => 'shared-hall', 'dungeon_id' => 'town', 'scene_id' => 'later'],
       ];
       $draft['payload']['objects']['actors']['generation_specs'][0]['location_id'] = 'shared-hall';
-      $draft['payload']['process_flow']['objective_completion_criteria'][] = [
+      $draft['payload']['process_flow']['objectives'][] = [
         'objective_id' => 'escort', 'description' => 'Reach staging.', 'location' => 'staging',
       ];
       return $draft;
@@ -855,7 +935,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame($draft['payload']['process_flow']['journal_entries'][1], $payload['process_flow']['journal_entries'][1]);
     $this->assertSame(['briefing', '', '', 'later'], array_column($payload['objects']['rooms']['generation_specs'], 'scene_id'));
     $this->assertSame($draft['payload']['objects']['actors'], $payload['objects']['actors']);
-    $this->assertSame($draft['payload']['process_flow']['objective_completion_criteria'], $payload['process_flow']['objective_completion_criteria']);
+    $this->assertSame($draft['payload']['process_flow']['objectives'], $payload['process_flow']['objectives']);
     $this->assertSame('apply_storyline_draft_operations', $plan['proposed_execution']['tool_name']);
     $this->assertSame(12, $plan['proposed_execution']['arguments']['expected_revision']);
   }
@@ -1075,7 +1155,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'process_flow' => [
         'journal_entries' => [['scene_id' => 'scene-hall', 'title' => 'The Hall', 'summary' => 'The chieftain holds court.']],
         'tasks' => [['task_id' => 't1', 'scene_id' => 'scene-hall', 'goal_text' => 'Win the chieftain over.']],
-        'objective_completion_criteria' => [['objective_id' => 'o1', 'location' => 'clan-hall', 'description' => 'Reach the hall.']],
+        'objectives' => [['objective_id' => 'o1', 'location' => 'clan-hall', 'description' => 'Reach the hall.']],
       ],
       'objects' => [
         'dungeons' => ['generation_specs' => [['dungeon_id' => 'clan-town', 'purpose' => 'The clan\'s home.', 'entrance_room' => 'clan-hall']]],
@@ -1522,7 +1602,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $method = new \ReflectionMethod($service, 'buildQuestlineFromTaskRows');
     $method->setAccessible(TRUE);
 
-    $questline = $method->invoke($service, [
+    $questline = $method->invoke($service, 'original-story', [
       [
         'task_id' => 'a',
         'chapter_id' => 'chapter-1',
@@ -1541,15 +1621,16 @@ class StorylineDraftPatchTest extends UnitTestCase {
         'scene_id' => 'scene-1',
       ],
     ], []);
+    $id = static fn(string $raw): string => StorylineQuestRecordBuilder::scopedQuestId('original-story', $raw);
 
     $nodes = [];
     foreach ($questline['quest_nodes'] as $node) {
       $nodes[$node['quest_id']] = $node;
     }
-    $this->assertSame(['a'], $nodes['b']['unlocks_after']);
-    $this->assertSame(['c'], $nodes['b']['unlocks_to']);
-    $this->assertSame('complete_previous_quest', $nodes['b']['unlock_condition']);
-    $this->assertSame([], $nodes['a']['unlocks_after']);
+    $this->assertSame([$id('a')], $nodes[$id('b')]['unlocks_after']);
+    $this->assertSame([$id('c')], $nodes[$id('b')]['unlocks_to']);
+    $this->assertSame('complete_previous_quest', $nodes[$id('b')]['unlock_condition']);
+    $this->assertSame([], $nodes[$id('a')]['unlocks_after']);
   }
 
   /**
@@ -1614,44 +1695,44 @@ class StorylineDraftPatchTest extends UnitTestCase {
    */
   public function testChoiceApproachRewardFindingCanBeRepaired(): void {
     [$service, $draft] = $this->fixture(static function (array $draft): array {
-      $draft['payload']['process_flow']['tasks'] = [['task_id' => 'task', 'chapter_id' => 'chapter', 'scene_id' => 'scene']];
-      $draft['payload']['process_flow']['branch_choices'] = [
-        [
-          'decision_id' => 'decision',
-          'choice_id' => 'negotiate',
-          'source_task_id' => 'task',
+      $draft['payload']['process_flow']['tasks'] = [[
+        'task_id' => 'task',
+        'chapter_id' => 'chapter',
+        'scene_id' => 'scene',
+        'goal' => ['goal_id' => 'goal-task', 'text' => 'Negotiate peace', 'completion' => 'any_approach'],
+        'approaches' => [[
+          'approach_id' => 'negotiate',
           'label' => 'Negotiate',
-          'trigger' => ['type' => 'gm_decision', 'condition' => 'The parties agree.', 'source_id' => 'task'],
-          'effects' => ['summary' => 'Peace follows.', 'actors' => [], 'environment' => [], 'storyline' => []],
-          'terminal' => TRUE,
-          'approach' => [
-            'visibility' => 'known',
-            'outcome_label' => 'Resolved',
-            'objective_ids' => [],
-            'rewards' => ['gold' => 3, 'items' => []],
-          ],
-        ],
-      ];
+          'visibility' => 'known',
+          'outcome_label' => 'Resolved',
+          'objective_ids' => [],
+          'rewards' => ['gold' => 3, 'items' => []],
+        ]],
+      ]];
       return $draft;
     });
     $payload = $draft['payload'];
     $find = new \ReflectionMethod($service, 'authoredChoiceFindings');
     $findings = $find->invoke($service, $payload);
-    $this->assertSame(['choice_approach_rewards_invalid'], array_column($findings, 'code'));
-    $this->assertSame('negotiate', $findings[0]['choice_id']);
+    $this->assertSame('approach_rewards_invalid', $findings[0]['code']);
+    $this->assertSame('negotiate', $findings[0]['approach_id']);
     $this->assertStringContainsString('missing required key "xp"', $findings[0]['message']);
 
-    $approach = $payload['process_flow']['branch_choices'][0]['approach'];
+    $approach = $payload['process_flow']['tasks'][0]['approaches'][0];
     $approach['rewards']['xp'] = 5;
     $operation = [
       'type' => 'patch',
-      'path' => '/process_flow/branch_choices',
-      'match' => ['fields' => ['decision_id' => 'decision', 'choice_id' => 'negotiate']],
-      'value' => ['approach' => $approach],
+      'path' => '/process_flow/tasks',
+      'match' => ['fields' => ['task_id' => 'task']],
+      'value' => ['approaches' => [$approach]],
     ];
     $plan = $service->planDraftOperations('draft-1', 12, [$operation]);
-    $this->assertSame([], $find->invoke($service, $plan['payload']));
-    $this->assertSame('known', $plan['payload']['process_flow']['branch_choices'][0]['approach']['visibility']);
+    $errors = array_values(array_filter(
+      $find->invoke($service, $plan['payload']),
+      static fn(array $finding): bool => ($finding['severity'] ?? '') === 'error',
+    ));
+    $this->assertSame([], $errors);
+    $this->assertSame('known', $plan['payload']['process_flow']['tasks'][0]['approaches'][0]['visibility']);
   }
 
   /**
@@ -1666,13 +1747,14 @@ class StorylineDraftPatchTest extends UnitTestCase {
       ['task_id' => 'kin'],
       ['task_id' => 'wolf'],
     ];
-    $nodes = array_column($method->invoke($service, $tasks, [])['quest_nodes'], NULL, 'quest_id');
-    $this->assertSame(['caves', 'kin'], $nodes['wolf']['unlocks_after']);
-    $this->assertSame('any', $nodes['wolf']['prerequisite_mode']);
+    $id = static fn(string $raw): string => StorylineQuestRecordBuilder::scopedQuestId('original-story', $raw);
+    $nodes = array_column($method->invoke($service, 'original-story', $tasks, [])['quest_nodes'], NULL, 'quest_id');
+    $this->assertSame([$id('caves'), $id('kin')], $nodes[$id('wolf')]['unlocks_after']);
+    $this->assertSame('any', $nodes[$id('wolf')]['prerequisite_mode']);
 
     $tasks[2]['prerequisite_mode'] = 'all';
-    $nodes = array_column($method->invoke($service, $tasks, [])['quest_nodes'], NULL, 'quest_id');
-    $this->assertSame('all', $nodes['wolf']['prerequisite_mode']);
+    $nodes = array_column($method->invoke($service, 'original-story', $tasks, [])['quest_nodes'], NULL, 'quest_id');
+    $this->assertSame('all', $nodes[$id('wolf')]['prerequisite_mode']);
   }
 
   /**
@@ -1684,7 +1766,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $method->setAccessible(TRUE);
     $payload = ['process_flow' => [
       'tasks' => [['task_id' => 'road'], ['task_id' => 'arrive'], ['task_id' => 'report']],
-      'objective_completion_criteria' => [
+      'objectives' => [
         ['objective_id' => 'o1', 'task_id' => 'road', 'type' => 'escort'],
         ['objective_id' => 'o2', 'task_id' => 'report', 'type' => 'escort'],
       ],
@@ -1715,17 +1797,19 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'effects' => ['summary' => 's', 'actors' => [], 'environment' => [], 'storyline' => []],
       'target_task_id' => $target, 'target_scene_id' => $target === '' ? '' : 'scene-1', 'terminal' => $target === '',
     ];
-    $questline = $method->invoke($service, [
+    $questline = $method->invoke($service, 'original-story', [
       ['task_id' => 'a', 'chapter_id' => 'c', 'scene_id' => 'scene-1'],
       ['task_id' => 'b', 'chapter_id' => 'c', 'scene_id' => 'scene-1'],
       ['task_id' => 'debrief', 'chapter_id' => 'c', 'scene_id' => 'scene-1'],
     ], [$choice('clan-lost', '', 'debrief')]);
+    $id = static fn(string $raw): string => StorylineQuestRecordBuilder::scopedQuestId('original-story', $raw);
     $nodes = array_column($questline['quest_nodes'], NULL, 'quest_id');
 
     $this->assertSame(['clan-lost'], array_column($questline['storyline_choices'], 'choice_id'));
-    $this->assertSame([], $nodes['a']['choices']);
-    $this->assertSame(['b'], $nodes['a']['unlocks_to'], 'The task keeps its normal continuation.');
-    $this->assertArrayNotHasKey('storyline_choices', $method->invoke($service, [['task_id' => 'a']], []));
+    $this->assertSame($id('debrief'), $questline['storyline_choices'][0]['target_quest_id']);
+    $this->assertSame([], $nodes[$id('a')]['choices']);
+    $this->assertSame([$id('b')], $nodes[$id('a')]['unlocks_to'], 'The task keeps its normal continuation.');
+    $this->assertArrayNotHasKey('storyline_choices', $method->invoke($service, 'original-story', [['task_id' => 'a']], []));
   }
 
   /**
@@ -2309,7 +2393,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       $this->createMock(TimeInterface::class),
       NULL,
       $quest_templates,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
     );
     $publish = new \ReflectionMethod($service, 'publishTaskQuestRecords');
     $publish->setAccessible(TRUE);
@@ -2319,11 +2403,14 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ];
     $payload = ['process_flow' => [
       'tasks' => [['task_id' => 'report-in', 'chapter_id' => 'c', 'scene_id' => 's'], ['task_id' => 'debrief', 'chapter_id' => 'c', 'scene_id' => 's']],
-      'objective_completion_criteria' => [$row('tell', 'report-in'), $row('listen', 'debrief'), $row('answer', 'debrief')],
+      'objectives' => [$row('tell', 'report-in'), $row('listen', 'debrief'), $row('answer', 'debrief')],
     ]];
     $receipts = $publish->invoke($service, $payload, 'the-clans-blight');
 
-    $this->assertSame(['report-in', 'debrief'], array_column($receipts, 'template_id'));
+    $this->assertSame([
+      StorylineQuestRecordBuilder::scopedQuestId('the-clans-blight', 'report-in'),
+      StorylineQuestRecordBuilder::scopedQuestId('the-clans-blight', 'debrief'),
+    ], array_column($receipts, 'template_id'));
     $this->assertSame(['tell'], array_column($written[0]['objectives_schema'][0]['objectives'], 'objective_id'));
     $this->assertSame(['listen', 'answer'], array_column($written[1]['objectives_schema'][0]['objectives'], 'objective_id'));
     $this->assertSame('the-clans-blight', $written[1]['storyline_template_id']);
@@ -2337,10 +2424,14 @@ class StorylineDraftPatchTest extends UnitTestCase {
 
   public function testPublicationPersistsQuestSourceCapturesAndReplaysLegacyReceipts(): void {
     [$service, $database] = $this->publicationReceiptFixture([
-      'template_id' => 'report-in', 'version' => '1.0.0', 'source_hash' => str_repeat('a', 64), 'created' => TRUE,
+      'template_id' => StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in'),
+      'version' => '1.0.0', 'source_hash' => str_repeat('a', 64), 'created' => TRUE,
     ]);
     $result = $service->publishDraft('draft-1', 1);
-    $captures = [['quest_id' => 'report-in', 'version' => '1.0.0']];
+    $captures = [[
+      'quest_id' => StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in'),
+      'version' => '1.0.0',
+    ]];
     $this->assertSame($captures, $result['publication_receipt']['quest_source_captures']);
     $this->assertSame($captures, $result['template']['template_data']['metadata']['quest_source_captures']);
     $saved = json_decode($database->query('SELECT publication_receipt FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
@@ -2359,9 +2450,9 @@ class StorylineDraftPatchTest extends UnitTestCase {
 
   public function testPublicationRollsBackWhenQuestSourceReceiptIsIncomplete(): void {
     foreach ([
-      ['template_id' => 'report-in', 'created' => TRUE],
-      ['template_id' => 'other-quest', 'version' => '1.0.0', 'source_hash' => str_repeat('a', 64), 'created' => TRUE],
-      ['template_id' => 'report-in', 'version' => '2.0.0', 'source_hash' => str_repeat('a', 64), 'created' => TRUE],
+      ['template_id' => StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in'), 'created' => TRUE],
+      ['template_id' => StorylineQuestRecordBuilder::scopedQuestId('story', 'other-quest'), 'version' => '1.0.0', 'source_hash' => str_repeat('a', 64), 'created' => TRUE],
+      ['template_id' => StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in'), 'version' => '2.0.0', 'source_hash' => str_repeat('a', 64), 'created' => TRUE],
     ] as $receipt) {
       [$service, $database] = $this->publicationReceiptFixture($receipt);
       try {
@@ -2378,6 +2469,34 @@ class StorylineDraftPatchTest extends UnitTestCase {
     }
   }
 
+  public function testStandaloneQuestPublishRollsBackEarlierWrittenQuestRows(): void {
+    [$service, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $payload->payload['process_flow']['tasks'][] = [
+      'task_id' => 'invalid-task', 'goal_text' => 'Invalid objective',
+    ];
+    $payload->payload['process_flow']['objectives'][] = [
+      'task_id' => 'invalid-task', 'objective_id' => 'bad-objective', 'type' => 'dance',
+      'target' => 'floor', 'description' => 'Dance.', 'next_step' => 'Dance.',
+    ];
+    try {
+      $service->publishDraftQuestTemplates('draft-1', 1, ['report-in', 'invalid-task']);
+      $this->fail('Expected invalid objective to abort standalone quest publication.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertStringStartsWith(
+        'storyline_publication_quest_objective_invalid:invalid-task:',
+        $exception->getMessage(),
+      );
+    }
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_storyline_versions}')->fetchField());
+    $row = $database->query('SELECT status, publication_receipt FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchAssoc();
+    $this->assertSame('editing', $row['status']);
+    $this->assertNull($row['publication_receipt']);
+  }
+
   public function testPublicationCapturesRealTransactionalQuestSource(): void {
     [$service, $database] = $this->publicationReceiptFixture([], TRUE);
     $result = $service->publishDraft('draft-1', 1);
@@ -2392,10 +2511,28 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $quest_authority = new CanonicalQuestTemplateService($database);
     $quest = $quest_authority->requirePublishedQuestTemplateRow($capture['quest_id'], $capture['version']);
     $this->assertSame('story', $quest['storyline_template_id']);
-    $this->assertSame('report-in', $quest['template_id']);
+    $this->assertSame(StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in'), $quest['template_id']);
     $database->delete('dc_canonical_quests')->execute();
     $this->assertSame($quest, $quest_authority->requirePublishedQuestTemplateRow($capture['quest_id'], $capture['version']));
     $this->assertSame($receipt, $service->publishDraft('draft-1', 1)['publication_receipt']);
+  }
+
+  public function testPublicationRejectsProjectedQuestObjectiveViolations(): void {
+    [$service, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $payload->payload['process_flow']['objectives'][0]['type'] = 'dance';
+    try {
+      $service->publishDraft('draft-1', 1);
+      $this->fail('Expected projected quest objective validation to reject publication.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertStringStartsWith('storyline_publication_quest_objective_invalid:report-in:', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_storyline_versions}')->fetchField());
+    $status = $database->query('SELECT status FROM {dungeoncrawler_content_storyline_authoring_drafts} WHERE draft_id = :id', [':id' => 'draft-1'])->fetchField();
+    $this->assertSame('editing', $status);
   }
 
   public function testPublicationCapturesActorVersionInTheSameTransaction(): void {
@@ -2439,6 +2576,13 @@ class StorylineDraftPatchTest extends UnitTestCase {
         }
         $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_actor_publications}')->fetchField());
         $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_item_publications}')->fetchField());
+        $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+        $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+        $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+        $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_storyline_versions}')->fetchField());
+        $draft_row = $database->query('SELECT status, publication_receipt FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchAssoc();
+        $this->assertSame('editing', $draft_row['status']);
+        $this->assertNull($draft_row['publication_receipt']);
         continue;
       }
       $result = $service->publishDraft('draft-1', 1);
@@ -2451,6 +2595,177 @@ class StorylineDraftPatchTest extends UnitTestCase {
       $stored = (new \Drupal\dungeoncrawler_content\Service\Actor\CanonicalActorVersionStorage($database))->load('guide', '1.0.0');
       $this->assertSame('Original', json_decode($stored['character_data'], TRUE)['backstory']);
     }
+  }
+
+  /**
+   * Unchanged quest content reuses the latest publication; changed content
+   * publishes the next patch without modifying published rows.
+   */
+  public function testQuestPublicationReusesUnchangedSourceAndPatchesChanges(): void {
+    [, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $authority = new CanonicalQuestTemplateService($database);
+    $builder = new StorylineQuestRecordBuilder(ObjectiveTypeTestFactory::service());
+    $task = $payload->payload['process_flow']['tasks'][0];
+    $objectives = $payload->payload['process_flow']['objectives'];
+    $record = $builder->questRecord($task, $objectives, $payload->payload, 'story');
+    $publish = function (array $record) use ($authority, $database): array {
+      $transaction = $database->startTransaction();
+      try {
+        $saved = $authority->saveStorylineQuestRecord($record);
+        $published = $authority->publishStorylineQuestVersion(
+          $record['template_id'], $saved['version'], 'story',
+        );
+        unset($transaction);
+        return [$saved, $published];
+      }
+      catch (\Throwable $exception) {
+        $transaction->rollBack();
+        throw $exception;
+      }
+    };
+
+    [$first_saved, $first] = $publish($record);
+    $this->assertTrue($first_saved['created']);
+    $this->assertSame('1.0.1', $first['version']);
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+
+    [$second_saved, $second] = $publish($record);
+    $this->assertFalse($second_saved['created']);
+    $this->assertSame($first, $second);
+    [$third_saved, $third] = $publish($record);
+    $this->assertFalse($third_saved['created']);
+    $this->assertSame($first, $third);
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+
+    $changed = $record;
+    $changed['name'] = 'Speak with the captain now';
+    [, $patched] = $publish($changed);
+    $this->assertSame('1.0.2', $patched['version']);
+    $this->assertSame(2, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $load_source = static function (string $version) use ($database, $record): array {
+      $encoded = $database->query(
+        'SELECT s.source_data FROM {dc_canonical_quest_publications} p JOIN {dc_canonical_quest_source_versions} s ON s.source_hash = p.source_hash WHERE p.template_id = :id AND p.version = :version',
+        [':id' => $record['template_id'], ':version' => $version],
+      )->fetchField();
+      return json_decode((string) $encoded, TRUE, 512, JSON_THROW_ON_ERROR)['source'];
+    };
+    $original_source = $load_source('1.0.1');
+    $patched_source = $load_source('1.0.2');
+    $this->assertSame('Speak with the captain', $original_source['name']);
+    $this->assertSame('Speak with the captain now', $patched_source['name']);
+    [, $repeat] = $publish($changed);
+    $this->assertSame($patched, $repeat);
+    $this->assertSame(2, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+  }
+
+  /**
+   * Create-only quest writes return the complete existing source receipt.
+   */
+  public function testCreateOnlyQuestReceiptIsCompleteOnReplay(): void {
+    [, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $authority = new CanonicalQuestTemplateService($database);
+    $builder = new StorylineQuestRecordBuilder(ObjectiveTypeTestFactory::service());
+    $record = $builder->questRecord(
+      $payload->payload['process_flow']['tasks'][0],
+      $payload->payload['process_flow']['objectives'],
+      $payload->payload,
+      'story',
+    );
+    $create = function () use ($authority, $record, $database): array {
+      $transaction = $database->startTransaction();
+      try {
+        $receipt = $authority->saveStorylineQuestRecord($record, TRUE);
+        unset($transaction);
+        return $receipt;
+      }
+      catch (\Throwable $exception) {
+        $transaction->rollBack();
+        throw $exception;
+      }
+    };
+    $first = $create();
+    $this->assertTrue($first['created']);
+    $this->assertSame('1.0.0', $first['version']);
+    $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $first['source_hash']);
+    $second = $create();
+    $this->assertFalse($second['created']);
+    $this->assertSame($first['template_id'], $second['template_id']);
+    $this->assertSame($first['version'], $second['version']);
+    $this->assertSame($first['source_hash'], $second['source_hash']);
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+
+    $transaction = $database->startTransaction();
+    try {
+      $saved = $authority->saveStorylineQuestRecord($record);
+      $published = $authority->publishStorylineQuestVersion($record['template_id'], $saved['version'], 'story');
+      unset($transaction);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+    $third = $create();
+    $this->assertFalse($third['created']);
+    $this->assertSame($published['version'], $third['version']);
+    $this->assertSame($published['source_hash'], $third['source_hash']);
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+  }
+
+  /**
+   * Draft republish reuses the quest publication when nothing changed and
+   * publishes a new patch when task objective content changes.
+   */
+  public function testDraftRepublishReusesUnchangedQuestAndPatchesEditedQuest(): void {
+    [$service, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $scoped_id = StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in');
+    $reset_draft = static function () use ($database): void {
+      $database->update('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+        'status' => 'editing',
+        'publication_receipt' => NULL,
+        'published_template_id' => NULL,
+        'published_at' => NULL,
+        'revision' => 1,
+      ])->execute();
+    };
+    $first = $service->publishDraft('draft-1', 1);
+    $this->assertSame([['quest_id' => $scoped_id, 'version' => '1.0.1']],
+      $first['publication_receipt']['quest_source_captures']);
+    $publication_hash = $database->query(
+      'SELECT source_hash FROM {dc_canonical_quest_publications} WHERE template_id = :id',
+      [':id' => $scoped_id],
+    )->fetchField();
+    $reset_draft();
+    $second = $service->publishDraft('draft-1', 1);
+    $this->assertSame([['quest_id' => $scoped_id, 'version' => '1.0.1']],
+      $second['publication_receipt']['quest_source_captures']);
+    $this->assertSame($publication_hash, $database->query(
+      'SELECT source_hash FROM {dc_canonical_quest_publications} WHERE template_id = :id',
+      [':id' => $scoped_id],
+    )->fetchField());
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+
+    $payload->payload['process_flow']['objectives'][0]['description'] = 'Speak clearly.';
+    $reset_draft();
+    $third = $service->publishDraft('draft-1', 1);
+    $this->assertSame([['quest_id' => $scoped_id, 'version' => '1.0.2']],
+      $third['publication_receipt']['quest_source_captures']);
+    $this->assertSame(2, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $load_objective = static function (string $version) use ($database, $scoped_id): string {
+      $encoded = $database->query(
+        'SELECT s.source_data FROM {dc_canonical_quest_publications} p JOIN {dc_canonical_quest_source_versions} s ON s.source_hash = p.source_hash WHERE p.template_id = :id AND p.version = :version',
+        [':id' => $scoped_id, ':version' => $version],
+      )->fetchField();
+      $source = json_decode((string) $encoded, TRUE, 512, JSON_THROW_ON_ERROR)['source'];
+      $objectives = json_decode($source['objectives_schema'], TRUE, 512, JSON_THROW_ON_ERROR);
+      return $objectives[0]['objectives'][0]['description'];
+    };
+    $this->assertSame('Speak with the captain.', $load_objective('1.0.1'));
+    $this->assertSame('Speak clearly.', $load_objective('1.0.2'));
   }
 
   /**
@@ -2468,25 +2783,25 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'character_data' => '{}',
     ])->execute();
     $authority = new CanonicalQuestTemplateService($database);
-    $builder = new StorylineQuestRecordBuilder(new ObjectiveTypeService());
+    $builder = new StorylineQuestRecordBuilder(ObjectiveTypeTestFactory::service());
     $task = $payload->payload['process_flow']['tasks'][0];
-    $objectives = $payload->payload['process_flow']['objective_completion_criteria'];
+    $objectives = $payload->payload['process_flow']['objectives'];
     $record = $builder->questRecord($task, $objectives, $payload->payload, 'story');
     foreach ([1, 3] as $index => $level) {
       $record['prerequisites'] = ['level_min' => $level];
       $transaction = $database->startTransaction();
       $source = $authority->saveStorylineQuestRecord($record);
       $publication = $authority->publishStorylineQuestVersion(
-        'report-in', $source['version'], 'story',
+        $record['template_id'], $source['version'], 'story',
       );
       unset($transaction);
       $database->insert('dc_campaign_quests')->fields([
         'id' => $index + 1,
         'campaign_id' => 1,
         'quest_id' => 'instance-' . $index,
-        'source_template_id' => 'report-in',
+        'source_template_id' => $record['template_id'],
         'template_version' => $publication['version'],
-        'quest_data' => '{}',
+        'quest_data' => json_encode(['prerequisites' => $record['prerequisites']], JSON_THROW_ON_ERROR),
       ])->execute();
     }
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
@@ -2498,7 +2813,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       $validator->validatePrerequisites(1, 'instance-1', 7),
     );
     $database->update('dc_canonical_quests')->fields(['prerequisites' => '{"level_min":9}'])
-      ->condition('template_id', 'report-in')->execute();
+      ->condition('template_id', $record['template_id'])->execute();
     $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance-0', 7));
     $this->assertSame(
       ['valid' => FALSE, 'missing' => ['Level 3+ required']],
@@ -2519,11 +2834,11 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $first = $drafts->buildCampaignDraftSource($draft);
     $draft['revision'] = 2;
     $draft['payload']['process_flow']['tasks'][0]['goal_text'] = 'Meet the quartermaster';
-    $draft['payload']['process_flow']['objective_completion_criteria'][0]['target'] = 'quartermaster';
+    $draft['payload']['process_flow']['objectives'][0]['target'] = 'quartermaster';
     $second = $drafts->buildCampaignDraftSource($draft);
     $draft['revision'] = 3;
     $draft['payload']['process_flow']['tasks'][0]['task_id'] = 'gather_wine';
-    $draft['payload']['process_flow']['objective_completion_criteria'][0]['task_id'] = 'gather_wine';
+    $draft['payload']['process_flow']['objectives'][0]['task_id'] = 'gather_wine';
     $intro = $drafts->buildCampaignDraftSource($draft);
     $this->assertNotSame($first['version'], $second['version']);
 
@@ -2532,10 +2847,12 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $database->schema()->createTable('dc_campaign_quests', $schema['dc_campaign_quests']);
     $database->schema()->createTable('dc_campaign_quest_progress', $schema['dc_campaign_quest_progress']);
     $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, template_id TEXT, storyline_data TEXT)');
-    $first['template_data']['questline'] = ['primary_quest_id' => 'report-in'];
-    $second['template_data']['questline'] = ['primary_quest_id' => 'report-in'];
-    $second['template_data']['linked_quests'] = ['report-in' => []];
-    $intro['template_data']['questline'] = ['primary_quest_id' => 'gather_wine'];
+    $report_in = StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in');
+    $gather_wine = StorylineQuestRecordBuilder::scopedQuestId('story', 'gather_wine');
+    $first['template_data']['questline'] = ['primary_quest_id' => $report_in];
+    $second['template_data']['questline'] = ['primary_quest_id' => $report_in];
+    $second['template_data']['linked_quests'] = [$report_in => []];
+    $intro['template_data']['questline'] = ['primary_quest_id' => $gather_wine];
     foreach (['first' => $first, 'second' => $second, 'intro-instance' => $intro, 'broker-instance' => $second] as $id => $source) {
       $database->insert('dc_campaign_storylines')->fields([
         'campaign_id' => 1,
@@ -2549,7 +2866,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $authority = new CanonicalQuestTemplateService($database);
     $generator = new class(
       $database, $logger, $this->createMock(NumberGenerationService::class),
-      $this->createMock(StateValidationService::class), new ObjectiveTypeService(), NULL,
+      $this->createMock(StateValidationService::class), ObjectiveTypeTestFactory::service(), NULL,
       $this->createMock(QuestDestinationValidatorService::class), NULL, NULL, NULL, $authority,
     ) extends QuestGeneratorService {
 
@@ -2653,7 +2970,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'task_id' => 'find-guide',
       'goal_text' => 'Find the guide',
     ];
-    $payload->payload['process_flow']['objective_completion_criteria'][] = [
+    $payload->payload['process_flow']['objectives'][] = [
       'task_id' => 'find-guide',
       'objective_id' => 'meet-guide',
       'type' => 'interact',
@@ -2666,25 +2983,27 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'revision' => 1,
       'payload' => $payload->payload,
     ]);
+    $report_in = StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in');
+    $find_guide = StorylineQuestRecordBuilder::scopedQuestId('story', 'find-guide');
     $data = $source['template_data'] + [
       'status' => 'active',
       'chapters' => [[
         'chapter_id' => 'chapter',
         'scenes' => [
-          ['scene_id' => 'entry', 'quest_ids' => ['report-in']],
-          ['scene_id' => 'ending', 'quest_ids' => ['find-guide']],
+          ['scene_id' => 'entry', 'quest_ids' => [$report_in]],
+          ['scene_id' => 'ending', 'quest_ids' => [$find_guide]],
         ],
       ]],
       'linked_quests' => [
-        'report-in' => ['quest_id' => 'report-in', 'status' => 'active'],
-        'find-guide' => ['quest_id' => 'find-guide', 'status' => 'available'],
+        $report_in => ['quest_id' => $report_in, 'status' => 'active'],
+        $find_guide => ['quest_id' => $find_guide, 'status' => 'available'],
       ],
       'questline' => [
-        'primary_quest_id' => 'report-in',
-        'ordered_quest_ids' => ['report-in', 'find-guide'],
+        'primary_quest_id' => $report_in,
+        'ordered_quest_ids' => [$report_in, $find_guide],
         'quest_nodes' => [
-          ['quest_id' => 'report-in', 'chapter_id' => 'chapter', 'scene_id' => 'entry', 'unlocks_to' => ['find-guide']],
-          ['quest_id' => 'find-guide', 'chapter_id' => 'chapter', 'scene_id' => 'ending', 'unlocks_after' => ['report-in']],
+          ['quest_id' => $report_in, 'chapter_id' => 'chapter', 'scene_id' => 'entry', 'unlocks_to' => [$find_guide]],
+          ['quest_id' => $find_guide, 'chapter_id' => 'chapter', 'scene_id' => 'ending', 'unlocks_after' => [$report_in]],
         ],
       ],
     ];
@@ -2709,7 +3028,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $authority = new CanonicalQuestTemplateService($database);
     $generator = new class(
       $database, $logger, $this->createMock(NumberGenerationService::class),
-      $this->createMock(StateValidationService::class), new ObjectiveTypeService(), NULL,
+      $this->createMock(StateValidationService::class), ObjectiveTypeTestFactory::service(), NULL,
       $this->createMock(QuestDestinationValidatorService::class), NULL, NULL, NULL, $authority,
     ) extends QuestGeneratorService {
 
@@ -2765,15 +3084,15 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $container->set('datetime.time', $clock);
     \Drupal::setContainer($container);
     try {
-      $first = $generator->generateQuestFromTemplate('report-in', 1, [
+      $first = $generator->generateQuestFromTemplate($report_in, 1, [
         'storyline_id' => 'instance',
         'quest_template_version' => $source['version'],
       ]);
       $first['status'] = 'completed';
-      $lifecycle->ensureOfferedQuestFromTemplate(1, 'report-in', static fn(): array => $first, NULL, NULL, $source['version'], 'instance');
+      $lifecycle->ensureOfferedQuestFromTemplate(1, $report_in, static fn(): array => $first, NULL, NULL, $source['version'], 'instance');
       $advanced = $manager->advance();
       $this->assertSame('ending', $advanced['current_scene_id']);
-      $next = $lifecycle->loadQuestByTemplate(1, 'find-guide', $source['version'], 'instance');
+      $next = $lifecycle->loadQuestByTemplate(1, $find_guide, $source['version'], 'instance');
       $this->assertSame('Find the guide', $next['quest_name']);
       $this->assertSame('guide', json_decode($next['generated_objectives'], TRUE)[0]['objectives'][0]['target']);
       $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
@@ -2797,8 +3116,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'status' => 'editing',
     ])->execute();
     $payload->payload['process_flow']['tasks'][0]['goal_text'] = 'Meet the quartermaster';
-    $payload->payload['process_flow']['objective_completion_criteria'][0]['target'] = 'quartermaster';
-    $payload->payload['process_flow']['objective_completion_criteria'][0]['description'] = 'Speak with the quartermaster.';
+    $payload->payload['process_flow']['objectives'][0]['target'] = 'quartermaster';
+    $payload->payload['process_flow']['objectives'][0]['description'] = 'Speak with the quartermaster.';
     $second = $drafts->publishDraft('draft-2', 1);
     $next_capture = $second['publication_receipt']['quest_source_captures'][0];
     $this->assertNotSame($capture['version'], $next_capture['version']);
@@ -2814,7 +3133,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $templates = new CanonicalQuestTemplateService($database);
     $generator = new class(
       $database, $logger_factory, $this->createMock(NumberGenerationService::class),
-      $this->createMock(StateValidationService::class), new ObjectiveTypeService(), NULL,
+      $this->createMock(StateValidationService::class), ObjectiveTypeTestFactory::service(), NULL,
       $this->createMock(QuestDestinationValidatorService::class), NULL, NULL, NULL, $templates,
     ) extends QuestGeneratorService {
 
@@ -2864,10 +3183,11 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $container->set('datetime.time', $clock);
     \Drupal::setContainer($container);
     try {
+      $report_in = StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in');
       $definition = $first['template']['template_data'];
-      $definition['questline'] = ['primary_quest_id' => 'report-in'];
+      $definition['questline'] = ['primary_quest_id' => $report_in];
       $next_definition = $second['template']['template_data'];
-      $next_definition['questline'] = ['primary_quest_id' => 'report-in'];
+      $next_definition['questline'] = ['primary_quest_id' => $report_in];
       foreach (['campaign-story' => $definition, 'another-story' => $definition, 'other-story' => $next_definition] as $storyline_id => $data) {
         $database->insert('dc_campaign_storylines')->fields([
           'campaign_id' => 1,
@@ -2901,7 +3221,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       $this->assertSame($capture['version'], $shared_version['template_version']);
       $this->assertSame('another-story', $shared_version['storyline_id']);
       $this->assertSame('campaign-story', $lifecycle->loadQuestById(1, $quest['quest_id'])['storyline_id']);
-      $lifecycle->promoteLeadRowsAndDetectTemplatePresence(1, 'report-in');
+      $lifecycle->promoteLeadRowsAndDetectTemplatePresence(1, $report_in);
       $this->assertSame('offered', $lifecycle->loadQuestById(1, $shared_version['quest_id'])['status']);
       $this->assertSame('offered', $lifecycle->loadQuestById(1, $quest['quest_id'])['status']);
       $next_quest = $storylines->bootstrapQuest(1, [
@@ -2917,14 +3237,14 @@ class StorylineDraftPatchTest extends UnitTestCase {
       $definition['chapters'] = [
         [
           'chapter_id' => 'chapter',
-          'scenes' => [['scene_id' => 'scene', 'quest_ids' => ['report-in']]],
+          'scenes' => [['scene_id' => 'scene', 'quest_ids' => [$report_in]]],
         ],
       ];
-      $definition['linked_quests'] = ['report-in' => ['quest_id' => 'report-in', 'status' => 'active']];
+      $definition['linked_quests'] = [$report_in => ['quest_id' => $report_in, 'status' => 'active']];
       $definition['questline'] = [
-        'primary_quest_id' => 'report-in',
-        'ordered_quest_ids' => ['report-in'],
-        'quest_nodes' => [['quest_id' => 'report-in', 'chapter_id' => 'chapter', 'scene_id' => 'scene']],
+        'primary_quest_id' => $report_in,
+        'ordered_quest_ids' => [$report_in],
+        'quest_nodes' => [['quest_id' => $report_in, 'chapter_id' => 'chapter', 'scene_id' => 'scene']],
       ];
       $database->update('dc_campaign_storylines')->fields([
         'status' => 'active',
@@ -2968,7 +3288,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       $this->assertSame('completed', $progression->refresh()['status']);
       $this->assertSame('offered', $lifecycle->loadQuestById(1, $next_quest['quest_id'])['status']);
       $this->assertSame('offered', $lifecycle->loadQuestById(1, $shared_version['quest_id'])['status']);
-      $this->assertFalse($lifecycle->hasCompletedQuestForTemplate(1, 'report-in', $capture['version'], 'another-story'));
+      $this->assertFalse($lifecycle->hasCompletedQuestForTemplate(1, $report_in, $capture['version'], 'another-story'));
       $database->insert('dc_campaign_storylines')->fields([
         'campaign_id' => 1,
         'storyline_id' => 'late-story',
@@ -2995,6 +3315,37 @@ class StorylineDraftPatchTest extends UnitTestCase {
   /**
    * A failed publication must roll back the preceding quest write.
    */
+  /**
+   * A valid draft-owned quest publishes through the owner-aware writer.
+   */
+  public function testDraftOwnedQuestPublishesThroughOwnerAwareWriter(): void {
+    [$service, $database] = $this->publicationReceiptFixture([], TRUE);
+    $scoped_id = StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in');
+    $result = $service->publishDraft('draft-1', 1);
+    $this->assertSame($scoped_id, $result['quest_records'][0]['template_id']);
+    $this->assertSame('1.0.1', $result['quest_records'][0]['version']);
+    $row = $database->select('dc_canonical_quests', 'q')
+      ->fields('q', ['template_id', 'version', 'storyline_template_id'])
+      ->condition('template_id', $scoped_id)
+      ->execute()
+      ->fetchAssoc();
+    $this->assertSame([
+      'template_id' => $scoped_id,
+      'version' => '1.0.0',
+      'storyline_template_id' => 'story',
+    ], $row);
+    $publication = $database->select('dc_canonical_quest_publications', 'p')
+      ->fields('p', ['template_id', 'version'])
+      ->execute()
+      ->fetchAssoc();
+    $this->assertSame(['template_id' => $scoped_id, 'version' => '1.0.1'], $publication);
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_owners}')->fetchField());
+    $this->assertSame(
+      '1.0.1',
+      $result['publication_receipt']['quest_source_captures'][0]['version'],
+    );
+  }
+
   public function testPublicationFailureRollsBackQuestAndSnapshot(): void {
     [$service, $database] = $this->publicationReceiptFixture([], TRUE, TRUE);
     try {
@@ -3014,24 +3365,25 @@ class StorylineDraftPatchTest extends UnitTestCase {
   public function testDraftQuestSourceCapturePreservesContentAndRejectsStaleOrUnlinkedSources(): void {
     [$drafts, $database] = $this->publicationReceiptFixture([], TRUE);
     $quests = new CanonicalQuestTemplateService($database);
+    $scoped_id = StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in');
     $quests->saveGeneratedQuestRecord([
-      'template_id' => 'report-in', 'version' => '1.0.0', 'storyline_template_id' => 'story',
+      'template_id' => $scoped_id, 'version' => '1.0.0', 'storyline_template_id' => 'story',
       'name' => 'Original', 'description' => '', 'quest_type' => 'story', 'level_min' => 1, 'level_max' => 1,
       'tags' => [], 'prerequisites' => [], 'estimated_duration_minutes' => 1,
       'entry_point_actor_id' => NULL, 'entry_point_location_id' => NULL,
       'objectives_schema' => [['phase' => 1, 'objectives' => []]], 'rewards_schema' => [], 'story_impact' => [],
     ]);
     $database->delete('dc_canonical_quest_source_versions')->execute();
-    $pin = $quests->describeStorylineQuestSource('report-in', '1.0.0');
+    $pin = $quests->describeStorylineQuestSource($scoped_id, '1.0.0');
     $receipt = $drafts->recordDraftQuestSource('draft-1', 1, 'report-in', '1.0.0', $pin['snapshot_hash']);
-    $this->assertSame(['quest_id' => 'report-in', 'version' => '1.0.0', 'source_hash' => $pin['snapshot_hash']], $receipt);
-    $this->assertSame($pin, $quests->loadRecordedQuestSource('report-in', '1.0.0', $receipt['source_hash']));
+    $this->assertSame(['quest_id' => $scoped_id, 'version' => '1.0.0', 'source_hash' => $pin['snapshot_hash']], $receipt);
+    $this->assertSame($pin, $quests->loadRecordedQuestSource($scoped_id, '1.0.0', $receipt['source_hash']));
     $this->assertSame('editing', $database->query('SELECT status FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchField());
 
     $database->delete('dc_canonical_quest_source_versions')->execute();
     $database->update('dc_canonical_quests')->fields(['name' => 'Changed'])->execute();
     foreach ([
-      ['draft-1', 1, 'report-in', 'storyline_quest_source_revision_conflict:report-in:1.0.0'],
+      ['draft-1', 1, 'report-in', 'storyline_quest_source_revision_conflict:' . $scoped_id . ':1.0.0'],
       ['draft-1', 1, 'unlinked', 'storyline_draft_quest_template_task_unknown:unlinked'],
       ['draft-1', 2, 'report-in', 'storyline_draft_revision_conflict'],
     ] as [$draft_id, $revision, $quest_id, $message]) {
@@ -3073,12 +3425,78 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
   }
 
+  /**
+   * Standalone task publishing returns scoped receipts and never claims the
+   * storyline publication or changes the draft status.
+   */
+  public function testStandaloneQuestPublishCreatesAndReplaysScopedReceipts(): void {
+    [$service, $database] = $this->publicationReceiptFixture([], TRUE);
+    $scoped_id = StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in');
+    $first = $service->publishDraftQuestTemplates('draft-1', 1, ['report-in']);
+    $this->assertCount(1, $first);
+    $this->assertSame($scoped_id, $first[0]['template_id']);
+    $this->assertSame('1.0.0', $first[0]['version']);
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_storyline_versions}')->fetchField());
+    $this->assertSame(
+      ['status' => 'editing', 'publication_receipt' => NULL],
+      $database->query('SELECT status, publication_receipt FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchAssoc(),
+    );
+
+    $replay = $service->publishDraftQuestTemplates('draft-1', 1, ['report-in']);
+    $this->assertCount(1, $replay);
+    $this->assertSame($scoped_id, $replay[0]['template_id']);
+    $this->assertSame($first[0]['version'], $replay[0]['version']);
+    $this->assertSame($first[0]['source_hash'], $replay[0]['source_hash']);
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_owners}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+  }
+
+  /**
+   * Unrelated storylines with the same raw task ID publish distinct canonical
+   * quests and never collide on ownership or publication receipts.
+   */
+  public function testTwoStorylinesWithSameTaskIdPublishDistinctQuestRecords(): void {
+    [$service, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $first_scope = StorylineQuestRecordBuilder::scopedQuestId('story', 'report-in');
+    $second_scope = StorylineQuestRecordBuilder::scopedQuestId('other-story', 'report-in');
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('prepareStorylineDefinition')->willReturnCallback(static fn(array $definition): array => $definition);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))
+      ->setValue($service, $manager);
+    $first = $service->publishDraftQuestTemplates('draft-1', 1, ['report-in']);
+    $payload->payload['storyline_id'] = 'other-story';
+    $second = $service->publishDraftQuestTemplates('draft-1', 1, ['report-in']);
+    $this->assertSame($first_scope, $first[0]['template_id']);
+    $this->assertSame($second_scope, $second[0]['template_id']);
+    $this->assertNotSame($first_scope, $second_scope);
+    $rows = $database->query(
+      'SELECT template_id, storyline_template_id FROM {dc_canonical_quests} ORDER BY template_id',
+    )->fetchAllKeyed();
+    $this->assertSame([
+      $second_scope => 'other-story',
+      $first_scope => 'story',
+    ], $rows);
+    $this->assertSame(2, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_owners}')->fetchField());
+    $this->assertSame('story', $database->query(
+      'SELECT storyline_template_id FROM {dc_canonical_quest_owners} WHERE template_id = :id',
+      [':id' => $first_scope],
+    )->fetchField());
+    $this->assertSame('other-story', $database->query(
+      'SELECT storyline_template_id FROM {dc_canonical_quest_owners} WHERE template_id = :id',
+      [':id' => $second_scope],
+    )->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+  }
+
   private function publicationReceiptFixture(array $quest_receipt, bool $real_writer = FALSE, bool $fail_save = FALSE, array $definition = []): array {
     $options = ['database' => ':memory:'];
     $database = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
       \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options), $options,
     );
-    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT PRIMARY KEY, owner_uid INTEGER, revision INTEGER, status TEXT, updated_at INTEGER, published_template_id TEXT, published_at INTEGER, publication_receipt TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT PRIMARY KEY, owner_uid INTEGER, revision INTEGER, status TEXT, active_storyline_key TEXT, updated_at INTEGER, published_template_id TEXT, published_at INTEGER, publication_receipt TEXT)');
     $database->query('CREATE TABLE {quest_writes} (template_id TEXT NOT NULL)');
     $database->query('CREATE TABLE {dc_canonical_storyline_versions} (publication_id TEXT PRIMARY KEY, template_id TEXT NOT NULL, template_data TEXT NOT NULL, created_at INTEGER NOT NULL, is_publication INTEGER NOT NULL DEFAULT 0)');
     $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
@@ -3132,14 +3550,14 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'storyline_id' => 'story', 'title' => 'Original story',
       'process_flow' => [
         'tasks' => [['task_id' => 'report-in', 'goal_text' => 'Speak with the captain']],
-        'objective_completion_criteria' => [[
+        'objectives' => [[
           'task_id' => 'report-in', 'objective_id' => 'speak', 'type' => 'interact', 'target' => 'captain',
           'description' => 'Speak with the captain.', 'next_step' => 'Speak with the captain.',
         ]],
       ],
     ]];
     $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
-      ->setConstructorArgs([$database, $manager, $user, $this->createMock(UuidInterface::class), $time, NULL, $quest_templates, new ObjectiveTypeService()])
+      ->setConstructorArgs([$database, $manager, $user, $this->createMock(UuidInterface::class), $time, NULL, $quest_templates, ObjectiveTypeTestFactory::service()])
       ->onlyMethods(['getDraft', 'validateDraft'])
       ->getMock();
     $service->method('validateDraft')->willReturn(['valid' => TRUE]);
@@ -3176,7 +3594,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
   public function testPersistedDraftStatusRefreshesStaleDistrictHierarchy(): void {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT, owner_uid INTEGER, source_draft_id TEXT, source_revision INTEGER, source_template_id TEXT, revision INTEGER, status TEXT, draft_payload TEXT, payload_hash TEXT, last_validation_run TEXT, created_at INTEGER, updated_at INTEGER, published_template_id TEXT, published_at INTEGER, publication_receipt TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT, owner_uid INTEGER, source_draft_id TEXT, source_revision INTEGER, source_template_id TEXT, revision INTEGER, status TEXT, active_storyline_key TEXT, draft_payload TEXT, payload_hash TEXT, last_validation_run TEXT, created_at INTEGER, updated_at INTEGER, published_template_id TEXT, published_at INTEGER, publication_receipt TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_storyline_draft_revisions} (draft_id TEXT, revision INTEGER, owner_uid INTEGER)');
     $database->query('CREATE TABLE {users_field_data} (uid INTEGER, default_langcode INTEGER, name TEXT)');
     $payload = [
@@ -3357,7 +3775,6 @@ class StorylineDraftPatchTest extends UnitTestCase {
     foreach ([
       'draftValidator',
       'questTemplates',
-      'objectiveTypes',
       'definitions',
       'institutionLibrary',
       'characters',
@@ -3372,6 +3789,9 @@ class StorylineDraftPatchTest extends UnitTestCase {
         $optional_property->setValue($service, NULL);
       }
     }
+    $objective_types = new \ReflectionProperty(StorylineAuthoringDraftService::class, 'objectiveTypes');
+    $objective_types->setAccessible(TRUE);
+    $objective_types->setValue($service, ObjectiveTypeTestFactory::service());
     return [$service, $draft];
   }
 
@@ -3404,7 +3824,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     [$service, $draft] = $this->fixtureWithFlow([
       'journal_entries' => [$this->flowScene()],
       'tasks' => [$this->flowTask(['unlocks_after' => ['missing-task']])],
-      'objective_completion_criteria' => [],
+      'objectives' => [],
     ]);
     $state = $service->summarizeDraftState($draft, $this->flowValidation());
     $checks = array_column($state['checklist'], NULL, 'id');
@@ -3424,7 +3844,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     [$service, $draft] = $this->fixtureWithFlow([
       'journal_entries' => [$this->flowScene()],
       'tasks' => [$this->flowTask()],
-      'objective_completion_criteria' => [
+      'objectives' => [
         [
           'objective_id' => 'collect-rocks',
           'task_id' => 'task-1',
@@ -3471,7 +3891,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     [$service, $draft] = $this->fixtureWithFlow([
       'journal_entries' => [$this->flowScene()],
       'tasks' => [$this->flowTask()],
-      'objective_completion_criteria' => [[
+      'objectives' => [[
         'objective_id' => 'collect-rocks',
         'task_id' => 'task-1',
         'type' => 'collect',
@@ -3568,7 +3988,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     [$service, $draft] = $this->fixtureWithFlow([
       'journal_entries' => [$this->flowScene()],
       'tasks' => [$this->flowTask()],
-      'objective_completion_criteria' => [[
+      'objectives' => [[
         'objective_id' => 'collect-rocks',
         'task_id' => 'task-1',
         'type' => 'collect',
@@ -3606,7 +4026,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     [$service, $draft] = $this->fixtureWithFlow([
       'journal_entries' => [$this->flowScene()],
       'tasks' => [$this->flowTask()],
-      'objective_completion_criteria' => [[
+      'objectives' => [[
         'objective_id' => 'collect-rocks',
         'task_id' => 'task-1',
         'type' => 'collect',
@@ -3669,7 +4089,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'revision' => 12,
       'status' => 'editing',
       'payload' => [
-        'schema_version' => 'storyline-authoring-draft-v1',
+        'schema_version' => 'journal-model-v1',
         'storyline_id' => 'original-story',
         'title' => 'Original fixture',
         'description' => 'An original village adventure.',
@@ -3677,7 +4097,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
         'process_flow' => [
           'journal_entries' => [],
           'tasks' => [],
-          'objective_completion_criteria' => [],
+          'objectives' => [],
           'conflicts' => [],
           'narrative_architecture' => $architecture,
         ],

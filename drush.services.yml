@@ -1,4 +1,13 @@
 services:
+  dungeoncrawler_content.commands.catalog:
+    class: Drupal\dungeoncrawler_content\Commands\CatalogCommands
+    arguments:
+      - '@dungeoncrawler_content.canonical_catalog'
+      - '@current_user'
+      - '@logger.factory'
+    tags:
+      - { name: drush.command }
+
   dungeoncrawler_content.commands.quest_template:
     class: Drupal\dungeoncrawler_content\Commands\QuestTemplateCommands
     arguments:

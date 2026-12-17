@@ -8,6 +8,7 @@ use Drupal\Core\KeyValueStore\KeyValueStoreInterface;
 use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Exception\StorylineDraftValidationException;
+use Drupal\dungeoncrawler_content\Exception\StorylineQuestModelMigrationException;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineDraftOperationsTool;
 
 /**
@@ -308,7 +309,7 @@ class StorylineGmWorkService {
           }
         }
         catch (\DomainException | \InvalidArgumentException $exception) {
-          $findings = $exception instanceof StorylineDraftValidationException ? $exception->findings : [];
+          $findings = $exception instanceof StorylineDraftValidationException || $exception instanceof StorylineQuestModelMigrationException ? $exception->findings : [];
           if ($findings === [] && str_starts_with($exception->getMessage(), 'storyline_draft_operation_path_not_found')) {
             $paths = array_values(array_filter(array_map(static fn(array $operation): string => (string) ($operation['path'] ?? ''), $operations)));
             $findings = [[

@@ -192,9 +192,9 @@ async function main() {
         [2, 'Scenes in order (1)', '/review/scenes?draft_id=fixture'],
         [3, 'Institutions and their members (1)', '/review/institutions?draft_id=fixture'],
         [4, 'Actors and relationships (1)', '/review/actors?draft_id=fixture'],
-        [5, 'Site: Lantern Watch', '/dungeon/lantern-watch?storyline_draft_id=fixture'],
-        [6, 'Item: lantern-key', '/items/lantern-key/edit'],
-        [6, 'Item: trail-charm', '/items/trail-charm/edit'],
+        [5, 'Primary district: Lantern Watch', '/dungeon/lantern-watch?storyline_draft_id=fixture'],
+        [7, 'Item: lantern-key', '/items/lantern-key/edit'],
+        [7, 'Item: trail-charm', '/items/trail-charm/edit'],
       ]) {
         const group = success.page.locator(`[data-storyline-stage-links="${stage}"]`);
         const link = group.getByRole('link', { name: label, exact: true });
@@ -208,8 +208,9 @@ async function main() {
       assert.equal(await success.page.locator('[data-storyline-site-progress="lantern-watch"]').textContent(), '72% · Draft');
       assert.equal(await success.page.locator('[data-storyline-site-progress="river-vault"]').textContent(), '100% · Published');
       assert.equal(await success.page.locator('[data-storyline-site-progress="unreviewed-site"]').textContent(), 'Progress failed: fixture_site_unavailable');
-      assert.equal(await success.page.locator('[data-storyline-stage-links="6"]').getByRole('link').count(), 2);
-      assert.equal(await success.page.locator('[data-storyline-stage-links="6"]').getByRole('button').count(), 0);
+      assert.equal(await success.page.locator('[data-storyline-stage-links="6"]').getByRole('link').count(), 0);
+      assert.equal(await success.page.locator('[data-storyline-stage-links="7"]').getByRole('link').count(), 2);
+      assert.equal(await success.page.locator('[data-storyline-stage-links="7"]').getByRole('button').count(), 0);
       await success.page.locator('[data-step-tab="3"]').click();
       assert.equal(await success.page.locator('[data-step-panel="3"]').isVisible(), true);
       assert.equal(await success.page.locator('[data-storyline-stage-links="2"]').getByRole('link').isVisible(), true);
@@ -254,14 +255,16 @@ async function main() {
       await districts.page.waitForFunction(() => document.querySelector('[data-storyline-editor-load-state]').dataset.loadState === 'ready');
       await districts.page.locator('[data-step-tab="5"]').click();
       const step = districts.page.locator('[data-step-panel="5"]');
-      assert.equal(await step.getByRole('link', { name: 'World Editor' }).getAttribute('href'), '/world-editor');
       const links = step.locator('[data-storyline-district-links] a');
       assert.equal(await links.count(), 3);
-      assert.equal(await links.first().textContent(), 'Lantern Watch');
+      assert.equal(await links.first().textContent(), 'Primary district: Lantern Watch');
       assert.equal(await links.first().getAttribute('href'), '/dungeon/lantern-watch?storyline_draft_id=fixture');
       assert.equal(await step.locator('[data-district-map], [data-district-management]').count(), 0);
-      assert.equal(await step.locator('[data-collection="dungeon_entries"]').isVisible(), false);
-      assert.equal(await step.locator('[data-collection="room_entries"]').isVisible(), false);
+      assert.equal(await step.locator('[data-collection="dungeon_entries"]').isVisible(), true);
+      assert.equal(await step.locator('[data-collection="room_entries"]').isVisible(), true);
+      await districts.page.locator('[data-step-tab="6"]').click();
+      const worldStep = districts.page.locator('[data-step-panel="6"]');
+      assert.equal(await worldStep.getByRole('link', { name: 'World Editor' }).getAttribute('href'), '/world-editor');
       await districts.page.locator('[data-gm-draft-save]').click();
       await districts.page.locator('[data-gm-draft-status]').filter({ hasText: 'Saved draft fixture' }).waitFor();
     } finally { await districts.close(); }
@@ -273,7 +276,7 @@ async function main() {
       navigation.siteGate.release();
       await navigation.page.waitForFunction(() => document.querySelector('[data-storyline-editor-load-state]').dataset.loadState === 'ready');
       await navigation.page.locator('[data-field="storyline_title"]').fill('Edited before map');
-      await navigation.page.locator('[data-step-tab="5"]').click();
+      await navigation.page.locator('[data-step-tab="6"]').click();
       const saved = navigation.page.waitForRequest(request => new URL(request.url()).pathname === '/save/fixture');
       await navigation.page.getByRole('link', { name: 'World Editor' }).click();
       const request = await saved;
@@ -285,10 +288,11 @@ async function main() {
     map.setDefaultTimeout(5000);
     map.on('pageerror', error => errors.push(error.message));
     const districtRows = [
-      { dungeon_id: 'existing', name: 'Existing', h3_cell: 'r10-existing', map_context_id: 'world', status: 'published' },
-      { dungeon_id: 'other', name: 'Other context', h3_cell: 'r10-other', map_context_id: 'other', status: 'published' },
+      { dungeon_id: 'existing', name: 'Existing', h3_cell: 'r10-existing', map_context_id: 'world', world_id: 'Forseti', level_id: 0, status: 'published' },
+      { dungeon_id: 'other', name: 'Other context', h3_cell: 'r10-other', map_context_id: 'other', world_id: 'Forseti', level_id: 0, status: 'published' },
     ];
     let revisionNumber = 3;
+    let saveRequests = 0;
     let conflict = false;
     let fixturePublished = false;
     let savedPayload = {
@@ -303,7 +307,8 @@ async function main() {
         return route.fulfill({ contentType: 'text/html', body: `
           <main data-world-management>
             <select data-world-district><option value="">Select</option></select>
-            <input data-world-context><p data-world-status></p><a data-world-open hidden></a>
+            <input data-world-context><input type="hidden" data-world-id value="Forseti"><input type="hidden" data-world-level value="0">
+            <p data-world-status></p><a data-world-open hidden></a>
             <div data-world-storyline-controls hidden><select data-world-storyline><option value="">Select</option></select><a data-world-storyline-open hidden></a></div>
             <p data-world-storyline-status></p><div data-world-storyline-districts></div><div data-world-all-districts></div><div data-world-cell-districts></div>
             <p data-world-selection></p><div data-world-map></div>
@@ -334,7 +339,7 @@ async function main() {
         }` });
       if (pathname === '/storylines') return route.fulfill({ json: { data: [
         { selector_type: 'draft', can_edit: true, draft_id: 'fixture', title: 'Fixture storyline', storyline_id: 'fixture-story',
-          district_ids: ['earlier'] },
+          district_ids: savedPayload.objects.dungeons.generation_specs.map(site => site.dungeon_id) },
         { selector_type: 'draft', can_edit: true, draft_id: 'older', title: 'Older fixture', storyline_id: 'fixture-story',
           district_ids: ['other'] },
         { selector_type: 'draft', can_edit: true, draft_id: 'derived', title: 'Derived', storyline_id: 'different-id',
@@ -355,6 +360,8 @@ async function main() {
         } } });
       }
       if (pathname === '/draft/fixture') return route.fulfill({ json: { data: { draft_id: 'fixture', can_edit: true, revision: revisionNumber, payload: savedPayload } } });
+      if (pathname === '/editor') return route.fulfill({ contentType: 'text/html', body: '<p>Storyline editor</p>' });
+      if (pathname === '/district/new') return route.fulfill({ contentType: 'text/html', body: '<p>District editor</p>' });
       if (pathname === '/story-create') {
         assert.equal(route.request().postDataJSON().template_id, 'published-story');
         return route.fulfill({ json: { data: {
@@ -368,6 +375,7 @@ async function main() {
         if (conflict) return route.fulfill({ status: 409, json: { error: { code: 'storyline_draft_revision_conflict' } } });
         savedPayload = request.payload;
         revisionNumber += 1;
+        saveRequests += 1;
         return route.fulfill({ json: { data: { revision: revisionNumber } } });
       }
       if (pathname === '/create') {
@@ -380,7 +388,7 @@ async function main() {
           purpose: request.purpose,
         });
         revisionNumber += 1;
-        districtRows.push({ dungeon_id: 'new', name: 'New district', h3_cell: 'r10-new', map_context_id: 'world', status: 'draft' });
+        districtRows.push({ dungeon_id: 'new', name: 'New district', h3_cell: 'r10-new', map_context_id: 'world', world_id: 'Forseti', level_id: 0, status: 'draft' });
         return route.fulfill({ json: { data: {
           district: { dungeon_id: 'new', dungeon: { dungeon_id: 'new', name: 'New district' } },
           storyline: { draft_id: 'fixture', result_revision: revisionNumber },
@@ -390,6 +398,8 @@ async function main() {
     });
     try {
       await map.goto('http://world.test/?context=world&storyline_draft_id=fixture');
+      await map.locator('[data-world-storyline-controls]').waitFor({ state: 'visible' });
+      assert.equal(await map.locator('[data-world-storyline-controls]').isVisible(), true);
       const groups = map.locator('.world-editor__storyline-group');
       await groups.nth(2).waitFor();
       assert.equal(await groups.count(), 3);
@@ -403,15 +413,26 @@ async function main() {
       await map.locator('[data-world-selection]').filter({ hasText: 'R9' }).waitFor();
       assert.match(await map.locator('[data-world-cell-districts]').innerText(), /Existing/);
       assert.match(await map.locator('[data-world-cell-districts]').innerText(), /Other context/);
-      await map.getByRole('button', { name: 'Add to storyline' }).click();
-      await map.locator('[data-world-storyline-status]').filter({ hasText: 'Existing added' }).waitFor();
+      await map.locator('[data-world-resolution]').selectOption('10');
+      await map.locator('[data-world-selection]').filter({ hasText: 'R10 · r10-existing' }).waitFor();
+      const attachEditor = map.waitForURL('**/editor?draft_id=fixture');
+      await map.locator('[data-world-create]').click();
+      await attachEditor;
       assert.deepEqual(savedPayload.objects.dungeons.generation_specs[0], { dungeon_id: 'earlier', chapter_id: 'first', purpose: 'preserve' });
       assert.equal(savedPayload.title, 'Untouched title');
       assert.deepEqual(savedPayload.objects.rooms.generation_specs, [{ room_id: 'room' }]);
       assert.deepEqual(savedPayload.objects.dungeons.generation_specs[1], { dungeon_id: 'existing', chapter_id: 'fixture-story-chapter' });
-      await map.getByRole('button', { name: 'Add to storyline' }).click();
-      await map.locator('[data-world-storyline-status]').filter({ hasText: 'already linked' }).waitFor();
       assert.equal(revisionNumber, 4);
+      assert.equal(saveRequests, 1);
+      await map.goto('http://world.test/?context=world&storyline_draft_id=fixture');
+      await map.locator('[data-world-selection]').filter({ hasText: 'R10 · r10-existing' }).waitFor();
+      const alreadyLinkedEditor = map.waitForURL('**/editor?draft_id=fixture');
+      await map.locator('[data-world-create]').click();
+      await alreadyLinkedEditor;
+      assert.equal(saveRequests, 1);
+      assert.equal(revisionNumber, 4);
+      await map.goto('http://world.test/?context=world&storyline_draft_id=fixture');
+      await map.locator('[data-world-selection]').filter({ hasText: 'R10 · r10-existing' }).waitFor();
       await map.locator('[data-world-resolution]').selectOption('10');
       await map.locator('[data-world-selection]').filter({ hasText: 'R10 ·' }).waitFor();
       await map.locator('[data-world-resolution-out]').click();
@@ -427,8 +448,13 @@ async function main() {
       assert.equal(savedPayload.objects.dungeons.generation_specs.at(-1).dungeon_id, 'new');
       await map.goto('http://world.test/?context=world&storyline_draft_id=fixture');
       await map.locator('[data-world-selection]').filter({ hasText: 'r10-existing' }).waitFor();
+      const publishedLocated = map.waitForResponse(response => new URL(response.url()).pathname === '/locations'
+        && new URL(response.url()).searchParams.get('cell') === 'r10-existing');
       await map.locator('[data-world-storyline]').selectOption('template:published-story');
+      await publishedLocated;
       await map.locator('[data-world-selection]').filter({ hasText: 'r10-existing' }).waitFor();
+      assert.equal(await map.locator('[data-world-storyline]').inputValue(), 'template:published-story');
+      assert.equal(await map.locator('[data-world-storyline-controls]').isVisible(), true);
       assert.equal(await map.locator('[data-world-storyline-districts] a').count(), 4);
       assert.equal(await groups.first().getByRole('link', { name: 'Open Existing' }).count(), 1);
       const shown = map.waitForResponse(response => new URL(response.url()).pathname === '/locations'
@@ -438,11 +464,11 @@ async function main() {
       await map.locator('[data-world-selection]').filter({ hasText: 'r10-existing' }).waitFor();
       await map.locator('[data-world-map]').getByRole('button', { name: 'r10-new', exact: true }).click();
       await map.locator('[data-world-selection]').filter({ hasText: 'r10-new' }).waitFor();
-      await map.getByRole('button', { name: 'Add to storyline' }).click();
-      await map.locator('[data-world-storyline-status]').filter({ hasText: 'New district added' }).waitFor();
-      assert.equal(await map.locator('[data-world-storyline]').inputValue(), 'draft:working');
-      assert.equal(savedPayload.objects.dungeons.generation_specs.at(-1).dungeon_id, 'new');
       assert.equal(await groups.first().getByRole('link').count(), 1);
+      const workingEditor = map.waitForURL('**/editor?draft_id=working');
+      await map.locator('[data-world-create]').click();
+      await workingEditor;
+      assert.equal(savedPayload.objects.dungeons.generation_specs.at(-1).dungeon_id, 'new');
       savedPayload.storyline_id = 'fixture-story';
       fixturePublished = true;
       await map.goto('http://world.test/?context=world&storyline_draft_id=fixture');

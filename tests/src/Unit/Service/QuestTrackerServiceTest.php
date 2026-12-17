@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Tests\dungeoncrawler_content\Support\ObjectiveTypeTestFactory;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Exception\StorylineSyncContractException;
@@ -608,7 +609,7 @@ class QuestTrackerServiceTest extends UnitTestCase {
       $this->createMock(TimeInterface::class),
       $this->createMock(DungeonPayloadStatePersistenceService::class),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
     ) extends QuestTrackerService {
       public function initializeStates(array $objectives): array {
         return $this->initializeObjectiveStates($objectives);
@@ -713,7 +714,7 @@ class QuestTrackerServiceTest extends UnitTestCase {
       public function __construct(Connection $database, LoggerInterface $logger) {
         $this->database = $database;
         $this->logger = $logger;
-        $this->objectiveTypeService = new ObjectiveTypeService();
+        $this->objectiveTypeService = ObjectiveTypeTestFactory::service();
       }
 
       protected function loadCampaignQuest(int $campaign_id, string $quest_id): ?array {
@@ -1074,7 +1075,7 @@ class QuestTrackerServiceTest extends UnitTestCase {
       $this->createMock(TimeInterface::class),
       $this->createMock(DungeonPayloadStatePersistenceService::class),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
     ) extends QuestTrackerService {
       public array $saved = [];
 

@@ -6,6 +6,7 @@ use Drupal\Core\Access\CsrfRequestHeaderAccessCheck;
 use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\dungeoncrawler_content\Exception\StorylineDraftValidationException;
+use Drupal\dungeoncrawler_content\Exception\StorylineQuestModelMigrationException;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -206,7 +207,8 @@ class StorylineAuthoringDraftController extends ControllerBase {
       $exception instanceof \InvalidArgumentException => 400,
       $exception instanceof \OutOfBoundsException => 404,
       $exception instanceof \UnexpectedValueException => 403,
-      $exception instanceof StorylineDraftValidationException => 422,
+      $exception instanceof StorylineDraftValidationException,
+      $exception instanceof StorylineQuestModelMigrationException => 422,
       $exception instanceof \DomainException => 409,
       default => 500,
     };
@@ -220,7 +222,7 @@ class StorylineAuthoringDraftController extends ControllerBase {
       'code' => $code,
       'message' => str_replace('_', ' ', ucfirst($code)),
     ];
-    if ($exception instanceof StorylineDraftValidationException) {
+    if ($exception instanceof StorylineDraftValidationException || $exception instanceof StorylineQuestModelMigrationException) {
       $error['findings'] = $exception->findings;
     }
     return new JsonResponse(['error' => $error], $status);

@@ -1,0 +1,501 @@
+<?php
+
+namespace Drupal\dungeoncrawler_content\Service;
+
+/**
+ * Draft-scoped identifier integrity, reference rewriting, and tombstones.
+ */
+final class StorylineDraftIdIntegrityService {
+
+  public const ID_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*$/';
+  public const ID_MIN_LENGTH = 2;
+  public const ID_MAX_LENGTH = 96;
+
+  /**
+   * Identity kind to row field map.
+   */
+  private const IDENTITY_FIELDS = [
+    'task' => 'task_id',
+    'objective' => 'objective_id',
+    'approach' => 'approach_id',
+    'decision' => 'decision_id',
+    'choice' => 'choice_id',
+    'goal' => 'goal_id',
+    'scene' => 'scene_id',
+    'chapter' => 'chapter_id',
+  ];
+
+  public function __construct(
+    protected CanonicalCatalogService $catalog,
+  ) {}
+
+  /**
+   * Active reserved identifier words from the canonical catalog.
+   *
+   * @return array<string, true>
+   */
+  public function reservedWords(): array {
+    $reserved = [];
+    foreach ($this->catalog->entries(CanonicalCatalogService::SET_RESERVED_IDS) as $entry) {
+      $word = strtolower(trim((string) ($entry['payload']['word'] ?? '')));
+      if ($word !== '') {
+        $reserved[$word] = TRUE;
+      }
+    }
+    return $reserved;
+  }
+
+  /**
+   * Checks a single candidate identifier for one identity kind.
+   *
+   * @return array<int, array<string, mixed>>
+   *   Findings ready for the draft validation stage.
+   */
+  public function identifierFindings(string $kind, string $id_value, array $payload): array {
+    $findings = [];
+    if (!isset(self::IDENTITY_FIELDS[$kind])) {
+      throw new \InvalidArgumentException('storyline_draft_id_kind_invalid:' . $kind);
+    }
+    if ($id_value === '') {
+      return $findings;
+    }
+    $length = strlen($id_value);
+    if ($length < self::ID_MIN_LENGTH
+      || $length > self::ID_MAX_LENGTH
+      || preg_match(self::ID_PATTERN, $id_value) !== 1) {
+      $findings[] = [
+        'severity' => 'error',
+        'code' => 'draft_id_malformed',
+        'entity_type' => $kind,
+        'entity_id' => $id_value,
+        'message' => sprintf(
+          'Identifier "%s" (%s) must be 2-96 lowercase letters, digits, and single hyphens.',
+          $id_value,
+          $kind,
+        ),
+      ];
+    }
+    $reserved = $this->reservedWords();
+    if (isset($reserved[$id_value])) {
+      $findings[] = [
+        'severity' => 'error',
+        'code' => 'draft_id_reserved_word',
+        'entity_type' => $kind,
+        'entity_id' => $id_value,
+        'suggestion' => $kind . '-' . $id_value,
+        'message' => sprintf(
+          'Identifier "%s" (%s) is a reserved word; use "%s-%s".',
+          $id_value,
+          $kind,
+          $kind,
+          $id_value,
+        ),
+      ];
+    }
+    foreach ($this->tombstones($payload) as $tombstone) {
+      if ($tombstone['kind'] === $kind && $tombstone['id'] === $id_value) {
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'draft_id_tombstoned',
+          'entity_type' => $kind,
+          'entity_id' => $id_value,
+          'message' => sprintf(
+            'Identifier "%s" (%s) was deleted from this draft and cannot be reused.',
+            $id_value,
+            $kind,
+          ),
+        ];
+      }
+    }
+    return $findings;
+  }
+
+  /**
+   * Runs all identifier integrity checks over one draft payload.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  public function findings(array $payload): array {
+    $findings = [];
+    $defined = [];
+    foreach ($this->identityRows($payload) as $row) {
+      $kind = $row['kind'];
+      $id_value = $row['id'];
+      $defined[$kind][$id_value] = ($defined[$kind][$id_value] ?? 0) + 1;
+      $findings = array_merge(
+        $findings,
+        $this->identifierFindingsAtPath($kind, $id_value, $payload, $row['path']),
+      );
+    }
+    foreach ($defined as $kind => $ids) {
+      foreach ($ids as $id_value => $count) {
+        if ($count > 1) {
+          $findings[] = [
+            'severity' => 'error',
+            'code' => 'draft_id_duplicate',
+            'entity_type' => $kind,
+            'entity_id' => $id_value,
+            'message' => sprintf(
+              'Identifier "%s" (%s) is used %d times in this draft.',
+              $id_value,
+              $kind,
+              $count,
+            ),
+          ];
+        }
+      }
+    }
+    foreach ($this->references($payload) as $reference) {
+      $kind = $reference['kind'];
+      $id_value = $reference['value'];
+      if ($id_value === '' || $reference['identity'] ?? FALSE) {
+        continue;
+      }
+      if (!isset($defined[$kind][$id_value])) {
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'orphan_reference',
+          'entity_type' => $kind,
+          'entity_id' => $id_value,
+          'path' => $reference['path'],
+          'message' => sprintf(
+            'Reference to %s "%s" at %s does not match any %s in this draft.',
+            $kind,
+            $id_value,
+            $reference['path'],
+            $kind,
+          ),
+        ];
+      }
+    }
+    return $findings;
+  }
+
+  /**
+   * Tombstones recorded in draft metadata.
+   *
+   * @return array<int, array{kind: string, id: string}>
+   */
+  public function tombstones(array $payload): array {
+    $tombstones = [];
+    foreach ((array) ($payload['metadata']['tombstones'] ?? []) as $entry) {
+      if (!is_array($entry)) {
+        continue;
+      }
+      $kind = trim((string) ($entry['kind'] ?? ''));
+      $id_value = trim((string) ($entry['id'] ?? ''));
+      if ($kind !== '' && $id_value !== '') {
+        $tombstones[] = ['kind' => $kind, 'id' => $id_value];
+      }
+    }
+    return $tombstones;
+  }
+
+  /**
+   * Records one deleted identity so it cannot be reused.
+   */
+  public function addTombstone(array $payload, string $kind, string $id_value): array {
+    foreach ($this->tombstones($payload) as $tombstone) {
+      if ($tombstone['kind'] === $kind && $tombstone['id'] === $id_value) {
+        return $payload;
+      }
+    }
+    $payload['metadata']['tombstones'][] = ['kind' => $kind, 'id' => $id_value];
+    return $payload;
+  }
+
+  /**
+   * Lists referrers to one identity.
+   *
+   * @return array<int, string>
+   */
+  public function referrers(array $payload, string $kind, string $id_value): array {
+    $paths = [];
+    foreach ($this->references($payload) as $reference) {
+      if ($reference['kind'] === $kind
+        && $reference['value'] === $id_value
+        && !($reference['identity'] ?? FALSE)) {
+        $paths[] = $reference['path'];
+      }
+    }
+    return $paths;
+  }
+
+  /**
+   * Atomically rewrites the identity and every reference to it.
+   *
+   * @return array{payload: array, references_rewritten: int, referrers: int}
+   */
+  public function renameReferences(array $payload, string $kind, string $old_id, string $new_id): array {
+    if (!isset(self::IDENTITY_FIELDS[$kind])) {
+      throw new \InvalidArgumentException('storyline_draft_id_kind_invalid:' . $kind);
+    }
+    if ($old_id === '' || $old_id === $new_id) {
+      throw new \InvalidArgumentException('storyline_draft_id_rename_noop');
+    }
+    $referrers = count($this->referrers($payload, $kind, $old_id));
+    $rewritten = 0;
+    $payload = $this->rewriteReferences($payload, $kind, $old_id, $new_id, $rewritten);
+    return [
+      'payload' => $payload,
+      'references_rewritten' => $rewritten,
+      'referrers' => $referrers,
+    ];
+  }
+
+  /**
+   * Defined identity rows in deterministic order.
+   *
+   * @return array<int, array{kind: string, id: string, path: string}>
+   */
+  private function identityRows(array $payload): array {
+    $rows = [];
+    foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $index => $task) {
+      if (!is_array($task)) {
+        continue;
+      }
+      $rows[] = [
+        'kind' => 'task',
+        'id' => (string) ($task['task_id'] ?? ''),
+        'path' => '/process_flow/tasks/' . $index . '/task_id',
+      ];
+      $goal_id = trim((string) ($task['goal']['goal_id'] ?? ''));
+      if ($goal_id !== '') {
+        $rows[] = [
+          'kind' => 'goal',
+          'id' => $goal_id,
+          'path' => '/process_flow/tasks/' . $index . '/goal/goal_id',
+        ];
+      }
+      foreach ((array) ($task['approaches'] ?? []) as $approach_index => $approach) {
+        if (!is_array($approach)) {
+          continue;
+        }
+        $rows[] = [
+          'kind' => 'approach',
+          'id' => (string) ($approach['approach_id'] ?? ''),
+          'path' => '/process_flow/tasks/' . $index . '/approaches/' . $approach_index . '/approach_id',
+        ];
+      }
+    }
+    foreach (['objectives', 'objective_completion_criteria'] as $collection) {
+      foreach ((array) ($payload['process_flow'][$collection] ?? []) as $index => $objective) {
+        if (!is_array($objective)) {
+          continue;
+        }
+        $rows[] = [
+          'kind' => 'objective',
+          'id' => (string) ($objective['objective_id'] ?? ''),
+          'path' => '/process_flow/' . $collection . '/' . $index . '/objective_id',
+        ];
+      }
+    }
+    foreach ((array) ($payload['process_flow']['branch_choices'] ?? []) as $index => $choice) {
+      if (!is_array($choice)) {
+        continue;
+      }
+      $rows[] = [
+        'kind' => 'decision',
+        'id' => (string) ($choice['decision_id'] ?? ''),
+        'path' => '/process_flow/branch_choices/' . $index . '/decision_id',
+      ];
+      $rows[] = [
+        'kind' => 'choice',
+        'id' => (string) ($choice['choice_id'] ?? ''),
+        'path' => '/process_flow/branch_choices/' . $index . '/choice_id',
+      ];
+    }
+    foreach ((array) ($payload['process_flow']['journal_entries'] ?? []) as $index => $entry) {
+      if (!is_array($entry)) {
+        continue;
+      }
+      $rows[] = [
+        'kind' => 'scene',
+        'id' => (string) ($entry['scene_id'] ?? ''),
+        'path' => '/process_flow/journal_entries/' . $index . '/scene_id',
+      ];
+    }
+    return $this->withChapterRows($payload, $rows);
+  }
+
+  /**
+   * Chapters have no collection; a chapter exists when referenced.
+   *
+   * @param array<int, array{kind: string, id: string, path: string}> $rows
+   *   Previously collected identity rows.
+   *
+   * @return array<int, array{kind: string, id: string, path: string}>
+   */
+  private function withChapterRows(array $payload, array $rows): array {
+    $seen = [];
+    $walk = function (mixed $value, string $path) use (&$walk, &$seen, &$rows): void {
+      if (!is_array($value)) {
+        return;
+      }
+      foreach ($value as $key => $child) {
+        $child_path = $path . '/' . str_replace('~', '~0', str_replace('/', '~1', (string) $key));
+        if ($key === 'chapter_id' && is_string($child) && trim($child) !== '') {
+          $chapter = trim($child);
+          if (!isset($seen[$chapter])) {
+            $seen[$chapter] = TRUE;
+            $rows[] = [
+              'kind' => 'chapter',
+              'id' => $chapter,
+              'path' => $child_path,
+            ];
+          }
+        }
+        else {
+          $walk($child, $child_path);
+        }
+      }
+    };
+    $walk($payload['process_flow'] ?? [], '/process_flow');
+    $walk($payload['objects'] ?? [], '/objects');
+    return $rows;
+  }
+
+  /**
+   * Findings for one defined identity at its declaration path.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  private function identifierFindingsAtPath(string $kind, string $id_value, array $payload, string $path): array {
+    $findings = [];
+    foreach ($this->identifierFindings($kind, $id_value, $payload) as $finding) {
+      $finding['path'] = $path;
+      $findings[] = $finding;
+    }
+    return $findings;
+  }
+
+  /**
+   * Scans every reference field in a draft payload.
+   *
+   * @return array<int, array{kind: string, value: string, path: string, identity?: bool}>
+   */
+  private function references(array $payload): array {
+    $references = [];
+    $identity_paths = [];
+    foreach ($this->identityRows($payload) as $row) {
+      $identity_paths[$row['path']] = $row['kind'];
+    }
+    $walk = function (mixed $value, string $path, string $key = '', ?array $parent = NULL) use (&$walk, &$references, &$identity_paths): void {
+      $kind = $this->referenceKind($key, $parent);
+      if (is_array($value)) {
+        if ($kind !== NULL && array_is_list($value)) {
+          foreach ($value as $index => $child) {
+            if (is_string($child) && trim($child) !== '') {
+              $references[] = [
+                'kind' => $kind,
+                'value' => trim($child),
+                'path' => $path . '/' . $index,
+                'identity' => FALSE,
+              ];
+            }
+          }
+          return;
+        }
+        foreach ($value as $child_key => $child) {
+          $child_path = $path . '/' . str_replace('~', '~0', str_replace('/', '~1', (string) $child_key));
+          $walk($child, $child_path, (string) $child_key, $value);
+        }
+        return;
+      }
+      if ($kind === NULL || !is_string($value) || trim($value) === '') {
+        return;
+      }
+      $references[] = [
+        'kind' => $kind,
+        'value' => trim($value),
+        'path' => $path,
+        'identity' => ($identity_paths[$path] ?? NULL) === $kind,
+      ];
+    };
+    $walk($payload['process_flow'] ?? [], '/process_flow');
+    $walk($payload['objects'] ?? [], '/objects');
+    return $references;
+  }
+
+  /**
+   * Maps one field key to its target identity kind.
+   */
+  private function referenceKind(string $key, ?array $parent): ?string {
+    $direct = [
+      'task_id' => 'task',
+      'unlocks_after' => 'task',
+      'unlocks_to' => 'task',
+      'target_task_id' => 'task',
+      'source_task_id' => 'task',
+      'quest_id' => 'task',
+      'objective_id' => 'objective',
+      'objective_ids' => 'objective',
+      'approach_id' => 'approach',
+      'decision_id' => 'decision',
+      'choice_id' => 'choice',
+      'decision_choice_id' => 'choice',
+      'goal_id' => 'goal',
+      'scene_id' => 'scene',
+      'target_scene_id' => 'scene',
+      'foreshadows_scene_id' => 'scene',
+      'chapter_id' => 'chapter',
+    ];
+    if (isset($direct[$key])) {
+      return $direct[$key];
+    }
+    if ($key === 'target_id') {
+      $type = (string) ($parent['target_type'] ?? '');
+      return in_array($type, ['task', 'scene', 'chapter'], TRUE) ? $type : NULL;
+    }
+    if ($key === 'subject_id') {
+      return (string) ($parent['subject_type'] ?? '') === 'task' ? 'task' : NULL;
+    }
+    if ($key === 'source_id') {
+      return (string) ($parent['type'] ?? '') === 'objective_result' ? 'objective' : NULL;
+    }
+    return NULL;
+  }
+
+  /**
+   * Rewrites every matching reference value in one pass.
+   */
+  private function rewriteReferences(array $payload, string $kind, string $old_id, string $new_id, int &$rewritten): array {
+    $walk = function (mixed &$value, string $key, ?array $parent) use (&$walk, $kind, $old_id, $new_id, &$rewritten): void {
+      $target_kind = $this->referenceKind($key, $parent);
+      if ($target_kind === $kind && is_array($value) && array_is_list($value)) {
+        foreach ($value as $index => $child) {
+          if (is_string($child) && $child === $old_id) {
+            $value[$index] = $new_id;
+            $rewritten++;
+          }
+        }
+        return;
+      }
+      if ($target_kind === $kind && is_string($value)) {
+        if ($value === $old_id) {
+          $value = $new_id;
+          $rewritten++;
+        }
+        return;
+      }
+      if (is_array($value)) {
+        foreach ($value as $child_key => &$child) {
+          $walk($child, (string) $child_key, $value);
+        }
+        unset($child);
+      }
+    };
+    $sections = ['process_flow', 'objects'];
+    foreach ($sections as $section) {
+      if (!isset($payload[$section]) || !is_array($payload[$section])) {
+        continue;
+      }
+      foreach ($payload[$section] as $key => &$child) {
+        $walk($child, (string) $key, $payload[$section]);
+      }
+      unset($child);
+    }
+    return $payload;
+  }
+
+}

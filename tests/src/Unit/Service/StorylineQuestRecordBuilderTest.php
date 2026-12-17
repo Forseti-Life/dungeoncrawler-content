@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
+use Drupal\Tests\dungeoncrawler_content\Support\ObjectiveTypeTestFactory;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Service\CampaignSubjectRegistryService;
@@ -140,47 +141,17 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $service->describeStorylineQuestSource('quest', '1.0.0');
   }
 
-  public function testQuestPrerequisitesSelectCampaignTemplateVersion(): void {
-    [$authority, $db] = $this->questSourceFixture();
-    $db->insert('dc_canonical_quests')->fields([
-      'template_id' => 'quest', 'version' => '2.0.0', 'name' => 'Other version',
-      'quest_type' => 'story', 'objectives_schema' => '[]', 'prerequisites' => 'invalid',
-    ])->execute();
-    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, source_template_id TEXT, template_version TEXT)');
-    $db->insert('dc_campaign_quests')->fields([
-      'campaign_id' => 1, 'quest_id' => 'instance', 'source_template_id' => 'quest', 'template_version' => '2.0.0',
-    ])->execute();
-    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
-    $logger_factory->method('get')->willReturn(new NullLogger());
-    $validator = new QuestValidatorService($db, $logger_factory, $authority);
-
-    $this->assertSame(['valid' => FALSE, 'missing' => ['invalid_prerequisites_payload']], $validator->validatePrerequisites(1, 'instance', 1));
-    $db->update('dc_campaign_quests')->fields(['template_version' => '1.0.0'])->execute();
-    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance', 1));
-    $db->update('dc_campaign_quests')->fields(['template_version' => NULL])->execute();
-    $this->assertSame(['valid' => FALSE, 'missing' => ['validation_error: quest_template_version_ambiguous:quest']], $validator->validatePrerequisites(1, 'instance', 1));
-    $db->update('dc_campaign_quests')->fields(['template_version' => '3.0.0'])->execute();
-    $this->assertSame(['valid' => FALSE, 'missing' => ['validation_error: quest_template_missing:quest']], $validator->validatePrerequisites(1, 'instance', 1));
-    $db->delete('dc_canonical_quests')->condition('version', '2.0.0')->execute();
-    $db->update('dc_campaign_quests')->fields(['template_version' => NULL])->execute();
-    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance', 1));
-  }
-
   /**
-   * Pinned prerequisites remain stable when the canonical row changes.
+   * Campaign quest prerequisites come from the campaign quest's own payload.
    */
-  public function testQuestPrerequisitesUseCapturedSource(): void {
-    [$authority, $db] = $this->questSourceFixture();
-    $db->update('dc_canonical_quests')->fields(['prerequisites' => '{"level_min":3}'])->execute();
-    $pin = $authority->describeStorylineQuestSource('quest', '1.0.0');
-    $db->delete('dc_canonical_quests')->execute();
-    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, source_template_id TEXT, template_version TEXT)');
+  public function testCampaignQuestPrerequisitesReadQuestData(): void {
+    [$authority, $db] = $this->questWriteFixture();
+    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, quest_data TEXT)');
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, level INTEGER, character_data TEXT)');
     $db->insert('dc_campaign_quests')->fields([
       'campaign_id' => 1,
       'quest_id' => 'instance',
-      'source_template_id' => 'quest',
-      'template_version' => '1.0.0',
+      'quest_data' => '{"prerequisites":{"level_min":3}}',
     ])->execute();
     $db->insert('dc_campaign_characters')->fields([
       'id' => 7,
@@ -192,24 +163,54 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger_factory->method('get')->willReturn(new NullLogger());
     $validator = new QuestValidatorService($db, $logger_factory, $authority);
+
     $this->assertSame(
       ['valid' => FALSE, 'missing' => ['Level 3+ required']],
-      $validator->validatePrerequisites(1, 'instance', 7, $pin),
+      $validator->validatePrerequisites(1, 'instance', 7),
     );
-    $db->update('dc_campaign_characters')->fields(['level' => 3])->execute();
-    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance', 7, $pin));
-    $db->update('dc_campaign_quests')->fields(['template_version' => '2.0.0'])->execute();
-    try {
-      $validator->validatePrerequisites(1, 'instance', 7, $pin);
-      $this->fail('A different quest version must fail.');
-    }
-    catch (\UnexpectedValueException $exception) {
-      $this->assertSame('storyline_quest_prerequisite_version_mismatch:quest', $exception->getMessage());
-    }
-    $db->update('dc_campaign_quests')->fields(['template_version' => '1.0.0'])->execute();
-    $pin['snapshot']['source']['prerequisites'] = '[]';
-    $this->expectExceptionMessage('storyline_quest_source_pin_integrity_invalid:quest');
-    $validator->validatePrerequisites(1, 'instance', 7, $pin);
+    $db->update('dc_campaign_quests')->fields([
+      'quest_data' => '{"prerequisites":{"level_min":1}}',
+    ])->execute();
+    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance', 7));
+    $db->update('dc_campaign_quests')->fields(['quest_data' => '{"prerequisites":{'])->execute();
+    $this->expectException(\JsonException::class);
+    $validator->validatePrerequisites(1, 'instance', 7);
+  }
+
+  /**
+   * Campaign quest prerequisites ignore canonical template changes.
+   */
+  public function testCampaignQuestPrerequisitesIgnoreCanonicalChanges(): void {
+    [$authority, $db] = $this->questSourceFixture();
+    $db->update('dc_canonical_quests')->fields(['prerequisites' => '{"level_min":10}'])->execute();
+    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, quest_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, level INTEGER, character_data TEXT)');
+    $db->insert('dc_campaign_quests')->fields([
+      'campaign_id' => 1,
+      'quest_id' => 'instance',
+      'quest_data' => '{"prerequisites":{"level_min":3}}',
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 7,
+      'campaign_id' => 1,
+      'instance_id' => 'hero',
+      'level' => 3,
+      'character_data' => '{}',
+    ])->execute();
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new NullLogger());
+    $validator = new QuestValidatorService($db, $logger_factory, $authority);
+
+    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance', 7));
+    $db->delete('dc_canonical_quests')->execute();
+    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance', 7));
+    $db->update('dc_campaign_quests')->fields([
+      'quest_data' => '{"prerequisites":{"level_min":4}}',
+    ])->execute();
+    $this->assertSame(
+      ['valid' => FALSE, 'missing' => ['Level 4+ required']],
+      $validator->validatePrerequisites(1, 'instance', 7),
+    );
   }
 
   /**
@@ -289,19 +290,28 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $validator->validatePrerequisites(1, 'instance', 7);
   }
 
-  public function testQuestPrerequisitesRejectQuarantinedTemplate(): void {
+  /**
+   * Campaign quest prerequisites require a payload with prerequisites data.
+   */
+  public function testCampaignQuestPrerequisitesRequireQuestDataPayload(): void {
     [$authority, $db] = $this->questSourceFixture();
-    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, source_template_id TEXT, template_version TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, quest_data TEXT)');
     $db->insert('dc_campaign_quests')->fields([
-      'campaign_id' => 1, 'quest_id' => 'instance', 'source_template_id' => 'quest', 'template_version' => NULL,
-    ])->execute();
-    $db->insert('dungeoncrawler_content_definition_quarantine')->fields([
-      'id' => 1, 'family' => 'quest', 'definition_id' => 'quest',
+      'campaign_id' => 1, 'quest_id' => 'instance', 'quest_data' => '{}',
     ])->execute();
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger_factory->method('get')->willReturn(new NullLogger());
     $validator = new QuestValidatorService($db, $logger_factory, $authority);
-    $this->assertSame(['valid' => FALSE, 'missing' => ['validation_error: quest_template_quarantined:quest']], $validator->validatePrerequisites(1, 'instance', 1));
+    try {
+      $validator->validatePrerequisites(1, 'instance', 1);
+      $this->fail('Prerequisites without a campaign payload must fail.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('campaign_quest_prerequisites_missing:instance', $exception->getMessage());
+    }
+    $db->update('dc_campaign_quests')->fields(['quest_data' => 'not-json'])->execute();
+    $this->expectException(\JsonException::class);
+    $validator->validatePrerequisites(1, 'instance', 1);
   }
 
   public function testStorylineQuestWriteRequiresTransaction(): void {
@@ -406,7 +416,10 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $service->requireCanonicalQuestTemplateRow('quest', $published['version']);
   }
 
-  public function testPublishedQuestPrerequisitesStayVersioned(): void {
+  /**
+   * Published canonical versions do not change a campaign quest's prerequisites.
+   */
+  public function testCampaignQuestPrerequisitesIgnorePublishedCanonicalVersions(): void {
     [$authority, $db] = $this->questWriteFixture();
     $db->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY(template_id, version))');
     $record = $this->questWriteRecord('owner', 'Original');
@@ -420,10 +433,13 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $second = $authority->saveGeneratedQuestRecord($record);
     $version_b = $authority->publishStorylineQuestVersion('quest', $second['version'], 'owner')['version'];
     unset($transaction);
-    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, source_template_id TEXT, template_version TEXT)');
+    $this->assertNotSame($version_a, $version_b);
+    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, quest_data TEXT)');
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, level INTEGER, character_data TEXT)');
     $db->insert('dc_campaign_quests')->fields([
-      'campaign_id' => 1, 'quest_id' => 'instance', 'source_template_id' => 'quest', 'template_version' => $version_a,
+      'campaign_id' => 1,
+      'quest_id' => 'instance',
+      'quest_data' => '{"prerequisites":{"level_min":3}}',
     ])->execute();
     $db->insert('dc_campaign_characters')->fields([
       'id' => 7, 'campaign_id' => 1, 'instance_id' => 'hero', 'level' => 3, 'character_data' => '{}',
@@ -432,7 +448,9 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $logger_factory->method('get')->willReturn(new NullLogger());
     $validator = new QuestValidatorService($db, $logger_factory, $authority);
     $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance', 7));
-    $db->update('dc_campaign_quests')->fields(['template_version' => $version_b])->execute();
+    $db->update('dc_campaign_quests')->fields([
+      'quest_data' => '{"prerequisites":{"level_min":5}}',
+    ])->execute();
     $this->assertSame(['valid' => FALSE, 'missing' => ['Level 5+ required']], $validator->validatePrerequisites(1, 'instance', 7));
   }
 
@@ -606,7 +624,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_owners}')->fetchField());
   }
 
-  public function testCreateOnlyDoesNotCaptureOrChangeAnExistingQuest(): void {
+  public function testCreateOnlyReceiptIncludesSourceWithoutChangingExistingQuest(): void {
     [$service, $db] = $this->questWriteFixture();
     $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
     $db->delete('dc_canonical_quest_source_versions')->execute();
@@ -614,8 +632,10 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $receipt = $service->saveStorylineQuestRecord($this->questWriteRecord('owner', 'Ignored'), TRUE);
     unset($transaction);
     $this->assertFalse($receipt['created']);
+    $this->assertSame('1.0.0', $receipt['version']);
     $this->assertSame('Original', $db->query('SELECT name FROM {dc_canonical_quests}')->fetchField());
-    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+    $this->assertSame($receipt['source_hash'], $db->query('SELECT source_hash FROM {dc_canonical_quest_source_versions}')->fetchField());
+    $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
   }
 
   public function testGeneratedQuestWriterCannotReplaceAnotherStoryline(): void {
@@ -1101,7 +1121,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     );
     $objective = $record['objectives_schema'][0]['objectives'][0];
 
-    $this->assertSame('escort-north', $record['template_id']);
+    $this->assertSame(StorylineQuestRecordBuilder::scopedQuestId('the-clans-blight', 'escort-north'), $record['template_id']);
     $this->assertSame('the-clans-blight', $record['storyline_template_id']);
     $this->assertSame('Bring the clan to the north road.', $record['description']);
     $this->assertSame(['clan-token'], $record['rewards_schema']['items']);
@@ -1110,7 +1130,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->assertSame('north-road', $objective['destination_id']);
     $this->assertArrayNotHasKey('target', $objective, 'No target is invented for a type that has none.');
     $this->assertSame('flag', $objective['completion_criteria']['kind']);
-    $this->assertSame([], (new ObjectiveTypeService())->validateObjectivePhases($record['objectives_schema']));
+    $this->assertSame([], (ObjectiveTypeTestFactory::service())->validateObjectivePhases($record['objectives_schema']));
   }
 
   public function testCanonicalLocationIdDoesNotPublishLegacyLocationFields(): void {
@@ -1222,7 +1242,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
   }
 
   private function builder(): StorylineQuestRecordBuilder {
-    return new StorylineQuestRecordBuilder(new ObjectiveTypeService());
+    return new StorylineQuestRecordBuilder(ObjectiveTypeTestFactory::service());
   }
 
   public function testFixedSearchClueIsProjectedOnlyForExploreObjectives(): void {
@@ -1233,6 +1253,23 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->assertSame('street', $objective['location_id']);
     $this->assertSame($row['search_narration'], $objective['search_narration']);
     $this->assertStringContainsString('only an explore objective uses', implode(' ', $builder->rowErrors(['type' => 'interact'] + $row)));
+  }
+
+  public function testScopedQuestIdIsDeterministicAndStorylineScoped(): void {
+    $first = StorylineQuestRecordBuilder::scopedQuestId('story-a', 'report-in');
+    $this->assertSame($first, StorylineQuestRecordBuilder::scopedQuestId('story-a', 'report-in'));
+    $this->assertNotSame($first, StorylineQuestRecordBuilder::scopedQuestId('story-b', 'report-in'));
+    $this->assertMatchesRegularExpression('/^[a-z0-9][a-z0-9_-]{0,99}$/', $first);
+    $this->assertStringStartsWith('story-a-report-in-', $first);
+  }
+
+  public function testScopedQuestIdCapsLengthAndRejectsEmptyIdentity(): void {
+    $long = StorylineQuestRecordBuilder::scopedQuestId(str_repeat('a', 150), str_repeat('b', 150));
+    $this->assertLessThanOrEqual(100, strlen($long));
+    $this->assertMatchesRegularExpression('/^[a-z0-9][a-z0-9_-]{0,99}$/', $long);
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('storyline_quest_record_identity_required');
+    StorylineQuestRecordBuilder::scopedQuestId('story', '   ');
   }
 
 }

@@ -1,4 +1,4 @@
-import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261215-hex-elevation-25d-1';
+import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261215-room-objects-map-1';
 
 (function (Drupal, once, drupalSettings) {
   Drupal.behaviors.dungeoncrawlerWorldManagement = {
@@ -727,6 +727,7 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           }
         };
         if (storylineSettings) {
+          find('storyline-controls').hidden = false;
           storylineSelect.addEventListener('change', () => {
             selectStoryline().catch((error) => { storylineStatus.textContent = `Could not load storyline: ${error.message}`; });
           });

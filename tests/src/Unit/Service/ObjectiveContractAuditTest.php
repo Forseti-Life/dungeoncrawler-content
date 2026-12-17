@@ -3,12 +3,14 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Component\Uuid\UuidInterface;
+use Drupal\Tests\dungeoncrawler_content\Support\ObjectiveTypeTestFactory;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\dungeoncrawler_content\Service\CampaignStateService;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
 use Drupal\dungeoncrawler_content\Service\StorylineGenerationService;
+use Drupal\dungeoncrawler_content\Service\StorylineQuestLifecycleService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Drupal\dungeoncrawler_content\Service\TreasureByLevelService;
 use Drupal\Tests\UnitTestCase;
@@ -25,7 +27,7 @@ class ObjectiveContractAuditTest extends UnitTestCase {
    * Verifies authored quest templates conform to the strict objective contract.
    */
   public function testAuthoredQuestTemplatesConformToStrictObjectiveContract(): void {
-    $service = new ObjectiveTypeService();
+    $service = ObjectiveTypeTestFactory::service();
     $files = [
       dirname(__DIR__, 4) . '/content/quest_templates.json',
       ...glob(dirname(__DIR__, 4) . '/templates/quests/*.json'),
@@ -87,7 +89,7 @@ class ObjectiveContractAuditTest extends UnitTestCase {
    * Verifies generated storyline quest templates conform to the strict contract.
    */
   public function testGeneratedStorylineQuestTemplatesConformToStrictObjectiveContract(): void {
-    $objective_type_service = new ObjectiveTypeService();
+    $objective_type_service = ObjectiveTypeTestFactory::service();
     $service = new StorylineGenerationService(
       $this->createMock(Connection::class),
       $this->buildLoggerFactory(),
@@ -95,7 +97,8 @@ class ObjectiveContractAuditTest extends UnitTestCase {
       $this->createMock(StorylineManagerService::class),
       $this->createMock(CampaignStateService::class),
       new TreasureByLevelService(),
-      $this->buildUuid()
+      $this->buildUuid(),
+      $this->createMock(StorylineQuestLifecycleService::class)
     );
 
     $method = new \ReflectionMethod(StorylineGenerationService::class, 'buildQuestTemplate');

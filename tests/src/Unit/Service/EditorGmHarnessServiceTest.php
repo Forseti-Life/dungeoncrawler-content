@@ -1025,7 +1025,7 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([$planner], [], NULL);
     $patch = [
       'type' => 'patch',
-      'path' => '/process_flow/objective_completion_criteria',
+      'path' => '/process_flow/objectives',
       'match' => ['field' => 'objective_id', 'value' => 'trace-route'],
       'value' => ['location' => 'street', 'search_narration' => 'Rats slip into the sewer.'],
     ];
@@ -1344,7 +1344,37 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
       'institution' => ['find_existing_institutions', ['total' => 0, 'institutions' => []]],
       'character library' => ['find_library_characters', ['total' => 1, 'characters' => [['name' => 'Gribbles Rindsworth']]]],
       'existing incomplete sheet' => ['inspect_storyline_actor_sheets', ['actors' => [['character_id' => 5841, 'sheet_url' => '/characters/5841', 'ready' => FALSE]]]],
+      'room draft snapshot' => ['load_draft_snapshot', ['draft_id' => 'room-draft', 'revision' => 4]],
     ];
+  }
+
+  public function testDistrictActorRequestDelegatesThroughCharacterEditor(): void {
+    $tool = new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DelegateCharacterEditorTaskTool();
+    $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([$tool], [], NULL);
+    $ai = $this->createMock(\Drupal\ai_conversation\Service\AIApiService::class);
+    $ai->expects($this->never())->method('invokeModelDirect');
+    $logger_factory = $this->createMock(\Drupal\Core\Logger\LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new \Psr\Log\NullLogger());
+    $parser = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser($ai, $logger_factory);
+
+    $intent = $parser->parse(
+      'put a kobold in this district in the mud area. alone and crying',
+      [
+        'draft' => ['draft_id' => 'district-draft', 'revision' => 0],
+        'dungeon' => ['placements' => [[
+          'room_id' => 'district-ground',
+          'room_name' => 'District Ground',
+          'is_level_entrance' => TRUE,
+        ]]],
+      ],
+      $registry,
+      'District Editor',
+    );
+
+    $this->assertSame('delegate_character_editor_task', $intent['tool_name']);
+    $this->assertSame('kobold', $intent['arguments']['ancestry']);
+    $this->assertSame('district-ground', $intent['arguments']['room_id']);
+    $this->assertTrue($intent['authorizes_changes']);
   }
 
   public static function lookupAuthorizationProvider(): array {

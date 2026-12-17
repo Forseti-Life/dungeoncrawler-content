@@ -1062,6 +1062,9 @@ services:
       - '@dungeoncrawler_content.canonical_definitions'
       - '@dungeoncrawler_content.editor_gm_intent_parser'
       - '@dungeoncrawler_content.character_leveling'
+      - '@dungeoncrawler_content.character_portrait_generator'
+      - '@dungeoncrawler_content.actor_definition_mirror'
+      - '@current_user'
 
   dungeoncrawler_content.editor_gm_harness:
     class: Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmHarnessService
@@ -1075,6 +1078,8 @@ services:
       - '@dungeoncrawler_content.editor_gm_intent_parser'
       - '@?ai_conversation.ai_api_service'
       - '@logger.factory'
+      - '@dungeoncrawler_content.agent_harness_management'
+      - '@dungeoncrawler_content.character_creation'
 
   dungeoncrawler_content.content_query:
     class: Drupal\dungeoncrawler_content\Service\ContentQuery
@@ -2542,9 +2547,19 @@ services:
   dungeoncrawler_content.terrain_generator:
     class: Drupal\dungeoncrawler_content\Service\TerrainGeneratorService
 
-  # Quest System Services
+  # Canonical content catalogs and Quest System Services
+  dungeoncrawler_content.canonical_catalog:
+    class: Drupal\dungeoncrawler_content\Service\CanonicalCatalogService
+    arguments:
+      - '@database'
+      - '@datetime.time'
+      - '@cache.default'
+      - '@cache_tags.invalidator'
+
   dungeoncrawler_content.objective_type:
     class: Drupal\dungeoncrawler_content\Service\ObjectiveTypeService
+    arguments:
+      - '@dungeoncrawler_content.canonical_catalog'
 
   dungeoncrawler_content.quest_destination_validator:
     class: Drupal\dungeoncrawler_content\Service\QuestDestinationValidatorService

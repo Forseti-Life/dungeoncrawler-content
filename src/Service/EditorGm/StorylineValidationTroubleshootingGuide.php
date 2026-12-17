@@ -64,7 +64,7 @@ final class StorylineValidationTroubleshootingGuide {
         static fn(mixed $task): bool => is_array($task) && ($task['task_id'] ?? '') === $task_id,
       ));
       $objectives = array_values(array_filter(
-        (array) ($payload['process_flow']['objective_completion_criteria'] ?? []),
+        (array) ($payload['process_flow']['objectives'] ?? []),
         static fn(mixed $objective): bool => is_array($objective) && ($objective['task_id'] ?? '') === $task_id,
       ));
       $choices = array_values(array_filter(
@@ -83,7 +83,7 @@ final class StorylineValidationTroubleshootingGuide {
           'tool' => 'plan_storyline_draft_operations',
           'paths' => ['/process_flow/tasks', '/process_flow/branch_choices'],
         ],
-        'user_action' => 'Explain the specific goal error in plain language using this task and its objectives. An approach is a defined way to complete the goal; open resolution also allows unplanned ways. For a missing approach, suggest an existing objective as a possible known approach when it fits, but ask for the creative choice if unclear. Apply changes only when authorized; a task-level choice changes its continuation, so preserve the intended destination.',
+        'user_action' => 'Explain the specific goal error in plain language using this task, its approaches, and its objectives. An approach is a defined way to complete the goal; open resolution also allows unplanned ways. For a missing approach, suggest an existing objective as a possible known approach when it fits, but ask for the creative choice if unclear. Apply changes only when authorized; a task-level choice changes its continuation, so preserve the intended destination.',
         'verification_codes' => ['storyline_quest_goal_invalid'],
       ];
     }
@@ -143,33 +143,37 @@ final class StorylineValidationTroubleshootingGuide {
       );
     }
     if (($entry['resolver'] ?? 'generic') === 'storyline_choice_reward') {
-      $choice_id = $finding['choice_id'] ?? NULL;
-      $decision_id = $finding['decision_id'] ?? NULL;
-      $matches = array_values(array_filter(
-        (array) ($payload['process_flow']['branch_choices'] ?? []),
-        static fn(mixed $choice): bool => is_array($choice)
-          && ($choice['choice_id'] ?? NULL) === $choice_id
-          && ($choice['decision_id'] ?? NULL) === $decision_id,
+      $approach_id = $finding['approach_id'] ?? NULL;
+      $task_id = $finding['task_id'] ?? NULL;
+      $tasks = array_values(array_filter(
+        (array) ($payload['process_flow']['tasks'] ?? []),
+        static fn(mixed $task): bool => is_array($task)
+          && ($task['task_id'] ?? NULL) === $task_id,
       ));
-      if (!is_string($choice_id) || $choice_id === '' || !is_string($decision_id) || $decision_id === ''
-        || count($matches) !== 1 || !is_array($matches[0]['approach'] ?? NULL)) {
+      $matches = count($tasks) === 1 ? array_values(array_filter(
+        (array) ($tasks[0]['approaches'] ?? []),
+        static fn(mixed $approach): bool => is_array($approach)
+          && ($approach['approach_id'] ?? NULL) === $approach_id,
+      )) : [];
+      if (!is_string($approach_id) || $approach_id === '' || !is_string($task_id) || $task_id === ''
+        || count($matches) !== 1) {
         throw new \UnexpectedValueException('storyline_choice_reward_finding_identity_invalid');
       }
       $packet += [
         'object' => [
-          'type' => 'storyline_choice',
-          'id' => $choice_id,
-          'task_id' => (string) ($finding['task_id'] ?? ''),
-          'current_approach' => $matches[0]['approach'],
+          'type' => 'task_approach',
+          'id' => $approach_id,
+          'task_id' => $task_id,
+          'current_approach' => $matches[0],
         ],
         'editable' => [
-          'path' => '/process_flow/branch_choices',
-          'match' => ['fields' => ['decision_id' => $decision_id, 'choice_id' => $choice_id]],
+          'path' => '/process_flow/tasks',
+          'match' => ['fields' => ['task_id' => $task_id]],
           'fields' => ['approach'],
           'tool' => 'plan_storyline_draft_operations',
         ],
-        'user_action' => 'For an author-requested repair, use plan_storyline_choice_reward_repair with the saved choice and decision IDs. It converts item IDs to item objects and fills missing fields without changing explicit values. Preserve the requested items and the rest of the approach, state the amounts used, then revalidate. Invalid explicit values need author direction.',
-        'verification_codes' => ['choice_approach_rewards_invalid'],
+        'user_action' => 'For an author-requested repair, use plan_storyline_choice_reward_repair with the saved task and approach IDs. It converts item IDs to item objects and fills missing fields without changing explicit values. Preserve the requested items. Preserve the rest of the approach, state the amounts used, then revalidate. Invalid explicit values need author direction.',
+        'verification_codes' => ['approach_rewards_invalid'],
       ];
     }
     if (($entry['resolver'] ?? 'generic') === 'storyline_dependency_blocker') {
@@ -579,7 +583,7 @@ final class StorylineValidationTroubleshootingGuide {
   private static function objectivePacket(array $payload, array $validation, array $finding, array $stage, array $configured_fields): array {
     $quest_id = (string) ($finding['entity_id'] ?? '');
     $rows = array_values(array_filter(
-      (array) ($payload['process_flow']['objective_completion_criteria'] ?? []),
+      (array) ($payload['process_flow']['objectives'] ?? []),
       static fn(mixed $row): bool => is_array($row) && ($row['task_id'] ?? '') === $quest_id,
     ));
     $index = (int) ($finding['objective_index'] ?? -1);
@@ -643,7 +647,7 @@ final class StorylineValidationTroubleshootingGuide {
         ])),
       ],
       'editable' => [
-        'path' => '/process_flow/objective_completion_criteria',
+        'path' => '/process_flow/objectives',
         'match' => ['field' => 'objective_id', 'value' => (string) ($objective['objective_id'] ?? '')],
         'fields' => array_values(array_unique($fields)),
         'tool' => 'plan_storyline_draft_operations',
@@ -666,7 +670,7 @@ final class StorylineValidationTroubleshootingGuide {
   private static function taskContext(array $payload, string $task_id): array {
     foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $task) {
       if (is_array($task) && ($task['task_id'] ?? '') === $task_id) {
-        return array_intersect_key($task, array_flip(['task_id', 'chapter_id', 'scene_id', 'goal_text', 'status']));
+        return array_intersect_key($task, array_flip(['task_id', 'chapter_id', 'scene_id', 'goal', 'goal_text', 'status']));
       }
     }
     return [];

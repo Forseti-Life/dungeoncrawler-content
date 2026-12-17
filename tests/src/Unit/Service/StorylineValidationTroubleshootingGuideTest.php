@@ -33,7 +33,7 @@ class StorylineValidationTroubleshootingGuideTest extends UnitTestCase {
           'scene_id' => 'tavern',
           'goal_text' => 'Find a whisper lead.',
         ]],
-        'objective_completion_criteria' => [[
+        'objectives' => [[
           'objective_id' => 'gather-whisper-network',
           'task_id' => 'follow_the_whispers',
           'type' => 'interact',
@@ -88,21 +88,24 @@ class StorylineValidationTroubleshootingGuideTest extends UnitTestCase {
    * Invalid reward guidance targets only the authored choice.
    */
   public function testInvalidChoiceRewardUsesNativeDraftTool(): void {
-    $message = 'The choice has an invalid replacement reward.';
-    $approach = ['visibility' => 'known', 'outcome_label' => 'Resolved', 'rewards' => ['gold' => 3, 'items' => []]];
+    $message = 'The way has an invalid replacement reward.';
+    $approach = ['approach_id' => 'negotiate', 'visibility' => 'known', 'outcome_label' => 'Resolved', 'rewards' => ['gold' => 3, 'items' => []]];
     $finding = [
       'severity' => 'error',
-      'code' => 'choice_approach_rewards_invalid',
-      'entity_type' => 'storyline_choice',
-      'choice_id' => 'negotiate',
-      'decision_id' => 'decision',
+      'code' => 'approach_rewards_invalid',
+      'entity_type' => 'task_approach',
       'task_id' => 'task',
+      'approach_id' => 'negotiate',
+      'field' => 'rewards',
       'message' => $message,
     ];
     $packet = StorylineValidationTroubleshootingGuide::packet([
-      'process_flow' => ['branch_choices' => [
-        ['decision_id' => 'decision', 'choice_id' => 'negotiate', 'approach' => $approach],
-        ['decision_id' => 'other', 'choice_id' => 'other', 'approach' => ['visibility' => 'secret']],
+      'process_flow' => ['tasks' => [
+        ['task_id' => 'task', 'approaches' => [
+          $approach,
+          ['approach_id' => 'other', 'visibility' => 'secret'],
+        ]],
+        ['task_id' => 'other', 'approaches' => [['approach_id' => 'other-task']]],
       ]],
     ], [
       'stages' => [[
@@ -113,9 +116,9 @@ class StorylineValidationTroubleshootingGuideTest extends UnitTestCase {
     ], []);
     $this->assertFalse($packet['code_change_required']);
     $this->assertSame('plan_storyline_draft_operations', $packet['editable']['tool']);
-    $this->assertSame(['fields' => ['decision_id' => 'decision', 'choice_id' => 'negotiate']], $packet['editable']['match']);
+    $this->assertSame(['fields' => ['task_id' => 'task']], $packet['editable']['match']);
     $this->assertSame($approach, $packet['object']['current_approach']);
-    $this->assertSame(['choice_approach_rewards_invalid'], $packet['verification_codes']);
+    $this->assertSame(['approach_rewards_invalid'], $packet['verification_codes']);
     $this->assertStringContainsString('Preserve the rest of the approach', $packet['user_action']);
   }
 
@@ -123,16 +126,16 @@ class StorylineValidationTroubleshootingGuideTest extends UnitTestCase {
    * Ambiguous choice identities must not select a repair target.
    */
   public function testInvalidChoiceRewardRejectsAmbiguousIdentity(): void {
-    $choice = ['decision_id' => 'decision', 'choice_id' => 'choice', 'approach' => []];
+    $task = ['task_id' => 'task', 'approaches' => [['approach_id' => 'choice'], ['approach_id' => 'choice']]];
     $finding = [
-      'code' => 'choice_approach_rewards_invalid',
-      'decision_id' => 'decision',
-      'choice_id' => 'choice',
+      'code' => 'approach_rewards_invalid',
+      'task_id' => 'task',
+      'approach_id' => 'choice',
       'message' => 'Invalid reward.',
     ];
     $this->expectExceptionMessage('storyline_choice_reward_finding_identity_invalid');
     StorylineValidationTroubleshootingGuide::packet([
-      'process_flow' => ['branch_choices' => [$choice, $choice]],
+      'process_flow' => ['tasks' => [$task]],
     ], [
       'stages' => [['stage' => 'questline_progression', 'errors' => ['Invalid reward.'], 'findings' => [$finding]]],
     ], []);
@@ -233,7 +236,7 @@ class StorylineValidationTroubleshootingGuideTest extends UnitTestCase {
     $packet = StorylineValidationTroubleshootingGuide::packet([
       'process_flow' => [
         'tasks' => [['task_id' => 'stabilize_arcane_resonance']],
-        'objective_completion_criteria' => [[
+        'objectives' => [[
           'objective_id' => 'collect_resonance_samples',
           'task_id' => 'stabilize_arcane_resonance',
           'type' => 'interact',

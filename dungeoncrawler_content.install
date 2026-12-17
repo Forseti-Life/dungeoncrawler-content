@@ -4649,6 +4649,7 @@ function dungeoncrawler_content_schema() {
   ];
 
   $schema += _dungeoncrawler_content_actor_authority_tables();
+  $schema += _dungeoncrawler_content_canonical_catalog_schema();
 
   $schema['dc_actor_received_information'] = _dungeoncrawler_content_actor_received_information_schema();
   $schema['dungeoncrawler_content_definition_lifecycle'] = dungeoncrawler_content_definition_lifecycle_schema();
@@ -8821,4 +8822,75 @@ function dungeoncrawler_content_update_10288(): string {
     $schema->createTable('dc_forest_cave_population', _dungeoncrawler_content_forest_cave_population_schema());
   }
   return 'Created generated campaign population snapshot storage.';
+}
+
+
+/**
+ * Versioned canonical catalog sets and immutable entries.
+ */
+function _dungeoncrawler_content_canonical_catalog_schema(): array {
+  return [
+    'dc_canonical_catalog_sets' => [
+      'description' => 'Immutable published versions of canonical catalog sets.',
+      'fields' => [
+        'set_key' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+        'set_version' => ['type' => 'varchar_ascii', 'length' => 32, 'not null' => TRUE],
+        'schema_version' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+        'label' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+        'description' => ['type' => 'text', 'not null' => FALSE],
+        'source_hash' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+        'is_current' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 0],
+        'published_at' => ['type' => 'int', 'not null' => TRUE],
+        'published_by' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE],
+      ],
+      'primary key' => ['set_key', 'set_version'],
+      'indexes' => [
+        'current' => ['set_key', 'is_current'],
+        'source_hash' => ['source_hash'],
+      ],
+    ],
+    'dc_canonical_catalog_entries' => [
+      'description' => 'Entries belonging to immutable canonical catalog set versions.',
+      'fields' => [
+        'set_key' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+        'set_version' => ['type' => 'varchar_ascii', 'length' => 32, 'not null' => TRUE],
+        'entry_key' => ['type' => 'varchar_ascii', 'length' => 128, 'not null' => TRUE],
+        'label' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+        'description' => ['type' => 'text', 'not null' => FALSE],
+        'sort_order' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+        'status' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => 'active'],
+        'payload' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+        'published_at' => ['type' => 'int', 'not null' => TRUE],
+      ],
+      'primary key' => ['set_key', 'set_version', 'entry_key'],
+      'indexes' => [
+        'status' => ['set_key', 'set_version', 'status'],
+      ],
+    ],
+  ];
+}
+
+/**
+ * Creates canonical catalog storage and imports the objective type slice.
+ */
+function dungeoncrawler_content_update_10290(): string {
+  $schema = \Drupal::database()->schema();
+  foreach (_dungeoncrawler_content_canonical_catalog_schema() as $table => $definition) {
+    if (!$schema->tableExists($table)) {
+      $schema->createTable($table, $definition);
+    }
+  }
+  $result = \Drupal::service('dungeoncrawler_content.canonical_catalog')
+    ->importSeed('objective_types', \Drupal::currentUser());
+  return 'Created canonical catalog tables and published objective_types '
+    . $result['set_version'] . '.';
+}
+
+/**
+ * Imports the reserved identifier catalog set.
+ */
+function dungeoncrawler_content_update_10291(): string {
+  $result = \Drupal::service('dungeoncrawler_content.canonical_catalog')
+    ->importSeed('reserved_ids', \Drupal::currentUser());
+  return 'Published reserved_ids ' . $result['set_version'] . '.';
 }

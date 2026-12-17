@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Component\Uuid\UuidInterface;
+use Drupal\Tests\dungeoncrawler_content\Support\ObjectiveTypeTestFactory;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\SelectInterface;
@@ -1788,7 +1789,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $this->buildStateValidationServiceMock(),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadRuntimeQuestObjectivePayload(string $quest_id): ?array {
@@ -1838,7 +1839,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $this->buildStateValidationServiceMock(),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadQuestTemplateObjectivePhases(string $template_id): ?array {
@@ -1854,7 +1855,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
     $arguments = [$definition, 'definition', &$findings];
     $this->assertContains("Quest 'task-a' is missing canonical quest template objectives for objective control-chain validation.", $method->invokeArgs($service, $arguments));
 
-    $definition['metadata']['storyline_builder']['objective_completion_criteria'] = [];
+    $definition['metadata']['storyline_builder']['objectives'] = [];
     $arguments = [$definition, 'definition', &$findings];
     $this->assertContains("Task 'task-a' has no objective. Every task needs at least one objective row whose task_id is 'task-a'.", $method->invokeArgs($service, $arguments));
   }
@@ -2006,7 +2007,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $task_ids,
     );
     $arguments = [[
-      'metadata' => ['storyline_builder' => ['identity' => [], 'objective_completion_criteria' => $rows]],
+      'metadata' => ['storyline_builder' => ['identity' => [], 'objectives' => $rows]],
       'questline' => ['primary_quest_id' => $task_ids[0], 'ordered_quest_ids' => $task_ids, 'quest_nodes' => $nodes],
       'contacts' => [['entity_id' => 'captain'], ['entity_id' => 'guide']],
       'asset_references' => [],
@@ -2811,7 +2812,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $state_validation,
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadCanonicalLocationTemplateIndex(): array {
@@ -2955,7 +2956,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $state_validation,
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadCanonicalLocationTemplateIndex(): array {
@@ -3034,7 +3035,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $this->buildStateValidationServiceMock(),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function assertCanonicalStorylineStorageReady(): void {
@@ -3132,7 +3133,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $this->buildStateValidationServiceMock(),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadQuestTemplateObjectivePhases(string $template_id): ?array {
@@ -3191,7 +3192,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $this->buildStateValidationServiceMock(),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadQuestTemplateObjectivePhases(string $template_id): ?array {
@@ -3334,7 +3335,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $this->buildStateValidationServiceMock(),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadQuestTemplateObjectivePhases(string $template_id): ?array {
@@ -3388,7 +3389,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $this->buildStateValidationServiceMock(),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadCanonicalLocationTemplateIndex(): array {
@@ -3470,7 +3471,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $this->buildStateValidationServiceMock(),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadCanonicalLocationTemplateIndex(): array {
@@ -3546,7 +3547,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $this->buildStateValidationServiceMock(),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadCanonicalLocationTemplateIndex(): array {
@@ -4558,7 +4559,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $this->buildStateValidationServiceMock(),
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock(),
       $objectives
     ) extends StorylineManagerService {
@@ -4587,7 +4588,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $state_validation,
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     ) extends StorylineManagerService {
       protected function loadCanonicalCharacterEntityByInstanceId(string $instance_id): ?array {
@@ -4667,7 +4668,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $this->createMock(CampaignStateService::class),
       $state_validation,
       NULL,
-      new ObjectiveTypeService(),
+      ObjectiveTypeTestFactory::service(),
       $this->buildContentRegistryMock()
     );
   }

@@ -80,7 +80,8 @@ final class ObjectVersionComparisonService {
    */
   private function findStorylineTask(\stdClass $storyline, string $task_id): ?\stdClass {
     $nodes = $storyline->questline->quest_nodes ?? [];
-    $objectives = $storyline->metadata->storyline_builder->objective_completion_criteria ?? [];
+    $builder = $storyline->metadata->storyline_builder ?? [];
+    $objectives = $builder->objectives ?? $builder->objective_completion_criteria ?? [];
     if (!is_array($nodes) || !is_array($objectives)) {
       throw new \UnexpectedValueException('published_storyline_tasks_invalid');
     }

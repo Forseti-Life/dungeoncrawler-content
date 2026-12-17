@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Tests\dungeoncrawler_content\Support\ObjectiveTypeTestFactory;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\Session\AccountProxyInterface;
@@ -980,7 +981,7 @@ class QuestStateServiceTest extends TestCase {
   public function testQuestBindingRetainsObjectiveAndLabelSourcesForSummary(): void {
     $validation = $this->createMock(StateValidationService::class);
     $validation->method('validateObjectiveTypeOptions')->willReturn(['valid' => TRUE]);
-    $objective_types = new class extends ObjectiveTypeService {
+    $objective_types = new class(ObjectiveTypeTestFactory::catalog()) extends ObjectiveTypeService {
 
       public function replaceRegistry(array $registry): void {
         $this->objectiveTypeRegistry = $registry;
@@ -1347,7 +1348,7 @@ class QuestStateServiceTest extends TestCase {
   public function testQuestBindingRejectsAlteredObjectiveCapture(): void {
     $validation = $this->createMock(StateValidationService::class);
     $validation->method('validateObjectiveTypeOptions')->willReturn(['valid' => TRUE]);
-    $objective_types = new ObjectiveTypeService();
+    $objective_types = ObjectiveTypeTestFactory::service();
     $pin = $objective_types->describeStorylineObjectiveTypeSource($validation);
     [, $db] = $this->boundQuestFixture(TRUE, [], NULL, [], $pin, NULL, $objective_types, $validation);
     $db->update(StorylineQuestSourceBindingStorage::TABLE)
@@ -1511,7 +1512,7 @@ class QuestStateServiceTest extends TestCase {
     $logger_factory->method('get')->willReturn(new NullLogger());
     $generator = new QuestGeneratorService(
       $db, $logger_factory, $this->createMock(NumberGenerationService::class),
-      $this->createMock(StateValidationService::class), new ObjectiveTypeService(),
+      $this->createMock(StateValidationService::class), ObjectiveTypeTestFactory::service(),
       NULL, NULL, NULL, NULL, NULL, $quests,
     );
     return [$generator, $db];

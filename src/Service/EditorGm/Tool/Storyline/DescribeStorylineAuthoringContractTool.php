@@ -40,7 +40,7 @@ final class DescribeStorylineAuthoringContractTool implements EditorGmToolInterf
         '/process_flow/journal_entries' => 'scene_id',
         '/process_flow/tasks' => 'task_id',
         '/process_flow/branch_choices' => 'choice_id',
-        '/process_flow/objective_completion_criteria' => 'objective_id',
+        '/process_flow/objectives' => 'objective_id',
         '/process_flow/conflicts' => 'conflict_id',
         '/objects/actors/generation_specs' => 'contact_id',
         '/objects/dungeons/generation_specs' => 'dungeon_id',

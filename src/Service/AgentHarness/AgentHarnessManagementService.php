@@ -1556,7 +1556,7 @@ class AgentHarnessManagementService {
   private function questLabel(string $quest_id, array $process_flow): string {
     foreach ((array) ($process_flow['tasks'] ?? []) as $task) {
       if (is_array($task) && ($task['task_id'] ?? NULL) === $quest_id) {
-        $goal = trim((string) ($task['goal_text'] ?? ''));
+        $goal = trim((string) ($task['goal']['text'] ?? $task['goal_text'] ?? ''));
         if ($goal !== '') {
           // The goal's first sentence names the task; nothing is cut mid-word.
           return rtrim(preg_split('/(?<=[.!?])\s+/u', $goal)[0], '.');

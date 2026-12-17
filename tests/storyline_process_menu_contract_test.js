@@ -61,7 +61,21 @@ assert(
     && script.includes("pending.className = 'editor-page__linked-pending'")
     && script.includes('Item: ${object.label} — pending publication')
     && editorStylesheet.includes('.editor-page__linked-pending'),
-  'pending items are not linked to canonical item editor pages before publication',
+  'pending items without a quest/task dependency stay unlinked before publication',
+);
+assert(
+  script.includes('const pendingItemDependency = (id) =>')
+    && script.includes('const createHref = dependency')
+    && script.includes("create.className = 'editor-page__linked-create'")
+    && script.includes('Item: ${object.name || object.label} — create canonical item')
+    && script.includes("url.searchParams.set('item_id', String(id))")
+    && script.includes("url.searchParams.set('name'")
+    && script.includes("url.searchParams.set('description', cleanPurpose)")
+    && script.includes("url.searchParams.set('destination'")
+    && script.includes('objectEditorTemplates.itemCreate')
+    && controller.includes("'itemCreate' => $this->createUrlTemplate(")
+    && editorStylesheet.includes('.editor-page__linked-create'),
+  'pending items required by tasks or quests link to a prefilled canonical item creation form',
 );
 assert(
   script.includes("status.setAttribute('data-step-tab-status', '')")

@@ -1,0 +1,228 @@
+{
+  "set_key": "reserved_ids",
+  "schema_version": "reserved-ids-v1",
+  "label": "Reserved identifiers",
+  "description": "Identifier words that may not be used for draft task, objective, scene, chapter, approach, decision, choice or goal IDs.",
+  "entries": [
+    {
+      "entry_key": "available",
+      "label": "available",
+      "description": "Task status name and common word.",
+      "sort_order": 0,
+      "status": "active",
+      "payload": {
+        "word": "available",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "locked",
+      "label": "locked",
+      "description": "Task status name and common word.",
+      "sort_order": 1,
+      "status": "active",
+      "payload": {
+        "word": "locked",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "active",
+      "label": "active",
+      "description": "Task status name and common word.",
+      "sort_order": 2,
+      "status": "active",
+      "payload": {
+        "word": "active",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "completed",
+      "label": "completed",
+      "description": "Task status name and common word.",
+      "sort_order": 3,
+      "status": "active",
+      "payload": {
+        "word": "completed",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "failed",
+      "label": "failed",
+      "description": "Task status name and common word.",
+      "sort_order": 4,
+      "status": "active",
+      "payload": {
+        "word": "failed",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "superseded",
+      "label": "superseded",
+      "description": "Task status name and common word.",
+      "sort_order": 5,
+      "status": "active",
+      "payload": {
+        "word": "superseded",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "true",
+      "label": "true",
+      "description": "Literal value.",
+      "sort_order": 6,
+      "status": "active",
+      "payload": {
+        "word": "true",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "false",
+      "label": "false",
+      "description": "Literal value.",
+      "sort_order": 7,
+      "status": "active",
+      "payload": {
+        "word": "false",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "null",
+      "label": "null",
+      "description": "Literal value.",
+      "sort_order": 8,
+      "status": "active",
+      "payload": {
+        "word": "null",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "none",
+      "label": "none",
+      "description": "Common placeholder word.",
+      "sort_order": 9,
+      "status": "active",
+      "payload": {
+        "word": "none",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "all",
+      "label": "all",
+      "description": "Collection keyword.",
+      "sort_order": 10,
+      "status": "active",
+      "payload": {
+        "word": "all",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "any",
+      "label": "any",
+      "description": "Collection keyword.",
+      "sort_order": 11,
+      "status": "active",
+      "payload": {
+        "word": "any",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "primary",
+      "label": "primary",
+      "description": "Role keyword.",
+      "sort_order": 12,
+      "status": "active",
+      "payload": {
+        "word": "primary",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "default",
+      "label": "default",
+      "description": "Collection keyword.",
+      "sort_order": 13,
+      "status": "active",
+      "payload": {
+        "word": "default",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "new",
+      "label": "new",
+      "description": "Common placeholder word.",
+      "sort_order": 14,
+      "status": "active",
+      "payload": {
+        "word": "new",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "item",
+      "label": "item",
+      "description": "Object kind name.",
+      "sort_order": 15,
+      "status": "active",
+      "payload": {
+        "word": "item",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "task",
+      "label": "task",
+      "description": "Object kind name.",
+      "sort_order": 16,
+      "status": "active",
+      "payload": {
+        "word": "task",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "objective",
+      "label": "objective",
+      "description": "Object kind name.",
+      "sort_order": 17,
+      "status": "active",
+      "payload": {
+        "word": "objective",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "scene",
+      "label": "scene",
+      "description": "Object kind name.",
+      "sort_order": 18,
+      "status": "active",
+      "payload": {
+        "word": "scene",
+        "handler": "reserved_identifier"
+      }
+    },
+    {
+      "entry_key": "chapter",
+      "label": "chapter",
+      "description": "Object kind name.",
+      "sort_order": 19,
+      "status": "active",
+      "payload": {
+        "word": "chapter",
+        "handler": "reserved_identifier"
+      }
+    }
+  ]
+}

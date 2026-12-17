@@ -364,6 +364,17 @@ class CanonicalQuestTemplateService {
     $this->lockQuestOwner($template_id, $storyline_id);
     $source = $this->loadQuestRowForSourceHistory($template_id, $version);
     $this->assertQuestOwnerMatches($template_id, $source['storyline_template_id'], $storyline_id);
+    $latest_publication = $this->loadLatestPublishedQuestPublication($template_id);
+    if ($latest_publication !== NULL) {
+      $published_source = $this->loadPublishedQuestSource($template_id, $latest_publication['version']);
+      if ($published_source !== NULL && $this->questSourceContentMatches($source, $published_source)) {
+        return [
+          'template_id' => $template_id,
+          'version' => $latest_publication['version'],
+          'source_hash' => $latest_publication['source_hash'],
+        ];
+      }
+    }
     $used = [];
     foreach ([self::CANONICAL_TABLE, self::SOURCE_HISTORY_TABLE, self::PUBLICATION_TABLE] as $table) {
       $versions = $this->database->select($table, 'q')->fields('q', ['version'])
@@ -391,6 +402,59 @@ class CanonicalQuestTemplateService {
     $published_version = $major . '.' . $minor . '.' . ((int) $patch + 1);
     $source['version'] = $published_version;
     return $this->recordPublishedQuestSource($source);
+  }
+
+  private function loadLatestPublishedQuestPublication(string $template_id): ?array {
+    if (!$this->database->schema()->tableExists(self::PUBLICATION_TABLE)) {
+      throw new \RuntimeException('storyline_quest_publication_storage_unavailable');
+    }
+    $rows = $this->database->select(self::PUBLICATION_TABLE, 'p')
+      ->fields('p')->condition('template_id', $template_id)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $latest = NULL;
+    foreach ($rows as $row) {
+      if (($row['template_id'] ?? NULL) !== $template_id
+        || !is_string($row['version'] ?? NULL)
+        || preg_match('/^\d+\.\d+\.\d+$/D', $row['version']) !== 1
+        || !is_string($row['source_hash'] ?? NULL)
+        || preg_match('/^[a-f0-9]{64}$/D', $row['source_hash']) !== 1) {
+        throw new \UnexpectedValueException('quest_published_version_invalid:' . $template_id);
+      }
+      if ($latest === NULL || version_compare($row['version'], $latest['version'], '>')) {
+        $latest = $row;
+      }
+    }
+    return $latest;
+  }
+
+  private function questSourceContentMatches(array $candidate, array $published): bool {
+    $encode = static fn(mixed $value): string => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    foreach ([
+      'name', 'description', 'quest_type', 'level_min', 'level_max',
+      'estimated_duration_minutes', 'storyline_template_id',
+      'entry_point_actor_id', 'entry_point_location_id',
+    ] as $field) {
+      $left = $candidate[$field] ?? NULL;
+      $right = $published[$field] ?? NULL;
+      if ($left === NULL || $right === NULL) {
+        if ($left !== $right) {
+          return FALSE;
+        }
+        continue;
+      }
+      if ((string) $left !== (string) $right) {
+        return FALSE;
+      }
+    }
+    foreach (['tags', 'prerequisites', 'objectives_schema', 'rewards_schema', 'story_impact'] as $field) {
+      $left = $candidate[$field] ?? '[]';
+      $right = $published[$field] ?? '[]';
+      $left = is_string($left) ? json_decode($left, TRUE, 512, JSON_THROW_ON_ERROR) : $left;
+      $right = is_string($right) ? json_decode($right, TRUE, 512, JSON_THROW_ON_ERROR) : $right;
+      if ($encode($left) !== $encode($right)) {
+        return FALSE;
+      }
+    }
+    return TRUE;
   }
 
   /**
@@ -1092,7 +1156,34 @@ class CanonicalQuestTemplateService {
       }
     }
     if ($create_only && $existing !== []) {
-      return ['template_id' => $template_id, 'created' => FALSE];
+      if ($this->database->schema()->tableExists(self::PUBLICATION_TABLE)) {
+        $latest_publication = $this->loadLatestPublishedQuestPublication($template_id);
+        if ($latest_publication !== NULL) {
+          return [
+            'template_id' => $template_id,
+            'version' => $latest_publication['version'],
+            'source_hash' => $latest_publication['source_hash'],
+            'created' => FALSE,
+          ];
+        }
+      }
+      $latest_row = NULL;
+      foreach ($existing as $row) {
+        if (!is_string($row['version'] ?? NULL)
+          || preg_match('/^\d+\.\d+\.\d+$/D', $row['version']) !== 1) {
+          throw new \UnexpectedValueException('storyline_quest_record_version_invalid:' . $template_id);
+        }
+        if ($latest_row === NULL || version_compare($row['version'], $latest_row['version'], '>')) {
+          $latest_row = $row;
+        }
+      }
+      $source_hash = $this->recordQuestSource($latest_row);
+      return [
+        'template_id' => $template_id,
+        'version' => $latest_row['version'],
+        'source_hash' => $source_hash,
+        'created' => FALSE,
+      ];
     }
     $encode = static fn(mixed $value): string => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     $now = time();

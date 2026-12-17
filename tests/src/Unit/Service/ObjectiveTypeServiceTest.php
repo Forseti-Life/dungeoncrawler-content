@@ -5,6 +5,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\Tests\UnitTestCase;
+use Drupal\Tests\dungeoncrawler_content\Support\ObjectiveTypeTestFactory;
 
 /**
  * Covers deterministic objective type classification and evaluation.
@@ -20,7 +21,7 @@ class ObjectiveTypeServiceTest extends UnitTestCase {
   public function testCapturedObjectiveRegistryIsIsolatedAndRejectsTampering(): void {
     $validation = $this->createMock(StateValidationService::class);
     $validation->method('validateObjectiveTypeOptions')->willReturn(['valid' => TRUE]);
-    $service = new class extends ObjectiveTypeService {
+    $service = new class(ObjectiveTypeTestFactory::catalog()) extends ObjectiveTypeService {
 
       /**
        * Simulates the registry changing after capture.
@@ -49,17 +50,17 @@ class ObjectiveTypeServiceTest extends UnitTestCase {
     $validation = $this->createMock(StateValidationService::class);
     $validation->method('validateObjectiveTypeOptions')->willReturn(['valid' => FALSE]);
     $this->expectExceptionMessage('storyline_objective_type_source_invalid');
-    (new ObjectiveTypeService())->describeStorylineObjectiveTypeSource($validation);
+    ObjectiveTypeTestFactory::service()->describeStorylineObjectiveTypeSource($validation);
   }
 
   /**
    * Verifies the service derives stable objective types from objective payloads.
    */
   public function testDetermineObjectiveTypeFallsBackDeterministically(): void {
-    $service = new ObjectiveTypeService();
+    $service = ObjectiveTypeTestFactory::service();
 
     $options = $service->getObjectiveTypeOptions();
-    $this->assertNotEmpty($options);
+    $this->assertCount(7, $options);
     $this->assertContains('collect', array_column($options, 'type'));
     $this->assertContains('composite', array_column($options, 'type'));
 
@@ -86,7 +87,7 @@ class ObjectiveTypeServiceTest extends UnitTestCase {
    * Verifies completion refresh uses child-objective completion deterministically.
    */
   public function testRefreshCompletionUsesNormalizedCriteria(): void {
-    $service = new ObjectiveTypeService();
+    $service = ObjectiveTypeTestFactory::service();
     $objective = [
       'objective_id' => 'investigate-library',
       'description' => 'Investigate the library.',
@@ -116,7 +117,7 @@ class ObjectiveTypeServiceTest extends UnitTestCase {
    * Verifies placeholder handoff locations are rejected by objective validation.
    */
   public function testValidateObjectiveDefinitionRejectsPlaceholderNextStoryLocation(): void {
-    $service = new ObjectiveTypeService();
+    $service = ObjectiveTypeTestFactory::service();
 
     $errors = $service->validateObjectiveDefinition([
       'objective_id' => 'follow-best-lead',
@@ -135,8 +136,21 @@ class ObjectiveTypeServiceTest extends UnitTestCase {
     $this->assertStringContainsString('next_story_location', implode('; ', $errors));
   }
 
+  /**
+   * Unknown captured completion kinds fail loudly instead of being replaced.
+   */
+  public function testUnknownCompletionKindFailsLoudly(): void {
+    $service = ObjectiveTypeTestFactory::service();
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('objective_completion_kind_unknown:mystery');
+    $service->normalizeCompletionCriteria(
+      ['kind' => 'mystery'],
+      ['objective_id' => 'bad-kind', 'type' => 'collect'],
+    );
+  }
+
   public function testCanonicalLocationIdSatisfiesTravelObjectiveContracts(): void {
-    $service = new ObjectiveTypeService();
+    $service = ObjectiveTypeTestFactory::service();
     foreach ([
       ['type' => 'explore', 'objective_id' => 'reach-room'],
       ['type' => 'escort', 'objective_id' => 'escort-clan'],

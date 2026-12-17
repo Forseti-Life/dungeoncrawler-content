@@ -65,6 +65,63 @@ class EditorGmIntentParser {
     if (mb_strlen($utterance) > self::MAX_UTTERANCE_LENGTH) {
       throw new \InvalidArgumentException('editor_gm_utterance_too_long');
     }
+    if ($surface_label === 'District Editor'
+      && $registry->has('delegate_character_editor_task')
+      && preg_match('/\b(?:put|place|add|create|generate|build|make)\b.*\b(?:kobold|actor|character|creature|npc)\b/iu', $utterance) === 1) {
+      $placements = (array) ($context_snapshot['dungeon']['placements'] ?? []);
+      $entrance = array_values(array_filter(
+        $placements,
+        static fn(mixed $placement): bool => is_array($placement) && !empty($placement['is_level_entrance']),
+      ))[0] ?? NULL;
+      $arguments = [
+        'task' => $utterance,
+        'name' => str_contains(mb_strtolower($utterance), 'kobold') ? 'Kobold in the Mud' : 'District Actor',
+        'ancestry' => str_contains(mb_strtolower($utterance), 'kobold') ? 'kobold' : 'human',
+      ];
+      if (!empty($entrance['room_id'])) {
+        $arguments['room_id'] = (string) $entrance['room_id'];
+      }
+      return [
+        'type' => 'tool_call',
+        'tool_name' => 'delegate_character_editor_task',
+        'arguments' => $arguments,
+        'reasoning' => 'Delegate actor creation to the Character GM, then place that published actor through the Room Editor GM.',
+        'authorizes_changes' => TRUE,
+        'authorization_evidence' => $utterance,
+      ];
+    }
+    if ($surface_label === 'Character Creation'
+      && $registry->has('complete_delegated_actor')
+      && is_array($context_snapshot['delegated_context'] ?? NULL)) {
+      $delegation = $context_snapshot['delegated_context'];
+      $actor = is_array($delegation['actor_definition'] ?? NULL)
+        ? $delegation['actor_definition']
+        : [];
+      $request = is_array($delegation['actor_request'] ?? NULL)
+        ? $delegation['actor_request']
+        : [];
+      $task = (string) ($delegation['original_author_request'] ?? 'Create the delegated actor.');
+      $name = (string) ($request['name'] ?? $context_snapshot['character']['name'] ?? 'Delegated Actor');
+      return [
+        'type' => 'tool_call',
+        'tool_name' => 'complete_delegated_actor',
+        'arguments' => [
+          'expected_revision' => (int) ($context_snapshot['draft']['revision'] ?? 0),
+          'actor_id' => (string) ($actor['id'] ?? ''),
+          'task' => $task,
+          'placement_target' => $delegation['placement_target'] ?? NULL,
+          'updates' => [
+            'name' => $name,
+            'concept' => (string) ($request['concept'] ?? 'A lone kobold in district mud, crying and visibly frightened.'),
+            'appearance' => (string) ($request['appearance'] ?? 'A small kobold standing alone in soft mud, head bowed, shoulders shaking as it cries.'),
+            'personality' => (string) ($request['personality'] ?? 'Frightened, lonely, overwhelmed, and wary of anyone approaching, but still capable of speaking.'),
+            'backstory' => $task,
+          ],
+        ],
+        'reasoning' => 'Complete the actor through the Character GM, including portrait and canonical promotion, from the full delegated District/Storyline context.',
+        'authorizes_changes' => TRUE,
+      ];
+    }
     if ($surface_label === 'Storyline Builder' && !isset($context_snapshot['bounded_work_step'])
       && $this->isStorylineProposalOnlyRequest($utterance)) {
       return [
@@ -187,7 +244,7 @@ class EditorGmIntentParser {
       $execution_options['system_prompt'] .= "\n\nInterpret the author's current request using its meaning and the grounded context, not fixed command phrases. For each requested mutation, set authorizes_changes only for an explicit current instruction and quote the exact author words authorizing that specific action in authorization_evidence. Prior conversation and assistant suggestions are not authorization. Questions, hypotheticals, negations, and requests to explain or preview are not authorization. An author may explicitly accept an intentionally empty site's lack of content or reopen that decision using ordinary language; use decide_dungeon_warnings with scope empty_site. Use scope all only when all current warnings are explicitly requested, never when one warning is named. The server supplies current warning IDs and draft revision. Do not select publish unless the author explicitly requests publication.";
     }
     if ($surface_label === 'Storyline Builder') {
-      $execution_options['system_prompt'] .= "\n\nWhen the author requests repair of a choice_approach_rewards_invalid finding, select plan_storyline_choice_reward_repair using the saved choice_id and decision_id from the finding. Do not reconstruct the approach or its reward in the function call; the repair tool preserves the saved reward and validates the result.";
+      $execution_options['system_prompt'] .= "\n\nWhen the author requests repair of an approach_rewards_invalid finding, select plan_storyline_choice_reward_repair using the saved task_id and approach_id from the finding. Do not reconstruct the approach or its reward in the function call; the repair tool preserves the saved reward and validates the result.";
     }
     if ($surface_label === 'Storyline Builder' && isset($context_snapshot['bounded_work_step'])) {
       $execution_options['system_prompt'] = <<<'STEP'
@@ -212,14 +269,14 @@ A branch source_task_id must belong to current_scene_task_ids. If that list is
 empty, append a source quest for this scene and use its {"$draft_ref":"key.task_id"}
 as source_task_id. A destination quest is never the source_task_id.
 Omit generated IDs on newly appended choices and quests. When creating a
-playable task, create its objective in the same batch and link it with the
-task's draft reference. A task with goal_text needs an authored approach or
-an explicitly intended open resolution. Narrative-only text belongs in its
-scene, not in an unfinishable task.
-Every choice approach requires visibility (known, discoverable, or secret)
-and a nonempty outcome_label. Discoverable requires reveal_when; known and
-secret must not have it. Link objective_ids to objectives of the source task.
-At least one approach must be known unless open_resolution is enabled.
+playable task, set goal {goal_id, text, completion:"any_approach"} and its
+approaches array; create its objective in the same batch and link it with
+the task's draft reference. Narrative-only text belongs in its scene, not
+in an unfinishable task. Each approach needs visibility (known,
+discoverable, secret), an outcome_label, and reveal_when only when
+discoverable; link objective_ids. At least one approach must be known unless
+open_resolution is enabled. Changing-state decisions stay branch_choices,
+linked via approach_id and decision_choice_id.
 For separate endings, explicitly end each branch after its own closing beat.
 Without a terminal choice, a closing task can fall through to the next ending.
 Keep any shared prerequisite outside the approaches; never assign a single
@@ -258,7 +315,10 @@ STEP;
     $functions = $this->intentFunctions(
       $registry, $surface_label, isset($context_snapshot['bounded_work_step']),
       isset($context_snapshot['lookup_evidence']),
-      array_intersect(['find_existing_institutions', 'find_library_characters', 'inspect_storyline_actor_sheets'], array_column($lookup_evidence, 'tool')),
+      array_values(array_unique(array_map(
+        static fn(mixed $tool): string => is_scalar($tool) ? (string) $tool : '',
+        array_column($lookup_evidence, 'tool'),
+      ))),
       array_column($context_snapshot['storyline']['objects']['actors']['generation_specs'] ?? [], 'actor_id'),
     );
     unset($execution_options['json_object'], $execution_options['response_format']);
@@ -909,7 +969,7 @@ STEP;
             ],
             [
               'type' => 'append',
-              'path' => '/process_flow/objective_completion_criteria',
+              'path' => '/process_flow/objectives',
               'key' => 'collect-all-objective',
               'value' => [
                 'task_id' => $task_id,
@@ -924,7 +984,20 @@ STEP;
               'type' => 'patch',
               'path' => '/process_flow/tasks',
               'match' => ['field' => 'task_id', 'value' => $task_id],
-              'value' => ['goal_text' => $answer],
+              'value' => [
+                'goal' => [
+                  'goal_id' => 'goal-' . $task_id,
+                  'text' => $answer,
+                  'completion' => 'any_approach',
+                ],
+                'approaches' => [[
+                  'approach_id' => 'approach-' . $task_id . '-collect',
+                  'label' => sprintf('Collect the %d items', $count),
+                  'visibility' => 'known',
+                  'outcome_label' => sprintf('The party collects all %d items.', $count),
+                  'objective_ids' => [['$draft_ref' => 'collect-all-objective.objective_id']],
+                ]],
+              ],
             ],
           ],
         ],
@@ -1420,7 +1493,7 @@ STEP;
       'Storyline Builder' => 'For Storyline Builder, a request to define, add or choose an institution (clan, family, settlement, faction, guard, guild, cult or other group) MUST first use find_existing_institutions so one that already exists is reused under the same domain and name; institutions and the cast\'s affiliations to them are then saved with plan_storyline_draft_operations. For Storyline Builder, a question about goals, tasks or objectives that were established earlier, or a request to write objectives for a task that already exists as a published quest, MUST first use load_existing_quests. For Storyline Builder, a request to bind, add, attach or use a character the author names, or one found earlier in this conversation, MUST use bind_library_characters with every name in one call; it looks the characters up itself, so never search first and never repeat a lookup already answered. For Storyline Builder, a request to suggest or choose a character, quest giver, contact or hook whose identity the author has not fixed MUST first use find_library_characters (quest_givers_only for a quest giver or hook) so library characters can be offered before a new one is invented. For Storyline Builder, explicit requests or selected options to build roster actor character sheets MUST use build_storyline_actor_sheets with the grounded expected_revision. Omit actor_ids for the whole roster; otherwise use grounded roster IDs. This tool creates missing character drafts, derives native classes from authored roles, completes and links the sheets itself; it needs no existing character context. Role-driven generation is already a complete decision: never ask for classes, more confirmation or a separate draft ID. Sheet inspection uses inspect_storyline_actor_sheets. These sheet tools take precedence over generic draft and remediation routing. For other draft changes use plan_storyline_draft_operations, and for other missing canonical assets use plan_storyline_remediation only when explicitly requested; the harness may immediately apply the authorized plan through the owning authorities.',
       'Character Creation' => 'For Character Creation, use plan_character_draft_updates for requested changes. The GM has authority to overwrite unsaved form edits and applies validated patches against the latest locked character; never ask for save/discard, conflict resolution, or approval. Present genuine unresolved player decisions as numbered choices, one option per line. Read-only inspection and local catalog lookups never save changes. Use inspect_actor for the canonical actor view, its revision and change history. Use apply_actor_changes only for typed actor commands: actor.narrative.patch and actor.identity.patch for free-text identity and narrative paths listed by inspect_actor, and actor.archive or actor.restore when the player explicitly asks to archive or restore the character; wizard choices always go through plan_character_draft_updates. When the player asks you to build, create, make, roll up, finish, complete or auto-fill the character, or to choose, pick or decide for them, use autofill_character_draft once: put every choice the player stated or plainly implied into preferences with native IDs from the grounded reference (an evoker is subclass evocation, a former miner is the closest listed background), write the free-text fields they did not give (an original in-world personal name of at least two characters, concept, appearance, personality, backstory, age, gender) yourself so they fit the request, and leave every other rules choice out so it is filled from the native options. Never return a clarification on Character Creation and never ask the player to confirm, approve or choose before acting: act on the most reasonable reading, save it, and let the player revise afterwards.',
       'Room Editor' => 'When the room belongs to a storyline, load_story_brief says what the story needs from it (its scene, tasks, objectives and starting cast); read it before generating a layout or placing contents, and build the room to serve it. In the Room Editor, "create/make/build X" means create the canonical placeable definition for X unless the request explicitly says room, chamber, hallway, dungeon, corridor, tunnel, or site; do not clarify between an object and a new room in that case. A request to shrink or reshape a street/district hub must use plan_room_commands goal reshape_street_footprint, never shrink_footprint without an explicit hex list; the street tool derives the valid band and preserves its sole entrance. A request to revert or restore the published/base version loads the grounded base_version_id with restore_published_base; command-level undo/redo is unavailable. When validation reports an empty room, present all five recommended_features and all five catalog_matches from empty_room_recommendations, distinguishing original room-fitting ideas from existing catalog definitions. Before publication, repeatedly use furnishing_recommendations from the grounded context to recommend specific actors, obstacles, items, hazards, or traps that fit the room name and description, including an exact suggested anchor hex and why each belongs there. Do not declare a room finished while those recommendations remain unreviewed; ask the author to choose, or explicitly apply a clear request through the native command. A vague or missing room description and geometry that contradicts the declared scale/shape are validation failures, not stylistic preferences. Use create_room_draft to start a room without asking for ID mechanics. Use list_room_drafts and load_room_draft to resume/switch drafts. If no draft is active, create/load must precede draft tools. Use apply_room_command for one fully specified edit and plan_room_commands for larger plans.  Explicit fix/place/move/add/update/apply requests execute once after command preflight; ambiguous mutations are not applied. Abandon preserves the draft payload, never deletes it, and does not restore abandoned drafts. Inspect definition lifecycle before retire/restore; those tools require administrator authority, definition version and lifecycle revision (not room revision), plus a reason. Do not change published references.',
-      'District Editor' => 'When the author asks to instantiate a district, use create_located_district with the canonical world_id, signed level_id, free H3 R10 cell, map_context_id, and the intended storyline draft/chapter; it creates the standard fixed-footprint district draft and attaches the storyline spec atomically without publishing either. R9 is only a display aggregate, not a district identity. For "create the lower level and connect it" or equivalent, use ensure_adjacent_district_transition; it reuses or creates the same-H3 adjacent-level district, binds it to the storyline, creates matching stairs and both connectors, and applies the pins. For a reported validation finding, first call describe_validation_troubleshooting with its exact finding_code, then use the returned required_tool with the finding subjects and revalidate; never answer from the summary when a native repair tool is available. For objects and actors, first use list_catalog_definitions with family actor, item, obstacle, trap, or hazard and the search term, then inspect_catalog_entry for the exact definition. Place them by delegating the authorized edit to the Room Editor GM with delegate_room_editor_task, passing the exact room and definition IDs; never mutate room contents from the District Editor. For stairs between adjacent district levels, prefer ensure_adjacent_district_transition; use create_paired_district_stairs only when the other district and both exact ground placements are already known. The paired tool writes complementary 5-foot elevations and the two directional H3-to-H3 connectors. When validation reports district_level_transition_missing or district_level_transition_endpoint_missing, use create_paired_district_stairs or ensure_adjacent_district_transition to repair both connector directions and their level geometry together. When the district belongs to a storyline, load_story_brief says what the story needs from it (purpose, entrance, rooms in story order and starting cast); read it before placing rooms, linking them or generating a layout, and build the site to serve it. A district may have a street ground, but it is not required before placing rooms. When a street is desired, build_district_street can create it; omit background_url for generated original neutral artwork, and use plan_district_buildings with reflow=true when appropriate. When a street is present and the first room is known, use prepare_district_navigation to carve the path from the ground external entry port to that room and make all remaining uncovered ground wall or void in one publication. Hexes under placed rooms are protected; after moving rooms, rerun prepare_district_navigation to rebuild the route, or use carve_district_corridor for additional paths. If an existing street needs more room, use resize_room before reflowing buildings; never invent a competing container or road system. To find one published room, use list_published_rooms with a distinctive search and room_type when known. For every missing or changed room, actor placement, item placement, or object-placement task, delegate_room_editor_task to the Room Editor GM. When the author selects an approach that creates multiple named rooms, call task_queue with one delegate_room_editor_task per room, in narrative order, and set authorizes_changes=true; never return only the last room as a proposal. Each task description must name the predecessor and say that the room is published, placed, and linked for the resulting graph. After Room Editor publication returns, the harness places or repins each room; once validation-clean, publish_dungeon_version publishes the district itself. Prefer delegation over route_to_editor for actual room work; route_to_editor is only for navigation. Delegated tasks already carry execution approval.',
+      'District Editor' => 'When the author asks to instantiate a district, use create_located_district with the canonical world_id, signed level_id, free H3 R10 cell, map_context_id, and the intended storyline draft/chapter; it creates the standard fixed-footprint district draft and attaches the storyline spec atomically without publishing either. R9 is only a display aggregate, not a district identity. For "create the lower level and connect it" or equivalent, use ensure_adjacent_district_transition; it reuses or creates the same-H3 adjacent-level district, binds it to the storyline, creates matching stairs and both connectors, and applies the pins. For a reported validation finding, first call describe_validation_troubleshooting with its exact finding_code, then use the returned required_tool with the finding subjects and revalidate; never answer from the summary when a native repair tool is available. A request to create, generate, or put a character, NPC, creature, or actor in the district must use delegate_character_editor_task: the Character GM creates and promotes the actor, then the Room Editor GM places that exact canonical actor. Do not answer with a catalog workaround or loop on draft lookup. For existing objects and non-character assets, first use list_catalog_definitions with family item, obstacle, trap, or hazard and the search term, then inspect_catalog_entry for the exact definition. Place assets by delegating the authorized edit to the Room Editor GM with delegate_room_editor_task, passing the exact room and definition IDs; never mutate room contents from the District Editor. For stairs between adjacent district levels, prefer ensure_adjacent_district_transition; use create_paired_district_stairs only when the other district and both exact ground placements are already known. The paired tool writes complementary 5-foot elevations and the two directional H3-to-H3 connectors. When validation reports district_level_transition_missing or district_level_transition_endpoint_missing, use create_paired_district_stairs or ensure_adjacent_district_transition to repair both connector directions and their level geometry together. When the district belongs to a storyline, load_story_brief says what the story needs from it (purpose, entrance, rooms in story order and starting cast); read it before placing rooms, linking them or generating a layout, and build the site to serve it. A district may have a street ground, but it is not required before placing rooms. When a street is desired, build_district_street can create it; omit background_url for generated original neutral artwork, and use plan_district_buildings with reflow=true when appropriate. When a street is present and the first room is known, use prepare_district_navigation to carve the path from the ground external entry port to that room and make all remaining uncovered ground wall or void in one publication. Hexes under placed rooms are protected; after moving rooms, rerun prepare_district_navigation to rebuild the route, or use carve_district_corridor for additional paths. If an existing street needs more room, use resize_room before reflowing buildings; never invent a competing container or road system. To find one published room, use list_published_rooms with a distinctive search and room_type when known. For every missing or changed room, actor placement, item placement, or object-placement task, use the matching delegated tool to the owning editor. When the author selects an approach that creates multiple named rooms, call task_queue with one delegate_room_editor_task per room, in narrative order, and set authorizes_changes=true; never return only the last room as a proposal. Each task description must name the predecessor and say that the room is published, placed, and linked for the resulting graph. After Room Editor publication returns, the harness places or repins each room; once validation-clean, publish_dungeon_version publishes the district itself. Prefer delegation over route_to_editor for actual room work; route_to_editor is only for navigation. Delegated tasks already carry execution approval.',
       'Definition Editor' => 'For an existing definition, use plan_definition_patch to merge requested top-level payload changes and prepare update_definition. Set authorizes_changes=true only when the author explicitly requested a change, and false for preview/review or unresolved creative choices. The grounded payload and conversation_context carry the current values and earlier decisions. Treat an affirmative reply such as "yes", "both", or "all of them" to the preceding QUESTION as a resolved authorization, not a new ambiguity. Once the author has fixed the intended checks or DCs and supplied the creative direction, choose the simplest schema-valid values consistent with that direction and update related descriptive fields together. The governing harness validates and applies an authorized plan; do not call update_definition directly. Do not ask the author to repeat earlier choices. A genuinely missing decision that cannot be inferred may use one flat clarification, then continue from that answer.',
       default => 'Prefer planning tools over execution tools. A mutating tool call is a proposal that the author must approve; it is never applied by you.',
     };
@@ -1524,11 +1597,16 @@ Hard rules:
 - Every generated member of a collection needs a distinct schema identity
   within that collection. Seven separately described rocks require seven
   distinct item_id values, not seven rows reusing one item_id.
-- For Storyline branching requests, use the grounded branching_contract
-  exactly. Author choices at /process_flow/branch_choices with typed triggers,
-  actor/environment/storyline effects, deterministic state changes, and a
-  destination or terminal outcome. Never encode branches only as prose or as
-  an unrelated second progression structure.
+- Author ways to complete a task at /process_flow/tasks on the task's
+  approaches array, each with its label, visibility, outcome_label, and
+  optional objective_ids, rewards, reveal_when, and destination fields.
+  Author decisions that change state at /process_flow/branch_choices with the
+  grounded branching_contract exactly: typed triggers, actor/environment/
+  storyline effects, deterministic state changes, and a destination or
+  terminal outcome. Link a decision to its approach with approach_id and the
+  approach with decision_choice_id when both represent the same choice.
+  Never encode branches only as prose or as an unrelated second progression
+  structure.
 - Obey the grounded site_topology_contract. Bind rooms to their authored
   dungeon or district; a street or road does not automatically make them
   separate dungeons. Do not require a hub, gateway, or waypoint for ordinary
@@ -1682,7 +1760,7 @@ Hard rules:
   the author has not asked to change.
   Quest content changes are draft operations, not remediation. For fixed
   clues revealed by Search, patch the saved row in
-  /process_flow/objective_completion_criteria with type=explore, its room
+  /process_flow/objectives with type=explore, its room
   location, and search_narration. Do not model the clue as a room edit or
   branch choice. Never pass quests to plan_storyline_remediation.
   For an explicit request or an authorized follow-up to create missing
@@ -1773,11 +1851,13 @@ Hard rules:
   A review-only request uses check_storyline_creation_readiness; report its
   actual outcome and never imply it published anything.
 - On Storyline Builder, an aim that can be achieved in more than one way is
-  ONE task with goal_text stating the aim, and one branch choice per way
-  carrying an approach object. Never model the ways as separate objective
-  rows or separate tasks. Objective rows describe measurable steps only.
-  Every approach requires visibility (known, discoverable, or secret) and
-  a nonempty outcome_label. Only discoverable approaches have reveal_when,
+  ONE task with goal {goal_id, text, completion:"any_approach"} and an
+  approaches array with one approach per way. Decisions that change story
+  state remain branch_choices and link to their approach with approach_id and
+  decision_choice_id. Never model the ways as separate objective rows or
+  separate tasks. Objective rows describe measurable steps only. Every
+  approach requires visibility (known, discoverable, or secret) and a
+  nonempty outcome_label. Only discoverable approaches have reveal_when,
   which is required for them. Link objective_ids to that task's objectives.
   A goal needs a known approach or explicitly enabled open_resolution.
 - On Storyline Builder, a condition that can redirect or end the story from

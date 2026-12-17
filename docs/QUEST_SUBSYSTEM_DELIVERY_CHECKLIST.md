@@ -1,0 +1,306 @@
+# DungeonCrawler quest subsystem: review and delivery checklist
+
+**Disposition:** Keep the architectural direction; revise the delivery plan
+before approving implementation. **Delivery progress: 5/19 core items
+verified (26%).** This review is complete; no application or live data changes
+were made.
+
+The [design and evidence appendix](QUEST_SUBSYSTEM_DESIGN_AND_PLAN.md) explains
+the proposed contracts. This report owns work status and sequencing. The design
+doc has been reconciled with the review: corrections R1–R7 and gaps P10–P14 are
+folded into its contracts, and §14 now expands Q01–Q19 into per-gate specs
+(scope, files, steps, fixtures, focused tests, evidence, exit, rollback). The
+corrections below remain as rationale and are the reference if the design ever
+drifts again; Appendix A's superseded phase table has been removed.
+
+## What held up
+
+The goals/approaches model is already a runtime contract, the builder stores
+some of that model in decision rows, and objective option definitions disagree
+with authoring validation (`composite` is one example). Explicit chapter and
+scene bindings are justified by the positional fallback in the current publisher.
+The Rocks example also correctly exposes the difference between authoring
+progress and publish readiness. Those are sound reasons to reconcile the model;
+they are not reasons to replace working runtime services wholesale.
+
+## Corrections that change the plan
+
+- **R1 — First publication can require the row it is about to create.**
+  `StorylineAuthoringDraftService::publishLockedDraft()` calls `validateDraft()`
+  before `publishTaskQuestRecords()`. `StorylineManagerService` checks linked
+  quest ownership against existing canonical rows. `questRecord()` uses the
+  task ID as the template ID; the word `available` is not the cause. Validate
+  draft-owned quest candidates by identity, provenance, and projected content;
+  require actual versioned canonical rows for external references. Publish and
+  verify the candidates and storyline atomically, through the existing writer.
+- **R2 — Republish is an early gate, not metadata cleanup.**
+  `StorylineQuestRecordBuilder::questRecord()` emits `1.0.0`, and
+  `CanonicalQuestTemplateService::saveStorylineQuestRecord()` does not enable
+  published replay. A new draft revision with identical quest content needs to
+  reuse the existing publication; changed content needs a new immutable version.
+  A retry of the same published draft receipt is a separate case. Do not query
+  whichever canonical row happens to win when multiple versions share an ID.
+- **R3 — Counts do not define identity or prove availability.**
+  `QuestTrackerService::materializeCollectQuestItemsLocked()` generates a
+  campaign definition keyed from quest/objective identity; it carries the
+  authored item token separately in instance state. The original plan didn't
+  prove that the linked canonical item is the definition being used. One shared
+  item kind can mean seven instances regardless of inventory stacking; seven
+  distinct stones or seven independently tracked pickups need explicit IDs or
+  objectives. Separate demand, available supply, and spawn ownership. Only
+  diagnose insufficient supply when supply is known and authoritative.
+- **R4 — Metadata cannot be mapped losslessly using the proposed defaults.**
+  Current authored quest records use level `1–1`, not `1–20`. Capture legacy
+  rewards and level behavior in fixtures. `QuestTrackerService::completeQuest()`
+  selects the achieved approach's reward or the quest base reward; a union
+  could grant rewards from paths never taken. Use `QuestRewardContract` and
+  keep alternatives separate. Choose GM-only storage before claiming
+  `gm_notes` round-trips. Validate prerequisite shape and references at publish;
+  evaluate player/campaign eligibility only in the runtime.
+- **R5 — DB authority does not make new mechanics executable.**
+  Start with existing objective types and their consumers, not a bulk rollout
+  of new catalog sets, CLI commands, and generated UI. A catalog entry can
+  configure supported behavior; it cannot define a new handler by itself.
+  `ObjectiveTypeService::withStorylineObjectiveTypeSource()` verifies the
+  original hashed snapshot. Keep existing publications on their captured
+  contract; changing the hashed shape is a versioned change, not harmless extra
+  metadata. Reuse an existing authority where it owns the same concern.
+- **R6 — Authoring shape and playable behavior need separate proof.**
+  `QuestGoalContract` permits an `open_resolution` path, including no scripted
+  approach; define whether such tasks are allowed and how the current record
+  writer (which rejects no objectives) handles them. Test multi-objective
+  completion and choices without firing on the first child or overwriting
+  authored unlocks. Scene gate text is not proof of activation. A typed gate
+  must have a runtime event, evaluator, and player-journal behavior before
+  calling it supported.
+- **R7 — Stage scope and cutover need explicit rules.**
+  `stageTwoFlowChecks()` already checks task-to-scene existence, while the
+  publisher can still infer it by index. Remove that inference via an explicit
+  migration or actionable finding. Keep task playability, dependency
+  realization, district publication receipts, and storyline readiness distinct.
+  Run one versioned migration at the draft boundary, write only the new model,
+  name the old readers/writers to remove, and prove rollback without changing
+  published versions. Plan minimal supported controls in each slice; defer
+  editor polish rather than shipping authorable options only in theory.
+
+## Additional problems to investigate or fix
+
+- **P10 — Readiness can go stale without a draft edit (confirmed code path).**
+  `persistedDraftStatus()` reuses findings when revision/hash match, refreshes
+  when the hierarchy comparison changes, and catches refresh failures while
+  retaining the old findings. The state-backed `latestDraftStatus()` can
+  return its saved projection without child revalidation. A catalog change,
+  item publication, or district republish must invalidate only dependent
+  findings even at the same draft revision. Do not present failed refreshes as
+  current validation. Prove the original stale-display symptom with fixtures
+  before identifying it as the cause of the historical Rocks UI report.
+- **P11 — A valid reveal reference is not necessarily a reachable reveal.**
+  `QuestGoalContract::validateReveal()` checks that the objective exists;
+  `revealedByObjectives()` waits for its completion. Decide and test whether a
+  hidden route may reveal through its own objective, a mutually hidden route,
+  or content gated behind that route. Reuse `StorylineManagerService`'s existing
+  progression/dependency checks rather than building a competing graph validator.
+- **P12 — Hidden approaches may affect play before players see them (test
+  required).** `QuestTrackerService` traverses the active phase for collect
+  spawns (including nested objectives), and `QuestGoalContract` separately
+  filters what players see. Verify whether hidden-route items can appear early
+  and whether a shared event can complete two alternatives. Specify when
+  early discovery is intentional and use deterministic outcome selection
+  (currently `achievedByObjectives()` picks the first qualifying approach).
+- **P13 — ID uniqueness crosses the draft-to-library boundary.**
+  `questRecord()` currently copies task ID to canonical template ID, while the
+  canonical writer locks the owner by template ID. Draft-local uniqueness
+  alone cannot prevent same-ID tasks in unrelated storylines from colliding.
+  Define stable, scoped canonical IDs and rewrite all related references from
+  one mapping. Keep existing published IDs stable.
+- **P14 — Independent publish actions can leave incompatible states.**
+  `publishDraftQuestTemplates()` can write quest sources separately from
+  publishing the storyline, while full publish captures exact source
+  versions for quests, actors, and items. Verify which standalone writes
+  are provisional or reusable, what happens when their draft task changes,
+  and that neither retries nor partial failures can bind the storyline to
+  stale sources. Treat this as a qualification gap, not confirmed data loss.
+
+## Decisions to record before implementation
+
+For each decision record the outcome, date, and approval reference here.
+Recommendations are not approvals.
+
+- **D1 — Composite:** keep it only with one nested representation and
+  end-to-end child progression, dependency, and identity coverage.
+- **D2 — Draft save:** allow incomplete authored content; reject malformed
+  payloads and revision conflicts; keep errors visible and blocking at the
+  stage/publish boundary they apply to.
+- **D3 — Collectibles:** keep one objective and definition for N
+  interchangeable rocks; use distinct IDs for distinct rocks. Keep unknown
+  supply distinguishable from explicitly declared supply. Don't infer scarcity
+  from stackability or default a missing declaration into an error.
+- **D4 — Quest types:** start with the six proposed labels only after
+  inventorying which are supported categories and which imply actual behavior.
+- **D5 — Resolution and triggers:** recommend allowing explicitly authored
+  GM-only completion with recorded evidence, but not as a substitute for an
+  accidentally incomplete scripted quest. Scripted goals must have a known
+  path; reveal hidden paths through a reachable objective or touchpoint.
+  Start by qualifying storyline entry and previous-scene completion; expose
+  neither until proven and defer other gate types to separately verified slices.
+
+## Core delivery checklist
+
+Unchecked means not verified for this plan. Keep an item open if blocked and
+record the blocker and owner in the update log. Check it only when its focused
+acceptance evidence is linked below. Progress is verified core items divided
+by 19; shelved work and decisions are not part of that count. No production
+write is needed to qualify these fixtures.
+
+### Q0 — Approval, baseline, and publication integrity
+
+- [ ] **Q01** Resolve D1–D5 and record approval. Capture an original,
+  isolated Rocks-shaped fixture and representative published snapshots.
+- [x] **Q02** Prove first publish with no canonical row for a valid draft-owned
+  quest; reject a missing external quest, wrong owner, or unavailable pin.
+- [x] **Q03** Atomic publish, idempotent retry/reuse, and stable canonical IDs
+  across unrelated storylines. Include standalone quest sources. Assumes one
+  active draft trustfully updated in place: adds no authoring draft
+  versioning and no new validation checks (Board, 2026-12-16).
+  Implemented as four slices so each handoff stays small:
+  - [x] **Q03a** Scoped quest identity and raw→scoped projection mapping.
+  - [x] **Q03b** Transactional publish rollback on existing error paths.
+  - [x] **Q03c** Idempotent reuse of the existing canonical writer (repeat
+    publish and unchanged content reuse; changed content uses the writer's
+    existing next-patch publication; no new authoring versioning).
+  - [x] **Q03d** Standalone quest sources and cross-storyline same-task-ID
+    evidence; publish/storyline receipts remain consistent.
+
+### Q1 — Catalog and unified goals
+
+- [x] **Q04** Inventory existing option authorities, schema consumers, UI,
+  runtime handlers, and GM tools. Identify owners and paths to retire.
+  Evidence: `docs/CATALOG_AUTHORITY_INVENTORY.md` (linked from
+  `docs/README.md`) lists authorities A1–A7, mismatches M1–M7, first slice
+  `objective_types` + derived status modes, and Q05–Q07 migration call sites.
+- [x] **Q05** Migrate one catalog slice to the Canonical DB with a single
+  current version per set, preserved historical pins, put/retry safeguards,
+  and rejection of entries without executable handlers. Evidence:
+  `docs/CATALOG_AUTHORITY_INVENTORY.md` §5; `CanonicalCatalogServiceTest`
+  6/6, `ObjectiveTypeServiceTest` 7/7, `ObjectiveContractAuditTest` 4/4,
+  `ObjectiveTypeAuthorityParityTest` 4/4; site import published
+  `objective_types` `1.0.0` (`a6b74d97…`). Isolated SQLite unit tests used
+  (no kernel suite).
+- [x] **Q06** Write only the unified goal/approach/objective model; migrate
+  legacy drafts once, preserving IDs, rewards, and branch effects. Prove that
+  the migration is repeatable and rejects malformed or conflicting shapes.
+  Evidence: unified `journal-model-v1` draft schema (`$defs.task`,
+  `$defs.approach`, `$defs.branch_choice`), migration helpers and
+  `StorylineQuestModelMigrationException` (hard-fail on conflicting shapes),
+  JS builder single producer. Isolated tests: `StorylineQuestModelMigrationTest`
+  8/8 (41 assertions), `PlanStorylineChoiceRewardRepairToolTest` 2/2,
+  `storyline_quest_model_contract_test.js` 13/13. Writes are trusted and one
+  active draft is updated in place; only the published payload model marker is
+  versioned.
+- [ ] **Q07** Verify the published bridge for multi-objective completion,
+  alternative rewards, explicit unlocks, and approved GM-only resolution;
+  retire superseded goal/way producer paths after callers migrate.
+  (Implementation complete pending D5: published projection, hydration
+  round-trip, non-blocking warnings, design-doc §10 reconciliation, warning
+  troubleshooting entries, and retirement call-site check are in place.
+  `open_resolution` stays schema-reserved and unexposed with rejection tested
+  per the gate's non-approved branch. Evidence: `QuestGoalBridgeParityTest`
+  10/10, `StorylineDraftPatchTest` choice findings 4/4, 4 JS contract suites
+  pass, loading-browser passes after restoring the production
+  `[data-world-storyline-controls]` reveal at `js/world-management.js:730`.
+  Remaining: Board decision D5.)
+- [ ] **Q08** Qualify `composite` if approved (otherwise remove it from new
+  authoring options while preserving published pins). Prove child completion,
+  nested refs, and no duplicate or cyclic ownership.
+
+### Q2 — Dependencies, metadata, and readiness
+
+- [ ] **Q09** Build one typed dependency projection for objectives,
+  prerequisites, rewards, scenes, and effects; distinguish missing definition,
+  draft spec, canonical realization, and required runtime instances.
+- [ ] **Q10** Verify seven interchangeable rocks and seven distinct rocks as
+  different fixtures, including pickup and exact completion. Cover exclusive
+  vs simultaneous demand, nested collects, hidden routes, canonical identity,
+  and create links that resolve the original dependency without drafting a
+  duplicate item.
+- [ ] **Q11** Round-trip metadata and legacy defaults through the canonical
+  writer. Confirm the selected route alone determines approach rewards and
+  that player projections do not expose GM-only notes or hidden details.
+- [ ] **Q12** Enforce ID format, atomic rename/unlink, unknown-target findings,
+  and stable reference mapping. Keep published IDs and older pins valid.
+- [ ] **Q13** Share scoped findings across editing, Stage 2, object stages,
+  and publish. Test catalog and linked-object changes at unchanged revision,
+  refresh failures, and accepted warnings that remain visible and reopenable.
+
+### Q3 — Journal and progression
+
+- [ ] **Q14** Migrate chapters/scenes without positional bindings or data
+  loss; require explicit references after migration, and prove reorder does
+  not silently change a task's assigned scene.
+- [ ] **Q15** Each exposed scene gate has an executable event path and tested
+  replay behavior. Cover reveal reachability, completion branches, and
+  dead ends using existing graph contracts.
+- [ ] **Q16** Deliver minimal chapter/scene controls and check player journal
+  titles, order, and visibility before and after each supported activation.
+
+### Q4 — Builder parity, cutover, and handoff
+
+- [ ] **Q17** Extend the catalog slice only to verified consumers. Check
+  schema/validator, UI, GM agent, and runtime parity in both directions;
+  handle stale draft versions and existing deprecated options explicitly.
+- [ ] **Q18** Prove the full Rocks-shaped flow in isolation: resolve required
+  objects via create actions, publish, activate, collect, and complete.
+  Compare the editing view, stage scope, publication receipt, and player
+  journal to the same underlying facts.
+- [ ] **Q19** Inventory retired paths; rehearse rollback and confirm prior
+  snapshots still run. Record acceptance evidence and handoff for review.
+
+## Additional opportunities (not a delivery commitment)
+
+- **O11 — Explain why content is locked.** Derive a GM-only
+  “why can't players start this?” trace from current prerequisites, gate
+  events, and satisfied/missing references. Redact hidden-route details for
+  players. This explains a real campaign state rather than simulating one.
+- **O12 — Preview and repair collectible placement.** Show supply by room,
+  objective, and source (placed, generated, or carried), and let authors
+  rebalance placements before publish through the existing editor. This helps
+  authors answer “where are the seven rocks?” rather than only “do I have
+  enough?”.
+- **O13 — Capture dependency provenance at authoring time.** On create/link,
+  preserve which objective, prerequisite, reward, or gate requested an
+  object and why. Use it for reverse navigation and bulk review of draft
+  requests without creating a second dependency authority.
+- **O14 — Rehearse a version upgrade for an in-progress campaign.** Compare
+  current pins, accepted outcomes, inventory, and journal visibility against a
+  proposed new storyline version without changing campaign state. Separate
+  approval is needed for any upgrade or migration feature.
+
+The design's polished quest editor, blueprints, playthrough simulator,
+telemetry, and other additive features remain shelved unless scheduled
+separately. Minimal controls necessary to author and verify core behavior are
+not shelved.
+
+## Update log
+
+Append an entry for each meaningful change; keep the checklist as the current
+state. Include an evidence link or focused command/result rather than marking
+an item complete on implementation alone.
+
+Format: `Date | IDs | State | Owner | Evidence/result | Blocker or next action`
+
+- `2026-12-16 | Review | Complete | Sol | Source trace and corrections R1–R7, gaps P10–P14 | Approval pending for Q01`
+- `2026-12-16 | Plan | Revised | Sol | Design §14 aligned with Q01–Q19; superseded phase table removed | Approval pending for Q01`
+- `2026-12-16 | Plan | Revised | Sol | Design reconciled with R1–R7/P10–P14; §14 expanded into per-gate specs for Q01–Q19 with focused tests, evidence, exit and rollback; checklist still 0/19 | Decisions D1–D5 and Q01 approval pending`
+- `2026-12-16 | Q01 | Partial | Copilot | Added baseline fixtures and README at tests/fixtures/quest_subsystem/ (objective snapshot hash 460a12e6…; 3 canonical rows; synthetic rocks-shaped draft; schema valid). Ran four baseline tests unchanged: ObjectiveTypeServiceTest OK 6/6, StorylineQuestGateTest OK 5/5; ObjectiveContractAuditTest 1 error (constructor arg mismatch at test line 91), StorylineQuestRecordBuilderTest 36 errors (JsonException at QuestValidatorService.php:83). | Q01 remains open: D1–D5 not recorded/approved, and two pre-existing baseline test failures need resolution. No runtime/code changes made.`
+- `2026-12-16 | Q01 | Partial | Copilot | Fixed tests/bootstrap.php extension namespace scan to skip vendor/node_modules, removing stale checkout vendor/drupal/core shadowing of live web/core. Combined baseline rerun: 81 tests, 452 assertions, 5 errors — StorylineQuestRecordBuilderTest 4 stale-contract JsonException (lines 157, 197, 304, 434; was 36 errors), ObjectiveContractAuditTest 1 constructor arg mismatch (line 91). | Q01 remains open: need Board decision on D1–D5 and baseline repair direction (restore pre-fa732 quest contract vs finish fa732 campaign-owned migration).`
+- `2026-12-16 | Q01 | Blocked | Copilot | Baseline fixtures and repaired test bootstrap pass (ObjectiveContractAuditTest and StorylineQuestRecordBuilderTest green). | Q01 stays unchecked: D1–D5 require Board approval; recommendations are not approvals.`
+- `2026-12-16 | Q02 | Complete | Copilot | Draft-owned quest classification, pre-insert projected objective validation, pending filter, external pinned-quest validation, and linked-quest sync implemented. Evidence: StorylineQuestPublicationClassificationTest 9 tests pass; StorylineDraftPatchTest filter testPublicationWritesEachTasksQuestRecordFromItsOwnRows, testDraftOwnedQuestPublishesThroughOwnerAwareWriter, testPublicationFailureRollsBackQuestAndSnapshot, testPublicationRejectsProjectedQuestObjectiveViolations -> OK. | Next: Q03 slices.`
+- `2026-12-16 | Q03a–d | Complete | Copilot | Scoped quest IDs and raw→scoped projections; transactional rollback on existing error paths; canonical writer reuse/patch/incomplete-receipt guards; standalone publish and source capture use scoped IDs. Evidence: StorylineQuestPublicationIdentityTest OK 4/26; Q03b filter OK 4/47; Q03c filter OK 4/43; Q03d filter testStandaloneQuestPublishCreatesAndReplaysScopedReceipts, testTwoStorylinesWithSameTaskIdPublishDistinctQuestRecords, testDraftQuestSourceCapture* -> OK 12 tests/106 assertions. Scope deviation recorded: kernel suite unavailable; isolated SQLite unit tests use real CanonicalQuestTemplateService. | Next: Q04 catalog authority inventory.`
+- `2026-12-16 | Q03 | Note | Copilot | Baseline correction: three existing quest-bootstrap tests (testDraftQuestRevisionMaterializesWithoutPublishing, testDraftQuestProgressionUsesCapturedTaskSources, testPublishedQuestVersionSurvivesLaterPublicationAndBootstrap) already fail at HEAD with raw-ID errors; they are pre-existing failures caused by missing captured-source quest materialization, not regressions from Q03. Recorded baseline StorylineDraftPatchTest: 111 tests, 10 errors, 4 failures. | Tracked separately; no Q03 acceptance case depends on them.`
+- `2026-12-16 | Q04 | Complete | Copilot | Authored docs/CATALOG_AUTHORITY_INVENTORY.md and linked it from docs/README.md. Authorities A1–A7 + mismatches M1–M7 + first slice objective_types + derived status modes (count/flag/all_children) + Q05–Q07/Q08 call sites. Evidence: read-only trace; Q02 count re-verified OK (9 tests, 17 assertions). | Next: Q05 catalog slice; D1 still pending (Q06/Q08).`
+- `2026-12-16 | Q05 | Complete | Copilot | Added config/catalog/objective_types.json seed, CanonicalCatalogService, dc:catalog:import command, catalog tables + update 10290, ObjectiveTypeService catalog reader split with pinned replay snapshot, StorylineAuthoringDraftService hard-fail, and test factory/InMemoryCanonicalCatalog. Focused limits after migration fixes: CanonicalCatalogServiceTest 6/33, ObjectiveTypeServiceTest 7/22, ObjectiveContractAuditTest 4/243, ObjectiveTypeAuthorityParityTest 4/9, StorylineQuestRecordBuilderTest 68/204, StorylineDraftPatchTest stage-two flow 6/41, StorylineQuestPublicationIdentityTest 4/26, StorylineQuestPublicationClassificationTest 9/17. Site DB: catalog tables created; dc:catalog:import objective_types published version 1.0.0 source_hash a6b74d97626e334a04abd466e5469acbdbb16daf5467f6b95c703341892ec62c. Deviation recorded: kernel suite unavailable, isolated SQLite unit tests used; update 10289 not run. Remaining QuestGenerator/QuestState/QuestTracker/StorylineDraftPatch errors are pre-existing baseline failures (missing binding storage classes, actorSpecHash/draftValidator, campaign materialization, unrelated message expectations); Q05-caused test construction gaps were fixed. | Next: Q06 depends on D2 and Q05; Q07 depends on D5; Q08 depends on D1/Q05.`
+- `2026-12-16 | Q06 | Complete | Copilot | Unified journal-model-v1 schema/model (task goal/approaches/objectives/branch choices), migration helpers and hard-fail exception, single JS producer, builder contract tests; 8/8 + 2/2 PHPUnit and 13/13 Node. One active draft updated in place; only published model marker versioned; writes trusted. | Next: Q07 bridge tests and warnings.`
+- `2026-12-16 | Q07 | In progress | Copilot + Slave-1 | Published bridge projects unlinked approaches, branch choices, auto-complete, unlocks_to chain; hydration round-trips projected vs linked approaches; non-blocking projection warnings added (choice_trigger_source_missing, choice_clone_signature_risk). Evidence: QuestGoalBridgeParityTest 10 tests/66 assertions OK; storyline_quest_goal_bridge_contract_test.js 12/12 PASS; StorylineDraftPatchTest 4 choice finding tests OK 4/19. | Remaining: loading-browser test drift, design-doc §10, troubleshooting entries.`
+- `2026-12-17 | Q07 | Partial | Copilot + Slave-1 | Reconciled design doc to journal-model-v1 and added §10.2 warning rows; registered choice_trigger_source_missing and choice_clone_signature_risk in troubleshooting config (StorylineValidationTroubleshootingGuideTest 13 tests/54 assertions, 1 pre-existing unrelated failure). Retirement check: builder JS is sole writer of task.goal/approaches and branch_choices with approach links; legacy goal_text/ways paths remain only in migration/read-model helpers. | Q07 stays open pending loading-browser test repair and Board decision D5 (GM-only resolution is schema-reserved but not exposed).`
+- `2026-12-17 | Q07 | Implemented pending D5 | Master + Slave-1 | Repaired loading-browser drift (stale district/item links, world editor flow, hidden inputs) and restored production regression from d7b741d7c5a: `find('storyline-controls').hidden = false;` at js/world-management.js:730, world-management library bumped to 20261217-quest-model-q07-1. Aligned troubleshooting key rename (`approach_rewards_invalid`, `storyline_quest_goal_invalid.fields`). Evidence: QuestGoalBridgeParityTest 10/10, StorylineDraftPatchTest choice findings 4/4, StorylineValidationTroubleshootingGuideTest 22/23 (1 pre-existing failure), JS: quest_model 13/13, goal_bridge 12/12, process_menu 10/10, object_headline 5/5, loading-browser PASS. | Q07 unchecked only for Board decision D5; implementation otherwise complete.`
+- `2026-12-17 | Q12 | In progress | Master | Added reserved_ids catalog seed (20 words, reserved-ids-v1) + update 10291 and StorylineDraftIdIntegrityService (format/reserved/tombstone/duplicate/orphan checks, referrer scan, atomic rename rewrite for process_flow + objects incl. list and typed target/subject references). Evidence: CanonicalCatalogServiceTest reserved seed 1 test/25 assertions; StorylineDraftIdIntegrityTest 10 tests/37 assertions. | Remaining: wiring into validateDraft (edit warning, publication block), rename/unlink endpoints + routes, builder UI, migration helper for available→task-available, Q12 audit test.`

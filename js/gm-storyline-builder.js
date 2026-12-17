@@ -202,6 +202,32 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
       .filter((value) => value !== '');
   }
 
+  // A way's reveal_when, authored as "objective:ID" or "event:TYPE:REF".
+  function parseApproachReveal(text) {
+    const [kind, ...rest] = String(text || '').split(':')
+      .map((part) => part.trim());
+    if (kind === 'objective' && rest.length === 1 && rest[0]) {
+      return { objective_id: rest[0] };
+    }
+    if (kind === 'event' && rest.length === 2 && rest[0] && rest[1]) {
+      return { touchpoint: { objective_type: rest[0], ref: rest[1] } };
+    }
+    return null;
+  }
+
+  function formatApproachReveal(reveal) {
+    if (!reveal || typeof reveal !== 'object') {
+      return '';
+    }
+    if (reveal.objective_id) {
+      return `objective:${reveal.objective_id}`;
+    }
+    if (reveal.touchpoint) {
+      return `event:${reveal.touchpoint.objective_type}:${reveal.touchpoint.ref}`;
+    }
+    return '';
+  }
+
   function parseStateChanges(raw) {
     return parseLines(raw).map((line) => {
       const [key = '', operation = '', ...valueParts] = line.split('|').map((part) => part.trim());
@@ -259,17 +285,6 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
       used.add(candidate);
       return candidate;
     };
-  }
-
-  function parseLegacyDelimitedRows(raw, keys) {
-    return parseLines(raw).map((line) => {
-      const parts = line.split('|').map((part) => part.trim());
-      const row = {};
-      keys.forEach((key, index) => {
-        row[key] = parts[index] || '';
-      });
-      return row;
-    });
   }
 
   Drupal.behaviors.gmStorylineBuilder = {
@@ -398,12 +413,13 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           journal_entries: ['chapter_id', 'scene_id', 'order', 'title', 'summary', 'trigger', 'room_ids', 'central_conflict', 'dramatic_function', 'themes', 'character_ids', 'foreshadows_scene_id'],
           conflict_entries: ['conflict_id', 'title', 'actor_ids', 'introduced_scene_id', 'escalation_scene_ids', 'resolved_scene_id', 'resolved_scene_ids', 'open_thread_scene_ids', 'status'],
           relationship_entries: ['scene_id', 'source_actor_id', 'target_actor_id', 'before', 'after', 'reason'],
-          task_entries: ['task_id', 'chapter_id', 'scene_id', 'status', 'goal_text', 'gm_notes', 'open_resolution', 'unlocks_to', 'prerequisite_mode'],
-          branch_choice_entries: ['decision_id', 'source_task_id', 'choice_id', 'label', 'trigger_type', 'trigger_interaction', 'trigger_condition', 'trigger_source_id', 'trigger_when', 'effect_summary', 'target_task_id', 'target_scene_id', 'terminal', 'approach_visibility', 'approach_outcome_label', 'approach_reveal', 'approach_objective_ids', 'approach_reward_xp', 'approach_reward_gold'],
+          task_entries: ['task_id', 'goal_id', 'chapter_id', 'scene_id', 'status', 'goal_text', 'gm_notes', 'unlocks_to', 'prerequisite_mode'],
+          approach_entries: ['approach_id', 'task_id', 'label', 'visibility', 'outcome_label', 'reveal_when', 'objective_ids', 'reward_xp', 'reward_gold', 'target_task_id', 'target_scene_id', 'terminal', 'decision_choice_id'],
+          branch_choice_entries: ['decision_id', 'source_task_id', 'choice_id', 'label', 'trigger_type', 'trigger_interaction', 'trigger_condition', 'trigger_source_id', 'trigger_when', 'effect_summary', 'target_task_id', 'target_scene_id', 'terminal', 'approach_id'],
           branch_actor_effect_entries: ['choice_id', 'actor_id', 'interaction', 'reaction', 'effect', 'state_changes'],
           branch_environment_effect_entries: ['choice_id', 'target_type', 'target_id', 'effect', 'state_changes'],
           branch_storyline_effect_entries: ['choice_id', 'target_type', 'target_id', 'source_actor_id', 'operation', 'effect', 'follow_up_required', 'state_changes'],
-          objective_entries: ['objective_id', 'task_id', 'type', 'next_step', 'target', 'target_label', 'target_aliases', 'requires_check', 'item', 'location', 'wayfinding_hint', 'search_narration', 'destination', 'kind', 'metric', 'description', 'required'],
+          objective_entries: ['objective_id', 'task_id', 'approach_id', 'type', 'next_step', 'target', 'target_label', 'target_aliases', 'requires_check', 'item', 'location', 'location_id', 'wayfinding_hint', 'search_narration', 'destination', 'kind', 'metric', 'description', 'required'],
           institution_entries: ['domain', 'name', 'description', 'purpose', 'seat_id', 'leader_actor_id', 'parent_institution_id'],
           actor_entries: ['contact_id', 'actor_id', 'role', 'display_name', 'motivation', 'dialogue', 'knowledge', 'attitude', 'alignment', 'availability', 'chapter_id', 'scene_id', 'location_id'],
           dungeon_entries: ['dungeon_id', 'chapter_id', 'purpose', 'entrance_room'],
@@ -411,19 +427,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           item_entries: ['item_id', 'purpose', 'acquisition', 'chapter_id', 'scene_id', 'quest_id', 'actor_id', 'prerequisite_ids', 'reward'],
         };
 
-        const legacyToCollection = {
-          journal_flow: { collection: 'journal_entries', keys: collections.journal_entries },
-          task_flow: { collection: 'task_entries', keys: collections.task_entries },
-          objective_criteria: { collection: 'objective_entries', keys: collections.objective_entries },
-          actor_specs: { collection: 'actor_entries', keys: collections.actor_entries },
-          dungeon_specs: { collection: 'dungeon_entries', keys: collections.dungeon_entries },
-          room_specs: { collection: 'room_entries', keys: collections.room_entries },
-          item_specs: { collection: 'item_entries', keys: collections.item_entries },
-        };
         const collectionIdentityFields = {
           journal_entries: 'scene_id',
           conflict_entries: 'conflict_id',
           task_entries: 'task_id',
+          approach_entries: 'approach_id',
           branch_choice_entries: 'choice_id',
           objective_entries: 'objective_id',
           actor_entries: 'contact_id',
@@ -458,6 +466,39 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           return `${href}${href.includes('?') ? '&' : '?'}storyline_draft_id=${encodeURIComponent(draftId)}`;
         };
         const isDraftScopedObjectId = (value) => String(value || '').startsWith('draft-');
+        const hierarchyItemRows = () => {
+          const rows = new Map();
+          (storylineWarningStatus?.hierarchy?.items || []).forEach((row) => {
+            const id = String(row?.item_id || '').trim();
+            if (id) rows.set(id, row);
+          });
+          return rows;
+        };
+        const itemCreateHref = (id, name, purpose, questId, dependent) => {
+          const template = String(objectEditorTemplates.itemCreate || '');
+          if (!template || !id) {
+            return '';
+          }
+          const url = new URL(template, window.location.origin);
+          const cleanPurpose = String(purpose || '').trim();
+          const fallbackName = cleanPurpose.replace(/[.\s]+$/, '').slice(0, 200);
+          url.searchParams.set('item_id', String(id));
+          url.searchParams.set('name', String(name || '').trim() || fallbackName || String(id));
+          if (cleanPurpose) url.searchParams.set('description', cleanPurpose);
+          url.searchParams.set('item_type', dependent ? 'quest_item' : 'collectible_item');
+          url.searchParams.set('level', '1');
+          url.searchParams.set('rarity', 'common');
+          url.searchParams.set('schema_version', '1.0.0');
+          const association = String(questId || '').trim();
+          if (association) url.searchParams.set('quest_association', association);
+          if (draftId) {
+            const builderPath = window.location.pathname.startsWith('/game-master/storyline-builder')
+              ? window.location.pathname
+              : '/game-master/storyline-builder';
+            url.searchParams.set('destination', `${builderPath}?draft_id=${encodeURIComponent(draftId)}`);
+          }
+          return url.toString();
+        };
         function refreshStorylineImagePanel() {
           const panel = wizard.querySelector('[data-storyline-image-panel]');
           if (!panel || !draftId || !objectImageUrlTemplate) return;
@@ -827,6 +868,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           conflict_entries: { label: 'Conflict', name: ['title', 'conflict_id'] },
           relationship_entries: { label: 'Relationship', name: ['source_actor_id', 'target_actor_id'], separator: ' → ' },
           task_entries: { label: 'Quest', name: ['goal_text', 'task_id'], category: 'status' },
+          approach_entries: { label: 'Way', name: ['label', 'approach_id'] },
           branch_choice_entries: { label: 'Choice', name: ['label', 'choice_id'] },
           branch_actor_effect_entries: { label: 'Actor effect', name: ['actor_id', 'choice_id'], separator: ' · ' },
           branch_environment_effect_entries: { label: 'Environment effect', name: ['target_id', 'choice_id'], separator: ' · ' },
@@ -1480,55 +1522,28 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           const taskDraftRows = listFromCollection('task_entries', collections.task_entries);
           const taskIdFor = createIdentifierAllocator(taskDraftRows.map((task) => task.task_id));
           const tasks = taskDraftRows.map((task, index) => {
-            const { goal_text: goalText, gm_notes: gmNotes, open_resolution: openResolution, unlocks_to: leadsTo, prerequisite_mode: rejoin, ...rest } = task;
+            const { goal_id: goalId, goal_text: goalText, gm_notes: gmNotes, unlocks_to: leadsTo, prerequisite_mode: rejoin, ...rest } = task;
+            const taskId = task.task_id || taskIdFor(task.status || task.scene_id || `task-${index + 1}`, `${storylineId}-task`);
             return {
               ...rest,
               // Written only when the author set them; otherwise the list order and "any" apply.
               ...(String(leadsTo || '').trim() ? { unlocks_to: String(leadsTo).split(',').map((id) => id.trim()).filter(Boolean) } : {}),
               ...(rejoin === 'all' ? { prerequisite_mode: 'all' } : {}),
-              task_id: task.task_id || taskIdFor(task.status || task.scene_id || `task-${index + 1}`, `${storylineId}-task`),
+              task_id: taskId,
               chapter_id: task.chapter_id || defaultChapterId,
               scene_id: task.scene_id || primarySceneId,
               // A quest has a goal only when the author wrote one.
-              ...(goalText ? { goal_text: goalText, gm_notes: gmNotes, open_resolution: openResolution === 'true' } : {}),
+              ...(goalText ? {
+                goal: {
+                  goal_id: goalId || `goal-${taskId}`,
+                  text: goalText,
+                  completion: 'any_approach',
+                },
+                gm_notes: gmNotes,
+              } : {}),
+              approaches: [],
             };
           });
-          // "objective:ID" or "event:TYPE:REF", as typed in the approach row.
-          const parseApproachReveal = (text) => {
-            const [kind, ...rest] = String(text || '').split(':').map((part) => part.trim());
-            if (kind === 'objective' && rest.length === 1 && rest[0]) {
-              return { objective_id: rest[0] };
-            }
-            if (kind === 'event' && rest.length === 2 && rest[0] && rest[1]) {
-              return { touchpoint: { objective_type: rest[0], ref: rest[1] } };
-            }
-            return null;
-          };
-          const buildApproach = (choice, source) => {
-            if (!choice.approach_visibility) {
-              return {};
-            }
-            const approach = {
-              visibility: choice.approach_visibility,
-              outcome_label: choice.approach_outcome_label,
-              objective_ids: String(choice.approach_objective_ids || '').split(',').map((id) => id.trim()).filter(Boolean),
-            };
-            if (choice.approach_reveal !== '') {
-              // Kept as typed when it does not parse, so validation reports it.
-              approach.reveal_when = parseApproachReveal(choice.approach_reveal) || { unparsed: choice.approach_reveal };
-            }
-            const savedRewards = source?.approach?.rewards;
-            if (choice.approach_reward_xp !== '' || choice.approach_reward_gold !== '' || savedRewards) {
-              const rewards = { ...(savedRewards || {}) };
-              if (choice.approach_reward_xp !== '') rewards.xp = Number(choice.approach_reward_xp);
-              else delete rewards.xp;
-              if (choice.approach_reward_gold !== '') rewards.gold = Number(choice.approach_reward_gold);
-              else delete rewards.gold;
-              if (!Object.hasOwn(rewards, 'items')) rewards.items = [];
-              approach.rewards = rewards;
-            }
-            return { approach };
-          };
           const choiceEntries = entriesFromCollection('branch_choice_entries', collections.branch_choice_entries);
           const choiceDraftRows = choiceEntries.map(({ item }) => item);
           const decisionIdFor = createIdentifierAllocator(choiceDraftRows.map((choice) => choice.decision_id));
@@ -1545,11 +1560,12 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               'target_task_id',
               'target_scene_id',
             ].some((key) => choice[key] !== ''))
-            .map(({ item: choice, row }, index) => ({
+            .map(({ item: choice }, index) => ({
             decision_id: choice.decision_id || decisionIdFor(choice.source_task_id || choice.label || `decision-${index + 1}`, `${storylineId}-decision`),
             source_task_id: choice.source_task_id,
             choice_id: choice.choice_id || choiceIdFor(choice.label || choice.trigger_condition || `choice-${index + 1}`, `${storylineId}-choice`),
             label: choice.label,
+            ...(choice.approach_id ? { approach_id: choice.approach_id } : {}),
             trigger: {
               type: choice.trigger_type,
               condition: choice.trigger_condition,
@@ -1585,15 +1601,20 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               ? choice.target_scene_id
               : choice.target_scene_id || primarySceneId,
             terminal: choice.terminal === 'true',
-            ...buildApproach(choice, rowSource.get(row)),
           }));
           const conflictDraftRows = listFromCollection('conflict_entries', collections.conflict_entries);
           const conflictIdFor = createIdentifierAllocator(conflictDraftRows.map((conflict) => conflict.conflict_id));
           const objectiveDraftRows = listFromCollection('objective_entries', collections.objective_entries);
-          objectiveDraftRows.forEach((objective) => {
-            objective.target_aliases = parseCommaList(objective.target_aliases);
-          });
           const objectiveIdFor = createIdentifierAllocator(objectiveDraftRows.map((objective) => objective.objective_id));
+          const resolvedObjectives = objectiveDraftRows.map((objective, index) => {
+            const { approach_id: stagedApproachId, ...fields } = objective;
+            return {
+              ...fields,
+              objective_id: objective.objective_id || objectiveIdFor(objective.description || objective.metric || `objective-${index + 1}`, `${storylineId}-objective`),
+              target_aliases: parseCommaList(objective.target_aliases),
+              staged_approach_id: stagedApproachId,
+            };
+          });
           const actorEntries = entriesFromCollection('actor_entries', collections.actor_entries);
           const actorDraftRows = actorEntries.map(({ item }) => item);
           const actorIdFor = createIdentifierAllocator(actorDraftRows.map((actor) => actor.actor_id));
@@ -1634,8 +1655,134 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             scene_id: item.scene_id || primarySceneId,
             actor_id: item.actor_id || actors[0]?.actor_id || '',
           }));
+          const taskById = new Map(tasks.map((task) => [task.task_id, task]));
+          const approachEntries = entriesFromCollection('approach_entries', collections.approach_entries);
+          const approachDraftRows = approachEntries.map(({ item }) => item);
+          const approachIdFor = createIdentifierAllocator(approachDraftRows.map((approach) => approach.approach_id));
+          const resolvedApproaches = [];
+          approachEntries
+            .filter(({ item: approach }) => [
+              'approach_id',
+              'task_id',
+              'label',
+              'visibility',
+              'outcome_label',
+              'reveal_when',
+              'objective_ids',
+              'reward_xp',
+              'reward_gold',
+              'target_task_id',
+              'target_scene_id',
+              'decision_choice_id',
+            ].some((key) => approach[key] !== ''))
+            .forEach(({ item: approach, row }) => {
+              const task = taskById.get(approach.task_id);
+              if (!task) {
+                return;
+              }
+              const approach_id = approach.approach_id
+                || approachIdFor(approach.label || `${task.task_id}-way`, `${task.task_id}-way`);
+              const objectiveIds = parseCommaList(approach.objective_ids);
+              const savedRewards = rowSource.get(row)?.rewards;
+              let rewards;
+              if (approach.reward_xp !== '' || approach.reward_gold !== '' || savedRewards) {
+                rewards = { ...(savedRewards || {}) };
+                if (approach.reward_xp !== '') {
+                  rewards.xp = Number(approach.reward_xp);
+                } else {
+                  delete rewards.xp;
+                }
+                if (approach.reward_gold !== '') {
+                  rewards.gold = Number(approach.reward_gold);
+                } else {
+                  delete rewards.gold;
+                }
+                if (!Object.hasOwn(rewards, 'items')) {
+                  rewards.items = [];
+                }
+              }
+              const revealText = String(approach.reveal_when || '').trim();
+              const revealWhen = revealText ? parseApproachReveal(revealText) : null;
+              const emitted = {
+                approach_id,
+                label: approach.label,
+                visibility: approach.visibility,
+                outcome_label: approach.outcome_label,
+                objective_ids: objectiveIds,
+                ...(revealWhen ? { reveal_when: revealWhen } : {}),
+                ...(rewards ? { rewards } : {}),
+                target_task_id: approach.target_task_id,
+                target_scene_id: approach.target_scene_id,
+                terminal: approach.terminal === 'true',
+                decision_choice_id: approach.decision_choice_id || null,
+              };
+              resolvedApproaches.push({
+                approach: emitted,
+                objectiveIds,
+                stagedId: approach.approach_id,
+                task,
+              });
+            });
+          resolvedApproaches.forEach((entry) => {
+            if (!entry.stagedId) {
+              return;
+            }
+            resolvedObjectives.forEach((objective) => {
+              if (objective.staged_approach_id === entry.stagedId
+                && !entry.objectiveIds.includes(objective.objective_id)) {
+                entry.objectiveIds.push(objective.objective_id);
+              }
+            });
+          });
+          const objectiveOwner = new Map();
+          resolvedApproaches.forEach((entry) => {
+            entry.objectiveIds.forEach((objectiveId) => {
+              if (!objectiveOwner.has(objectiveId)) {
+                objectiveOwner.set(objectiveId, entry.task.task_id);
+              }
+            });
+          });
+          const objectives = resolvedObjectives.map((objective) => {
+            const { staged_approach_id: stagedApproachId, ...fields } = objective;
+            const row = {
+              ...fields,
+              task_id: objectiveOwner.get(objective.objective_id) || fields.task_id || '',
+            };
+            if (row.type === '') {
+              delete row.type;
+            }
+            return row;
+          });
+          resolvedApproaches.forEach((entry) => {
+            entry.task.approaches.push(entry.approach);
+          });
+          const approachById = new Map(
+            resolvedApproaches.map((entry) => [entry.approach.approach_id, entry.approach]),
+          );
+          const choiceById = new Map();
+          branchChoices.forEach((choice) => {
+            if (choice.choice_id) {
+              choiceById.set(choice.choice_id, choice);
+            }
+          });
+          approachById.forEach((approach) => {
+            const linkedChoice = approach.decision_choice_id
+              ? choiceById.get(approach.decision_choice_id)
+              : null;
+            if (linkedChoice && !linkedChoice.approach_id) {
+              linkedChoice.approach_id = approach.approach_id;
+            }
+          });
+          branchChoices.forEach((choice) => {
+            const linkedApproach = choice.approach_id
+              ? approachById.get(choice.approach_id)
+              : null;
+            if (linkedApproach && !linkedApproach.decision_choice_id) {
+              linkedApproach.decision_choice_id = choice.choice_id;
+            }
+          });
           return {
-            schema_version: 'storyline-authoring-draft-v1',
+            schema_version: 'journal-model-v1',
             storyline_id: storylineId,
             title: get('storyline_title'),
             description: get('storyline_description'),
@@ -1652,18 +1799,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               journal_entries: journalEntries,
               tasks,
               branch_choices: branchChoices,
-              objective_completion_criteria: objectiveDraftRows.map((objective, index) => {
-                const row = {
-                  ...objective,
-                  objective_id: objective.objective_id || objectiveIdFor(objective.description || objective.metric || `objective-${index + 1}`, `${storylineId}-objective`),
-                };
-                // An unset type is absent, not an empty value: validation
-                // then reports the objective as missing its type.
-                if (row.type === '') {
-                  delete row.type;
-                }
-                return row;
-              }),
+              objectives,
               conflicts: conflictDraftRows.map((conflict, index) => ({
                 ...conflict,
                 conflict_id: conflict.conflict_id || conflictIdFor(conflict.title || `conflict-${index + 1}`, `${storylineId}-conflict`),
@@ -1919,12 +2055,34 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             }),
             ...(blueprint.objects?.items?.generation_specs || []).map((item) => {
               const id = String(item.item_id || '').trim();
-              return { kind: 'item', id, label: labelFor('item', id) };
+              const purpose = String(item.purpose || item.description || '').trim();
+              const name = String(item.name || '').trim() || purpose.replace(/[.\s]+$/, '').slice(0, 200);
+              return {
+                kind: 'item',
+                id,
+                label: labelFor('item', id),
+                name,
+                purpose,
+                questId: String(item.quest_id || '').trim(),
+              };
             }),
           ];
+          const itemRows = hierarchyItemRows();
+          const pendingItemDependency = (id) => {
+            const row = itemRows.get(id);
+            if (!row) return false;
+            return row.dependent === true || (Array.isArray(row.required_by) && row.required_by.length > 0);
+          };
+          const itemCreateAvailable = (id) => Boolean(objectEditorTemplates.itemCreate)
+            && Boolean(itemCreateHref(id, '', '', '', false));
           const unique = new Map();
           objects.forEach((object) => {
-            if (object.id && objectEditorTemplates[object.kind]) {
+            if (!object.id) return;
+            if (objectEditorTemplates[object.kind]) {
+              unique.set(`${object.kind}:${object.id}`, object);
+              return;
+            }
+            if (object.kind === 'item' && pendingItemDependency(object.id) && itemCreateAvailable(object.id)) {
               unique.set(`${object.kind}:${object.id}`, object);
             }
           });
@@ -1997,6 +2155,23 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           unique.forEach((object) => {
             const item = document.createElement('li');
             if (object.kind === 'item' && (isDraftScopedObjectId(object.id) || pendingItemIds.has(object.id))) {
+              const dependency = pendingItemDependency(object.id);
+              const createHref = dependency
+                ? itemCreateHref(object.id, object.name, object.purpose, object.questId, true)
+                : '';
+              if (createHref) {
+                const create = document.createElement('a');
+                create.className = 'editor-page__linked-create';
+                create.href = createHref;
+                create.target = '_blank';
+                create.rel = 'noopener';
+                create.textContent = `Item: ${object.name || object.label} — create canonical item`;
+                create.title = `Create the canonical item ${object.id}, required by this storyline's tasks or quests. The form is prefilled from the item spec.`;
+                create.dataset.editorShortcut = `${object.kind}:${object.id}`;
+                item.appendChild(create);
+                appendStageLink(7, item);
+                return;
+              }
               const pending = document.createElement('span');
               pending.className = 'editor-page__linked-pending';
               pending.textContent = `Item: ${object.label} — pending publication`;
@@ -2120,6 +2295,22 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           const branchChoices = Array.isArray(payload?.process_flow?.branch_choices)
             ? payload.process_flow.branch_choices
             : [];
+          const taskList = Array.isArray(payload?.process_flow?.tasks)
+            ? payload.process_flow.tasks
+            : [];
+          const objectiveList = Array.isArray(payload?.process_flow?.objectives)
+            ? payload.process_flow.objectives
+            : [];
+          const objectiveApproach = new Map();
+          taskList.forEach((task) => {
+            (Array.isArray(task?.approaches) ? task.approaches : []).forEach((approach) => {
+              [].concat(approach?.objective_ids || []).forEach((objectiveId) => {
+                if (objectiveId && !objectiveApproach.has(objectiveId)) {
+                  objectiveApproach.set(objectiveId, approach?.approach_id || '');
+                }
+              });
+            });
+          });
           const map = [
             ['journal_entries', payload?.process_flow?.journal_entries || []],
             ['relationship_entries', (payload?.process_flow?.journal_entries || []).flatMap((entry) => (
@@ -2134,14 +2325,32 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               resolved_scene_ids: (conflict.resolved_scene_ids || []).join(', '),
               open_thread_scene_ids: (conflict.open_thread_scene_ids || []).join(', '),
             }))],
-            ['task_entries', (payload?.process_flow?.tasks || []).map((task) => ({
+            ['task_entries', taskList.map((task) => ({
               ...task,
-              goal_text: task?.goal_text || '',
+              goal_id: task?.goal?.goal_id || '',
+              goal_text: task?.goal?.text || '',
               gm_notes: task?.gm_notes || '',
-              open_resolution: task?.open_resolution === true || task?.open_resolution === 'true' ? 'true' : 'false',
               unlocks_to: Array.isArray(task?.unlocks_to) ? task.unlocks_to.join(', ') : (task?.unlocks_to || ''),
               prerequisite_mode: task?.prerequisite_mode === 'all' ? 'all' : 'any',
             }))],
+            ['approach_entries', taskList.flatMap((task) => (
+              (Array.isArray(task?.approaches) ? task.approaches : []).map((approach) => ({
+                ...approach,
+                approach_id: approach?.approach_id || '',
+                task_id: task?.task_id || '',
+                label: approach?.label || '',
+                visibility: approach?.visibility || 'known',
+                outcome_label: approach?.outcome_label || '',
+                reveal_when: formatApproachReveal(approach?.reveal_when),
+                objective_ids: [].concat(approach?.objective_ids || []).join(', '),
+                reward_xp: String(approach?.rewards?.xp ?? ''),
+                reward_gold: String(approach?.rewards?.gold ?? ''),
+                target_task_id: approach?.target_task_id || '',
+                target_scene_id: approach?.target_scene_id || '',
+                terminal: approach?.terminal === true || approach?.terminal === 'true' ? 'true' : 'false',
+                decision_choice_id: approach?.decision_choice_id || '',
+              }))
+            ))],
             ['branch_choice_entries', branchChoices.map((choice) => ({
               ...choice,
               decision_id: choice?.decision_id || '',
@@ -2157,16 +2366,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               target_task_id: choice?.target_task_id || '',
               target_scene_id: choice?.target_scene_id || '',
               terminal: choice?.terminal ? 'true' : 'false',
-              approach_visibility: choice?.approach?.visibility || '',
-              approach_outcome_label: choice?.approach?.outcome_label || '',
-              approach_reveal: choice?.approach?.reveal_when?.objective_id
-                ? `objective:${choice.approach.reveal_when.objective_id}`
-                : (choice?.approach?.reveal_when?.touchpoint
-                  ? `event:${choice.approach.reveal_when.touchpoint.objective_type}:${choice.approach.reveal_when.touchpoint.ref}`
-                  : (choice?.approach?.reveal_when?.unparsed || '')),
-              approach_objective_ids: [].concat(choice?.approach?.objective_ids || []).join(', '),
-              approach_reward_xp: String(choice?.approach?.rewards?.xp ?? ''),
-              approach_reward_gold: String(choice?.approach?.rewards?.gold ?? ''),
+              approach_id: choice?.approach_id || '',
             }))],
             ['branch_actor_effect_entries', branchChoices.flatMap((choice) => (
               Array.isArray(choice?.effects?.actors)
@@ -2196,8 +2396,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
                 }))
                 : []
             ))],
-            ['objective_entries', (payload?.process_flow?.objective_completion_criteria || []).map((objective) => ({
+            ['objective_entries', objectiveList.map((objective) => ({
               ...objective,
+              approach_id: objectiveApproach.get(objective?.objective_id || '') || '',
               target_aliases: Array.isArray(objective.target_aliases) ? objective.target_aliases.join(', ') : (objective.target_aliases || ''),
             }))],
             ['institution_entries', savedInstitutions],
@@ -2210,7 +2411,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             clearCollection(collection);
             if (Array.isArray(rows) && rows.length > 0) {
               rows.forEach((row) => addCollectionRow(collection, row && typeof row === 'object' ? row : {}));
-            } else {
+            } else if (collection !== 'approach_entries') {
               addCollectionRow(collection, {});
             }
           });
@@ -3691,7 +3892,17 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           const focusKey = questOutlineEl.contains(document.activeElement) ? document.activeElement.dataset.outlineFocus : null;
           const questRows = outlineRows('task_entries');
           const choiceRows = outlineRows('branch_choice_entries');
+          const approachRows = outlineRows('approach_entries');
+          const objectiveRows = outlineRows('objective_entries');
           const questIds = questRows.map((row) => rowValue(row, 'task_id')).filter(Boolean);
+          const splitIds = (value) => String(value || '')
+            .split(',').map((part) => part.trim()).filter(Boolean);
+          const objectiveClaimCount = new Map();
+          approachRows.forEach((row) => {
+            splitIds(rowValue(row, 'objective_ids')).forEach((objectiveId) => {
+              objectiveClaimCount.set(objectiveId, (objectiveClaimCount.get(objectiveId) || 0) + 1);
+            });
+          });
           const effectCount = (choiceId) => ['branch_actor_effect_entries', 'branch_environment_effect_entries', 'branch_storyline_effect_entries']
             .reduce((total, collection) => total + outlineRows(collection).filter((row) => choiceId !== '' && rowValue(row, 'choice_id') === choiceId).length, 0);
           questOutlineEl.replaceChildren();
@@ -3732,20 +3943,40 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             if (goalText) {
               questFields.append(
                 boundField('GM notes — never shown to players', questRow, 'gm_notes', `q${questIndex}:gm_notes`, { wide: true }),
-                boundField('Unplanned ways', questRow, 'open_resolution', `q${questIndex}:open_resolution`, {
-                  choices: [['false', 'Only the ways below count'], ['true', 'An unplanned way may also count (GM decides)']],
-                }),
               );
             }
             card.append(questFields);
 
-            const own = questId ? choiceRows.filter((row) => rowValue(row, 'source_task_id') === questId) : [];
+            const own = questId ? approachRows.filter((row) => rowValue(row, 'task_id') === questId) : [];
+            const ownChoices = questId ? choiceRows.filter((row) => rowValue(row, 'source_task_id') === questId) : [];
             // What this quest leads to, by the same rule the engine uses.
             if (questId) {
+              const choiceTarget = (choiceRow) => {
+                if (rowValue(choiceRow, 'terminal') === 'true') {
+                  return '';
+                }
+                const target = rowValue(choiceRow, 'target_task_id');
+                if (target) {
+                  return target;
+                }
+                const linkedApproach = approachRows.find((row) => rowValue(row, 'approach_id') === rowValue(choiceRow, 'approach_id'));
+                return linkedApproach && rowValue(linkedApproach, 'terminal') !== 'true'
+                  ? rowValue(linkedApproach, 'target_task_id')
+                  : '';
+              };
               const leadsTo = (id) => {
                 const choices = choiceRows.filter((row) => rowValue(row, 'source_task_id') === id);
+                const wayTargets = approachRows
+                  .filter((row) => rowValue(row, 'task_id') === id && rowValue(row, 'decision_choice_id') === '' && rowValue(row, 'terminal') !== 'true')
+                  .map((row) => rowValue(row, 'target_task_id'))
+                  .filter((target) => target && target !== id);
                 if (choices.length) {
-                  return { how: 'by its choices', ids: [...new Set(choices.filter((row) => rowValue(row, 'terminal') !== 'true').map((row) => rowValue(row, 'target_task_id')).filter((target) => target && target !== id))] };
+                  const targets = choices.map(choiceTarget).filter((target) => target && target !== id);
+                  return { how: 'by its choices', ids: [...new Set([...targets, ...wayTargets])] };
+                }
+                const unlinkedWays = approachRows.filter((row) => rowValue(row, 'task_id') === id && rowValue(row, 'decision_choice_id') === '');
+                if (unlinkedWays.length) {
+                  return { how: 'by its ways', ids: [...new Set(wayTargets)] };
                 }
                 const row = questRows.find((candidate) => rowValue(candidate, 'task_id') === id);
                 const written = String(rowValue(row, 'unlocks_to') || '').split(',').map((part) => part.trim()).filter(Boolean);
@@ -3757,14 +3988,14 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               };
               const next = leadsTo(questId);
               const before = questIds.filter((id) => id !== questId && leadsTo(id).ids.includes(questId));
-              const anytime = choiceRows.filter((row) => rowValue(row, 'source_task_id') === '' && rowValue(row, 'target_task_id') === questId);
+              const anytime = choiceRows.filter((row) => rowValue(row, 'source_task_id') === '' && choiceTarget(row) === questId);
               const flow = outlineEl('div', 'gm-storyline-wizard__card-fields');
               flow.append(outlineEl('p', 'gm-storyline-wizard__outline-meta', [
                 questIndex === 0 ? 'Starts the story.' : (before.length ? `Comes after: ${before.join(', ')}.` : (anytime.length ? '' : 'Nothing leads here.')),
                 anytime.length ? `Opened at any time by: ${anytime.map((row) => rowValue(row, 'label') || rowValue(row, 'choice_id')).join(', ')}.` : '',
                 next.ids.length ? `Leads to: ${next.ids.join(', ')} (${next.how}).` : (next.how === 'by its choices' ? 'Its choices end the storyline.' : 'Leads nowhere further: finishing it ends the story.'),
               ].filter(Boolean).join(' ')));
-              if (!own.length) {
+              if (!ownChoices.length && !own.length) {
                 flow.append(boundField('Leads to', questRow, 'unlocks_to', `q${questIndex}:unlocks_to`, {
                   placeholder: 'blank: the next quest in the list',
                   help: 'Quest IDs, comma separated. Only success opens what follows.',
@@ -3777,97 +4008,227 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               }
               card.append(flow);
             }
-            const ways = own.filter((row) => rowValue(row, 'approach_visibility') !== '');
-            const decisions = own.filter((row) => rowValue(row, 'approach_visibility') === '');
+            const ways = own;
+            const decisions = ownChoices.filter((row) => {
+              const approachId = rowValue(row, 'approach_id');
+              return !approachId || !ways.some((wayRow) => rowValue(wayRow, 'approach_id') === approachId);
+            });
             const leadsToChoices = [
               ...questIds.filter((id) => id !== questId).map((id) => [id, `Leads to ${id}`]),
               ['', 'Ends the storyline'],
             ];
+            const problems = [];
+            const questObjectiveIds = objectiveRows
+              .filter((row) => rowValue(row, 'task_id') === questId)
+              .map((row) => rowValue(row, 'objective_id'))
+              .filter(Boolean);
+            const questObjectiveSet = new Set(questObjectiveIds);
+
+            ways.forEach((wayRow) => {
+              const wayId = rowValue(wayRow, 'approach_id');
+              const name = rowValue(wayRow, 'label') || wayId || 'A way';
+              const linkedChoiceId = rowValue(wayRow, 'decision_choice_id');
+              if (linkedChoiceId) {
+                const linkedChoice = choiceRows.find((row) => rowValue(row, 'choice_id') === linkedChoiceId);
+                if (!linkedChoice) {
+                  problems.push(`“${name}” links to decision choice “${linkedChoiceId}”, which does not exist.`);
+                } else if (rowValue(linkedChoice, 'approach_id') !== wayId) {
+                  problems.push(`“${name}” links to decision choice “${linkedChoiceId}”, but that choice does not point back at this way.`);
+                }
+              }
+              if (!rowValue(wayRow, 'label')) problems.push('A way has no text for players.');
+              if (!rowValue(wayRow, 'visibility')) problems.push(`“${name}” has no visibility for players.`);
+              if (rowValue(wayRow, 'visibility') === 'discoverable') {
+                const reveal = rowValue(wayRow, 'reveal_when');
+                if (!reveal) {
+                  problems.push(`“${name}” is hidden until discovered but has no “discovered when”.`);
+                } else if (!parseApproachReveal(reveal)) {
+                  problems.push(`“${name}” has a “discovered when” that is not objective:ID or event:TYPE:REF.`);
+                }
+              }
+              if (!rowValue(wayRow, 'outcome_label')) problems.push(`“${name}” has no outcome text for players.`);
+              splitIds(rowValue(wayRow, 'objective_ids')).forEach((objectiveId) => {
+                if (!questObjectiveSet.has(objectiveId)) {
+                  problems.push(`“${name}” names objective “${objectiveId}”, which is not an objective of this quest.`);
+                }
+              });
+            });
+            ownChoices.forEach((choiceRow) => {
+              const approachId = rowValue(choiceRow, 'approach_id');
+              if (!approachId) return;
+              const linkedWay = ways.find((row) => rowValue(row, 'approach_id') === approachId);
+              if (!linkedWay) {
+                problems.push(`A decision choice points at way “${approachId}”, which this quest does not have.`);
+              } else if (rowValue(linkedWay, 'decision_choice_id') !== rowValue(choiceRow, 'choice_id')) {
+                problems.push(`A decision choice points at way “${approachId}”, but that way does not point back at the choice.`);
+              }
+            });
+            if (goalText && !ways.length) {
+              problems.push('This goal has no way of achieving it. Add a way.');
+            }
+            if (goalText && ways.length && !ways.some((row) => rowValue(row, 'visibility') === 'known')) {
+              problems.push('Players start with no known way forward. Make one way known.');
+            }
+            if (!goalText && ways.length) {
+              problems.push('A way is authored for this quest, but this quest has no goal.');
+            }
+            if (goalText || ways.length) {
+              if (!questObjectiveIds.length) {
+                problems.push('This quest has no objectives. Add at least one objective in the Objectives list.');
+              }
+              questObjectiveIds.forEach((objectiveId) => {
+                const count = objectiveClaimCount.get(objectiveId) || 0;
+                if (count === 0) {
+                  problems.push(`Objective “${objectiveId}” is not named by any way of this quest.`);
+                } else if (count > 1) {
+                  problems.push(`Objective “${objectiveId}” is named by more than one way; each objective belongs to one way.`);
+                }
+              });
+            }
 
             if (goalText || ways.length) {
               card.append(outlineEl('h5', '', 'Ways of achieving it (any one)'));
               ways.forEach((wayRow) => {
-                const index = choiceRows.indexOf(wayRow);
-                const way = outlineEl('div', `gm-storyline-wizard__way gm-storyline-wizard__way--${rowValue(wayRow, 'approach_visibility')}`);
+                const index = approachRows.indexOf(wayRow);
+                const wayVisibility = rowValue(wayRow, 'visibility');
+                const way = outlineEl('div', `gm-storyline-wizard__way gm-storyline-wizard__way--${wayVisibility}`);
                 const fields = outlineEl('div', 'gm-storyline-wizard__card-fields');
                 fields.append(
-                  boundField('Way, as players read it', wayRow, 'label', `c${index}:label`, { wide: true, placeholder: 'Persuade Chief Grubnak to leave' }),
-                  boundField('Who knows about it', wayRow, 'approach_visibility', `c${index}:approach_visibility`, { choices: visibilityChoices }),
+                  boundField('Way, as players read it', wayRow, 'label', `w${index}:label`, { wide: true, placeholder: 'Persuade Chief Grubnak to leave' }),
+                  boundField('Who knows about it', wayRow, 'visibility', `w${index}:visibility`, { choices: visibilityChoices }),
                 );
-                if (rowValue(wayRow, 'approach_visibility') === 'discoverable') {
-                  fields.append(boundField('Discovered when', wayRow, 'approach_reveal', `c${index}:approach_reveal`, {
+                if (wayVisibility === 'discoverable') {
+                  fields.append(boundField('Discovered when', wayRow, 'reveal_when', `w${index}:reveal_when`, {
                     placeholder: 'event:interact:captured_goblin',
                     help: 'objective:ID (that objective completes) or event:TYPE:REF (for example event:interact:actor-id).',
                   }));
                 }
                 fields.append(
-                  boundField('Achieved by objectives', wayRow, 'approach_objective_ids', `c${index}:approach_objective_ids`, {
+                  boundField('Achieved by objectives', wayRow, 'objective_ids', `w${index}:objective_ids`, {
                     placeholder: 'blank: the Game Master judges it',
                     help: 'Objective IDs of this quest, comma separated.',
                   }),
-                  boundField('Outcome players read afterwards', wayRow, 'approach_outcome_label', `c${index}:approach_outcome_label`, { wide: true, placeholder: 'The goblins left peacefully' }),
-                  boundField('Reward XP', wayRow, 'approach_reward_xp', `c${index}:approach_reward_xp`, { type: 'number', placeholder: 'quest reward' }),
-                  boundField('Reward gold', wayRow, 'approach_reward_gold', `c${index}:approach_reward_gold`, { type: 'number', placeholder: 'quest reward' }),
+                  boundField('Outcome players read afterwards', wayRow, 'outcome_label', `w${index}:outcome_label`, { wide: true, placeholder: 'The goblins left peacefully' }),
+                  boundField('Reward XP', wayRow, 'reward_xp', `w${index}:reward_xp`, { type: 'number', placeholder: 'quest reward' }),
+                  boundField('Reward gold', wayRow, 'reward_gold', `w${index}:reward_gold`, { type: 'number', placeholder: 'quest reward' }),
                 );
-                const leadsTo = boundField('Then', wayRow, 'target_task_id', `c${index}:target_task_id`, {
+                const linkedChoiceId = rowValue(wayRow, 'decision_choice_id');
+                const leadsTo = boundField('Then', wayRow, 'target_task_id', `w${index}:target_task_id`, {
                   choices: leadsToChoices,
-                  onInput: (value) => setRowValue(wayRow, 'terminal', value === '' ? 'true' : 'false'),
+                  onInput: (value) => {
+                    setRowValue(wayRow, 'terminal', value === '' ? 'true' : 'false');
+                    const linkedChoice = linkedChoiceId
+                      ? choiceRows.find((row) => rowValue(row, 'choice_id') === linkedChoiceId)
+                      : null;
+                    if (linkedChoice) {
+                      setRowValue(linkedChoice, 'target_task_id', value);
+                      setRowValue(linkedChoice, 'terminal', value === '' ? 'true' : 'false');
+                    }
+                  },
                 });
                 leadsTo.querySelector('select').value = rowValue(wayRow, 'terminal') === 'true' ? '' : rowValue(wayRow, 'target_task_id');
                 fields.append(leadsTo);
                 way.append(fields);
 
                 const actions = outlineEl('div', 'gm-storyline-wizard__card-actions');
-                const consequences = effectCount(rowValue(wayRow, 'choice_id'));
+                const consequences = linkedChoiceId ? effectCount(linkedChoiceId) : 0;
                 actions.append(
-                  outlineEl('span', 'gm-storyline-wizard__outline-meta', consequences ? `${consequences} consequence(s) authored` : 'No consequences authored'),
+                  outlineEl('span', 'gm-storyline-wizard__outline-meta', linkedChoiceId ? (consequences ? `${consequences} consequence(s) authored` : 'No consequences authored') : 'No linked story decision'),
                   outlineButton('All fields', () => showRow(wayRow)),
-                  outlineButton('Not a way of achieving the goal', () => { setRowValue(wayRow, 'approach_visibility', ''); renderQuestOutline(); }),
-                  outlineButton('Delete', () => { wayRow.remove(); markDraftDirty(); }),
                 );
+                if (linkedChoiceId) {
+                  actions.append(outlineButton('Unlink decision', () => {
+                    const linkedChoice = choiceRows.find((row) => rowValue(row, 'choice_id') === linkedChoiceId);
+                    if (linkedChoice) setRowValue(linkedChoice, 'approach_id', '');
+                    setRowValue(wayRow, 'decision_choice_id', '');
+                    markDraftDirty();
+                    renderQuestOutline();
+                  }));
+                }
+                actions.append(outlineButton('Delete', () => {
+                  if (linkedChoiceId) {
+                    const linkedChoice = choiceRows.find((row) => rowValue(row, 'choice_id') === linkedChoiceId);
+                    if (linkedChoice) setRowValue(linkedChoice, 'approach_id', '');
+                  }
+                  wayRow.remove();
+                  markDraftDirty();
+                  renderQuestOutline();
+                }));
                 way.append(actions);
                 card.append(way);
               });
-              if (rowValue(questRow, 'open_resolution') === 'true') {
-                card.append(outlineEl('p', 'gm-storyline-wizard__outline-meta', 'An unplanned way may also count; the Game Master decides.'));
-              }
+            }
+            problems.forEach((problem) => card.append(outlineEl('p', 'gm-storyline-wizard__outline-problem', `⚠ ${problem}`)));
 
-              const problems = [];
-              const open = rowValue(questRow, 'open_resolution') === 'true';
-              if (goalText && !ways.length && !open) {
-                problems.push('This goal has no way of achieving it. Add a way, or allow an unplanned way.');
-              }
-              if (goalText && ways.length && !open && !ways.some((row) => rowValue(row, 'approach_visibility') === 'known')) {
-                problems.push('Players start with no known way forward. Make one way known, or allow an unplanned way.');
-              }
-              if (!goalText && ways.length) {
-                problems.push('A choice is marked as a way of achieving the goal, but this quest has no goal.');
-              }
-              ways.forEach((row) => {
-                const name = rowValue(row, 'label') || rowValue(row, 'choice_id') || 'A way';
-                if (!rowValue(row, 'label')) problems.push('A way has no text for players.');
-                if (rowValue(row, 'approach_visibility') === 'discoverable' && !rowValue(row, 'approach_reveal')) problems.push(`“${name}” is hidden until discovered but has no “discovered when”.`);
-                if (!rowValue(row, 'approach_outcome_label')) problems.push(`“${name}” has no outcome text for players.`);
+            const orphanApproaches = approachRows.filter((row) => {
+              const approachId = rowValue(row, 'approach_id');
+              const taskId = rowValue(row, 'task_id');
+              return approachId !== '' && !questIds.includes(taskId);
+            });
+            if (orphanApproaches.length) {
+              card.append(outlineEl('h5', '', 'Ways not attached to a quest'));
+              orphanApproaches.forEach((wayRow) => {
+                const line = outlineEl('div', 'gm-storyline-wizard__card-actions');
+                line.append(
+                  outlineEl('strong', '', rowValue(wayRow, 'label') || rowValue(wayRow, 'approach_id') || '(unnamed way)'),
+                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `quest ${rowValue(wayRow, 'task_id') || '?'}`),
+                  outlineButton('All fields', () => showRow(wayRow)),
+                  outlineButton('Delete', () => {
+                    const linkedChoiceId = rowValue(wayRow, 'decision_choice_id');
+                    if (linkedChoiceId) {
+                      const linkedChoice = choiceRows.find((row) => rowValue(row, 'choice_id') === linkedChoiceId);
+                      if (linkedChoice) setRowValue(linkedChoice, 'approach_id', '');
+                    }
+                    wayRow.remove();
+                    markDraftDirty();
+                    renderQuestOutline();
+                  }),
+                );
+                card.append(line);
               });
-              problems.forEach((problem) => card.append(outlineEl('p', 'gm-storyline-wizard__outline-problem', `⚠ ${problem}`)));
+            }
+
+            const orphanObjectives = objectiveRows.filter((row) => {
+              const objectiveId = rowValue(row, 'objective_id');
+              const taskId = rowValue(row, 'task_id');
+              return objectiveId !== '' && !questIds.includes(taskId);
+            });
+            if (orphanObjectives.length) {
+              card.append(outlineEl('h5', '', 'Objectives not attached to a quest'));
+              orphanObjectives.forEach((objectiveRow) => {
+                const line = outlineEl('div', 'gm-storyline-wizard__card-actions');
+                line.append(
+                  outlineEl('strong', '', rowValue(objectiveRow, 'description') || rowValue(objectiveRow, 'objective_id') || '(unnamed objective)'),
+                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `objective ${rowValue(objectiveRow, 'objective_id') || '?'}; quest ${rowValue(objectiveRow, 'task_id') || '?'}`),
+                  outlineButton('All fields', () => showRow(objectiveRow)),
+                  outlineButton('Delete', () => {
+                    objectiveRow.remove();
+                    markDraftDirty();
+                    renderQuestOutline();
+                  }),
+                );
+                card.append(line);
+              });
             }
 
             if (questId && goalText) {
               card.append(outlineButton('Add a way', () => {
                 const nextQuestId = questIds[questIds.indexOf(questId) + 1] || '';
-                const decisionId = ways.length ? rowValue(ways[0], 'decision_id') : `${questId}-ways`;
-                addCollectionRow('branch_choice_entries', {
-                  decision_id: decisionId,
-                  source_task_id: questId,
-                  trigger_type: 'gm_decision',
-                  trigger_interaction: 'other',
-                  trigger_condition: 'The party achieves the goal this way.',
-                  trigger_source_id: questId,
+                const allocate = createIdentifierAllocator(approachRows.map((row) => rowValue(row, 'approach_id')));
+                const approachId = allocate(`${questId}-way`, `${questId}-way`);
+                addCollectionRow('approach_entries', {
+                  approach_id: approachId,
+                  task_id: questId,
+                  visibility: 'known',
+                  label: '',
+                  outcome_label: '',
+                  objective_ids: '',
                   target_task_id: nextQuestId,
                   terminal: nextQuestId ? 'false' : 'true',
-                  approach_visibility: 'known',
+                  decision_choice_id: '',
                 });
                 markDraftDirty();
+                renderQuestOutline();
               }, 'btn btn-primary btn-sm'));
             }
 
@@ -3877,11 +4238,29 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
                 const line = outlineEl('div', 'gm-storyline-wizard__card-actions');
                 line.append(
                   outlineEl('strong', '', rowValue(choiceRow, 'label') || rowValue(choiceRow, 'choice_id') || '(unnamed choice)'),
-                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `decision ${rowValue(choiceRow, 'decision_id') || '?'}; ${rowValue(choiceRow, 'terminal') === 'true' ? 'ends the storyline' : `leads to ${rowValue(choiceRow, 'target_task_id') || '?'}`}`),
+                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `decision ${rowValue(choiceRow, 'decision_id') || '?'}; ${rowValue(choiceRow, 'terminal') === 'true' ? 'ends the storyline' : `leads to ${choiceTarget(choiceRow) || '?'}`}`),
                   outlineButton('All fields', () => showRow(choiceRow)),
                 );
                 if (goalText) {
-                  line.append(outlineButton('Make this a way of achieving the goal', () => { setRowValue(choiceRow, 'approach_visibility', 'known'); renderQuestOutline(); }));
+                  line.append(outlineButton('Make this a way of achieving the goal', () => {
+                    const allocate = createIdentifierAllocator(approachRows.map((row) => rowValue(row, 'approach_id')));
+                    const choiceId = rowValue(choiceRow, 'choice_id');
+                    const approachId = allocate(`${questId}-${choiceId || 'way'}`, `${questId}-way`);
+                    addCollectionRow('approach_entries', {
+                      approach_id: approachId,
+                      task_id: questId,
+                      label: rowValue(choiceRow, 'label'),
+                      visibility: 'known',
+                      outcome_label: '',
+                      objective_ids: '',
+                      target_task_id: rowValue(choiceRow, 'target_task_id'),
+                      terminal: rowValue(choiceRow, 'terminal') === 'true' ? 'true' : 'false',
+                      decision_choice_id: choiceId,
+                    });
+                    setRowValue(choiceRow, 'approach_id', approachId);
+                    markDraftDirty();
+                    renderQuestOutline();
+                  }));
                 }
                 card.append(line);
               });
@@ -3905,7 +4284,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           clearTimeout(questOutlineTimer);
           questOutlineTimer = setTimeout(renderQuestOutline, 150);
         };
-        ['task_entries', 'branch_choice_entries', 'branch_actor_effect_entries', 'branch_environment_effect_entries', 'branch_storyline_effect_entries'].forEach((collection) => {
+        ['task_entries', 'approach_entries', 'objective_entries', 'branch_choice_entries', 'branch_actor_effect_entries', 'branch_environment_effect_entries', 'branch_storyline_effect_entries'].forEach((collection) => {
           const target = wizard.querySelector(`[data-rows="${collection}"]`);
           if (target) {
             new MutationObserver(scheduleQuestOutline).observe(target, { childList: true });
@@ -4011,14 +4390,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           field.value = value == null ? '' : String(value);
         });
 
-        Object.entries(legacyToCollection).forEach(([legacyKey, config]) => {
-          const raw = initialFields[legacyKey];
-          if (typeof raw !== 'string' || raw.trim() === '') {
-            return;
-          }
-          parseLegacyDelimitedRows(raw, config.keys).forEach((entry) => addCollectionRow(config.collection, entry));
-        });
         Object.keys(collections).forEach((collection) => {
+          if (collection === 'approach_entries') return;
           const exists = wizard.querySelector(`[data-rows="${collection}"] .gm-storyline-wizard__row`);
           if (!exists) {
             addCollectionRow(collection, {});

@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261216-pending-item-links-1
+  version: 20261217-quest-model-q06-2
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:
@@ -166,7 +166,7 @@ district-world-map:
       css/district-world-map.css: {}
 
 world-management:
-  version: 20261215-room-objects-map-1
+  version: 20261217-quest-model-q07-1
   js:
     js/world-management.js: { attributes: { type: module } }
   css:

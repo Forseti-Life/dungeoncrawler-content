@@ -1,0 +1,110 @@
+{
+  "draft_id": "draft-11111111-1111-4111-8111-111111111111",
+  "revision": 1,
+  "status": "editing",
+  "payload": {
+    "schema_version": "storyline-authoring-draft-v1",
+    "storyline_id": "original-rocks-shaped-fixture",
+    "title": "The Seven Stones",
+    "description": "An original synthetic fixture shaped like the reported collect-seven-rocks draft.",
+    "premise": "A traveler is asked to gather seven river stones before nightfall.",
+    "process_flow": {
+      "journal_entries": [
+        {
+          "chapter_id": "storyline-chapter",
+          "scene_id": "scene-collect-rocks",
+          "order": 1,
+          "title": "Opening scene",
+          "summary": "The traveler is asked to collect all seven river stones in this scene."
+        }
+      ],
+      "tasks": [
+        {
+          "task_id": "available",
+          "chapter_id": "storyline-chapter",
+          "scene_id": "scene-collect-rocks",
+          "status": "available",
+          "goal_text": "Collect all 7 rocks"
+        }
+      ],
+      "objective_completion_criteria": [
+        {
+          "objective_id": "draft-11111111-1111-4111-8111-111111111111-objective-collect-rocks",
+          "task_id": "available",
+          "type": "collect",
+          "item": "draft-11111111-1111-4111-8111-111111111111-item-a-collectible-rock",
+          "required": "7",
+          "description": "Collect all 7 rocks",
+          "next_step": "Hand the seven rocks to the requester."
+        }
+      ],
+      "branch_choices": [],
+      "conflicts": [],
+      "narrative_architecture": {
+        "beats": {
+          "inciting_incident": {
+            "disruption": "",
+            "stakes": ""
+          },
+          "threshold_of_no_return": {
+            "crossing": "",
+            "point_of_no_return": ""
+          },
+          "progressive_complications": {
+            "road_of_trials": "",
+            "midpoint_shift": ""
+          },
+          "crisis": {
+            "dark_night": "",
+            "psychological_pivot": ""
+          },
+          "climax": {
+            "central_confrontation": "",
+            "premise_resolution": ""
+          },
+          "denouement": {
+            "new_equilibrium": "",
+            "internal_shift": ""
+          }
+        },
+        "adventure_requirements": {
+          "physical_quest": "",
+          "antagonistic_force": "",
+          "mentor_guide": "",
+          "boon_macguffin": ""
+        },
+        "deferred_checks": []
+      }
+    },
+    "objects": {
+      "actors": {
+        "generation_specs": [],
+        "validation_criteria": []
+      },
+      "dungeons": {
+        "generation_specs": []
+      },
+      "rooms": {
+        "generation_specs": [],
+        "validation_criteria": []
+      },
+      "items": {
+        "generation_specs": [
+          {
+            "item_id": "draft-11111111-1111-4111-8111-111111111111-item-a-collectible-rock",
+            "purpose": "A collectible rock. The quest requires 7.",
+            "acquisition": "Collected in the opening scene.",
+            "chapter_id": "storyline-chapter",
+            "scene_id": "scene-collect-rocks",
+            "quest_id": "available"
+          }
+        ],
+        "validation_criteria": []
+      }
+    },
+    "orchestration": {
+      "generation": [],
+      "validation": []
+    }
+  }
+}

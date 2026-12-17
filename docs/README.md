@@ -85,6 +85,16 @@ Never treat these as one subsystem: runtime progression validation is for active
 - **QUEST_FULFILLMENT_MVP_CONTRACTS.md**  
   Quest fulfillment payload contracts and decision model.
 
+- **[Quest subsystem design](QUEST_SUBSYSTEM_DESIGN_AND_PLAN.md)**
+  Proposed goal, approach, objective, and journal authoring contracts.
+
+- **[Quest subsystem review and delivery checklist](QUEST_SUBSYSTEM_DELIVERY_CHECKLIST.md)**
+  Code-grounded review, decisions, phase gates, and implementation evidence.
+
+- **[Catalog authority inventory](CATALOG_AUTHORITY_INVENTORY.md)**
+  Objective-type authorities, consumers, mismatches, and first migration
+  slice.
+
 - **FEAT_EFFECT_AUDIT.md**  
   Feat implementation coverage and effect-audit status.
 

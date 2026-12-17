@@ -54,7 +54,7 @@ final class BindLibraryCharactersTool implements EditorGmToolInterface {
     // IDs the story already names: an objective's target, the entry actor.
     $named_by_story = array_fill_keys(array_filter(array_merge(
       [(string) ($payload['entry_actor_id'] ?? '')],
-      array_column(array_filter((array) ($payload['process_flow']['objective_completion_criteria'] ?? []), 'is_array'), 'target'),
+      array_column(array_filter((array) ($payload['process_flow']['objectives'] ?? []), 'is_array'), 'target'),
     )), TRUE);
 
     $bound = [];
