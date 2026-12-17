@@ -111,7 +111,9 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
               storylineStatus.textContent = `${district.name} is already linked to this storyline.`;
               return;
             }
-            const chapterId = payload.process_flow?.journal_entries?.find((entry) => entry.chapter_id)?.chapter_id
+            const chapterId = payload.process_flow?.chapters?.[0]?.chapter_id
+              || payload.process_flow?.scenes?.find((entry) => entry.chapter_id)?.chapter_id
+              || payload.process_flow?.journal_entries?.find((entry) => entry.chapter_id)?.chapter_id
               || `${payload.storyline_id}-chapter`;
             sites.push({ dungeon_id: district.dungeon_id, chapter_id: chapterId });
             await readJson(await fetch(storylineUrl(storylineSettings.saveUrl, draftId), {
@@ -586,7 +588,9 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
             Object.assign(storylineBinding, {
               storyline_draft_id: draft.draft_id,
               expected_storyline_revision: Number(draft.revision),
-              chapter_id: draft.payload.process_flow?.journal_entries?.find((entry) => entry.chapter_id)?.chapter_id
+              chapter_id: draft.payload.process_flow?.chapters?.[0]?.chapter_id
+                || draft.payload.process_flow?.scenes?.find((entry) => entry.chapter_id)?.chapter_id
+                || draft.payload.process_flow?.journal_entries?.find((entry) => entry.chapter_id)?.chapter_id
                 || `${draft.payload.storyline_id || 'storyline'}-chapter`,
               purpose: String(draft.payload.description || draft.payload.premise || `District for ${name}`),
             });

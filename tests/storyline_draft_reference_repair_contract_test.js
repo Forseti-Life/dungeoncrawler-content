@@ -200,6 +200,8 @@ assert(
   orphanBlock
     && orphanBlock.includes("clean.slice(1).split('/')")
     && orphanBlock.includes("segment.replace(/~1/g, '/').replace(/~0/g, '~')")
+    && orphanBlock.includes("segments[0] === 'process_flow' && segments[1] === 'chapters'")
+    && orphanBlock.includes("segments[0] === 'process_flow' && segments[1] === 'scenes'")
     && orphanBlock.includes("segments[0] === 'process_flow' && segments[1] === 'journal_entries'")
     && orphanBlock.includes("segments[0] === 'process_flow' && segments[1] === 'conflicts'")
     && orphanBlock.includes("segments[0] === 'process_flow' && segments[1] === 'tasks' && segments[3] === 'approaches'")
@@ -222,7 +224,8 @@ assert(
 const collectionsMap = sliceBetween('const identityRepairCollections = {', 'function identityTombstones(');
 assert(
   collectionsMap
-    && collectionsMap.includes("journal_entries: { kind: 'scene', field: 'scene_id' }")
+    && collectionsMap.includes("chapters: { kind: 'chapter', field: 'chapter_id' }")
+    && collectionsMap.includes("scenes: { kind: 'scene', field: 'scene_id' }")
     && collectionsMap.includes("task_entries: { kind: 'task', field: 'task_id' }")
     && collectionsMap.includes("approach_entries: { kind: 'approach', field: 'approach_id' }")
     && collectionsMap.includes("branch_choice_entries: { kind: 'choice', field: 'choice_id' }")

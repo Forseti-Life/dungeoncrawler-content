@@ -505,7 +505,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         };
 
         const collections = {
-          journal_entries: ['chapter_id', 'scene_id', 'order', 'title', 'summary', 'trigger', 'room_ids', 'central_conflict', 'dramatic_function', 'themes', 'character_ids', 'foreshadows_scene_id'],
+          chapters: ['chapter_id', 'order', 'title', 'summary', 'themes'],
+          scenes: ['chapter_id', 'scene_id', 'order', 'title', 'summary', 'entry_text', 'trigger', 'trigger_condition', 'room_ids', 'central_conflict', 'dramatic_function', 'themes', 'character_ids', 'foreshadows_scene_id'],
           conflict_entries: ['conflict_id', 'title', 'actor_ids', 'introduced_scene_id', 'escalation_scene_ids', 'resolved_scene_id', 'resolved_scene_ids', 'open_thread_scene_ids', 'status'],
           relationship_entries: ['scene_id', 'source_actor_id', 'target_actor_id', 'before', 'after', 'reason'],
           task_entries: ['task_id', 'goal_id', 'chapter_id', 'scene_id', 'status', 'goal_text', 'gm_notes', 'unlocks_to', 'prerequisite_mode'],
@@ -523,7 +524,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         };
 
         const collectionIdentityFields = {
-          journal_entries: 'scene_id',
+          chapters: 'chapter_id',
+          scenes: 'scene_id',
           conflict_entries: 'conflict_id',
           task_entries: 'task_id',
           approach_entries: 'approach_id',
@@ -1032,7 +1034,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         }
 
         const collectionHeadlineContracts = {
-          journal_entries: { label: 'Scene', name: ['title', 'scene_id'] },
+          chapters: { label: 'Chapter', name: ['title', 'chapter_id'] },
+          scenes: { label: 'Scene', name: ['title', 'scene_id'] },
           conflict_entries: { label: 'Conflict', name: ['title', 'conflict_id'] },
           relationship_entries: { label: 'Relationship', name: ['source_actor_id', 'target_actor_id'], separator: ' → ' },
           task_entries: { label: 'Quest', name: ['goal_text', 'task_id'], category: 'status' },
@@ -1454,7 +1457,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         ]);
 
         const identityRepairCollections = {
-          journal_entries: { kind: 'scene', field: 'scene_id' },
+          chapters: { kind: 'chapter', field: 'chapter_id' },
+          scenes: { kind: 'scene', field: 'scene_id' },
           task_entries: { kind: 'task', field: 'task_id' },
           approach_entries: { kind: 'approach', field: 'approach_id' },
           branch_choice_entries: { kind: 'choice', field: 'choice_id' },
@@ -1633,8 +1637,16 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           let row = null;
           let field = '';
           let collection = '';
-          if (segments[0] === 'process_flow' && segments[1] === 'journal_entries') {
-            collection = 'journal_entries';
+          if (segments[0] === 'process_flow' && segments[1] === 'chapters') {
+            collection = 'chapters';
+            row = rowsForCollection(collection)[Number(segments[2])] || null;
+            field = segments.length >= 4 ? segments[3] : '';
+          } else if (segments[0] === 'process_flow' && segments[1] === 'scenes') {
+            collection = 'scenes';
+            row = rowsForCollection(collection)[Number(segments[2])] || null;
+            field = segments.length >= 4 ? segments[3] : '';
+          } else if (segments[0] === 'process_flow' && segments[1] === 'journal_entries') {
+            collection = 'scenes';
             row = rowsForCollection(collection)[Number(segments[2])] || null;
             field = segments.length >= 4 ? segments[3] : '';
           } else if (segments[0] === 'process_flow' && segments[1] === 'conflicts') {
@@ -2110,27 +2122,76 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           const actorEffects = listFromCollection('branch_actor_effect_entries', collections.branch_actor_effect_entries);
           const environmentEffects = listFromCollection('branch_environment_effect_entries', collections.branch_environment_effect_entries);
           const storylineEffects = listFromCollection('branch_storyline_effect_entries', collections.branch_storyline_effect_entries);
-          const journalDraftRows = listFromCollection('journal_entries', collections.journal_entries);
-          const sceneIdFor = createIdentifierAllocator(journalDraftRows.map((entry) => entry.scene_id));
-          const journalEntriesBase = journalDraftRows.map((entry, index) => {
-            const scene_id = entry.scene_id || sceneIdFor(entry.title || entry.summary || `scene-${index + 1}`, `${storylineId}-scene`);
+          const chapterDraftRows = listFromCollection('chapters', collections.chapters);
+          const sceneDraftRows = listFromCollection('scenes', collections.scenes);
+          const chapterIdFor = createIdentifierAllocator(chapterDraftRows.map((chapter) => chapter.chapter_id));
+          const sceneIdFor = createIdentifierAllocator(sceneDraftRows.map((scene) => scene.scene_id));
+          const scenesBase = sceneDraftRows.map((scene, index) => {
+            const scene_id = scene.scene_id || sceneIdFor(scene.title || scene.summary || `scene-${index + 1}`, `${storylineId}-scene`);
             return {
-              ...entry,
+              ...scene,
               scene_id,
-              chapter_id: entry.chapter_id || defaultChapterId,
+              chapter_id: scene.chapter_id || defaultChapterId,
             };
           });
-          const primarySceneId = journalEntriesBase[0]?.scene_id || '';
+          const primarySceneId = scenesBase[0]?.scene_id || '';
           const resolvedRelationshipChanges = relationshipChanges.map((change) => ({
             ...change,
             scene_id: change.scene_id || primarySceneId,
           }));
-          const journalEntries = journalEntriesBase.map((entry) => ({
-            ...entry,
-            relationship_changes: resolvedRelationshipChanges
-              .filter((change) => change.scene_id === entry.scene_id)
-              .map(({ scene_id, ...change }) => change),
-          }));
+          const qualifiedTriggers = ['storyline_entry', 'previous_scene_complete'];
+          const scenes = scenesBase.map((scene, index) => {
+            const declaredTrigger = qualifiedTriggers.includes(scene.trigger) ? scene.trigger : '';
+            const condition = String(scene.trigger_condition || '').trim();
+            return {
+              chapter_id: scene.chapter_id,
+              scene_id: scene.scene_id,
+              order: Number(scene.order) || index + 1,
+              title: scene.title || '',
+              summary: scene.summary || '',
+              entry_text: scene.entry_text || '',
+              trigger: {
+                type: declaredTrigger || (index === 0 ? 'storyline_entry' : 'previous_scene_complete'),
+                ...(condition ? { condition } : {}),
+              },
+              room_ids: parseCommaList(scene.room_ids),
+              character_ids: parseCommaList(scene.character_ids),
+              central_conflict: scene.central_conflict || '',
+              dramatic_function: scene.dramatic_function || '',
+              themes: parseCommaList(scene.themes),
+              foreshadows_scene_id: scene.foreshadows_scene_id || '',
+              relationship_changes: resolvedRelationshipChanges
+                .filter((change) => change.scene_id === scene.scene_id)
+                .map(({ scene_id, ...change }) => change),
+            };
+          });
+          const authoredChapters = chapterDraftRows.map((chapter, index) => {
+            const chapter_id = chapter.chapter_id || chapterIdFor(chapter.title || `chapter-${index + 1}`, `${storylineId}-chapter`);
+            const order = Number(chapter.order) || index + 1;
+            return {
+              chapter_id,
+              order,
+              title: chapter.title || `Chapter ${order}`,
+              summary: chapter.summary || '',
+              themes: parseCommaList(chapter.themes),
+            };
+          });
+          const chapterIds = new Set(authoredChapters.map((chapter) => chapter.chapter_id));
+          const chapters = authoredChapters.slice();
+          scenes.forEach((scene) => {
+            if (chapterIds.has(scene.chapter_id)) {
+              return;
+            }
+            chapterIds.add(scene.chapter_id);
+            const order = chapters.length + 1;
+            chapters.push({
+              chapter_id: scene.chapter_id,
+              order,
+              title: `Chapter ${order}`,
+              summary: '',
+              themes: [],
+            });
+          });
           const taskDraftRows = listFromCollection('task_entries', collections.task_entries);
           const taskIdFor = createIdentifierAllocator(taskDraftRows.map((task) => task.task_id));
           const tasks = taskDraftRows.map((task, index) => {
@@ -2409,7 +2470,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             ending: get('storyline_ending'),
             ...(Object.keys(draftMetadata).length ? { metadata: draftMetadata } : {}),
             process_flow: {
-              journal_entries: journalEntries,
+              chapters,
+              scenes,
               tasks,
               branch_choices: branchChoices,
               objectives,
@@ -2766,7 +2828,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               districtLinks.appendChild(empty);
             }
           }
-          const sceneCount = (blueprint.process_flow?.journal_entries || []).length;
+          const sceneCount = (blueprint.process_flow?.scenes || []).length;
           if (sceneCount > 0 && draftId && draftsSettings.sceneReviewUrl) {
             const sceneItem = document.createElement('li');
             const sceneLink = document.createElement('a');
@@ -2884,7 +2946,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           const counts = document.createElement('dl');
           counts.className = 'gm-storyline-wizard__review-counts';
           for (const [label, rows] of [
-            ['Scenes', blueprint.process_flow.journal_entries],
+            ['Chapters', blueprint.process_flow.chapters],
+            ['Scenes', blueprint.process_flow.scenes],
             ['Quests', blueprint.process_flow.tasks],
             ['Choices', blueprint.process_flow.branch_choices],
             ['Institutions', blueprint.objects.institutions],
@@ -2976,9 +3039,46 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               });
             });
           });
+          const payloadFlow = payload?.process_flow || {};
+          const payloadScenes = Array.isArray(payloadFlow.scenes) && payloadFlow.scenes.length > 0
+            ? payloadFlow.scenes
+            : (Array.isArray(payloadFlow.journal_entries) ? payloadFlow.journal_entries : []);
+          const chapterRows = (Array.isArray(payloadFlow.chapters) ? payloadFlow.chapters : []).map((chapter, index) => ({
+            chapter_id: chapter?.chapter_id || '',
+            order: chapter?.order == null ? String(index + 1) : String(chapter.order),
+            title: chapter?.title || '',
+            summary: chapter?.summary || '',
+            themes: Array.isArray(chapter?.themes) ? chapter.themes.join(', ') : (chapter?.themes || ''),
+          }));
+          const sceneRows = payloadScenes.map((scene, index) => {
+            const rawTrigger = scene?.trigger;
+            const triggerObject = rawTrigger && typeof rawTrigger === 'object' ? rawTrigger : null;
+            const rawType = String(triggerObject ? (triggerObject.type || '') : (rawTrigger || '')).trim();
+            const qualified = rawType === 'storyline_entry' || rawType === 'previous_scene_complete';
+            const condition = triggerObject
+              ? String(triggerObject.condition || triggerObject.ref_id || '').trim()
+              : (qualified ? '' : rawType);
+            return {
+              chapter_id: scene?.chapter_id || '',
+              scene_id: scene?.scene_id || '',
+              order: scene?.order == null ? String(index + 1) : String(scene.order),
+              title: scene?.title || '',
+              summary: scene?.summary || '',
+              entry_text: scene?.entry_text || '',
+              trigger: qualified ? rawType : (index === 0 ? 'storyline_entry' : 'previous_scene_complete'),
+              trigger_condition: condition,
+              room_ids: Array.isArray(scene?.room_ids) ? scene.room_ids.join(', ') : (scene?.room_ids || ''),
+              central_conflict: scene?.central_conflict || '',
+              dramatic_function: scene?.dramatic_function || '',
+              themes: Array.isArray(scene?.themes) ? scene.themes.join(', ') : (scene?.themes || ''),
+              character_ids: Array.isArray(scene?.character_ids) ? scene.character_ids.join(', ') : (scene?.character_ids || ''),
+              foreshadows_scene_id: scene?.foreshadows_scene_id || '',
+            };
+          });
           const map = [
-            ['journal_entries', payload?.process_flow?.journal_entries || []],
-            ['relationship_entries', (payload?.process_flow?.journal_entries || []).flatMap((entry) => (
+            ['chapters', chapterRows],
+            ['scenes', sceneRows],
+            ['relationship_entries', payloadScenes.flatMap((entry) => (
               Array.isArray(entry?.relationship_changes)
                 ? entry.relationship_changes.map((change) => ({ scene_id: entry.scene_id || '', ...change }))
                 : []

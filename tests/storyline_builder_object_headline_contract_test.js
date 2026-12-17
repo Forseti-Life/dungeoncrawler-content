@@ -30,7 +30,8 @@ assert(
 );
 assert(
   [
-    'journal_entries',
+    'chapters',
+    'scenes',
     'conflict_entries',
     'task_entries',
     'branch_choice_entries',

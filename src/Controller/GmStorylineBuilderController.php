@@ -117,8 +117,19 @@ class GmStorylineBuilderController extends ControllerBase {
     }
 
     $scenes = [];
-    foreach ($rows($flow['journal_entries'] ?? []) as $scene) {
+    $scene_rows = is_array($flow['scenes'] ?? NULL) && $flow['scenes'] !== []
+      ? $flow['scenes']
+      : ($flow['journal_entries'] ?? []);
+    foreach ($rows($scene_rows) as $scene) {
       $scene_id = (string) ($scene['scene_id'] ?? '');
+      $trigger_raw = $scene['trigger'] ?? '';
+      if (is_array($trigger_raw)) {
+        $trigger_type = trim((string) ($trigger_raw['type'] ?? ''));
+        $trigger_detail = trim((string) ($trigger_raw['condition'] ?? $trigger_raw['ref_id'] ?? ''));
+        $trigger = trim($trigger_type . ($trigger_detail !== '' ? ' — ' . $trigger_detail : ''));
+      } else {
+        $trigger = trim((string) $trigger_raw);
+      }
       $tasks = [];
       foreach ($rows($flow['tasks'] ?? []) as $task) {
         if ((string) ($task['scene_id'] ?? '') !== $scene_id) {
@@ -143,7 +154,7 @@ class GmStorylineBuilderController extends ControllerBase {
         'scene_id' => $scene_id,
         'title' => trim((string) ($scene['title'] ?? '')),
         'summary' => trim((string) ($scene['summary'] ?? '')),
-        'trigger' => trim((string) ($scene['trigger'] ?? '')),
+        'trigger' => $trigger,
         'central_conflict' => trim((string) ($scene['central_conflict'] ?? '')),
         'dramatic_function' => trim((string) ($scene['dramatic_function'] ?? '')),
         'themes' => $list($scene['themes'] ?? ''),
@@ -945,7 +956,7 @@ TWIG,
       'storyline_entry_introduction_path' => (string) ($entry_point['introduction_path'] ?? 'direct'),
       'storyline_entry_location' => (string) ($entry_point['primary_location_id'] ?? ''),
       'storyline_ending' => (string) ($identity['ending'] ?? ''),
-      'journal_flow' => $this->stringifyMultiline($process_flow['journal_entries'] ?? $journal_flow_rows),
+      'journal_flow' => $this->stringifyMultiline($process_flow['scenes'] ?? $process_flow['journal_entries'] ?? $journal_flow_rows),
       'task_flow' => $this->stringifyMultiline($process_flow['tasks'] ?? $task_rows),
       'objective_criteria' => $this->stringifyMultiline($process_flow['objectives'] ?? []),
       'actor_specs' => $this->stringifyMultiline($actors['generation_specs'] ?? $data['supporting_actors'] ?? $actor_rows),
@@ -1242,24 +1253,43 @@ HTML;
               <label>Boon or MacGuffin <textarea class="form-textarea" rows="3" data-field="adventure_boon_macguffin" placeholder="What tangible object of desire drives the quest?"></textarea></label>
             </details>
             <h4 class="gm-storyline-wizard__section-title">Scenes, conflicts, and relationships</h4>
-            <div class="gm-storyline-wizard__collection" data-collection="journal_entries">
-            <div class="gm-storyline-wizard__collection-header"><h4>Journal entries</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="journal_entries">Add entry</button></div>
-            <div class="gm-storyline-wizard__rows" data-rows="journal_entries"></div>
-            <template data-row-template="journal_entries"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--analysis">
+            <div class="gm-storyline-wizard__collection" data-collection="chapters">
+            <div class="gm-storyline-wizard__collection-header"><h4>Chapters</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="chapters">Add chapter</button></div>
+            <div class="gm-storyline-wizard__rows" data-rows="chapters"></div>
+            <template data-row-template="chapters"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--analysis">
               <input type="text" class="form-text" placeholder="Chapter ID" aria-label="Chapter ID" data-col-field="chapter_id">
-              <input type="text" class="form-text" placeholder="Scene ID" aria-label="Scene ID" data-col-field="scene_id">
               <input type="number" class="form-text" min="1" placeholder="Order" data-col-field="order">
-              <input type="text" class="form-text" placeholder="Entry title" data-col-field="title">
+              <input type="text" class="form-text" placeholder="Chapter title" aria-label="Chapter title" data-col-field="title">
+              <input type="text" class="form-text" placeholder="Chapter summary" aria-label="Chapter summary" data-col-field="summary">
+              <input type="text" class="form-text" placeholder="Themes (comma separated)" aria-label="Chapter themes" data-col-field="themes">
+              <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
+            </div></template>
+          </div>
+          <div class="gm-storyline-wizard__collection" data-collection="scenes">
+            <div class="gm-storyline-wizard__collection-header"><h4>Scenes</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="scenes">Add scene</button></div>
+            <div class="gm-storyline-wizard__rows" data-rows="scenes"></div>
+            <template data-row-template="scenes"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--analysis">
+              <input type="text" class="form-text" placeholder="Chapter ID" aria-label="Scene chapter ID" data-col-field="chapter_id">
+              <input type="text" class="form-text" placeholder="Scene ID" aria-label="Scene ID" data-col-field="scene_id">
+              <input type="number" class="form-text" min="1" placeholder="Order" aria-label="Scene order" data-col-field="order">
+              <input type="text" class="form-text" placeholder="Scene title" aria-label="Scene title" data-col-field="title">
               <input type="text" class="form-text" placeholder="Scene summary" aria-label="Scene summary" data-col-field="summary">
-              <input type="text" class="form-text" placeholder="Reveal trigger" data-col-field="trigger">
+              <input type="text" class="form-text" placeholder="Entry text" aria-label="Scene entry text" data-col-field="entry_text">
+              <select class="form-select" aria-label="Scene trigger" data-col-field="trigger">
+                <option value="">Default trigger</option>
+                <option value="storyline_entry">Begin the storyline</option>
+                <option value="previous_scene_complete">Complete the previous scene</option>
+              </select>
+              <input type="text" class="form-text" placeholder="Trigger note (optional)" aria-label="Scene trigger note" data-col-field="trigger_condition">
               <input type="text" class="form-text" placeholder="Room IDs (comma separated)" aria-label="Scene room IDs" data-col-field="room_ids">
-              <input type="text" class="form-text" placeholder="Central conflict" aria-label="Central conflict" data-col-field="central_conflict">
-              <input type="text" class="form-text" placeholder="Dramatic function" aria-label="Dramatic function" data-col-field="dramatic_function">
-              <input type="text" class="form-text" placeholder="Themes (comma separated)" aria-label="Themes" data-col-field="themes">
-              <input type="text" class="form-text" placeholder="Actor IDs (comma separated)" aria-label="Actor IDs" data-col-field="character_ids">
+              <input type="text" class="form-text" placeholder="Central conflict" aria-label="Scene central conflict" data-col-field="central_conflict">
+              <input type="text" class="form-text" placeholder="Dramatic function" aria-label="Scene dramatic function" data-col-field="dramatic_function">
+              <input type="text" class="form-text" placeholder="Themes (comma separated)" aria-label="Scene themes" data-col-field="themes">
+              <input type="text" class="form-text" placeholder="Actor IDs (comma separated)" aria-label="Scene actor IDs" data-col-field="character_ids">
               <input type="text" class="form-text" placeholder="Foreshadows scene ID" aria-label="Foreshadows scene ID" data-col-field="foreshadows_scene_id">
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
+          </div></template>
           </div>
           <div class="gm-storyline-wizard__collection" data-collection="conflict_entries">
             <div class="gm-storyline-wizard__collection-header"><h4>Conflict arcs</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="conflict_entries">Add conflict</button></div>

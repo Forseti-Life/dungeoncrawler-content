@@ -257,9 +257,9 @@ assert(
 );
 
 assert(
-  /gm-storyline-builder:\s*\n\s+version:\s+20261217-quest-model-q13-1\b/.test(libraries)
-    && /20261217-quest-model-q13-1\\b/.test(modelContract),
-  'builder library version and contract literal are bumped together for Q13',
+  /gm-storyline-builder:\s*\n\s+version:\s+20261217-quest-model-q14-1\b/.test(libraries)
+    && /20261217-quest-model-q14-1\\b/.test(modelContract),
+  'builder library version and contract literal are bumped together for Q14',
 );
 
 process.exitCode = failed ? 1 : 0;
