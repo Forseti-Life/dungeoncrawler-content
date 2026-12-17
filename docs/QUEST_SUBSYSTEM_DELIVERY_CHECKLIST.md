@@ -1,8 +1,8 @@
 # DungeonCrawler quest subsystem: review and delivery checklist
 
 **Disposition:** Keep the architectural direction; revise the delivery plan
-before approving implementation. **Delivery progress: 17/19 core items
-verified (89%).** This review is complete; no application or live data changes
+before approving implementation. **Delivery progress: 18/19 core items
+verified (95%).** This review is complete; no application or live data changes
 were made.
 
 The [design and evidence appendix](QUEST_SUBSYSTEM_DESIGN_AND_PLAN.md) explains
@@ -301,10 +301,15 @@ write is needed to qualify these fixtures.
 - [x] **Q17** Extend the catalog slice only to verified consumers. Check
   schema/validator, UI, GM agent, and runtime parity in both directions;
   handle stale draft versions and existing deprecated options explicitly.
-- [ ] **Q18** Prove the full Rocks-shaped flow in isolation: resolve required
+- [x] **Q18** Prove the full Rocks-shaped flow in isolation: resolve required
   objects via create actions, publish, activate, collect, and complete.
   Compare the editing view, stage scope, publication receipt, and player
-  journal to the same underlying facts.
+  journal to the same underlying facts. Evidence:
+  `QuestRocksFlowAcceptanceTest` exercises the full Rocks-shaped fixture against
+  throwaway SQLite databases and asserts pinned outputs across dependency
+  projection, structure validation, draft validation, publication, repeat
+  create/publication behavior, lifecycle activation, collectible spawn,
+  journal visibility, and completion (1 test / 347 assertions OK).
 - [ ] **Q19** Inventory retired paths and confirm prior snapshots still run.
   **Rollback rehearsal is deferred and not required in the current scope.**
   Record acceptance evidence and handoff for review.
@@ -376,3 +381,4 @@ Format: `Date | IDs | State | Owner | Evidence/result | Blocker or next action`
 - `2026-12-17 | Q07 | Complete | Copilot | D5 approval removed the final policy blocker. Existing implementation/evidence already met gate acceptance: published bridge parity, hydration round-trip, non-blocking warnings, design/troubleshooting reconciliation, retirement call-site check, and loading-browser/contract suites passing. | Q07 checked; plan progress 16/19 (84%).`
 - `2026-12-17 | Q19 scope | Revised | Board | Rollback functionality/rehearsal is not required at this time; Q19 now focuses on retired-path inventory, snapshot compatibility confirmation, and handoff evidence. | Continue remaining Q18/Q19 deliverables under current scope.`
 - `2026-12-18 | Q08 | Complete | Master + Slave-1 + Slave-2 | Delivered approved composite objective support through existing authorities only: catalog active composite with recursive validation, inline nested `children` in draft schema/builder/structure validator, nested objective ID allocation and cross-row ownership checks, builder UI recursive validity, and composite source pin replay. Evidence: `CompositeObjectiveContractTest` 4/49 OK; Q08 focused suites 128 tests/663 assertions OK; composite patch/manager tests 5/5 OK; `QuestMetadataPublicationTest` 5/34 OK; `storyline_catalog_parity_contract_test.js` 28/28 and `storyline_quest_model_contract_test.js` 13/13 PASS; `node --check js/gm-storyline-builder.js` OK. | Q08 checked; progress 17/19 (89%).`
+- `2026-12-18 | Q18 | Complete | Master | Added isolated end-to-end `QuestRocksFlowAcceptanceTest` for the immutable Rocks-shaped fixture using throwaway SQLite databases only (no live draft or DB mutation). Pins dependency projection states, structure-validator findings, real `validateDraft` stage scope/findings/playability, publication receipt and repeat-create `definition_exists` behavior, idempotent publication replay, raw canonical quest row, lifecycle offer/start, collectible spawn at `scene-collect-rocks`, registry row, player journal pre/post visibility, and completion tree against the same underlying facts. Evidence: `vendor/bin/phpunit tests/src/Unit/Service/QuestRocksFlowAcceptanceTest.php` OK (1 test, 347 assertions). | Q18 checked; progress 18/19 (95%); remaining Q19.`
