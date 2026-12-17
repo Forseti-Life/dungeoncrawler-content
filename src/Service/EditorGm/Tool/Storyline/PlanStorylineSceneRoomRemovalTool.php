@@ -46,8 +46,12 @@ final class PlanStorylineSceneRoomRemovalTool implements EditorGmToolInterface {
       throw new \DomainException('storyline_draft_revision_conflict');
     }
     $payload = $draft['payload'] ?? [];
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $scene_rows = array_key_exists('scenes', $flow) && is_array($flow['scenes'])
+      ? $flow['scenes']
+      : (is_array($flow['journal_entries'] ?? NULL) ? $flow['journal_entries'] : []);
     $scenes = array_values(array_filter(
-      (array) ($payload['process_flow']['journal_entries'] ?? []),
+      $scene_rows,
       static fn($scene): bool => is_array($scene) && ($scene['scene_id'] ?? NULL) === $scene_id,
     ));
     if (count($scenes) !== 1) {
@@ -64,7 +68,7 @@ final class PlanStorylineSceneRoomRemovalTool implements EditorGmToolInterface {
     if ($remaining !== $scene_rooms) {
       $operations[] = [
         'type' => 'patch',
-        'path' => '/process_flow/journal_entries',
+        'path' => '/process_flow/scenes',
         'match' => ['field' => 'scene_id', 'value' => $scene_id],
         'value' => ['room_ids' => is_string($raw) ? implode(', ', $remaining) : $remaining],
       ];

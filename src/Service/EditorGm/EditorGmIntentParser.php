@@ -900,16 +900,44 @@ STEP;
       return NULL;
     }
     if ($label === 'At least one scene') {
-      $tasks = array_values(array_filter((array) ($snapshot['storyline']['process_flow']['tasks'] ?? []), 'is_array'));
+      $flow = is_array($snapshot['storyline']['process_flow'] ?? NULL) ? $snapshot['storyline']['process_flow'] : [];
+      $chapters = array_values(array_filter(is_array($flow['chapters'] ?? NULL) ? $flow['chapters'] : [], 'is_array'));
+      $scene_rows = array_key_exists('scenes', $flow) && is_array($flow['scenes'])
+        ? array_values(array_filter($flow['scenes'], 'is_array'))
+        : array_values(array_filter(is_array($flow['journal_entries'] ?? NULL) ? $flow['journal_entries'] : [], 'is_array'));
+      $tasks = array_values(array_filter(is_array($flow['tasks'] ?? NULL) ? $flow['tasks'] : [], 'is_array'));
       $task = $tasks[0] ?? [];
       $task_id = trim((string) ($task['task_id'] ?? ''));
-      $chapter_id = trim((string) ($task['chapter_id'] ?? 'storyline-chapter')) ?: 'storyline-chapter';
+      $chapter_id = trim((string) ($chapters[0]['chapter_id'] ?? ''));
+      if ($chapter_id === '') {
+        foreach ($scene_rows as $scene_row) {
+          $scene_chapter_id = trim((string) ($scene_row['chapter_id'] ?? ''));
+          if ($scene_chapter_id !== '') {
+            $chapter_id = $scene_chapter_id;
+            break;
+          }
+        }
+      }
+      $chapter_id = $chapter_id !== ''
+        ? $chapter_id
+        : (trim((string) ($task['chapter_id'] ?? 'storyline-chapter')) ?: 'storyline-chapter');
+      $order = 1;
+      foreach ($scene_rows as $scene_row) {
+        if (trim((string) ($scene_row['chapter_id'] ?? '')) !== $chapter_id) {
+          continue;
+        }
+        $scene_order = $scene_row['order'] ?? NULL;
+        if (is_int($scene_order) && $scene_order >= $order) {
+          $order = $scene_order + 1;
+        }
+      }
       $operations = [[
         'type' => 'append',
-        'path' => '/process_flow/journal_entries',
+        'path' => '/process_flow/scenes',
         'key' => 'opening-scene',
         'value' => [
           'chapter_id' => $chapter_id,
+          'order' => $order,
           'title' => 'Opening scene',
           'summary' => $answer,
         ],
@@ -1775,7 +1803,7 @@ Hard rules:
   change needing more than ten compact operations, use plan_storyline_work.
   Return short ordered {label,instruction} units, NOT operation JSON.
   For repeated edits across existing scenes, use one step with scene_ids
-  containing those exact saved scene_id values from saved journal_entries.
+  containing those exact saved scene_id values from saved scenes.
   Never invent scene IDs; if a saved scene_id is unknown, omit scene_ids and
   use an unscoped prerequisite step to create or locate the destination first.
   The authority expands it into

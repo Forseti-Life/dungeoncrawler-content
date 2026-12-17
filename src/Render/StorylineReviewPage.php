@@ -26,6 +26,10 @@ final class StorylineReviewPage {
    */
   public static function wrap(array $page, array $draft, string $active, string $gm_markup = '', string $status_markup = ''): array {
     $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $scene_rows = array_key_exists('scenes', $flow) && is_array($flow['scenes'])
+      ? $flow['scenes']
+      : ($flow['journal_entries'] ?? []);
     $query = ['query' => ['draft_id' => (string) $draft['draft_id']]];
     $count = static fn(mixed $rows): string => (string) count(array_filter((array) $rows, 'is_array'));
     $link = static fn(string $key, string $label, string $description, string $route): array => [
@@ -41,7 +45,7 @@ final class StorylineReviewPage {
       'status_markup' => $status_markup,
       'scene_pages' => array_values(array_map(
         static fn(array $scene): string => trim((string) ($scene['title'] ?? '')) ?: (string) ($scene['scene_id'] ?? ''),
-        array_filter((array) ($payload['process_flow']['journal_entries'] ?? []), 'is_array'),
+        array_filter((array) $scene_rows, 'is_array'),
       )),
       'builder_url' => Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], $query)->toString(),
       'pages' => [
@@ -52,7 +56,7 @@ final class StorylineReviewPage {
       ],
       'facts' => [
         ['label' => t('Revision'), 'value' => (string) (int) ($draft['revision'] ?? 0)],
-        ['label' => t('Scenes'), 'value' => $count($payload['process_flow']['journal_entries'] ?? [])],
+        ['label' => t('Scenes'), 'value' => $count($scene_rows)],
         ['label' => t('Tasks'), 'value' => $count($payload['process_flow']['tasks'] ?? [])],
         ['label' => t('Actors'), 'value' => $count($payload['objects']['actors']['generation_specs'] ?? [])],
         ['label' => t('Institutions'), 'value' => $count($payload['objects']['institutions'] ?? [])],

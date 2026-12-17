@@ -279,7 +279,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
   public function testSceneRoomAssignmentsAreValidated(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'roomSceneFindings');
     $payload = [
-      'process_flow' => ['journal_entries' => [
+      'process_flow' => ['scenes' => [
         ['scene_id' => 'assigned', 'title' => 'Assigned'],
         ['scene_id' => 'missing', 'title' => 'Missing'],
         ['scene_id' => 'blank', 'title' => 'Blank'],
@@ -312,10 +312,13 @@ class StorylineDraftPatchTest extends UnitTestCase {
   public function testSceneRoomValidationUsesMaterializedAssignments(): void {
     [$service, $draft] = $this->fixture();
     $payload = $draft['payload'];
-    $payload['process_flow']['journal_entries'] = [
-      ['scene_id' => 'direct', 'title' => 'Direct', 'room_ids' => 'hall'],
-      ['scene_id' => 'bound', 'title' => 'Bound'],
-      ['scene_id' => 'unassigned', 'title' => 'Unassigned'],
+    $payload['process_flow']['chapters'] = [
+      ['chapter_id' => 'chapter-1', 'order' => 1, 'title' => 'Chapter 1'],
+    ];
+    $payload['process_flow']['scenes'] = [
+      ['chapter_id' => 'chapter-1', 'scene_id' => 'direct', 'order' => 1, 'title' => 'Direct', 'room_ids' => 'hall'],
+      ['chapter_id' => 'chapter-1', 'scene_id' => 'bound', 'order' => 2, 'title' => 'Bound'],
+      ['chapter_id' => 'chapter-1', 'scene_id' => 'unassigned', 'order' => 3, 'title' => 'Unassigned'],
     ];
     $payload['objects']['rooms']['generation_specs'] = [
       ['room_id' => 'cave', 'scene_id' => 'bound'],
@@ -331,7 +334,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
   public function testChapterDistrictLocatesScenesWithoutRoomGroupings(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'roomSceneFindings');
     $payload = [
-      'process_flow' => ['journal_entries' => [['scene_id' => 'opening', 'title' => 'Opening']]],
+      'process_flow' => ['scenes' => [['scene_id' => 'opening', 'title' => 'Opening']]],
       'objects' => ['rooms' => ['generation_specs' => []]],
     ];
     $definition = ['chapters' => [[
@@ -875,9 +878,13 @@ class StorylineDraftPatchTest extends UnitTestCase {
    */
   public function testLibraryRoomAndActorPlacementPlan(): void {
     [$service] = $this->fixture(static function (array $draft): array {
-      $draft['payload']['process_flow']['journal_entries'][] = [
+      $draft['payload']['process_flow']['chapters'] = [
+        ['chapter_id' => 'chapter-one', 'order' => 1, 'title' => 'Chapter One'],
+      ];
+      $draft['payload']['process_flow']['scenes'][] = [
         'chapter_id' => 'chapter-one',
         'scene_id' => 'briefing',
+        'order' => 1,
         'title' => 'Briefing',
         'summary' => 'The scout briefs the party.',
         'room_ids' => [],
@@ -890,14 +897,14 @@ class StorylineDraftPatchTest extends UnitTestCase {
         'narrative' => 'The scout briefs the party.',
       ]],
       $this->patch(['location_id' => 'east-hall', 'scene_id' => 'briefing']),
-      ['type' => 'patch', 'path' => '/process_flow/journal_entries', 'match' => [
+      ['type' => 'patch', 'path' => '/process_flow/scenes', 'match' => [
         'field' => 'scene_id', 'value' => 'briefing',
       ], 'value' => ['room_ids' => ['east-hall']]],
     ];
     $plan = $service->planDraftOperations('draft-1', 12, $operations);
     $this->assertSame('east-hall', $plan['payload']['objects']['rooms']['generation_specs'][0]['room_id']);
     $this->assertSame('east-hall', $plan['payload']['objects']['actors']['generation_specs'][0]['location_id']);
-    $this->assertSame(['east-hall'], $plan['payload']['process_flow']['journal_entries'][0]['room_ids']);
+    $this->assertSame(['east-hall'], $plan['payload']['process_flow']['scenes'][0]['room_ids']);
     $this->expectExceptionMessage('storyline_draft_revision_conflict');
     $service->planDraftOperations('draft-1', 11, $operations);
   }
@@ -909,9 +916,12 @@ class StorylineDraftPatchTest extends UnitTestCase {
    */
   public function testSceneOnlyRoomRemovalPreservesReferences(bool $as_string): void {
     [$service, $draft] = $this->fixture(static function (array $draft) use ($as_string): array {
-      $draft['payload']['process_flow']['journal_entries'] = [
-        ['chapter_id' => 'chapter-one', 'scene_id' => 'briefing', 'title' => 'Briefing', 'summary' => 'The briefing.', 'room_ids' => $as_string ? 'briefing-hall, shared-hall, staging' : ['briefing-hall', 'shared-hall', 'staging']],
-        ['chapter_id' => 'chapter-one', 'scene_id' => 'later', 'title' => 'Later', 'summary' => 'The later scene.', 'room_ids' => ['shared-hall']],
+      $draft['payload']['process_flow']['chapters'] = [
+        ['chapter_id' => 'chapter-one', 'order' => 1, 'title' => 'Chapter One'],
+      ];
+      $draft['payload']['process_flow']['scenes'] = [
+        ['chapter_id' => 'chapter-one', 'scene_id' => 'briefing', 'order' => 1, 'title' => 'Briefing', 'summary' => 'The briefing.', 'room_ids' => $as_string ? 'briefing-hall, shared-hall, staging' : ['briefing-hall', 'shared-hall', 'staging']],
+        ['chapter_id' => 'chapter-one', 'scene_id' => 'later', 'order' => 2, 'title' => 'Later', 'summary' => 'The later scene.', 'room_ids' => ['shared-hall']],
       ];
       $draft['payload']['objects']['rooms']['generation_specs'] = [
         ['room_id' => 'briefing-hall', 'dungeon_id' => 'town', 'scene_id' => 'briefing'],
@@ -931,8 +941,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $tool = new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineSceneRoomRemovalTool();
     $plan = $tool->execute(['expected_revision' => 12, 'scene_id' => 'briefing', 'remove_room_ids' => ['shared-hall', 'staging']], $context);
     $payload = $plan['payload'];
-    $this->assertSame($as_string ? 'briefing-hall' : ['briefing-hall'], $payload['process_flow']['journal_entries'][0]['room_ids']);
-    $this->assertSame($draft['payload']['process_flow']['journal_entries'][1], $payload['process_flow']['journal_entries'][1]);
+    $this->assertSame($as_string ? 'briefing-hall' : ['briefing-hall'], $payload['process_flow']['scenes'][0]['room_ids']);
+    $this->assertSame($draft['payload']['process_flow']['scenes'][1], $payload['process_flow']['scenes'][1]);
     $this->assertSame(['briefing', '', '', 'later'], array_column($payload['objects']['rooms']['generation_specs'], 'scene_id'));
     $this->assertSame($draft['payload']['objects']['actors'], $payload['objects']['actors']);
     $this->assertSame($draft['payload']['process_flow']['objectives'], $payload['process_flow']['objectives']);
@@ -949,9 +959,12 @@ class StorylineDraftPatchTest extends UnitTestCase {
    */
   public function testSceneRoomRemovalHandlesRowBindingsAndEmptyLists(): void {
     [$service, $draft] = $this->fixture(static function (array $draft): array {
-      $draft['payload']['process_flow']['journal_entries'] = [
-        ['chapter_id' => 'chapter-one', 'scene_id' => 'briefing', 'title' => 'Briefing', 'summary' => 'Briefing.', 'room_ids' => ['list-only']],
-        ['chapter_id' => 'chapter-one', 'scene_id' => 'later', 'title' => 'Later', 'summary' => 'Later.', 'room_ids' => ['bound-only']],
+      $draft['payload']['process_flow']['chapters'] = [
+        ['chapter_id' => 'chapter-one', 'order' => 1, 'title' => 'Chapter One'],
+      ];
+      $draft['payload']['process_flow']['scenes'] = [
+        ['chapter_id' => 'chapter-one', 'scene_id' => 'briefing', 'order' => 1, 'title' => 'Briefing', 'summary' => 'Briefing.', 'room_ids' => ['list-only']],
+        ['chapter_id' => 'chapter-one', 'scene_id' => 'later', 'order' => 2, 'title' => 'Later', 'summary' => 'Later.', 'room_ids' => ['bound-only']],
       ];
       $draft['payload']['objects']['rooms']['generation_specs'] = [
         ['room_id' => 'bound-only', 'dungeon_id' => 'town', 'scene_id' => 'briefing'],
@@ -969,16 +982,19 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'remove_room_ids' => ['list-only', 'bound-only', 'bound-only'],
     ], $context);
     $payload = $plan['payload'];
-    $this->assertSame([], $payload['process_flow']['journal_entries'][0]['room_ids']);
-    $this->assertSame($draft['payload']['process_flow']['journal_entries'][1], $payload['process_flow']['journal_entries'][1]);
+    $this->assertSame([], $payload['process_flow']['scenes'][0]['room_ids']);
+    $this->assertSame($draft['payload']['process_flow']['scenes'][1], $payload['process_flow']['scenes'][1]);
     $this->assertSame(['', '', 'later'], array_column($payload['objects']['rooms']['generation_specs'], 'scene_id'));
     $this->assertSame(['bound-only', 'bound-only', 'bound-only'], array_column($payload['objects']['rooms']['generation_specs'], 'room_id'));
   }
 
   public function testSceneRoomRemovalRejectsUnrelatedRoomAndStaleRevision(): void {
     [$service] = $this->fixture(static function (array $draft): array {
-      $draft['payload']['process_flow']['journal_entries'][] = [
-        'chapter_id' => 'chapter-one', 'scene_id' => 'briefing', 'title' => 'Briefing', 'summary' => 'Briefing.', 'room_ids' => ['hall'],
+      $draft['payload']['process_flow']['chapters'] = [
+        ['chapter_id' => 'chapter-one', 'order' => 1, 'title' => 'Chapter One'],
+      ];
+      $draft['payload']['process_flow']['scenes'][] = [
+        'chapter_id' => 'chapter-one', 'scene_id' => 'briefing', 'order' => 1, 'title' => 'Briefing', 'summary' => 'Briefing.', 'room_ids' => ['hall'],
       ];
       return $draft;
     });
@@ -1094,13 +1110,13 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $method->setAccessible(TRUE);
     $payload = static fn(string $id): array => [
       'objects' => ['actors' => ['generation_specs' => [['actor_id' => $id, 'contact_id' => $id]]]],
-      'process_flow' => ['journal_entries' => [['character_ids' => 'guide, ' . $id, 'summary' => 'The captain, weary, waits.']]],
+      'process_flow' => ['scenes' => [['character_ids' => 'guide, ' . $id, 'summary' => 'The captain, weary, waits.']]],
       'canonical_template' => ['note' => 'captain'],
     ];
     $after = $method->invoke(NULL, $payload('captain'), ['process_flow' => $payload('captain')['process_flow'], 'canonical_template' => ['note' => 'captain']] + $payload('tal-mission-handler'));
 
-    $this->assertSame('guide, tal-mission-handler', $after['process_flow']['journal_entries'][0]['character_ids']);
-    $this->assertSame('The captain, weary, waits.', $after['process_flow']['journal_entries'][0]['summary'], 'Prose is not an ID list.');
+    $this->assertSame('guide, tal-mission-handler', $after['process_flow']['scenes'][0]['character_ids']);
+    $this->assertSame('The captain, weary, waits.', $after['process_flow']['scenes'][0]['summary'], 'Prose is not an ID list.');
     $this->assertSame('captain', $after['canonical_template']['note']);
   }
 
@@ -1153,7 +1169,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'title' => 'The Clan\'s Blight',
       'premise' => 'A clan must leave its home.',
       'process_flow' => [
-        'journal_entries' => [['scene_id' => 'scene-hall', 'title' => 'The Hall', 'summary' => 'The chieftain holds court.']],
+        'scenes' => [['scene_id' => 'scene-hall', 'title' => 'The Hall', 'summary' => 'The chieftain holds court.']],
         'tasks' => [['task_id' => 't1', 'scene_id' => 'scene-hall', 'goal_text' => 'Win the chieftain over.']],
         'objectives' => [['objective_id' => 'o1', 'location' => 'clan-hall', 'description' => 'Reach the hall.']],
       ],
@@ -1350,7 +1366,12 @@ class StorylineDraftPatchTest extends UnitTestCase {
    * New objects can be linked before the author or model knows their IDs.
    */
   public function testAllocatesIdsAndResolvesForwardReferencesDeterministically(): void {
-    [$service] = $this->fixture();
+    [$service] = $this->fixture(static function (array $draft): array {
+      $draft['payload']['process_flow']['chapters'] = [
+        ['chapter_id' => 'arrival', 'order' => 1, 'title' => 'Arrival'],
+      ];
+      return $draft;
+    });
     $operations = [
       [
         'type' => 'append',
@@ -1382,10 +1403,11 @@ class StorylineDraftPatchTest extends UnitTestCase {
       ],
       [
         'type' => 'append',
-        'path' => '/process_flow/journal_entries',
+        'path' => '/process_flow/scenes',
         'key' => 'scene',
         'value' => [
           'chapter_id' => 'arrival',
+          'order' => 1,
           'title' => 'Meet the watch',
           'summary' => 'The guide introduces the village watch.',
         ],
@@ -1416,7 +1438,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertCount(6, $plan['allocated_ids']);
     $this->assertSame($plan, $service->planDraftOperations('draft-1', 12, $operations));
     $this->assertSame(
-      $payload['process_flow']['journal_entries'][0]['scene_id'],
+      $payload['process_flow']['scenes'][0]['scene_id'],
       $payload['process_flow']['tasks'][0]['scene_id'],
     );
     $this->assertSame(
@@ -1564,7 +1586,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
 
     $from_arrays = $method->invoke($service, [
       'process_flow' => [
-        'journal_entries' => [[
+        'scenes' => [[
           'scene_id' => 'scene-1',
           'summary' => 'Scene summary',
           'themes' => ['threat', 'survival'],
@@ -1574,7 +1596,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ], $scenes);
     $from_csv = $method->invoke($service, [
       'process_flow' => [
-        'journal_entries' => [[
+        'scenes' => [[
           'scene_id' => 'scene-1',
           'summary' => 'Scene summary',
           'themes' => 'threat, survival',
@@ -3799,6 +3821,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     return [
       'scene_id' => 'scene-1',
       'chapter_id' => 'chapter-1',
+      'order' => 1,
       'title' => 'Opening',
       'summary' => 'The village asks for help.',
     ];
@@ -3822,7 +3845,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
 
   public function testStageTwoFlowFlagsTaskWithoutObjectivesAndDanglingUnlocks(): void {
     [$service, $draft] = $this->fixtureWithFlow([
-      'journal_entries' => [$this->flowScene()],
+      'chapters' => [['chapter_id' => 'chapter-1', 'order' => 1, 'title' => 'Chapter 1']],
+      'scenes' => [$this->flowScene()],
       'tasks' => [$this->flowTask(['unlocks_after' => ['missing-task']])],
       'objectives' => [],
     ]);
@@ -3842,7 +3866,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
 
   public function testStageTwoFlowRejectsInvalidObjectivesAndDanglingObjectiveLinks(): void {
     [$service, $draft] = $this->fixtureWithFlow([
-      'journal_entries' => [$this->flowScene()],
+      'chapters' => [['chapter_id' => 'chapter-1', 'order' => 1, 'title' => 'Chapter 1']],
+      'scenes' => [$this->flowScene()],
       'tasks' => [$this->flowTask()],
       'objectives' => [
         [
@@ -3889,7 +3914,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
 
   public function testStageTwoFlowValidCollectObjectiveAndChoicePass(): void {
     [$service, $draft] = $this->fixtureWithFlow([
-      'journal_entries' => [$this->flowScene()],
+      'chapters' => [['chapter_id' => 'chapter-1', 'order' => 1, 'title' => 'Chapter 1']],
+      'scenes' => [$this->flowScene()],
       'tasks' => [$this->flowTask()],
       'objectives' => [[
         'objective_id' => 'collect-rocks',
@@ -3973,7 +3999,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
       ]]),
     ];
     [$service, $draft] = $this->fixtureWithFlow([
-      'journal_entries' => [$this->flowScene()],
+      'chapters' => [['chapter_id' => 'chapter-1', 'order' => 1, 'title' => 'Chapter 1']],
+      'scenes' => [$this->flowScene()],
       'tasks' => [$this->flowTask()],
       'branch_choices' => $choices,
     ]);
@@ -3986,7 +4013,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
 
   public function testStageTwoFlowDedupesProgressionFindingsAndCountsOpenWarnings(): void {
     [$service, $draft] = $this->fixtureWithFlow([
-      'journal_entries' => [$this->flowScene()],
+      'chapters' => [['chapter_id' => 'chapter-1', 'order' => 1, 'title' => 'Chapter 1']],
+      'scenes' => [$this->flowScene()],
       'tasks' => [$this->flowTask()],
       'objectives' => [[
         'objective_id' => 'collect-rocks',
@@ -4024,7 +4052,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
 
   public function testStageTwoFlowTreatsAcceptedProgressionWarningAsResolved(): void {
     [$service, $draft] = $this->fixtureWithFlow([
-      'journal_entries' => [$this->flowScene()],
+      'chapters' => [['chapter_id' => 'chapter-1', 'order' => 1, 'title' => 'Chapter 1']],
+      'scenes' => [$this->flowScene()],
       'tasks' => [$this->flowTask()],
       'objectives' => [[
         'objective_id' => 'collect-rocks',
@@ -4118,7 +4147,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
         'description' => 'An original village adventure.',
         'premise' => 'Two scouts watch their village.',
         'process_flow' => [
-          'journal_entries' => [],
+          'chapters' => [],
+          'scenes' => [],
           'tasks' => [],
           'objectives' => [],
           'conflicts' => [],

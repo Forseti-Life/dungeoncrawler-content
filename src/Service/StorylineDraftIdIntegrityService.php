@@ -306,14 +306,18 @@ final class StorylineDraftIdIntegrityService {
         'path' => '/process_flow/branch_choices/' . $index . '/choice_id',
       ];
     }
-    foreach ((array) ($payload['process_flow']['journal_entries'] ?? []) as $index => $entry) {
+    $scene_collection = array_key_exists('scenes', $payload['process_flow'] ?? [])
+      && is_array($payload['process_flow']['scenes'] ?? NULL)
+      ? 'scenes'
+      : 'journal_entries';
+    foreach ((array) ($payload['process_flow'][$scene_collection] ?? []) as $index => $entry) {
       if (!is_array($entry)) {
         continue;
       }
       $rows[] = [
         'kind' => 'scene',
         'id' => (string) ($entry['scene_id'] ?? ''),
-        'path' => '/process_flow/journal_entries/' . $index . '/scene_id',
+        'path' => '/process_flow/' . $scene_collection . '/' . $index . '/scene_id',
       ];
     }
     foreach ((array) ($payload['objects']['items']['generation_specs'] ?? []) as $index => $item) {
@@ -616,12 +620,14 @@ final class StorylineDraftIdIntegrityService {
       }
     }
     elseif ($kind === 'scene') {
-      if (isset($process_flow['journal_entries']) && is_array($process_flow['journal_entries'])) {
-        $process_flow['journal_entries'] = array_values(array_filter(
-          $process_flow['journal_entries'],
-          static fn(mixed $entry): bool => !is_array($entry)
-            || (string) ($entry['scene_id'] ?? '') !== $id_value,
-        ));
+      foreach (['scenes', 'journal_entries'] as $scene_collection) {
+        if (isset($process_flow[$scene_collection]) && is_array($process_flow[$scene_collection])) {
+          $process_flow[$scene_collection] = array_values(array_filter(
+            $process_flow[$scene_collection],
+            static fn(mixed $entry): bool => !is_array($entry)
+              || (string) ($entry['scene_id'] ?? '') !== $id_value,
+          ));
+        }
       }
     }
     unset($process_flow);

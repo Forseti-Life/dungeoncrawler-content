@@ -71,15 +71,27 @@
     "process_flow": {
       "type": "object",
       "required": [
-        "journal_entries",
         "tasks",
         "objectives",
         "conflicts",
         "narrative_architecture"
       ],
       "properties": {
+        "chapters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/chapter"
+          }
+        },
+        "scenes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scene"
+          }
+        },
         "journal_entries": {
           "type": "array",
+          "description": "Legacy flat scene list retained for migration and hydration compatibility. Explicit chapters/scenes are authoritative.",
           "items": {
             "$ref": "#/$defs/journal_entry"
           }
@@ -505,6 +517,126 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/relationship_change"
+          }
+        }
+      }
+    },
+    "scene_trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "storyline_entry",
+            "previous_scene_complete"
+          ]
+        },
+        "ref_id": {
+          "type": "string"
+        },
+        "condition": {
+          "type": "string"
+        }
+      }
+    },
+    "chapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chapter_id",
+        "order",
+        "title"
+      ],
+      "properties": {
+        "chapter_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "themes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chapter_id",
+        "scene_id",
+        "order",
+        "title",
+        "summary"
+      ],
+      "properties": {
+        "chapter_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scene_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "entry_text": {
+          "type": "string"
+        },
+        "trigger": {
+          "$ref": "#/$defs/scene_trigger"
+        },
+        "room_ids": {
+          "$ref": "#/$defs/string_or_string_array"
+        },
+        "character_ids": {
+          "$ref": "#/$defs/string_or_string_array"
+        },
+        "central_conflict": {
+          "type": "string"
+        },
+        "dramatic_function": {
+          "type": "string"
+        },
+        "themes": {
+          "$ref": "#/$defs/string_or_string_array"
+        },
+        "foreshadows_scene_id": {
+          "type": "string"
+        },
+        "relationship_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/relationship_change"
+          }
+        },
+        "task_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       }

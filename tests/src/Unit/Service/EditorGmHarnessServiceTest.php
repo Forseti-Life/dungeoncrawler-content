@@ -431,7 +431,7 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
       ['room_id' => 'west-watch', 'name' => 'West & Watch Hall', 'published_version_id' => 'v1'],
       ['room_id' => 'east-hall', 'name' => 'East Hall', 'published_version_id' => 'v2'],
     ]);
-    $operations = [['type' => 'patch', 'path' => '/process_flow/journal_entries', 'match' => ['field' => 'scene_id', 'value' => 'briefing'], 'value' => ['room_ids' => ['west-watch']]]];
+    $operations = [['type' => 'patch', 'path' => '/process_flow/scenes', 'match' => ['field' => 'scene_id', 'value' => 'briefing'], 'value' => ['room_ids' => ['west-watch']]]];
     $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);
     $drafts->method('validateDraft')->willReturn(['valid' => TRUE, 'errors' => [], 'warnings' => []]);
     $drafts->expects($this->once())->method('planDraftOperations')->with('draft-1', 7, $operations)->willReturn(['has_changes' => TRUE]);
@@ -516,7 +516,7 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     $draft = [
       'draft_id' => 'draft-1', 'revision' => 7, 'status' => 'editing',
       'payload' => [
-        'process_flow' => ['journal_entries' => [
+        'process_flow' => ['scenes' => [
           ['scene_id' => 'briefing', 'room_ids' => ['hall', 'camp']],
         ]],
         'objects' => ['rooms' => ['generation_specs' => [
@@ -526,7 +526,7 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
       ],
     ];
     $operations = [
-      ['type' => 'patch', 'path' => '/process_flow/journal_entries', 'match' => ['field' => 'scene_id', 'value' => 'briefing'], 'value' => ['room_ids' => ['hall']]],
+      ['type' => 'patch', 'path' => '/process_flow/scenes', 'match' => ['field' => 'scene_id', 'value' => 'briefing'], 'value' => ['room_ids' => ['hall']]],
       ['type' => 'set', 'path' => '/objects/rooms/generation_specs/1/scene_id', 'value' => ''],
     ];
     $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);

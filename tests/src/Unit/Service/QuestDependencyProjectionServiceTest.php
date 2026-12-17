@@ -98,7 +98,7 @@ final class QuestDependencyProjectionServiceTest extends TestCase {
           'required' => 3,
         ],
       ],
-      'journal_entries' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
+      'scenes' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
     ], [
       'items' => ['generation_specs' => [[
         'item_id' => 'canonical-sword',
@@ -130,7 +130,7 @@ final class QuestDependencyProjectionServiceTest extends TestCase {
   public function testTypedDependenciesEffectsAffiliationsPrerequisitesAndRewards(): void {
     $service = new QuestDependencyProjectionService();
     $payload = $this->payload([
-      'journal_entries' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
+      'scenes' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
       'tasks' => [
         ['task_id' => 'task-one', 'scene_id' => 'scene-one'],
         [
@@ -281,7 +281,7 @@ final class QuestDependencyProjectionServiceTest extends TestCase {
         ['objective_id' => 'obj-actor-count', 'task_id' => 'task-one', 'type' => 'kill', 'target' => 'npc-many', 'required' => '3'],
         ['objective_id' => 'obj-actor-count-declared', 'task_id' => 'task-one', 'type' => 'kill', 'target' => 'npc-squad', 'required' => '3'],
       ],
-      'journal_entries' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
+      'scenes' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
     ], [
       'actors' => ['generation_specs' => [
         ['actor_id' => 'npc-many'],
@@ -339,7 +339,7 @@ final class QuestDependencyProjectionServiceTest extends TestCase {
           'rewards' => ['items' => [['item_id' => 'reward-item', 'quantity' => 'two']]],
         ]],
       ]],
-      'journal_entries' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
+      'scenes' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
     ]);
     $projection = $service->project($payload);
     $this->assertSame(['quest_dependency_reward_quantity_invalid'], array_column($projection['findings'], 'code'));
@@ -368,7 +368,7 @@ final class QuestDependencyProjectionServiceTest extends TestCase {
         'tasks' => [],
         'objectives' => [],
         'branch_choices' => [],
-        'journal_entries' => [],
+        'scenes' => [],
       ],
       'objects' => array_replace_recursive($base_objects, $objects),
     ];

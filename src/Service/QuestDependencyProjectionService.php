@@ -329,7 +329,10 @@ final class QuestDependencyProjectionService {
         }
       }
     }
-    foreach ((array) ($process_flow['journal_entries'] ?? []) as $index => $scene) {
+    $scene_collection = array_key_exists('scenes', $process_flow) && is_array($process_flow['scenes'])
+      ? 'scenes'
+      : 'journal_entries';
+    foreach ((array) ($process_flow[$scene_collection] ?? []) as $index => $scene) {
       if (!is_array($scene)) {
         continue;
       }
@@ -337,7 +340,7 @@ final class QuestDependencyProjectionService {
       if ($id !== '') {
         $specs['scene'][$id] = [
           'id' => $id,
-          'path' => 'process_flow.journal_entries[' . $index . ']',
+          'path' => 'process_flow.' . $scene_collection . '[' . $index . ']',
           'spec' => $scene,
         ];
       }

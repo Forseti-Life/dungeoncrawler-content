@@ -28,8 +28,11 @@ class StorylineQuestPublicationIdentityTest extends TestCase {
       'storyline_id' => 'story',
       'title' => 'Story',
       'process_flow' => [
-        'journal_entries' => [
-          ['chapter_id' => 'chapter-a', 'scene_id' => 'scene-a', 'title' => 'Scene A'],
+        'chapters' => [
+          ['chapter_id' => 'chapter-a', 'title' => 'Chapter A', 'order' => 1],
+        ],
+        'scenes' => [
+          ['chapter_id' => 'chapter-a', 'scene_id' => 'scene-a', 'title' => 'Scene A', 'order' => 1],
         ],
         'tasks' => [
           [

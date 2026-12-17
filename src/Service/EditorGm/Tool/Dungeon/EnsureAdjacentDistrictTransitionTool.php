@@ -87,8 +87,17 @@ final class EnsureAdjacentDistrictTransitionTool implements EditorGmToolInterfac
       }
       $storyline_id = (string) $parents[0]['draft_id'];
       $storyline = $this->storylines->getDraft($storyline_id);
-      $chapter_id = trim((string) ($storyline['payload']['process_flow']['journal_entries'][0]['chapter_id'] ?? 'storyline-chapter'))
-        ?: 'storyline-chapter';
+      $flow = is_array($storyline['payload']['process_flow'] ?? NULL) ? $storyline['payload']['process_flow'] : [];
+      $chapters = array_values(array_filter(is_array($flow['chapters'] ?? NULL) ? $flow['chapters'] : [], 'is_array'));
+      $scene_rows = array_key_exists('scenes', $flow) && is_array($flow['scenes'])
+        ? $flow['scenes']
+        : (is_array($flow['journal_entries'] ?? NULL) ? $flow['journal_entries'] : []);
+      $first_scene = is_array($scene_rows[0] ?? NULL) ? $scene_rows[0] : [];
+      $chapter_id = trim((string) ($chapters[0]['chapter_id'] ?? ''));
+      if ($chapter_id === '') {
+        $chapter_id = trim((string) ($first_scene['chapter_id'] ?? 'storyline-chapter'))
+          ?: 'storyline-chapter';
+      }
       $created_result = $this->districts->createAndAttach(
         $cell,
         $context_id,

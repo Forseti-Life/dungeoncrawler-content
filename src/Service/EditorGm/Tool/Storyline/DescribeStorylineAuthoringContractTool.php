@@ -78,7 +78,7 @@ final class DescribeStorylineAuthoringContractTool implements EditorGmToolInterf
       'path_format' => 'RFC 6901 JSON pointer rooted at the draft payload.',
       'immutable_paths' => ['/canonical_template'],
       'collection_identity_fields' => [
-        '/process_flow/journal_entries' => 'scene_id',
+        '/process_flow/scenes' => 'scene_id',
         '/process_flow/tasks' => 'task_id',
         '/process_flow/branch_choices' => 'choice_id',
         '/process_flow/objectives' => 'objective_id',

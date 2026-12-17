@@ -110,7 +110,7 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
             ]],
           ],
         ]],
-        'journal_entries' => [[
+        'scenes' => [[
           'scene_id' => 'scene-hall',
           'chapter_id' => 'chapter-one',
           'foreshadows_scene_id' => 'scene-hall',
@@ -159,7 +159,7 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
     return [
       'metadata' => ['tombstones' => []],
       'process_flow' => [
-        'journal_entries' => [
+        'scenes' => [
           ['scene_id' => 'scene-a'],
           ['scene_id' => 'scene-b'],
         ],
@@ -297,8 +297,8 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
     $this->assertSame(6, $result['referrers']);
     $this->assertSame(7, $result['references_rewritten']);
     $payload = $result['payload'];
-    $this->assertSame('scene-c', $payload['process_flow']['journal_entries'][0]['scene_id']);
-    $this->assertSame('scene-b', $payload['process_flow']['journal_entries'][1]['scene_id']);
+    $this->assertSame('scene-c', $payload['process_flow']['scenes'][0]['scene_id']);
+    $this->assertSame('scene-b', $payload['process_flow']['scenes'][1]['scene_id']);
     $this->assertSame('scene-c', $payload['process_flow']['conflicts'][0]['introduced_scene_id']);
     $this->assertSame('scene-c', $payload['process_flow']['conflicts'][0]['escalation_scene_ids']);
     $this->assertSame(['scene-c', 'scene-b'], $payload['process_flow']['conflicts'][0]['resolved_scene_ids']);
@@ -372,7 +372,7 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
     $chapter = $service->renameReferences($this->payload(), 'chapter', 'chapter-one', 'chapter-start');
     $this->assertSame([], $service->findings($chapter['payload']));
     $this->assertSame('chapter-start', $chapter['payload']['process_flow']['tasks'][0]['chapter_id']);
-    $this->assertSame('chapter-start', $chapter['payload']['process_flow']['journal_entries'][0]['chapter_id']);
+    $this->assertSame('chapter-start', $chapter['payload']['process_flow']['scenes'][0]['chapter_id']);
     $goal = $service->renameReferences($this->payload(), 'goal', 'task-rock-goal', 'goal-stone');
     $this->assertSame('goal-stone', $goal['payload']['process_flow']['tasks'][0]['goal']['goal_id']);
     $objective = $service->renameReferences($this->payload(), 'objective', 'objective-rock', 'objective-search');
@@ -449,7 +449,7 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
     $decision = $service->removeIdentity($this->payload(), 'decision', 'decision-gate');
     $this->assertSame([], $decision['process_flow']['branch_choices']);
     $scene = $service->removeIdentity($this->payload(), 'scene', 'scene-hall');
-    $this->assertSame([], $scene['process_flow']['journal_entries']);
+    $this->assertSame([], $scene['process_flow']['scenes']);
     $this->assertSame('', $scene['process_flow']['tasks'][0]['scene_id']);
   }
 
@@ -460,7 +460,7 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
       'chapter-one',
     );
     $this->assertSame('', $payload['process_flow']['tasks'][0]['chapter_id']);
-    $this->assertSame('', $payload['process_flow']['journal_entries'][0]['chapter_id']);
+    $this->assertSame('', $payload['process_flow']['scenes'][0]['chapter_id']);
     $this->assertFalse($this->service()->identityExists($payload, 'chapter', 'chapter-one'));
   }
 
@@ -969,7 +969,7 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
         ]],
         'objectives' => [],
         'branch_choices' => [],
-        'journal_entries' => [['scene_id' => 'scene-escape']],
+        'scenes' => [['scene_id' => 'scene-escape']],
       ],
       'objects' => [],
     ];
@@ -982,7 +982,7 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
     $this->assertSame('scene-escape', $kept['process_flow']['weird~section']['nested/key']['scene_id']);
     $this->assertSame('', $kept['process_flow']['tasks'][0]['chapter_id']);
     $this->assertSame('task-escape', $kept['process_flow']['tasks'][0]['task_id']);
-    $this->assertSame('scene-escape', $kept['process_flow']['journal_entries'][0]['scene_id']);
+    $this->assertSame('scene-escape', $kept['process_flow']['scenes'][0]['scene_id']);
     foreach ($service->findings($kept) as $finding) {
       $this->assertNotSame('orphan_reference', $finding['code']);
     }

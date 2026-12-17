@@ -30,10 +30,18 @@ try {
   $payload['title'] = 'Original Village Watch';
   $payload['description'] = 'Help the village watch recover a lost lantern.';
   $payload['premise'] = 'A guide requests help finding the watch lantern.';
-  $payload['process_flow']['journal_entries'] = [
+  $payload['process_flow']['chapters'] = [
+    [
+      'chapter_id' => 'village',
+      'order' => 1,
+      'title' => 'Village',
+    ],
+  ];
+  $payload['process_flow']['scenes'] = [
     [
       'chapter_id' => 'village',
       'scene_id' => 'watch-house',
+      'order' => 1,
       'title' => 'The Watch House',
       'summary' => 'The watch asks for help.',
     ],

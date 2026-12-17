@@ -114,7 +114,8 @@ class StorylineAuthoringDraftService {
     'move' => ['required' => ['type', 'path', 'match', 'to_index'], 'match' => ['field + value or fields']],
   ];
   private const GENERATED_ID_FIELDS = [
-    '/process_flow/journal_entries' => ['scene_id' => 'scene'],
+    '/process_flow/chapters' => ['chapter_id' => 'chapter'],
+    '/process_flow/scenes' => ['scene_id' => 'scene'],
     '/process_flow/tasks' => ['task_id' => 'task'],
     '/process_flow/branch_choices' => ['choice_id' => 'choice', 'decision_id' => 'decision'],
     '/process_flow/objectives' => ['objective_id' => 'objective'],
@@ -139,6 +140,16 @@ class StorylineAuthoringDraftService {
     'mentor_guide' => 'Mentor or guide',
     'boon_macguffin' => 'Boon or MacGuffin',
   ];
+
+  /** @var array<int, array<string, mixed>> */
+  private array $migrationWarnings = [];
+
+  /**
+   * Warnings emitted by the most recent read-time migration pass.
+   */
+  public function getMigrationWarnings(): array {
+    return $this->migrationWarnings;
+  }
 
   public static function deferrableProgressChecks(): array {
     return self::loadAuthoringSchema()['$defs']['narrative_architecture']['properties']['deferred_checks']['items']['enum'];
@@ -166,6 +177,28 @@ class StorylineAuthoringDraftService {
   ) {}
 
   /**
+   * Mirror explicit scenes into the validator's legacy journal_entries read path.
+   */
+  private function draftForStructureValidator(array $draft): array {
+    if (is_array($draft['payload'] ?? NULL)) {
+      $draft['payload'] = $this->payloadForStructureValidator($draft['payload']);
+    }
+    return $draft;
+  }
+
+  /**
+   * Project explicit scenes as legacy journal_entries for validator compatibility.
+   */
+  private function payloadForStructureValidator(array $payload): array {
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : NULL;
+    if ($flow === NULL || !isset($flow['scenes']) || !is_array($flow['scenes'])) {
+      return $payload;
+    }
+    $payload['process_flow']['journal_entries'] = array_values(array_filter($flow['scenes'], 'is_array'));
+    return $payload;
+  }
+
+  /**
    * Lazy structural validator so legacy fixtures without the service still build.
    */
   private function structureValidator(): QuestStructureValidatorService {
@@ -190,7 +223,7 @@ class StorylineAuthoringDraftService {
   private function structureValidation(array $draft, string $profile = 'editing'): array {
     $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
     try {
-      $result = $this->structureValidator()->validateDraft($draft, $profile);
+      $result = $this->structureValidator()->validateDraft($this->draftForStructureValidator($draft), $profile);
     }
     catch (\Throwable $exception) {
       return [
@@ -220,7 +253,7 @@ class StorylineAuthoringDraftService {
    */
   private function bindingsMatchStored(array $draft, array $stored): bool {
     try {
-      $current = $this->structureValidator()->bindings($draft);
+      $current = $this->structureValidator()->bindings($this->draftForStructureValidator($draft));
     }
     catch (\Throwable $exception) {
       return FALSE;
@@ -824,7 +857,8 @@ class StorylineAuthoringDraftService {
     $definitions = is_array($schema['$defs'] ?? NULL) ? $schema['$defs'] : [];
     $collections = [
       '/dependencies' => 'storyline_dependency',
-      '/process_flow/journal_entries' => 'journal_entry',
+      '/process_flow/chapters' => 'chapter',
+      '/process_flow/scenes' => 'scene',
       '/process_flow/tasks' => 'task',
       '/process_flow/branch_choices' => 'branch_choice',
       '/process_flow/objectives' => 'objective',
@@ -1035,7 +1069,8 @@ class StorylineAuthoringDraftService {
       'entry_location_id' => '',
       'ending' => '',
       'process_flow' => [
-        'journal_entries' => [],
+        'chapters' => [],
+        'scenes' => [],
         'tasks' => [],
         'branch_choices' => [],
         'objectives' => [],
@@ -2782,7 +2817,7 @@ class StorylineAuthoringDraftService {
         continue;
       }
       $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
-      $scenes = array_column($list($flow['journal_entries'] ?? []), NULL, 'scene_id');
+      $scenes = array_column($this->sceneRowsFromFlow($flow), NULL, 'scene_id');
       $tasks_by_scene = [];
       foreach ($list($flow['tasks'] ?? []) as $task) {
         $goal = trim((string) ($task['goal']['text'] ?? $task['goal_text'] ?? ''));
@@ -3480,7 +3515,7 @@ class StorylineAuthoringDraftService {
     $task_playability = [];
     if ((array) ($payload['process_flow']['tasks'] ?? []) !== []) {
       try {
-        $task_playability = $this->structureValidator()->taskPlayability($payload);
+        $task_playability = $this->structureValidator()->taskPlayability($this->payloadForStructureValidator($payload));
       }
       catch (\Throwable $exception) {
         $task_playability = [];
@@ -3746,7 +3781,7 @@ class StorylineAuthoringDraftService {
     $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
     $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
     $rows = static fn(mixed $value): array => array_values(array_filter((array) $value, 'is_array'));
-    $scenes = $rows($flow['journal_entries'] ?? []);
+    $scenes = $this->sceneRowsFromFlow($flow);
     $tasks = $rows($flow['tasks'] ?? []);
     $objectives = $rows($flow['objectives'] ?? []);
     $choices = $rows($flow['branch_choices'] ?? []);
@@ -4018,7 +4053,7 @@ class StorylineAuthoringDraftService {
       $has_progression_stages = TRUE;
       try {
         $profile = ($validation['profile'] ?? 'editing') === 'publication' ? 'publication' : 'editing';
-        $structural = $this->structureValidator()->validateDraft($draft, $profile);
+        $structural = $this->structureValidator()->validateDraft($this->draftForStructureValidator($draft), $profile);
         foreach ((array) ($structural['findings'] ?? []) as $finding) {
           if (!is_array($finding)) {
             continue;
@@ -4133,7 +4168,7 @@ class StorylineAuthoringDraftService {
         }
       }
       $counts = [
-        'scenes' => count($rows($process_flow['journal_entries'] ?? [])),
+        'scenes' => count($this->sceneRowsFromFlow($process_flow)),
         'tasks' => count($rows($process_flow['tasks'] ?? [])),
         'choices' => count($rows($process_flow['branch_choices'] ?? [])),
         'decisions' => count($decision_choice_counts),
@@ -5069,7 +5104,11 @@ class StorylineAuthoringDraftService {
    * @return array<int, array<string, mixed>>
    */
   private static function roomSceneFindings(array $payload, array $definition): array {
-    $scenes = array_column(array_filter((array) ($payload['process_flow']['journal_entries'] ?? []), 'is_array'), 'title', 'scene_id');
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $scene_rows = array_key_exists('scenes', $flow) && is_array($flow['scenes'])
+      ? $flow['scenes']
+      : ($flow['journal_entries'] ?? []);
+    $scenes = array_column(array_filter((array) $scene_rows, 'is_array'), 'title', 'scene_id');
     $findings = [];
     foreach ((array) ($payload['objects']['rooms']['generation_specs'] ?? []) as $room) {
       $room_id = is_array($room) ? trim((string) ($room['room_id'] ?? '')) : '';
@@ -6404,7 +6443,6 @@ class StorylineAuthoringDraftService {
 
     $process_flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
     $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
-    $journal = array_values(array_filter((array) ($process_flow['journal_entries'] ?? []), 'is_array'));
     $tasks = array_values(array_filter((array) ($process_flow['tasks'] ?? []), 'is_array'));
     $quest_id_map = self::questIdMapForTemplate($template_id, $tasks);
     $draft_owned_quest_ids = array_values(array_unique(array_values($quest_id_map)));
@@ -6413,126 +6451,16 @@ class StorylineAuthoringDraftService {
     $rooms = array_values(array_filter((array) (($objects['rooms']['generation_specs'] ?? [])), 'is_array'));
     $items = array_values(array_filter((array) (($objects['items']['generation_specs'] ?? [])), 'is_array'));
 
-    $default_chapter_id = $this->sanitizeIdentifier((string) ($journal[0]['chapter_id'] ?? ($template_id . '-chapter')));
-    if ($default_chapter_id === '') {
-      $default_chapter_id = $template_id . '-chapter';
-    }
+    $chapters = $this->buildChaptersFromDraft($payload, $quest_id_map);
     $chapter_rows = [];
-    foreach ($journal as $index => $entry) {
-      $chapter_id = $this->sanitizeIdentifier((string) ($entry['chapter_id'] ?? ''));
-      if ($chapter_id === '') {
-        continue;
-      }
-      if (isset($chapter_rows[$chapter_id])) {
-        continue;
-      }
-      $chapter_rows[$chapter_id] = [
-        'chapter_id' => $chapter_id,
-        'name' => ucwords(str_replace(['-', '_'], ' ', $chapter_id)),
-        'summary' => trim((string) ($payload['description'] ?? '')),
-        'order' => $index,
-        'quest_ids' => [],
-        'asset_references' => [],
-        'gates' => [],
-        'scenes' => [],
-      ];
+    foreach ($chapters as $chapter) {
+      $chapter_rows[$chapter['chapter_id']] = $chapter;
     }
-    if ($chapter_rows === []) {
-      $chapter_rows[$default_chapter_id] = [
-        'chapter_id' => $default_chapter_id,
-        'name' => 'Primary chapter',
-        'summary' => trim((string) ($payload['description'] ?? '')),
-        'order' => 0,
-        'quest_ids' => [],
-        'asset_references' => [],
-        'gates' => [],
-        'scenes' => [],
-      ];
-    }
-    $tasks_by_scene = [];
-    foreach ($tasks as $task_index => $task) {
-      $task_id = trim((string) ($task['task_id'] ?? ''));
-      $scene_id = trim((string) ($task['scene_id'] ?? $journal[$task_index]['scene_id'] ?? ''));
-      if ($task_id !== '' && $scene_id !== '') {
-        $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
-      }
-    }
-    foreach ($items as $item) {
-      $task_id = trim((string) ($item['quest_id'] ?? ''));
-      $scene_id = trim((string) ($item['scene_id'] ?? ''));
-      if ($task_id !== '' && $scene_id !== '') {
-        $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
-      }
-    }
-
     $all_scene_rows = [];
-    foreach ($journal as $index => $entry) {
-      $scene_name = trim((string) ($entry['title'] ?? ('Scene ' . ($index + 1))));
-      $scene_id = $this->sanitizeIdentifier((string) ($entry['scene_id'] ?? $scene_name));
-      if ($scene_id === '') {
-        $scene_id = $default_chapter_id . '-scene-' . ($index + 1);
+    foreach ($chapters as $chapter) {
+      foreach ((array) ($chapter['scenes'] ?? []) as $scene) {
+        $all_scene_rows[] = $scene;
       }
-      $chapter_id = $this->sanitizeIdentifier((string) ($entry['chapter_id'] ?? $default_chapter_id)) ?: $default_chapter_id;
-      if (!isset($chapter_rows[$chapter_id])) {
-        $chapter_rows[$chapter_id] = [
-          'chapter_id' => $chapter_id,
-          'name' => ucwords(str_replace(['-', '_'], ' ', $chapter_id)),
-          'summary' => '',
-          'order' => count($chapter_rows),
-          'quest_ids' => [],
-          'asset_references' => [],
-          'gates' => [],
-          'scenes' => [],
-        ];
-      }
-      $room_ids = $this->normalizeCsvReferences($entry['room_ids'] ?? []);
-      if ($room_ids === []) {
-        foreach ($rooms as $room) {
-          if (trim((string) ($room['scene_id'] ?? '')) === $scene_id) {
-            $room_id = trim((string) ($room['room_id'] ?? ''));
-            if ($room_id !== '') {
-              $room_ids[] = $room_id;
-            }
-          }
-        }
-      }
-      $scene = [
-        'scene_id' => $scene_id,
-        'name' => $scene_name,
-        'summary' => trim((string) ($entry['summary'] ?? $entry['trigger'] ?? '')),
-        'order' => (int) ($entry['order'] ?? $index),
-        'quest_ids' => array_values(array_unique($tasks_by_scene[$scene_id] ?? [])),
-        'asset_references' => array_map(static fn(string $room_id): array => [
-          'asset_type' => 'room',
-          'asset_id' => $room_id,
-          'asset_role' => 'scene-room',
-          'source_scope' => 'scene',
-        ], array_values(array_unique($room_ids))),
-        'gates' => trim((string) ($entry['trigger'] ?? '')) !== '' ? [[
-          'trigger' => trim((string) ($entry['trigger'] ?? '')),
-          'progression_gate' => trim((string) ($entry['trigger'] ?? '')),
-        ]] : [],
-      ];
-      $chapter_rows[$chapter_id]['scenes'][] = $scene;
-      $chapter_rows[$chapter_id]['quest_ids'] = array_values(array_unique(array_merge(
-        $chapter_rows[$chapter_id]['quest_ids'],
-        $scene['quest_ids']
-      )));
-      $all_scene_rows[] = $scene;
-    }
-
-    if ($all_scene_rows === []) {
-      $scene = [
-        'scene_id' => $default_chapter_id . '-scene-1',
-        'name' => 'Opening Scene',
-        'summary' => trim((string) ($payload['description'] ?? '')),
-        'order' => 0,
-        'quest_ids' => [],
-        'asset_references' => [],
-        'gates' => [],
-      ];
-      $chapter_rows[$default_chapter_id]['scenes'][] = $scene;
-      $all_scene_rows[] = $scene;
     }
 
     // Future enhancement seam: project authored $actor['level_scaling'] and
@@ -6725,6 +6653,424 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Return the active scene rows from explicit scenes or legacy journal rows.
+   */
+  private function sceneRowsFromFlow(array $flow): array {
+    if (array_key_exists('scenes', $flow) && is_array($flow['scenes'])) {
+      return array_values(array_filter($flow['scenes'], 'is_array'));
+    }
+    return array_values(array_filter((array) ($flow['journal_entries'] ?? []), 'is_array'));
+  }
+
+  /**
+   * Project explicit draft chapters and scenes into publication chapter rows.
+   *
+   * Both publish paths call this single builder so scene ownership, ordering,
+   * derived task bindings, and typed gate text cannot diverge.
+   *
+   * @throws \InvalidArgumentException
+   */
+  private function buildChaptersFromDraft(
+    array $payload,
+    ?array $quest_id_map = NULL,
+    array $existing_chapters = [],
+    array $existing_scenes = [],
+  ): array {
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $tasks = array_values(array_filter((array) ($flow['tasks'] ?? []), 'is_array'));
+    $items = array_values(array_filter((array) (($payload['objects']['items']['generation_specs'] ?? [])), 'is_array'));
+    if ($quest_id_map === NULL) {
+      $template_id = $this->sanitizeIdentifier((string) ($payload['storyline_id'] ?? ($payload['title'] ?? '')));
+      if ($template_id === '') {
+        $template_id = 'storyline';
+      }
+      $quest_id_map = self::questIdMapForTemplate($template_id, $tasks);
+    }
+
+    $existing_chapter_map = [];
+    foreach ($existing_chapters as $chapter) {
+      if (!is_array($chapter)) {
+        continue;
+      }
+      $chapter_id = trim((string) ($chapter['chapter_id'] ?? ''));
+      if ($chapter_id !== '') {
+        $existing_chapter_map[$chapter_id] = $chapter;
+      }
+    }
+    $existing_scene_map = [];
+    foreach ($existing_scenes as $scene) {
+      if (!is_array($scene)) {
+        continue;
+      }
+      $scene_id = trim((string) ($scene['scene_id'] ?? ''));
+      if ($scene_id !== '') {
+        $existing_scene_map[$scene_id] = $scene;
+      }
+    }
+
+    $authored_chapters = array_values(array_filter((array) ($flow['chapters'] ?? []), 'is_array'));
+    $authored_scenes = array_values(array_filter((array) ($flow['scenes'] ?? []), 'is_array'));
+    $has_explicit = $authored_chapters !== [] || $authored_scenes !== [];
+    if (!$has_explicit) {
+      $legacy_rows = array_values(array_filter((array) ($flow['journal_entries'] ?? []), 'is_array'));
+      if ($legacy_rows === []) {
+        return $this->legacyFallbackChapters($payload, $quest_id_map);
+      }
+      $template_id = $this->sanitizeIdentifier((string) ($payload['storyline_id'] ?? ($payload['title'] ?? '')));
+      if ($template_id === '') {
+        $template_id = 'storyline';
+      }
+      $default_chapter_id = $this->sanitizeIdentifier((string) ($legacy_rows[0]['chapter_id'] ?? ''));
+      if ($default_chapter_id === '') {
+        $default_chapter_id = $template_id . '-chapter';
+      }
+      $chapter_order = [];
+      foreach ($legacy_rows as $row) {
+        $chapter_id = $this->sanitizeIdentifier((string) ($row['chapter_id'] ?? ''));
+        if ($chapter_id === '') {
+          $chapter_id = $default_chapter_id;
+        }
+        if (!isset($chapter_order[$chapter_id])) {
+          $chapter_order[$chapter_id] = count($chapter_order);
+        }
+      }
+      foreach (array_keys($chapter_order) as $chapter_id) {
+        $existing = $existing_chapter_map[$chapter_id] ?? [];
+        $authored_chapters[] = [
+          'chapter_id' => $chapter_id,
+          'order' => $chapter_order[$chapter_id] + 1,
+          'title' => trim((string) ($existing['name'] ?? '')) ?: ucwords(str_replace(['-', '_'], ' ', $chapter_id)),
+          'summary' => trim((string) ($existing['summary'] ?? ($payload['description'] ?? ''))),
+        ];
+      }
+      foreach ($legacy_rows as $index => $row) {
+        $chapter_id = $this->sanitizeIdentifier((string) ($row['chapter_id'] ?? ''));
+        if ($chapter_id === '') {
+          $chapter_id = $default_chapter_id;
+        }
+        $trigger_text = trim((string) ($row['trigger'] ?? ''));
+        $scene = [
+          'chapter_id' => $chapter_id,
+          'scene_id' => trim((string) ($row['scene_id'] ?? '')),
+          'order' => $this->positiveSceneOrder($row['order'] ?? NULL) ?? ($index + 1),
+          'title' => trim((string) ($row['title'] ?? '')) ?: ('Scene ' . ($index + 1)),
+          'summary' => trim((string) ($row['summary'] ?? $trigger_text)),
+          'room_ids' => $row['room_ids'] ?? [],
+        ];
+        if ($trigger_text !== '') {
+          $scene['legacy_trigger_text'] = $trigger_text;
+        }
+        $authored_scenes[] = $scene;
+      }
+    }
+    elseif ($authored_chapters === []) {
+      throw new \InvalidArgumentException('storyline_draft_chapter_required');
+    }
+
+    $chapters_by_id = [];
+    $chapter_orders = [];
+    foreach ($authored_chapters as $row) {
+      $chapter_id = trim((string) ($row['chapter_id'] ?? ''));
+      if ($chapter_id === '') {
+        throw new \InvalidArgumentException('storyline_draft_chapter_id_required');
+      }
+      if (isset($chapters_by_id[$chapter_id])) {
+        throw new \InvalidArgumentException("storyline_draft_chapter_id_duplicate:{$chapter_id}");
+      }
+      $order = $row['order'] ?? NULL;
+      if (!is_int($order) || $order < 1) {
+        throw new \InvalidArgumentException("storyline_draft_chapter_order_invalid:{$chapter_id}");
+      }
+      if (isset($chapter_orders[$order])) {
+        throw new \InvalidArgumentException("storyline_draft_chapter_order_duplicate:{$order}");
+      }
+      $chapter_orders[$order] = TRUE;
+      $title = trim((string) ($row['title'] ?? ''));
+      if ($title === '') {
+        throw new \InvalidArgumentException("storyline_draft_chapter_title_required:{$chapter_id}");
+      }
+      $existing = $existing_chapter_map[$chapter_id] ?? [];
+      $chapter = $existing;
+      $chapter['chapter_id'] = $chapter_id;
+      $chapter['name'] = $title;
+      $chapter['summary'] = trim((string) ($row['summary'] ?? ($existing['summary'] ?? '')));
+      $chapter['order'] = $order;
+      if (array_key_exists('themes', $row)) {
+        $chapter['themes'] = $this->normalizeCsvReferences($row['themes']);
+      }
+      $chapter['quest_ids'] = [];
+      $chapter['asset_references'] = array_values(array_filter((array) ($existing['asset_references'] ?? []), 'is_array'));
+      $chapter['gates'] = array_values(array_filter((array) ($existing['gates'] ?? []), 'is_array'));
+      $chapter['scenes'] = [];
+      $chapters_by_id[$chapter_id] = $chapter;
+    }
+    uasort($chapters_by_id, static fn(array $a, array $b): int => $a['order'] <=> $b['order']
+      ?: strcmp((string) $a['chapter_id'], (string) $b['chapter_id']));
+
+    $scene_ids = [];
+    foreach ($authored_scenes as $row) {
+      $scene_id = trim((string) ($row['scene_id'] ?? ''));
+      if ($scene_id === '') {
+        throw new \InvalidArgumentException('storyline_draft_scene_id_required');
+      }
+      if (isset($scene_ids[$scene_id])) {
+        throw new \InvalidArgumentException("storyline_draft_scene_id_duplicate:{$scene_id}");
+      }
+      $scene_ids[$scene_id] = TRUE;
+    }
+    $tasks_by_scene = [];
+    foreach ($tasks as $task_index => $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      $scene_id = trim((string) ($task['scene_id'] ?? ''));
+      if ($task_id === '' || $scene_id === '') {
+        throw new \InvalidArgumentException('storyline_draft_task_scene_required');
+      }
+      if (!isset($scene_ids[$scene_id])) {
+        throw new \InvalidArgumentException("storyline_draft_task_scene_unknown:{$scene_id}");
+      }
+      $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
+    }
+    foreach ($items as $item) {
+      $task_id = trim((string) ($item['quest_id'] ?? ''));
+      $scene_id = trim((string) ($item['scene_id'] ?? ''));
+      if ($task_id !== '' && $scene_id !== '' && isset($scene_ids[$scene_id])) {
+        $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
+      }
+    }
+
+    $scene_orders = [];
+    $built_scenes = [];
+    $min_scene_orders = [];
+    foreach ($authored_scenes as $authored_row) {
+      $authored_chapter = trim((string) ($authored_row['chapter_id'] ?? ''));
+      $authored_order = $authored_row['order'] ?? NULL;
+      if ($authored_chapter !== '' && is_int($authored_order) && $authored_order >= 1) {
+        $min_scene_orders[$authored_chapter] = isset($min_scene_orders[$authored_chapter])
+          ? min($min_scene_orders[$authored_chapter], $authored_order)
+          : $authored_order;
+      }
+    }
+    $first_chapter_id = (string) array_key_first($chapters_by_id);
+    foreach ($authored_scenes as $index => $row) {
+      $scene_id = trim((string) ($row['scene_id'] ?? ''));
+      $chapter_id = trim((string) ($row['chapter_id'] ?? ''));
+      if ($chapter_id === '') {
+        throw new \InvalidArgumentException("storyline_draft_scene_chapter_required:{$scene_id}");
+      }
+      if (!isset($chapters_by_id[$chapter_id])) {
+        throw new \InvalidArgumentException("storyline_draft_unknown_chapter:{$chapter_id}");
+      }
+      $order = $row['order'] ?? NULL;
+      if (!is_int($order) || $order < 1) {
+        throw new \InvalidArgumentException("storyline_draft_scene_order_invalid:{$scene_id}");
+      }
+      if (isset($scene_orders[$chapter_id][$order])) {
+        throw new \InvalidArgumentException("storyline_draft_scene_order_duplicate:{$chapter_id}:{$order}");
+      }
+      $scene_orders[$chapter_id][$order] = TRUE;
+      $title = trim((string) ($row['title'] ?? ''));
+      if ($title === '') {
+        throw new \InvalidArgumentException("storyline_draft_scene_title_required:{$scene_id}");
+      }
+      $existing = $existing_scene_map[$scene_id] ?? [];
+      $scene = $existing;
+      $scene['scene_id'] = $scene_id;
+      $scene['name'] = $title;
+      $scene['summary'] = trim((string) ($row['summary'] ?? ''));
+      $scene['order'] = $order;
+      $quest_ids = array_values(array_unique($tasks_by_scene[$scene_id] ?? []));
+      if (array_key_exists('task_ids', $row)) {
+        $authored_task_ids = array_values(array_unique(array_map(
+          fn(mixed $task_id): string => $this->scopedQuestReference($quest_id_map, trim((string) $task_id)),
+          array_filter((array) $row['task_ids'], 'is_scalar')
+        )));
+        $expected = $quest_ids;
+        sort($authored_task_ids);
+        sort($expected);
+        if ($authored_task_ids !== $expected) {
+          throw new \InvalidArgumentException("storyline_draft_scene_task_ids_mismatch:{$scene_id}");
+        }
+      }
+      $scene['quest_ids'] = $quest_ids;
+
+      $legacy_trigger_text = trim((string) ($row['legacy_trigger_text'] ?? ''));
+      if ($legacy_trigger_text !== '') {
+        $gates = array_values(array_filter((array) ($existing['gates'] ?? []), 'is_array'));
+        $gates[0] = is_array($gates[0] ?? NULL) ? $gates[0] : [];
+        $gates[0]['trigger'] = $legacy_trigger_text;
+        $gates[0]['progression_gate'] = $legacy_trigger_text;
+        unset($gates[0]['trigger_type'], $gates[0]['trigger_ref']);
+        $scene['gates'] = $gates;
+      }
+      else {
+        $first_in_chapter = ($min_scene_orders[$chapter_id] ?? $order) === $order;
+        $first_in_storyline = $first_in_chapter && $chapter_id === $first_chapter_id;
+        $trigger = $this->normalizeSceneTrigger(
+          $row['trigger'] ?? NULL, $first_in_storyline, $first_in_chapter);
+        $gate_text = $this->sceneGateText($trigger);
+        $gates = array_values(array_filter((array) ($existing['gates'] ?? []), 'is_array'));
+        $gate = is_array($gates[0] ?? NULL) ? $gates[0] : [];
+        $gate['trigger'] = $gate_text;
+        $gate['progression_gate'] = $gate_text;
+        $gate['trigger_type'] = $trigger['type'];
+        if (($trigger['ref_id'] ?? '') !== '') {
+          $gate['trigger_ref'] = $trigger['ref_id'];
+        }
+        else {
+          unset($gate['trigger_ref']);
+        }
+        if (($trigger['condition'] ?? '') !== '') {
+          $gate['trigger_condition'] = $trigger['condition'];
+        }
+        else {
+          unset($gate['trigger_condition']);
+        }
+        $gates[0] = $gate;
+        $scene['gates'] = array_values($gates);
+      }
+
+      if (array_key_exists('entry_text', $row)) {
+        if (is_string($row['entry_text']) && $row['entry_text'] !== '') {
+          $scene['entry_text'] = $row['entry_text'];
+        }
+        else {
+          unset($scene['entry_text']);
+        }
+      }
+      foreach (['character_ids', 'themes'] as $list_field) {
+        if (array_key_exists($list_field, $row)) {
+          $scene[$list_field] = $this->normalizeCsvReferences($row[$list_field]);
+        }
+      }
+      foreach (['central_conflict', 'dramatic_function', 'foreshadows_scene_id'] as $string_field) {
+        if (array_key_exists($string_field, $row)) {
+          $scene[$string_field] = trim((string) $row[$string_field]);
+        }
+      }
+      if (array_key_exists('relationship_changes', $row)) {
+        $scene['relationship_changes'] = array_values(array_filter((array) $row['relationship_changes'], 'is_array'));
+      }
+      if (array_key_exists('room_ids', $row)) {
+        $scene['asset_references'] = array_values(array_filter(
+          (array) ($scene['asset_references'] ?? []),
+          static fn(mixed $reference): bool => !is_array($reference)
+            || strtolower(trim((string) ($reference['asset_type'] ?? ''))) !== 'room'
+        ));
+        foreach ($this->normalizeCsvReferences($row['room_ids']) as $room_id) {
+          $scene['asset_references'][] = [
+            'asset_type' => 'room',
+            'asset_id' => $room_id,
+            'asset_role' => 'scene-room',
+            'source_scope' => 'scene',
+          ];
+        }
+      }
+      if (!isset($scene['asset_references'])) {
+        $scene['asset_references'] = [];
+      }
+      $built_scenes[] = ['chapter_id' => $chapter_id] + $scene;
+    }
+
+    foreach ($built_scenes as $scene) {
+      $chapter_id = $scene['chapter_id'];
+      unset($scene['chapter_id']);
+      $chapters_by_id[$chapter_id]['scenes'][] = $scene;
+      $chapters_by_id[$chapter_id]['quest_ids'] = array_values(array_unique(array_merge(
+        (array) $chapters_by_id[$chapter_id]['quest_ids'],
+        (array) $scene['quest_ids']
+      )));
+    }
+    foreach ($chapters_by_id as &$chapter) {
+      usort($chapter['scenes'], static fn(array $a, array $b): int => $a['order'] <=> $b['order']
+        ?: strcmp((string) $a['scene_id'], (string) $b['scene_id']));
+    }
+    unset($chapter);
+    return array_values($chapters_by_id);
+  }
+
+  private function legacyFallbackChapters(array $payload, array $quest_id_map): array {
+    $template_id = $this->sanitizeIdentifier((string) ($payload['storyline_id'] ?? ($payload['title'] ?? '')));
+    if ($template_id === '') {
+      $template_id = 'storyline';
+    }
+    $default_chapter_id = $template_id . '-chapter';
+    $tasks = array_values(array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array'));
+    $tasks_by_scene = [];
+    foreach ($tasks as $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      $scene_id = trim((string) ($task['scene_id'] ?? ''));
+      if ($task_id !== '' && $scene_id !== '') {
+        $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
+      }
+    }
+    $scene = [
+      'scene_id' => $default_chapter_id . '-scene-1',
+      'name' => 'Opening Scene',
+      'summary' => trim((string) ($payload['description'] ?? '')),
+      'order' => 0,
+      'quest_ids' => array_values(array_unique($tasks_by_scene[$default_chapter_id . '-scene-1'] ?? [])),
+      'asset_references' => [],
+      'gates' => [],
+    ];
+    return [[
+      'chapter_id' => $default_chapter_id,
+      'name' => 'Primary chapter',
+      'summary' => trim((string) ($payload['description'] ?? '')),
+      'order' => 0,
+      'quest_ids' => $scene['quest_ids'],
+      'asset_references' => [],
+      'gates' => [],
+      'scenes' => [$scene],
+    ]];
+  }
+
+  private function normalizeSceneTrigger(
+    mixed $trigger,
+    bool $first_in_storyline,
+    bool $first_in_chapter,
+  ): array {
+    if (is_array($trigger)) {
+      $trigger_type = trim((string) ($trigger['type'] ?? ''));
+      if ($trigger_type === '') {
+        throw new \InvalidArgumentException('storyline_draft_scene_trigger_required');
+      }
+    }
+    else {
+      $trigger = NULL;
+      $trigger_type = '';
+    }
+    if ($trigger === NULL || $trigger_type === '') {
+      if ($first_in_chapter) {
+        $trigger_type = $first_in_storyline ? 'storyline_entry' : 'previous_scene_complete';
+      }
+      else {
+        $trigger_type = 'previous_scene_complete';
+      }
+      $trigger = ['type' => $trigger_type];
+    }
+    if (!in_array($trigger_type, ['storyline_entry', 'previous_scene_complete'], TRUE)) {
+      throw new \InvalidArgumentException("storyline_draft_scene_trigger_invalid:{$trigger_type}");
+    }
+    $normalized = ['type' => $trigger_type];
+    if (isset($trigger['ref_id']) && trim((string) $trigger['ref_id']) !== '') {
+      $normalized['ref_id'] = trim((string) $trigger['ref_id']);
+    }
+    if (isset($trigger['condition']) && trim((string) $trigger['condition']) !== '') {
+      $normalized['condition'] = trim((string) $trigger['condition']);
+    }
+    return $normalized;
+  }
+
+  private function sceneGateText(array $trigger): string {
+    $type = trim((string) ($trigger['type'] ?? ''));
+    return match ($type) {
+      'storyline_entry' => 'Begin the storyline',
+      'previous_scene_complete' => 'Complete the previous scene',
+      default => throw new \InvalidArgumentException("storyline_draft_scene_trigger_invalid:{$type}"),
+    };
+  }
+
+  /**
    * Normalize identifiers to the storyline schema pattern.
    */
   private function sanitizeIdentifier(string $value): string {
@@ -6852,16 +7198,26 @@ class StorylineAuthoringDraftService {
       }
     }
     $journal_rows = [];
+    $template_scene_rows = [];
+    $chapter_rows = [];
     $task_rows = [];
-    foreach ($chapters as $chapter) {
+    foreach ($chapters as $chapter_index => $chapter) {
+      $chapter_id = (string) ($chapter['chapter_id'] ?? '');
+      $chapter_rows[] = [
+        'chapter_id' => $chapter_id,
+        'order' => max(1, (int) ($chapter['order'] ?? ($chapter_index + 1))),
+        'title' => (string) ($chapter['name'] ?? $chapter['title'] ?? ''),
+        'summary' => (string) ($chapter['summary'] ?? ''),
+      ] + (isset($chapter['themes']) && is_array($chapter['themes']) ? ['themes' => array_values($chapter['themes'])] : []);
       $scenes = array_values(array_filter((array) ($chapter['scenes'] ?? []), 'is_array'));
       foreach ($scenes as $scene) {
         $gates = is_array($scene['gates'][0] ?? NULL) ? $scene['gates'][0] : [];
-        $journal_rows[] = [
-          'chapter_id' => (string) ($chapter['chapter_id'] ?? ''),
-          'scene_id' => (string) ($scene['scene_id'] ?? ''),
-          'order' => (string) ($scene['order'] ?? 0),
-          'title' => (string) ($scene['name'] ?? ''),
+        $scene_id = (string) ($scene['scene_id'] ?? '');
+        $scene_row = [
+          'chapter_id' => $chapter_id,
+          'scene_id' => $scene_id,
+          'order' => max(1, (int) ($scene['order'] ?? 0)),
+          'title' => (string) ($scene['name'] ?? $scene['title'] ?? ''),
           'summary' => (string) ($scene['summary'] ?? ''),
           'trigger' => (string) ($gates['trigger'] ?? ''),
           'room_ids' => implode(', ', array_values(array_filter(array_map(
@@ -6871,6 +7227,11 @@ class StorylineAuthoringDraftService {
             array_values(array_filter((array) ($scene['asset_references'] ?? []), 'is_array'))
           )))),
         ];
+        $template_scene_rows[] = [
+          'template_scene' => $scene,
+          'gates' => $gates,
+        ];
+        $journal_rows[] = $scene_row;
         foreach (array_values(array_filter((array) ($scene['quest_ids'] ?? []), 'is_string')) as $quest_id) {
           $task_rows[] = [
             'task_id' => $this->rawQuestIdFromTemplate($scoped_to_raw, $quest_id, $known_quest_ids),
@@ -7078,7 +7439,53 @@ class StorylineAuthoringDraftService {
       $journal_row['foreshadows_scene_id'] = (string) ($foreshadowing[0]['target_scene_id'] ?? '');
     }
     unset($journal_row);
-    $payload['process_flow']['journal_entries'] = $journal_rows;
+    $scene_rows = [];
+    foreach ($journal_rows as $index => $journal_row) {
+      $template_scene = (array) ($template_scene_rows[$index]['template_scene'] ?? []);
+      $gates = (array) ($template_scene_rows[$index]['gates'] ?? []);
+      $trigger_type = trim((string) ($gates['trigger_type'] ?? ''));
+      if (!in_array($trigger_type, ['storyline_entry', 'previous_scene_complete'], TRUE)) {
+        $trigger_type = $index === 0 ? 'storyline_entry' : 'previous_scene_complete';
+      }
+      $trigger = ['type' => $trigger_type];
+      if (trim((string) ($gates['trigger_ref'] ?? '')) !== '') {
+        $trigger['ref_id'] = trim((string) $gates['trigger_ref']);
+      }
+      if (trim((string) ($gates['trigger_condition'] ?? '')) !== '') {
+        $trigger['condition'] = trim((string) $gates['trigger_condition']);
+      }
+      $scene_row = [
+        'chapter_id' => (string) $journal_row['chapter_id'],
+        'scene_id' => (string) $journal_row['scene_id'],
+        'order' => max(1, (int) ($journal_row['order'] ?? 0)),
+        'title' => (string) $journal_row['title'],
+        'summary' => (string) $journal_row['summary'],
+        'trigger' => $trigger,
+      ];
+      if (trim((string) ($journal_row['room_ids'] ?? '')) !== '') {
+        $scene_row['room_ids'] = $journal_row['room_ids'];
+      }
+      if (is_string($template_scene['entry_text'] ?? NULL) && $template_scene['entry_text'] !== '') {
+        $scene_row['entry_text'] = $template_scene['entry_text'];
+      }
+      foreach (['character_ids', 'themes'] as $list_field) {
+        if (trim((string) ($journal_row[$list_field] ?? '')) !== '') {
+          $scene_row[$list_field] = $journal_row[$list_field];
+        }
+      }
+      foreach (['central_conflict', 'dramatic_function', 'foreshadows_scene_id'] as $string_field) {
+        if (trim((string) ($journal_row[$string_field] ?? '')) !== '') {
+          $scene_row[$string_field] = (string) $journal_row[$string_field];
+        }
+      }
+      if (is_array($template_scene['relationship_changes'] ?? NULL) && $template_scene['relationship_changes'] !== []) {
+        $scene_row['relationship_changes'] = array_values($template_scene['relationship_changes']);
+      }
+      $scene_rows[] = $scene_row;
+    }
+    $payload['process_flow']['chapters'] = $chapter_rows;
+    $payload['process_flow']['scenes'] = $scene_rows;
+    unset($payload['process_flow']['journal_entries']);
     $payload['process_flow']['tasks'] = $task_rows;
     $payload['process_flow']['branch_choices'] = $branch_rows;
     $payload['process_flow']['objectives'] = array_map(
@@ -7779,115 +8186,18 @@ class StorylineAuthoringDraftService {
    * Apply canonical process-flow row edits for existing templates.
    */
   private function applyCanonicalTemplateProcessFlowEdits(array $payload, array $template): array {
-    $journal_rows = array_values(array_filter((array) ($payload['process_flow']['journal_entries'] ?? []), 'is_array'));
     $task_rows = array_values(array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array'));
-    $item_rows = array_values(array_filter((array) ($payload['objects']['items']['generation_specs'] ?? []), 'is_array'));
-
-    $chapters = array_values(array_filter((array) ($template['chapters'] ?? []), 'is_array'));
-    if ($chapters === []) {
-      throw new \InvalidArgumentException('storyline_draft_chapter_required');
-    }
-    $chapter_indexes = [];
-    $existing_scenes = [];
-    foreach ($chapters as $chapter_index => &$chapter) {
-      $chapter_id = trim((string) ($chapter['chapter_id'] ?? ''));
-      $chapter_indexes[$chapter_id] = $chapter_index;
-      foreach (array_values(array_filter((array) ($chapter['scenes'] ?? []), 'is_array')) as $scene) {
-        $scene_id = trim((string) ($scene['scene_id'] ?? ''));
-        if ($scene_id !== '') {
-          $existing_scenes[$scene_id] = [
-            'chapter_id' => $chapter_id,
-            'scene' => $scene,
-          ];
-        }
-      }
-      $chapter['scenes'] = [];
-      $chapter['quest_ids'] = [];
-    }
-    unset($chapter);
-
+    $existing_chapters = array_values(array_filter((array) ($template['chapters'] ?? []), 'is_array'));
     $quest_id_map = $this->templateQuestIdMap($template);
     if ($quest_id_map === [] && $task_rows !== []) {
       throw new \LogicException('storyline_draft_quest_id_map_missing');
     }
-    $tasks_by_scene = [];
-    foreach ($task_rows as $task_index => $row) {
-      $task_id = trim((string) ($row['task_id'] ?? ''));
-      $scene_id = trim((string) ($row['scene_id'] ?? $journal_rows[$task_index]['scene_id'] ?? ''));
-      if ($task_id === '' || $scene_id === '') {
-        throw new \InvalidArgumentException('storyline_draft_task_scene_required');
-      }
-      $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
-    }
-    foreach ($item_rows as $row) {
-      $task_id = trim((string) ($row['quest_id'] ?? ''));
-      $scene_id = trim((string) ($row['scene_id'] ?? ''));
-      if ($task_id !== '' && $scene_id !== '') {
-        $tasks_by_scene[$scene_id][] = $this->scopedQuestReference($quest_id_map, $task_id);
-      }
-    }
-
-    $seen_scene_ids = [];
-    foreach ($journal_rows as $index => $row) {
-      $scene_id = trim((string) ($row['scene_id'] ?? ''));
-      if ($scene_id === '') {
-        throw new \InvalidArgumentException('storyline_draft_scene_id_required');
-      }
-      if (isset($seen_scene_ids[$scene_id])) {
-        throw new \InvalidArgumentException('storyline_draft_scene_id_duplicate');
-      }
-      $seen_scene_ids[$scene_id] = TRUE;
-      $existing = is_array($existing_scenes[$scene_id]['scene'] ?? NULL) ? $existing_scenes[$scene_id]['scene'] : [];
-      $chapter_id = trim((string) ($row['chapter_id'] ?? $existing_scenes[$scene_id]['chapter_id'] ?? ''));
-      if ($chapter_id === '') {
-        $chapter_id = (string) array_key_first($chapter_indexes);
-      }
-      if (!isset($chapter_indexes[$chapter_id])) {
-        throw new \InvalidArgumentException("storyline_draft_unknown_chapter:{$chapter_id}");
-      }
-      $trigger = trim((string) ($row['trigger'] ?? ''));
-      $gates = array_values(array_filter((array) ($existing['gates'] ?? []), 'is_array'));
-      if ($trigger === '') {
-        $gates = [];
-      }
-      else {
-        $gates[0] = is_array($gates[0] ?? NULL) ? $gates[0] : [];
-        $gates[0]['trigger'] = $trigger;
-        $gates[0]['progression_gate'] = $trigger;
-      }
-      $scene = $existing + [
-        'asset_references' => [],
-      ];
-      $scene['scene_id'] = $scene_id;
-      $scene['name'] = trim((string) ($row['title'] ?? '')) ?: ('Scene ' . ($index + 1));
-      $scene['summary'] = trim((string) ($row['summary'] ?? ''));
-      $scene['order'] = (int) ($row['order'] ?? $index);
-      $scene['quest_ids'] = array_values(array_unique($tasks_by_scene[$scene_id] ?? []));
-      $scene['gates'] = $gates;
-      if (array_key_exists('room_ids', $row)) {
-        $scene['asset_references'] = array_values(array_filter(
-          (array) ($scene['asset_references'] ?? []),
-          static fn(mixed $reference): bool => !is_array($reference)
-            || strtolower(trim((string) ($reference['asset_type'] ?? ''))) !== 'room'
-        ));
-        foreach ($this->normalizeCsvReferences($row['room_ids']) as $room_id) {
-          $scene['asset_references'][] = [
-            'asset_type' => 'room',
-            'asset_id' => $room_id,
-            'asset_role' => 'scene-room',
-            'source_scope' => 'scene',
-          ];
-        }
-      }
-      $chapter_index = $chapter_indexes[$chapter_id];
-      $chapters[$chapter_index]['scenes'][] = $scene;
-      $chapters[$chapter_index]['quest_ids'] = array_values(array_unique(array_merge(
-        (array) ($chapters[$chapter_index]['quest_ids'] ?? []),
-        $scene['quest_ids']
-      )));
-    }
-
-    $template['chapters'] = $chapters;
+    $template['chapters'] = $this->buildChaptersFromDraft(
+      $payload,
+      $quest_id_map,
+      $existing_chapters,
+      $this->collectCanonicalScenes($template),
+    );
     return $template;
   }
 
@@ -7895,14 +8205,21 @@ class StorylineAuthoringDraftService {
    * Build canonical narrative-analysis metadata from structured draft rows.
    */
   private function buildStorylineAnalysisMetadata(array $payload, array $scenes): array {
-    $journal_rows = array_values(array_filter((array) ($payload['process_flow']['journal_entries'] ?? []), 'is_array'));
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $rows = $this->sceneRowsFromFlow($flow);
+    $canonical_by_id = [];
+    foreach ($scenes as $scene) {
+      if (is_array($scene) && trim((string) ($scene['scene_id'] ?? '')) !== '') {
+        $canonical_by_id[trim((string) $scene['scene_id'])] = $scene;
+      }
+    }
     $scene_annotations = [];
-    foreach ($journal_rows as $index => $row) {
-      $canonical_scene = is_array($scenes[$index] ?? NULL) ? $scenes[$index] : [];
-      $scene_id = trim((string) ($row['scene_id'] ?? $canonical_scene['scene_id'] ?? ''));
+    foreach ($rows as $row) {
+      $scene_id = trim((string) ($row['scene_id'] ?? ''));
       if ($scene_id === '') {
         continue;
       }
+      $canonical_scene = $canonical_by_id[$scene_id] ?? [];
       $themes = $this->normalizeCsvReferences($row['themes'] ?? []);
       $character_ids = $this->normalizeCsvReferences($row['character_ids'] ?? []);
       $foreshadows_scene_id = trim((string) ($row['foreshadows_scene_id'] ?? ''));
@@ -7922,8 +8239,8 @@ class StorylineAuthoringDraftService {
     return [
       'schema_version' => 'storyline-narrative-authoring-v1',
       'scene_annotations' => $scene_annotations,
-      'conflicts' => array_values(array_filter((array) ($payload['process_flow']['conflicts'] ?? []), 'is_array')),
-      'branch_choices' => array_values(array_filter((array) ($payload['process_flow']['branch_choices'] ?? []), 'is_array')),
+      'conflicts' => array_values(array_filter((array) ($flow['conflicts'] ?? []), 'is_array')),
+      'branch_choices' => array_values(array_filter((array) ($flow['branch_choices'] ?? []), 'is_array')),
     ];
   }
 
@@ -8272,21 +8589,466 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Upgrades a stored draft payload to the unified goal/approach model.
+   * Idempotently migrates legacy journal_entries into explicit chapters/scenes.
    *
    * Pure read-time normalization: legacy payloads are rewritten in memory
-   * only, and the next save writes the unified shape. Repeat calls return
+   * only, and the next save writes the explicit shape. Repeat calls return
    * byte-identical payloads. Ambiguous or conflicting mixed shapes raise
    * migration findings instead of guessing.
    *
    * @throws \Drupal\dungeoncrawler_content\Exception\StorylineQuestModelMigrationException
    */
+  private function migrateChapterScenePayload(array $payload): array {
+    $this->migrationWarnings = [];
+    $flow = $payload['process_flow'] ?? NULL;
+    if (!is_array($flow)) {
+      return $payload;
+    }
+    $has_explicit = array_key_exists('chapters', $flow)
+      || array_key_exists('scenes', $flow);
+    $journal_rows = array_values(array_filter(
+      (array) ($flow['journal_entries'] ?? []), 'is_array'));
+    $explicit_chapters = array_values(array_filter(
+      (array) ($flow['chapters'] ?? []), 'is_array'));
+    $explicit_scenes = array_values(array_filter(
+      (array) ($flow['scenes'] ?? []), 'is_array'));
+    if ($has_explicit) {
+      if ($journal_rows !== []) {
+        $findings = $this->chapterSceneMigrationConflicts(
+          $explicit_chapters, $explicit_scenes, $journal_rows);
+        if ($findings !== []) {
+          $this->failQuestModelMigration($findings);
+        }
+        unset($flow['journal_entries']);
+        $payload['process_flow'] = $flow;
+      }
+      $payload['schema_version'] = 'journal-model-v1';
+      return $payload;
+    }
+
+    $template_chapters = [];
+    foreach ([
+      $payload['chapters'] ?? [],
+      $payload['template']['chapters'] ?? [],
+      $payload['canonical_template']['chapters'] ?? [],
+      $flow['chapters'] ?? [],
+    ] as $candidates) {
+      foreach ((array) $candidates as $candidate) {
+        if (!is_array($candidate)) {
+          continue;
+        }
+        $chapter_id = trim((string) ($candidate['chapter_id'] ?? ''));
+        if ($chapter_id === '') {
+          continue;
+        }
+        $name = trim((string) ($candidate['name'] ?? ($candidate['title'] ?? '')));
+        if ($name !== '' && !isset($template_chapters[$chapter_id])) {
+          $template_chapters[$chapter_id] = $name;
+        }
+      }
+    }
+
+    $chapter_order = [];
+    $scene_order = [];
+    $default_chapter_id = $this->sanitizeIdentifier(
+      (string) ($payload['storyline_id'] ?? ($payload['title'] ?? '')));
+    $default_chapter_id = $default_chapter_id !== ''
+      ? $default_chapter_id . '-chapter'
+      : 'primary-chapter';
+    $chapter_entries = [];
+    foreach ($journal_rows as $index => $entry) {
+      $chapter_id = trim((string) ($entry['chapter_id'] ?? ''));
+      if ($chapter_id === '') {
+        $chapter_id = $default_chapter_id;
+      }
+      $chapter_id = $this->sanitizeIdentifier($chapter_id);
+      if ($chapter_id === '') {
+        $chapter_id = $default_chapter_id;
+      }
+      if (!isset($chapter_order[$chapter_id])) {
+        $chapter_order[$chapter_id] = count($chapter_order) + 1;
+      }
+      $chapter_entries[$chapter_id][] = [
+        'index' => $index,
+        'entry' => $entry,
+        'chapter_id' => $chapter_id,
+      ];
+    }
+    if ($chapter_order === []) {
+      $chapter_order[$default_chapter_id] = 1;
+    }
+
+    $chapters = [];
+    foreach ($chapter_order as $chapter_id => $order) {
+      $title = trim((string) ($template_chapters[$chapter_id] ?? ''));
+      if ($title === '') {
+        $title = 'Chapter ' . $order;
+      }
+      $chapters[] = [
+        'chapter_id' => $chapter_id,
+        'order' => $order,
+        'title' => $title,
+      ];
+    }
+
+    $scenes = [];
+    $legacy_triggers = [];
+    foreach ($chapter_entries as $chapter_id => $entries) {
+      $used_orders = [];
+      foreach ($entries as $position => $row) {
+        $index = (int) $row['index'];
+        $entry = $row['entry'];
+        $scene_id = trim((string) ($entry['scene_id'] ?? ''));
+        if ($scene_id === '') {
+          $scene_id = 'scene-' . ($index + 1);
+        }
+        $scene_id = $this->sanitizeIdentifier($scene_id);
+        if ($scene_id === '') {
+          $scene_id = 'scene-' . ($index + 1);
+        }
+        $order = $this->positiveSceneOrder($entry['order'] ?? NULL);
+        if ($order === NULL || isset($used_orders[$order])) {
+          $order = $position + 1;
+          while (isset($used_orders[$order])) {
+            $order++;
+          }
+        }
+        $used_orders[$order] = TRUE;
+        $scene_order[$scene_id] = [
+          'chapter_order' => $chapter_order[$chapter_id],
+          'chapter_id' => $chapter_id,
+          'order' => $order,
+        ];
+        $legacy_triggers[$scene_id] = $entry['trigger'] ?? NULL;
+        $scene = [
+          'chapter_id' => $chapter_id,
+          'scene_id' => $scene_id,
+          'order' => $order,
+          'title' => trim((string) ($entry['title'] ?? ('Scene ' . ($index + 1)))),
+          'summary' => trim((string) ($entry['summary'] ?? '')),
+        ];
+        if (!array_key_exists('summary', $entry)) {
+          $scene['summary'] = trim((string) ($entry['trigger'] ?? ''));
+        }
+        if (!empty($entry['entry_text']) && is_string($entry['entry_text'])) {
+          $scene['entry_text'] = $entry['entry_text'];
+        }
+        foreach ([
+          'room_ids',
+          'character_ids',
+          'central_conflict',
+          'dramatic_function',
+          'themes',
+          'foreshadows_scene_id',
+          'relationship_changes',
+        ] as $legacy_field) {
+          if (array_key_exists($legacy_field, $entry)) {
+            $scene[$legacy_field] = $entry[$legacy_field];
+          }
+        }
+        $scenes[] = $scene;
+      }
+    }
+    usort($scenes, static function (array $a, array $b) use ($scene_order): int {
+      $left = $scene_order[$a['scene_id']] ?? ['chapter_order' => 0, 'order' => 0];
+      $right = $scene_order[$b['scene_id']] ?? ['chapter_order' => 0, 'order' => 0];
+      return [$left['chapter_order'], $left['order']]
+        <=> [$right['chapter_order'], $right['order']];
+    });
+    foreach ($scenes as $position => &$scene) {
+      $scene['trigger'] = $this->migrateSceneTrigger(
+        $legacy_triggers[$scene['scene_id']] ?? NULL,
+        $position === 0);
+    }
+    unset($scene);
+
+    $this->warnChapterSceneMigration($scenes, $flow);
+    $flow['chapters'] = $chapters;
+    $flow['scenes'] = $scenes;
+    unset($flow['journal_entries']);
+    $payload['process_flow'] = $flow;
+    $payload['schema_version'] = 'journal-model-v1';
+    return $payload;
+  }
+
+  private function positiveSceneOrder(mixed $value): ?int {
+    if (is_int($value)) {
+      return $value >= 1 ? $value : NULL;
+    }
+    if (is_string($value) && preg_match('/^\d+$/', trim($value)) === 1) {
+      $number = (int) trim($value);
+      return $number >= 1 ? $number : NULL;
+    }
+    return NULL;
+  }
+
+  private function migrateSceneTrigger(mixed $trigger, bool $first_scene): ?array {
+    $type = $first_scene ? 'storyline_entry' : 'previous_scene_complete';
+    if (is_array($trigger)) {
+      $candidate_type = trim((string) ($trigger['type'] ?? ''));
+      if (in_array($candidate_type, ['storyline_entry', 'previous_scene_complete'], TRUE)) {
+        $type = $candidate_type;
+      }
+      $condition = trim((string) ($trigger['condition'] ?? ''));
+      if ($condition !== '' && $condition !== $this->derivedSceneGateText($type)) {
+        $this->migrationWarnings[] = [
+          'code' => 'scene_trigger_condition_mismatch',
+          'pointer' => '/process_flow/journal_entries',
+          'message' => sprintf(
+            "Legacy scene trigger condition '%s' differs from derived gate '%s'.",
+            $condition,
+            $this->derivedSceneGateText($type)),
+        ];
+      }
+      $migrated = ['type' => $type];
+      if (!empty($trigger['ref_id']) && is_string($trigger['ref_id'])) {
+        $migrated['ref_id'] = $trigger['ref_id'];
+      }
+      if ($condition !== '') {
+        $migrated['condition'] = $condition;
+      }
+      return $migrated;
+    }
+    $condition = is_string($trigger) ? trim($trigger) : '';
+    $migrated = ['type' => $type];
+    if ($condition !== '') {
+      $migrated['condition'] = $condition;
+      if (strcasecmp($condition, $this->derivedSceneGateText($type)) !== 0) {
+        $this->migrationWarnings[] = [
+          'code' => 'scene_trigger_condition_mismatch',
+          'pointer' => '/process_flow/journal_entries',
+          'message' => sprintf(
+            "Legacy scene trigger '%s' differs from derived gate '%s'.",
+            $condition,
+            $this->derivedSceneGateText($type)),
+        ];
+      }
+    }
+    return $migrated;
+  }
+
+  private function derivedSceneGateText(string $type): string {
+    return match ($type) {
+      'storyline_entry' => 'Begin the storyline',
+      'previous_scene_complete' => 'Complete the previous scene',
+      default => 'Complete the previous scene',
+    };
+  }
+
+  private function chapterSceneMigrationConflicts(
+    array $chapters,
+    array $scenes,
+    array $journal_rows,
+  ): array {
+    $findings = [];
+    $chapters_by_id = [];
+    foreach ($chapters as $index => $chapter) {
+      $chapter_id = trim((string) ($chapter['chapter_id'] ?? ''));
+      if ($chapter_id === '') {
+        continue;
+      }
+      $chapters_by_id[$chapter_id] = TRUE;
+    }
+    $scenes_by_id = [];
+    foreach ($scenes as $index => $scene) {
+      $scene_id = trim((string) ($scene['scene_id'] ?? ''));
+      if ($scene_id === '') {
+        continue;
+      }
+      $scenes_by_id[$scene_id] = $scene;
+    }
+    foreach ($journal_rows as $index => $entry) {
+      $scene_id = trim((string) ($entry['scene_id'] ?? ''));
+      $pointer = '/process_flow/journal_entries/' . $index;
+      if ($scene_id === '' || !isset($scenes_by_id[$scene_id])) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_chapters_scenes_conflict',
+          $pointer,
+          sprintf(
+            "Legacy journal entry '%s' has no matching explicit scene.",
+            $scene_id !== '' ? $scene_id : '#' . $index));
+        continue;
+      }
+      $scene = $scenes_by_id[$scene_id];
+      $chapter_id = trim((string) ($entry['chapter_id'] ?? ''));
+      if ($chapter_id !== ''
+        && trim((string) ($scene['chapter_id'] ?? '')) !== ''
+        && trim((string) ($scene['chapter_id'] ?? '')) !== $chapter_id) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_chapters_scenes_conflict',
+          $pointer . '/chapter_id',
+          sprintf(
+            "Scene '%s' has chapter '%s' but legacy entry names '%s'.",
+            $scene_id,
+            (string) ($scene['chapter_id'] ?? ''),
+            $chapter_id));
+      }
+      foreach (['title', 'summary'] as $field) {
+        if (!array_key_exists($field, $entry) || !array_key_exists($field, $scene)) {
+          continue;
+        }
+        if (trim((string) $entry[$field]) !== trim((string) $scene[$field])) {
+          $findings[] = $this->questMigrationFinding(
+            'quest_migration_chapters_scenes_conflict',
+            $pointer . '/' . $field,
+            sprintf(
+              "Scene '%s' %s differs between legacy and explicit rows.",
+              $scene_id,
+              $field));
+        }
+      }
+      if (isset($entry['order'], $scene['order'])
+        && (int) $entry['order'] !== (int) $scene['order']) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_chapters_scenes_conflict',
+          $pointer . '/order',
+          sprintf(
+            "Scene '%s' order differs between legacy and explicit rows.",
+            $scene_id));
+      }
+    }
+    $journal_ids = [];
+    foreach ($journal_rows as $entry) {
+      $journal_ids[trim((string) ($entry['scene_id'] ?? ''))] = TRUE;
+    }
+    foreach ($scenes_by_id as $scene_id => $scene) {
+      if (!isset($journal_ids[$scene_id])) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_chapters_scenes_conflict',
+          '/process_flow/scenes',
+          sprintf(
+            "Explicit scene '%s' is missing from legacy journal entries.",
+            $scene_id));
+      }
+      $chapter_id = trim((string) ($scene['chapter_id'] ?? ''));
+      if ($chapter_id !== '' && !isset($chapters_by_id[$chapter_id])) {
+        $findings[] = $this->questMigrationFinding(
+          'quest_migration_chapters_scenes_conflict',
+          '/process_flow/scenes',
+          sprintf(
+            "Explicit scene '%s' references unknown chapter '%s'.",
+            $scene_id,
+            $chapter_id));
+      }
+    }
+    return $findings;
+  }
+
+  private function warnChapterSceneMigration(array $scenes, array $flow): void {
+    $scene_positions = [];
+    foreach ($scenes as $index => $scene) {
+      $scene_positions[(string) $scene['scene_id']] = $index;
+    }
+    $chapter_scene_positions = [];
+    foreach ($scenes as $index => $scene) {
+      $chapter_scene_positions[(string) $scene['chapter_id']][] = $index;
+    }
+    $task_positions = [];
+    $tasks = array_values(array_filter((array) ($flow['tasks'] ?? []), 'is_array'));
+    foreach ($tasks as $index => $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      if ($task_id === '') {
+        continue;
+      }
+      $scene_id = trim((string) ($task['scene_id'] ?? ''));
+      if ($scene_id === '') {
+        $this->migrationWarnings[] = [
+          'code' => 'task_scene_binding_ambiguous',
+          'pointer' => '/process_flow/tasks/' . $index . '/scene_id',
+          'message' => sprintf(
+            "Task '%s' has no explicit scene_id; migration will not guess a scene.",
+            $task_id),
+        ];
+        continue;
+      }
+      $task_positions[$task_id] = $scene_positions[$scene_id] ?? NULL;
+      if ($task_positions[$task_id] === NULL) {
+        $this->migrationWarnings[] = [
+          'code' => 'task_scene_binding_unknown',
+          'pointer' => '/process_flow/tasks/' . $index . '/scene_id',
+          'message' => sprintf(
+            "Task '%s' references unknown scene '%s'.",
+            $task_id,
+            $scene_id),
+        ];
+      }
+    }
+    foreach ($tasks as $index => $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      $target = trim((string) ($task['unlocks_to'] ?? ''));
+      if ($task_id === '' || $target === '' || !isset($task_positions[$task_id])) {
+        continue;
+      }
+      if (isset($task_positions[$target])
+        && $task_positions[$task_id] !== NULL
+        && $task_positions[$target] < $task_positions[$task_id]) {
+        $this->migrationWarnings[] = [
+          'code' => 'task_unlock_scene_order_conflict',
+          'pointer' => '/process_flow/tasks/' . $index . '/unlocks_to',
+          'message' => sprintf(
+            "Task '%s' unlocks '%s', which sits in an earlier scene.",
+            $task_id,
+            $target),
+        ];
+      }
+    }
+    if ($scenes === []) {
+      return;
+    }
+    $first = $scenes[0];
+    $first_chapter = (string) $first['chapter_id'];
+    $first_chapter_scenes = $chapter_scene_positions[$first_chapter] ?? [];
+    $reachable = [];
+    $entry_index = $chapter_scene_positions[$first_chapter][0] ?? 0;
+    $reachable[$entry_index] = TRUE;
+    $changed = TRUE;
+    while ($changed) {
+      $changed = FALSE;
+      foreach ($scenes as $index => $scene) {
+        if (!isset($reachable[$index])) {
+          continue;
+        }
+        $chapter_id = (string) $scene['chapter_id'];
+        $siblings = $chapter_scene_positions[$chapter_id] ?? [];
+        $position = array_search($index, $siblings, TRUE);
+        if ($position !== FALSE && isset($siblings[$position + 1])
+          && !isset($reachable[$siblings[$position + 1]])) {
+          $reachable[$siblings[$position + 1]] = TRUE;
+          $changed = TRUE;
+        }
+        if ($position !== FALSE && $position === count($siblings) - 1) {
+          $chapter_index = array_search($chapter_id, array_keys($chapter_scene_positions), TRUE);
+          $next_chapter = array_keys($chapter_scene_positions)[$chapter_index + 1] ?? NULL;
+          if ($next_chapter !== NULL) {
+            $next = $chapter_scene_positions[$next_chapter][0] ?? NULL;
+            if ($next !== NULL && !isset($reachable[$next])) {
+              $reachable[$next] = TRUE;
+              $changed = TRUE;
+            }
+          }
+        }
+      }
+    }
+    foreach ($scenes as $index => $scene) {
+      if (!isset($reachable[$index])) {
+        $this->migrationWarnings[] = [
+          'code' => 'scene_unreachable',
+          'pointer' => '/process_flow/scenes/' . $index,
+          'message' => sprintf(
+            "Scene '%s' is not reachable from the storyline entry.",
+            (string) $scene['scene_id']),
+        ];
+      }
+    }
+  }
+
   private function migrateQuestModelPayload(array $payload): array {
     $flow = $payload['process_flow'] ?? NULL;
     if (!is_array($flow)) {
       return $payload;
     }
     $payload = $this->migrateReservedTaskIdentifier($payload);
+    $payload = $this->migrateChapterScenePayload($payload);
     $flow = $payload['process_flow'];
     $has_legacy_objectives = array_key_exists(
       'objective_completion_criteria', $flow);

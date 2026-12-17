@@ -264,7 +264,9 @@ final class StorylineValidationScopeRefreshTest extends UnitTestCase {
         if ($validator === NULL) {
           throw new \LogicException('structure_validator_missing');
         }
-        $structure = $validator->validateDraft($draft, $profile);
+        $validatorDraft = (new \ReflectionMethod(StorylineAuthoringDraftService::class, 'draftForStructureValidator'))
+          ->invoke($this, $draft);
+        $structure = $validator->validateDraft($validatorDraft, $profile);
         $hierarchy = (new \ReflectionMethod(StorylineAuthoringDraftService::class, 'draftHierarchyStatus'))
           ->invoke($this, $draft);
         return [

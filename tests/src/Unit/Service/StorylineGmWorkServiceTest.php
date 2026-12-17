@@ -266,7 +266,7 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
         'expected_revision' => 3,
         'operations' => [[
           'type' => 'patch',
-          'path' => '/process_flow/journal_entries',
+          'path' => '/process_flow/scenes',
           'match' => ['field' => 'scene_id', 'value' => 'scene-dup'],
           'value' => ['summary' => 'Updated'],
         ]],
@@ -284,7 +284,7 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
     $this->assertSame('paused', $paused['status']);
     $this->assertSame(['resume', 'skip', 'cancel'], $paused['allowed_actions']);
     $this->assertSame('operation_match_not_unique', $paused['failure']['findings'][0]['code'] ?? '');
-    $this->assertStringContainsString('/process_flow/journal_entries', $paused['failure']['findings'][0]['message'] ?? '');
+    $this->assertStringContainsString('/process_flow/scenes', $paused['failure']['findings'][0]['message'] ?? '');
     $this->assertStringContainsString('matched 2 rows', $paused['failure']['findings'][0]['message'] ?? '');
     $this->assertNull($store->get($args['job_id'])['pending_operations']);
     $this->assertSame(0, $state->applied);
@@ -420,7 +420,7 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
    */
   public function testExpandsSceneTargetsIntoStableWorkUnits(): void {
     [$service, $state] = $this->fixture();
-    $state->draft['payload']['process_flow']['journal_entries'] = [
+    $state->draft['payload']['process_flow']['scenes'] = [
       ['scene_id' => 'village', 'title' => 'Village'],
       ['scene_id' => 'ridge', 'title' => 'Ridge'],
     ];
@@ -442,7 +442,7 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
    */
   public function testSceneScopedWorkRejectsGlobalChangesBeforeSaving(): void {
     [$service, $state, $parser, $store, $drafts] = $this->fixture();
-    $state->draft['payload']['process_flow']['journal_entries'] = [
+    $state->draft['payload']['process_flow']['scenes'] = [
       ['scene_id' => 'village', 'title' => 'Village'],
     ];
     $after = $state->draft['payload'];
@@ -472,7 +472,7 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
   public function testSceneScopedWorkRejectsNoopPatchBeforeSaving(): void {
     [$service, $state, $parser, $store, $drafts] = $this->fixture();
     $state->draft['payload']['process_flow'] = [
-      'journal_entries' => [['scene_id' => 'village', 'title' => 'Village']],
+      'scenes' => [['scene_id' => 'village', 'title' => 'Village']],
       'tasks' => [['task_id' => 'quest-1', 'scene_id' => 'village']],
       'branch_choices' => [['choice_id' => 'choice-1', 'source_task_id' => 'quest-1']],
     ];

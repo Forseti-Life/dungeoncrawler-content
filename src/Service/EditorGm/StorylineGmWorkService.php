@@ -89,7 +89,7 @@ class StorylineGmWorkService {
    * Expands explicit scene targets before the model generates any operations.
    */
   private function normalizeSteps(array $draft, array $steps): array {
-    $scenes = array_column($draft['payload']['process_flow']['journal_entries'] ?? [], NULL, 'scene_id');
+    $scenes = array_column($this->sceneRowsFromPayload($draft['payload'] ?? []), NULL, 'scene_id');
     $units = [];
     foreach (array_values($steps) as $index => $step) {
       if (!is_array($step)) {
@@ -434,38 +434,61 @@ class StorylineGmWorkService {
   }
 
   /**
-   * Preserves all content outside a scene-scoped unit's native narrative rows.
+   * Returns active scene rows from explicit scenes or legacy journal entries.
    */
+  private function sceneRowsFromPayload(array $payload): array {
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    if (array_key_exists('scenes', $flow) && is_array($flow['scenes'])) {
+      return array_values(array_filter($flow['scenes'], 'is_array'));
+    }
+    return array_values(array_filter((array) ($flow['journal_entries'] ?? []), 'is_array'));
+  }
+
   private function assertSceneScope(array $before, array $after, string $scene_id): void {
     $task_ids = [];
     foreach ([$before, $after] as $payload) {
       foreach ($payload['process_flow']['tasks'] ?? [] as $task) {
-        if ($task['scene_id'] === $scene_id) {
+        if (($task['scene_id'] ?? NULL) === $scene_id && isset($task['task_id'])) {
           $task_ids[] = $task['task_id'];
         }
       }
     }
-    $project = static function (array $payload) use ($scene_id, $task_ids): array {
-      foreach (['journal_entries', 'tasks'] as $collection) {
-        $payload['process_flow'][$collection] = array_values(array_filter(
-          $payload['process_flow'][$collection] ?? [],
-          static fn(array $row): bool => $row['scene_id'] !== $scene_id,
-        ));
+    $extractScenes = static function (array $payload): array {
+      $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+      if (array_key_exists('scenes', $flow) && is_array($flow['scenes'])) {
+        return array_values($flow['scenes']);
       }
-      $payload['process_flow']['branch_choices'] = array_values(array_filter(
-        $payload['process_flow']['branch_choices'] ?? [],
-        static fn(array $choice): bool => !in_array($choice['source_task_id'], $task_ids, TRUE),
+      return is_array($flow['journal_entries'] ?? NULL) ? array_values($flow['journal_entries']) : [];
+    };
+    $project = static function (array $payload) use ($scene_id, $task_ids, $extractScenes): array {
+      $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+      $scenes = $extractScenes($payload);
+      unset($flow['scenes'], $flow['journal_entries']);
+      $flow['scenes'] = array_values(array_filter(
+        $scenes,
+        static fn($row): bool => is_array($row) && ($row['scene_id'] ?? NULL) !== $scene_id,
       ));
+      $flow['tasks'] = array_values(array_filter(
+        is_array($flow['tasks'] ?? NULL) ? $flow['tasks'] : [],
+        static fn($row): bool => is_array($row) && ($row['scene_id'] ?? NULL) !== $scene_id,
+      ));
+      $flow['branch_choices'] = array_values(array_filter(
+        is_array($flow['branch_choices'] ?? NULL) ? $flow['branch_choices'] : [],
+        static fn($choice): bool => is_array($choice)
+          && !in_array($choice['source_task_id'] ?? NULL, $task_ids, TRUE),
+      ));
+      ksort($flow);
+      $payload['process_flow'] = $flow;
       return $payload;
     };
     if ($project($before) !== $project($after)) {
       $before_rows = [
-        'journal_entries' => array_column($before['process_flow']['journal_entries'] ?? [], 'scene_id'),
+        'scenes' => array_column($extractScenes($before), 'scene_id'),
         'tasks' => array_column($before['process_flow']['tasks'] ?? [], 'task_id'),
         'branch_choices' => array_column($before['process_flow']['branch_choices'] ?? [], 'choice_id'),
       ];
       $after_rows = [
-        'journal_entries' => array_column($after['process_flow']['journal_entries'] ?? [], 'scene_id'),
+        'scenes' => array_column($extractScenes($after), 'scene_id'),
         'tasks' => array_column($after['process_flow']['tasks'] ?? [], 'task_id'),
         'branch_choices' => array_column($after['process_flow']['branch_choices'] ?? [], 'choice_id'),
       ];
@@ -599,7 +622,7 @@ class StorylineGmWorkService {
     unset($payload['canonical_template']);
     $registry = new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL);
     $scene_id = $job['steps'][$job['cursor']]['scene_id'] ?? NULL;
-    $scenes = array_column($payload['process_flow']['journal_entries'] ?? [], NULL, 'scene_id');
+    $scenes = array_column($this->sceneRowsFromPayload($payload), NULL, 'scene_id');
     if ($scene_id !== NULL && !isset($scenes[$scene_id])) {
       throw new \DomainException('storyline_work_scene_scope_missing:' . $scene_id);
     }
