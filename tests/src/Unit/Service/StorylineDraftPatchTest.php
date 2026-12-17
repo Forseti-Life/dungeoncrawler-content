@@ -4083,6 +4083,29 @@ class StorylineDraftPatchTest extends UnitTestCase {
       ->disableOriginalConstructor()
       ->onlyMethods(['getDraft'])
       ->getMock();
+    foreach ([
+      'draftValidator',
+      'questTemplates',
+      'objectiveTypes',
+      'definitions',
+      'institutionLibrary',
+      'characters',
+      'warningReview',
+      'actorMirror',
+      'state',
+      'imageValidation',
+      'idIntegrity',
+      'questDependencies',
+    ] as $optional) {
+      $property = new \ReflectionProperty(StorylineAuthoringDraftService::class, $optional);
+      $property->setAccessible(TRUE);
+      if (!$property->isInitialized($service)) {
+        $property->setValue($service, NULL);
+      }
+    }
+    $objective_types = new \ReflectionProperty(StorylineAuthoringDraftService::class, 'objectiveTypes');
+    $objective_types->setAccessible(TRUE);
+    $objective_types->setValue($service, ObjectiveTypeTestFactory::service());
     $architecture = (new \ReflectionMethod($service, 'emptyNarrativeArchitecture'))->invoke($service);
     $draft = [
       'draft_id' => 'draft-1',

@@ -161,7 +161,14 @@ class StorylineAuthoringDraftService {
     protected ?StateInterface $state = NULL,
     protected ?ObjectImageValidationService $imageValidation = NULL,
     protected ?StorylineDraftIdIntegrityService $idIntegrity = NULL,
+    protected ?QuestDependencyProjectionService $questDependencies = NULL,
   ) {}
+
+  private function dependencyProjection(): QuestDependencyProjectionService {
+    return $this->questDependencies ??= new QuestDependencyProjectionService(
+      $this->definitions,
+    );
+  }
 
   /**
    * Library characters whose definition is retired: not offered, not bound.
@@ -1520,7 +1527,7 @@ class StorylineAuthoringDraftService {
     $definition = $this->storylineManager->prepareStorylineDefinition(
       $this->buildTemplateDefinitionFromDraftPayload($payload)
     );
-    $builder = new StorylineQuestRecordBuilder($this->objectiveTypes);
+    $builder = new StorylineQuestRecordBuilder($this->objectiveTypes, $this->dependencyProjection());
     $rows = StorylineQuestRecordBuilder::rowsByTask((array) ($payload['process_flow']['objectives'] ?? []));
     $sources = [];
     $captures = [];
@@ -3259,38 +3266,7 @@ class StorylineAuthoringDraftService {
         ];
       }
     }
-    $process_flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
-    $task_ids = [];
-    foreach ((array) ($process_flow['tasks'] ?? []) as $task) {
-      if (is_array($task) && trim((string) ($task['task_id'] ?? '')) !== '') {
-        $task_ids[trim((string) $task['task_id'])] = TRUE;
-      }
-    }
-    $item_dependencies = [];
-    foreach (array_filter((array) ($process_flow['objectives'] ?? []), 'is_array') as $objective) {
-      $type = strtolower(trim((string) ($objective['type'] ?? '')));
-      $item_ref = trim((string) ($objective['item'] ?? $objective['item_id'] ?? $objective['target_item_id'] ?? $objective['required_item_id'] ?? ''));
-      if ($item_ref === '' && in_array($type, ['collect', 'gather', 'acquire', 'retrieve', 'deliver', 'item'], TRUE)) {
-        $item_ref = trim((string) ($objective['target'] ?? ''));
-      }
-      if ($item_ref === '') {
-        continue;
-      }
-      $task_id = trim((string) ($objective['task_id'] ?? $objective['quest_id'] ?? ''));
-      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
-      $key = $task_id . ':' . $objective_id;
-      $required = trim((string) ($objective['required'] ?? $objective['quantity'] ?? ''));
-      $item_dependencies[$item_ref]['required_by'][$key] = [
-        'item' => $item_ref,
-        'task_id' => $task_id,
-        'objective_id' => $objective_id,
-        'required' => $required,
-        'source' => 'objective',
-      ];
-      if (ctype_digit($required) && (int) $required > 0) {
-        $item_dependencies[$item_ref]['required_count'] = max((int) ($item_dependencies[$item_ref]['required_count'] ?? 0), (int) $required);
-      }
-    }
+    $item_dependencies = $this->dependencyProjection()->itemDependencies($payload);
     foreach (['items' => (array) ($objects['items']['generation_specs'] ?? []),
       'institutions' => (array) ($objects['institutions'] ?? [])] as $type => $entries) {
       foreach (array_filter($entries, 'is_array') as $entry) {
@@ -3305,14 +3281,6 @@ class StorylineAuthoringDraftService {
         if ($type === 'items') {
           $item_id = trim((string) ($entry['item_id'] ?? ''));
           $quest_id = trim((string) ($entry['quest_id'] ?? ''));
-          if ($quest_id !== '' && isset($task_ids[$quest_id])) {
-            $item_dependencies[$item_id]['required_by']['quest:' . $quest_id] ??= [
-              'task_id' => $quest_id,
-              'objective_id' => '',
-              'required' => '',
-              'source' => 'quest',
-            ];
-          }
           $dependency = $item_dependencies[$item_id] ?? [];
           $pending = $item_id !== '' && isset($pending_item_ids[$item_id]);
           if ($pending) {
@@ -3739,7 +3707,7 @@ class StorylineAuthoringDraftService {
         throw new \LogicException('storyline_objective_type_service_missing');
       }
       $types = $this->objectiveTypes;
-      $builder = new StorylineQuestRecordBuilder($types);
+      $builder = new StorylineQuestRecordBuilder($types, $this->dependencyProjection());
       $valid_contracts = 0;
       $valid_actions = 0;
       foreach ($objectives as $objective) {
@@ -6168,7 +6136,7 @@ class StorylineAuthoringDraftService {
     if ($this->questTemplates === NULL || $this->objectiveTypes === NULL) {
       throw new \LogicException('storyline_publication_quest_record_writer_unavailable');
     }
-    $builder = new StorylineQuestRecordBuilder($this->objectiveTypes);
+    $builder = new StorylineQuestRecordBuilder($this->objectiveTypes, $this->dependencyProjection());
     $rows_by_task = StorylineQuestRecordBuilder::rowsByTask((array) ($payload['process_flow']['objectives'] ?? []));
     $receipts = [];
     foreach (array_values(array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array')) as $task) {
