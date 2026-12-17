@@ -2392,6 +2392,178 @@ class QuestGeneratorServiceTest extends UnitTestCase {
   }
 
   /**
+   * Verifies the player journal matches authored chapter/scene order and only
+   * exposes quests in the current or unlocked scenes as scenes activate.
+   */
+  public function testBuildQuestManagementTreePreservesAuthoredSceneOrderAndVisibilityAcrossActivation(): void {
+    $logger = $this->createMock(LoggerInterface::class);
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($logger);
+
+    $state_validation = $this->createMock(StateValidationService::class);
+    $state_validation->method('validateQuestSummary')->willReturn([
+      'valid' => TRUE,
+      'errors' => [],
+    ]);
+
+    $service = new class(
+      $this->createMock(Connection::class),
+      $logger_factory,
+      $this->createMock(NumberGenerationService::class),
+      $state_validation
+    ) extends QuestGeneratorService {
+      public array $storyline_row = [];
+
+      protected function loadCampaignStorylineRows(int $campaign_id): array {
+        return [$this->storyline_row];
+      }
+
+      protected function loadCampaignStorylineContactItems(int $campaign_id): array {
+        return [[
+          'storyline_id' => 'harbor-vault',
+          'quest_giver' => [
+            'entity_id' => 'harbor-master',
+            'display_name' => 'Harbor Master',
+          ],
+          'lead_location' => [
+            'id' => 'harbor_gate',
+            'label' => 'Harbor Gate',
+          ],
+        ]];
+      }
+    };
+
+    $service->storyline_row = [
+      'storyline_id' => 'harbor-vault',
+      'template_id' => 'harbor-vault',
+      'name' => 'Harbor Vault',
+      'status' => 'active',
+      'priority' => 100,
+      'current_chapter_id' => 'chapter-harbor',
+      'current_scene_id' => 'scene-dock',
+      'storyline_data' => [
+        'storyline_type' => 'questline',
+        'metadata' => ['goal' => 'Recover the harbor vault key.'],
+        'unlocked_chapter_ids' => ['chapter-harbor'],
+        'unlocked_scene_ids' => ['scene-dock'],
+        'chapters' => [[
+          'chapter_id' => 'chapter-harbor',
+          'name' => 'The Harbor',
+          'summary' => 'Search the docks and market.',
+          'scenes' => [[
+            'scene_id' => 'scene-dock',
+            'name' => 'The Docks',
+            'summary' => 'Question the dockworkers.',
+            'gates' => [['trigger_type' => 'storyline_entry', 'progression_gate' => 'Begin the storyline']],
+          ], [
+            'scene_id' => 'scene-market',
+            'name' => 'The Market',
+            'summary' => 'Track the key seller.',
+            'gates' => [['trigger_type' => 'previous_scene_complete', 'progression_gate' => 'Complete the previous scene']],
+          ]],
+        ], [
+          'chapter_id' => 'chapter-vault',
+          'name' => 'The Vault',
+          'summary' => 'Open the buried vault.',
+          'scenes' => [[
+            'scene_id' => 'scene-vault',
+            'name' => 'The Vault',
+            'summary' => 'Enter the vault.',
+            'gates' => [['trigger_type' => 'previous_scene_complete', 'progression_gate' => 'Complete the previous scene']],
+          ]],
+        ]],
+        'linked_quests' => [
+          'q-dock' => ['quest_id' => 'q-dock', 'chapter_id' => 'chapter-harbor', 'scene_id' => 'scene-dock', 'status' => 'active'],
+          'q-market' => ['quest_id' => 'q-market', 'chapter_id' => 'chapter-harbor', 'scene_id' => 'scene-market', 'status' => 'available'],
+          'q-vault' => ['quest_id' => 'q-vault', 'chapter_id' => 'chapter-vault', 'scene_id' => 'scene-vault', 'status' => 'available'],
+        ],
+        'questline' => [
+          'primary_quest_id' => 'q-dock',
+          'ordered_quest_ids' => ['q-dock', 'q-market', 'q-vault'],
+          'quest_nodes' => [[
+            'quest_id' => 'q-dock',
+            'chapter_id' => 'chapter-harbor',
+            'scene_id' => 'scene-dock',
+            'status' => 'active',
+            'unlocks_after' => [],
+          ], [
+            'quest_id' => 'q-market',
+            'chapter_id' => 'chapter-harbor',
+            'scene_id' => 'scene-market',
+            'status' => 'available',
+            'unlocks_after' => ['q-dock'],
+          ], [
+            'quest_id' => 'q-vault',
+            'chapter_id' => 'chapter-vault',
+            'scene_id' => 'scene-vault',
+            'status' => 'available',
+            'unlocks_after' => ['q-market'],
+          ]],
+        ],
+        'asset_references' => [],
+        'contacts' => [],
+      ],
+    ];
+
+    $quest_entry = static function (string $key, string $runtime_id, string $name, string $chapter_id, string $scene_id, string $status): array {
+      return [
+        'quest_id' => $runtime_id,
+        'quest_key' => $key,
+        'source_template_id' => $key,
+        'quest_name' => $name,
+        'title' => $name,
+        'status' => $status,
+        'current_phase' => 1,
+        'generated_objectives' => [],
+        'objective_states' => [],
+        'generated_rewards' => [],
+        'quest_data' => [],
+        'location_id' => 'harbor_gate',
+        'storyline' => [
+          'storyline_id' => 'harbor-vault',
+          'chapter_id' => $chapter_id,
+          'scene_id' => $scene_id,
+        ],
+      ];
+    };
+
+    $before = $service->buildQuestManagementTree(
+      70,
+      [$quest_entry('q-dock', 'q-dock_70_1', 'Secure the Docks', 'chapter-harbor', 'scene-dock', 'active')],
+      [],
+      'harbor_gate'
+    );
+
+    $storyline = $before[0]['storylines'][0] ?? [];
+    $this->assertSame(['The Harbor', 'The Vault'], array_column($storyline['chapters'], 'name'));
+    $this->assertSame(['The Docks', 'The Market'], array_column($storyline['chapters'][0]['scenes'], 'name'));
+    $this->assertSame(['The Vault'], array_column($storyline['chapters'][1]['scenes'], 'name'));
+    $this->assertSame(['Secure the Docks'], array_column($storyline['quests'], 'quest_name'));
+    $this->assertSame('The Docks', $storyline['quests'][0]['location']['label'] ?? NULL);
+
+    $service->storyline_row['current_scene_id'] = 'scene-market';
+    $service->storyline_row['storyline_data']['unlocked_scene_ids'] = ['scene-dock', 'scene-market'];
+    $service->storyline_row['storyline_data']['linked_quests']['q-dock']['status'] = 'completed';
+    $service->storyline_row['storyline_data']['linked_quests']['q-market']['status'] = 'active';
+    $service->storyline_row['storyline_data']['questline']['quest_nodes'][0]['status'] = 'completed';
+    $service->storyline_row['storyline_data']['questline']['quest_nodes'][1]['status'] = 'active';
+
+    $after = $service->buildQuestManagementTree(
+      70,
+      [$quest_entry('q-market', 'q-market_70_2', 'Track the Key Seller', 'chapter-harbor', 'scene-market', 'active')],
+      [],
+      'harbor_gate'
+    );
+
+    $storyline_after = $after[0]['storylines'][0] ?? [];
+    $this->assertSame(['The Harbor', 'The Vault'], array_column($storyline_after['chapters'], 'name'));
+    $this->assertSame(['The Docks', 'The Market'], array_column($storyline_after['chapters'][0]['scenes'], 'name'));
+    $this->assertSame(['The Docks', 'Track the Key Seller'], array_column($storyline_after['quests'], 'quest_name'));
+    $this->assertSame('The Market', $storyline_after['quests'][1]['location']['label'] ?? NULL);
+    $this->assertNotContains('Enter the Vault', array_column($storyline_after['quests'], 'quest_name'));
+  }
+
+  /**
    * Verifies placeholder quest objectives include explicit dependency lists.
    */
   public function testBuildStorylineQuestPlaceholderEntryIncludesDependsOnField(): void {

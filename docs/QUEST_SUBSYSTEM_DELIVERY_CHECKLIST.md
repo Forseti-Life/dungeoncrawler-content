@@ -259,11 +259,30 @@ write is needed to qualify these fixtures.
   place. Migration trigger defaults follow the recommended D5 pair
   (`storyline_entry`/`previous_scene_complete`) with condition-mismatch
   warnings; Q15 trigger exposure still awaits formal D5 approval.
-- [ ] **Q15** Each exposed scene gate has an executable event path and tested
+- [x] **Q15** Each exposed scene gate has an executable event path and tested
   replay behavior. Cover reveal reachability, completion branches, and
-  dead ends using existing graph contracts.
-- [ ] **Q16** Deliver minimal chapter/scene controls and check player journal
+  dead ends using existing graph contracts. Evidence:
+  `StorylineSceneTriggerRuntimeTest` plus `StorylineQuestGateTest` 15/15
+  (63 assertions) cover activation before/after trigger, replay safety,
+  completion only when no eligible open nodes remain, unreachable second
+  entry, entry-trigger validation, unknown branch targets, hidden-approach
+  reachability, and draft metadata projection with legacy fallback. Authored
+  gates accept only the recommended D5 pair (`storyline_entry`,
+  `previous_scene_complete`) with deterministic gate display text; graph
+  checks cover reveal reachability, completion branches, and dead ends.
+  Scope note: legacy direct-advance and initial-state paths keep their
+  direct chapter/scene writes; trigger evaluation runs on synchronized quest
+  progression. Formal D5 approval of the pair is still recorded as pending.
+- [x] **Q16** Deliver minimal chapter/scene controls and check player journal
   titles, order, and visibility before and after each supported activation.
+  Evidence: `storyline_scene_controls_contract_test.js` 36/36 assertions;
+  `storyline_chapter_scene_contract_test.js` 22/22 with builder library
+  version bumped to `20261217-quest-model-q16-1`; new player journal
+  projection test
+  `QuestGeneratorServiceTest::testBuildQuestManagementTreePreservesAuthoredSceneOrderAndVisibilityAcrossActivation`
+  (10 assertions) confirms chapters/scenes keep authored titles and order
+  and only the current/unlocked scene quests are visible before and after
+  activation.
 
 ### Q4 — Builder parity, cutover, and handoff
 
@@ -333,3 +352,5 @@ Format: `Date | IDs | State | Owner | Evidence/result | Blocker or next action`
 - `2026-12-17 | Q13 | Complete | Master | Added stateless `QuestStructureValidatorService` (editing/publication profiles, bindings bound to catalog set versions + linked source versions + draft revision/hash, playable-task completeness), wired scoped validation refresh into `StorylineAuthoringDraftService::persistedDraftStatus()` so unchanged-scope reads reuse stored findings while stale bindings/hierarchy refresh and refresh failures surface visible errors without stale findings, and made accepted warnings visible/reopenable via `EditorWarningReview` and builder UI (library `20261215-single-active-draft-1` UI slice `218fa1e6e43`). Runtime update/change/read flows stay validator-free (writes trusted); validator is for editing and storyline build/generation testing only. Evidence: `QuestStructureValidatorServiceTest` 26 tests, `StorylineValidationScopeRefreshTest` 7 tests (including catalog set version 2.4.0→2.5.0 and linked source 1.0.0→2.0.0 changes at unchanged revision, refresh failure, accepted warnings, rocks/incomplete playability), `EditorWarningReviewTest`, `StorylineWarningReviewToolTest`, `StorylineDraftIdIntegrityTest` — combined 77 tests/533 assertions OK; `storyline_validation_scope_contract_test.js` 14/14 PASS; `StorylineDraftPatchTest` unchanged baseline 113 tests/10 errors/4 failures. | Q13 checked; progress 9/19 (47%).`
 - `2026-12-17 | Q17 | Complete | Master + Slave-Q17 | Made `ObjectiveTypeService` the catalog-derived authority for authoring slugs (active, non-`all_children`), deprecated types, interaction types, supports-children, strict/anchored actor target types, completion kinds, and handler map; `CanonicalCatalogService` now supports exact historical `setVersion`/`entriesForVersion` reads (`canonical_catalog_set_version_missing:<set>:<ver>`); stale catalog provenance reports `remapped => FALSE`. Migrated schema/validator (`StorylineQuestRecordBuilder`), generation, storyline manager, explorer controller, and GM authoring contract tool to derive options from the service (fallback constants only when service is null in unit construction) and expose `objective_type_options`/`authoring_allowed`/`deprecated`/`handlers`/`completion_kinds`/`catalog`. Evidence: `ObjectiveTypeAuthorityParityTest` + `ObjectiveTypeConsumerParityTest` 7 tests/63 assertions OK; `storyline_catalog_parity_contract_test.js` 28/28 PASS. D4 remains open for any future quest-type label slice; no quest-type labels were added here. | Q17 checked; progress 10/19 (53%).`
 - `2026-12-17 | Q14 | Complete | Master + Slave-Q17 | Added explicit `process_flow.chapters[]`/`scenes[]` schema and idempotent legacy `journal_entries` migration with ambiguity/new conflict findings; consolidated projection in `buildChaptersFromDraft()` with no positional scene fallback and explicit task↔scene binding enforcement (missing/unknown bindings throw); migrated runtime consumers (builder hydration/write, controller, review page, GM tools/work service, dependency and ID-integrity services, world management) with legacy fallback only; proved reorder safety. Evidence: `StorylineChapterSceneMigrationTest` 10 tests/52 assertions OK; `StorylineChapterSceneProjectionTest` 9 tests/40 assertions OK; all 10 `storyline_*_contract_test.js` suites pass; consumer PHPUnit suites (Migration 9/58, Projection 9/40, ValidationScope 7/59, QuestModelMigration 9/58, DraftIdIntegrity 32/265, QuestMetadataPublication 5/34, GmWorkService 28/128, DependencyProjection 7/112, PublicationIdentity 4/26) pass; `StorylineDraftPatchTest` 113 tests with pre-existing 10 errors/4 failures/2 warnings. `journal_entries` remains only as legacy fallback, validator mirror, and schema legacy property. Trigger defaults follow the recommended D5 pair pending formal Board D5 approval. | Q14 checked; progress 11/19 (58%); Q15 remains blocked on D5 for trigger exposure.`
+- `2026-12-17 | Q15 | Complete | Master + Slave-Q14-backend | Exposed only D5-qualified scene triggers (`storyline_entry`, `previous_scene_complete`) with deterministic `gates[].progression_gate` display text and legacy trigger fallback in analysis metadata; added runtime trigger gating during storyline synchronization with replay-safe unlock/progression and guarded completion, plus graph validation for unreachable scenes, dead ends, entry-trigger misuse, hidden-approach reachability, and unknown branch targets. Evidence: `StorylineSceneTriggerRuntimeTest` + `StorylineQuestGateTest` 15 tests/63 assertions OK. | Q15 checked assuming recommended D5 pair; direct legacy advance/initial-state paths remain outside sync gating; progress 12/19 (63%).`
+- `2026-12-17 | Q16 | Complete | Master + Slave-Q17-parity | Delivered chapter/scene manager (Add/Rename/Reorder/Delete with blocked-delete reassign), scene cards with completeness, collapsible annotations, hosted task links, typed trigger select, condition picker, room bindings, chapter-grouped task scene select, Create scene here, and `journal_entries` hydration fallback writing `chapters`/`scenes`. Bumped `gm-storyline-builder` library version to `20261217-quest-model-q16-1`. Verified player journal projection preserves authored chapter/scene titles and order and exposes only current/unlocked scene quests before/after activation. Evidence: `storyline_scene_controls_contract_test.js` 36/36 PASS; `storyline_chapter_scene_contract_test.js` 22/22 PASS; `QuestGeneratorServiceTest::testBuildQuestManagementTreePreservesAuthoredSceneOrderAndVisibilityAcrossActivation` 1 test/10 assertions OK. | Q16 checked; progress 13/19 (68%); next Q10, then Q18/Q19.`
