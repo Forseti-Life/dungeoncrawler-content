@@ -1,8 +1,8 @@
 # DungeonCrawler quest subsystem: review and delivery checklist
 
 **Disposition:** Keep the architectural direction; revise the delivery plan
-before approving implementation. **Delivery progress: 18/19 core items
-verified (95%).** This review is complete; no application or live data changes
+before approving implementation. **Delivery progress: 19/19 core items
+verified (100%).** This review is complete; no application or live data changes
 were made.
 
 The [design and evidence appendix](QUEST_SUBSYSTEM_DESIGN_AND_PLAN.md) explains
@@ -310,9 +310,25 @@ write is needed to qualify these fixtures.
   projection, structure validation, draft validation, publication, repeat
   create/publication behavior, lifecycle activation, collectible spawn,
   journal visibility, and completion (1 test / 347 assertions OK).
-- [ ] **Q19** Inventory retired paths and confirm prior snapshots still run.
+- [x] **Q19** Inventory retired paths and confirm prior snapshots still run.
   **Rollback rehearsal is deferred and not required in the current scope.**
-  Record acceptance evidence and handoff for review.
+  Record acceptance evidence and handoff for review. Evidence: retirement
+  inventory (retired writer/reader/helper, removal gate, active replacement,
+  and no-competing-path proof) is in
+  `docs/QUEST_SUBSYSTEM_DESIGN_AND_PLAN.md` Appendix B. Snapshot compatibility
+  confirmed on 2026-12-18 with `StorylineQuestModelMigrationTest` (9/58),
+  `StorylineChapterSceneMigrationTest` (10/52), `CanonicalCatalogServiceTest`
+  (7/58), `ObjectiveTypeAuthorityParityTest` (4/9),
+  `ObjectiveTypeConsumerParityTest` (3/54), `ObjectiveTypeServiceTest` (13/38),
+  `ObjectiveContractAuditTest` (4/243), `QuestGoalBridgeParityTest` (10/66),
+  `StorylineQuestRecordBuilderTest` (78/334), and focused
+  `StorylineDraftPatchTest` publication receipt/rollback tests (4/34) all OK.
+  Pre-existing baseline gaps (stale unversioned dependency fixtures in
+  `StorylinePublicationStorageTest`, full `StorylineDraftPatchTest` errors,
+  `QuestStateServiceTest`, `StorylineQuestLifecycleServiceTest`,
+  `QuestGeneratorServiceTest`, and one JS goal-bridge assertion) are recorded in
+  Appendix B and were not introduced or changed by Q19. Handoff recorded;
+  rollback rehearsal deferred per Board revision.
 
 ## Additional opportunities (not a delivery commitment)
 
@@ -382,3 +398,4 @@ Format: `Date | IDs | State | Owner | Evidence/result | Blocker or next action`
 - `2026-12-17 | Q19 scope | Revised | Board | Rollback functionality/rehearsal is not required at this time; Q19 now focuses on retired-path inventory, snapshot compatibility confirmation, and handoff evidence. | Continue remaining Q18/Q19 deliverables under current scope.`
 - `2026-12-18 | Q08 | Complete | Master + Slave-1 + Slave-2 | Delivered approved composite objective support through existing authorities only: catalog active composite with recursive validation, inline nested `children` in draft schema/builder/structure validator, nested objective ID allocation and cross-row ownership checks, builder UI recursive validity, and composite source pin replay. Evidence: `CompositeObjectiveContractTest` 4/49 OK; Q08 focused suites 128 tests/663 assertions OK; composite patch/manager tests 5/5 OK; `QuestMetadataPublicationTest` 5/34 OK; `storyline_catalog_parity_contract_test.js` 28/28 and `storyline_quest_model_contract_test.js` 13/13 PASS; `node --check js/gm-storyline-builder.js` OK. | Q08 checked; progress 17/19 (89%).`
 - `2026-12-18 | Q18 | Complete | Master | Added isolated end-to-end `QuestRocksFlowAcceptanceTest` for the immutable Rocks-shaped fixture using throwaway SQLite databases only (no live draft or DB mutation). Pins dependency projection states, structure-validator findings, real `validateDraft` stage scope/findings/playability, publication receipt and repeat-create `definition_exists` behavior, idempotent publication replay, raw canonical quest row, lifecycle offer/start, collectible spawn at `scene-collect-rocks`, registry row, player journal pre/post visibility, and completion tree against the same underlying facts. Evidence: `vendor/bin/phpunit tests/src/Unit/Service/QuestRocksFlowAcceptanceTest.php` OK (1 test, 347 assertions). | Q18 checked; progress 18/19 (95%); remaining Q19.`
+- `2026-12-18 | Q19 | Complete | Master + Research | Inventoried retired quest-subsystem writers/readers/helpers with removal gates, active replacements, and no-competing-path evidence in design Appendix B: legacy objective-options file read and empty-registry fallback replaced by canonical catalog authority with pinned source replay; legacy quest-model and journal fields are migration/read-only compatibility with no active competing writers; gold regex removed from publish; reserved task id `available`→`task-available`; `open_resolution` unexposed; Q07 authored unlocks preserved. Confirmed prior snapshots/pins remain immutable/loadable and published data is not rewritten. Evidence: migration/parity/snapshot suites green (StorylineQuestModelMigrationTest 9/58, StorylineChapterSceneMigrationTest 10/52, CanonicalCatalogServiceTest 7/58, ObjectiveTypeAuthorityParityTest 4/9, ObjectiveTypeConsumerParityTest 3/54, ObjectiveTypeServiceTest 13/38, ObjectiveContractAuditTest 4/243, QuestGoalBridgeParityTest 10/66, StorylineQuestRecordBuilderTest 78/334, focused StorylineDraftPatchTest 4/34). Pre-existing baseline failures noted (stale unversioned dependency fixtures in StorylinePublicationStorageTest, full StorylineDraftPatchTest, QuestStateServiceTest, StorylineQuestLifecycleServiceTest, QuestGeneratorServiceTest, one JS goal-bridge assertion). Rollback rehearsal deferred by Board 2026-12-17 revision. | Q19 checked; plan progress 19/19 (100%).`

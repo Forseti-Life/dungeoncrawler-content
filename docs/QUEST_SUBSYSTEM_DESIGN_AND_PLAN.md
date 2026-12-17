@@ -1719,3 +1719,78 @@ by rewriting published rows, changing pins, or keeping a second active writer.
 9. **Task/item `quest_id`/`scene_id` coupling** — scene `quest_ids` derived from item specs with `quest_id` + `scene_id` (`buildTemplateDefinitionFromDraftPayload`) means renaming a task desynchronizes item-derived scene links.
 10. **Stage score vs publishability** — the recorded Rocks snapshot had completed authoring stages but failed publication. Reuse scoped findings without conflating task playability, district receipts, and storyline readiness.
 11. **No canonical row for Rocks at the time of the trace** — use a Rocks-shaped isolated first-publication fixture in Q0 rather than publishing the live draft to discover pipeline failures.
+
+## Appendix B — Q19 retirement inventory and snapshot compatibility
+
+Completed 2026-12-18 under the Board-revised Q19 scope (rollback
+functionality/rehearsal explicitly deferred). The inventory below records each
+retired quest-subsystem path, the gate that removed it, its active replacement,
+and the evidence that no competing active writer remains. Deliberate read-only
+legacy fallbacks are marked and listed in the handoff caveat.
+
+| Retired path | Kind | Gate / removal mechanism | Active replacement | Evidence no competing active path remains |
+|---|---|---|---|---|
+| Direct read of `config/objective_type_options.json` in `ObjectiveTypeService` | Reader | Q05/Q17: authoring reads now use the canonical catalog; repository grep for `objective_type_options.json` finds no runtime reader/writer | `ObjectiveTypeService::loadObjectiveTypeRegistry()` reads `CanonicalCatalogService` set `objective_types`; missing catalog throws `objective_type_canonical_catalog_missing` | `ObjectiveTypeAuthorityParityTest` (missing-catalog hard fail and captured-pin replay), `ObjectiveTypeConsumerParityTest`; legacy file remains only as an explicit parity fixture |
+| Empty-registry fallback in `ObjectiveTypeService` | Reader/helper | Q17: catalog authority only; historical reads require an explicit set version via `CanonicalCatalogService::setVersion()` / `entriesForVersion()` and fail with `canonical_catalog_set_version_missing` | Catalog tables + seed `config/catalog/objective_types.json`; update hook `dungeoncrawler_content_update_10290()` | `CanonicalCatalogServiceTest`, `ObjectiveTypeConsumerParityTest` |
+| Live objective-type inference `determineObjectiveType()` | Helper | Q17: no longer an authoring authority; retained only for generated-content compatibility and deterministic fallback | Catalog entries plus pinned source replay via `describeStorylineObjectiveTypeSource()` / `withStorylineObjectiveTypeSource()` | `ObjectiveTypeServiceTest`, `ObjectiveTypeAuthorityParityTest` |
+| Legacy quest-model writers of `task.goal_text`, `objective_completion_criteria`, `objective_entries` | Writer | Q06/Q12: removed from authored output; load-time migration `StorylineAuthoringDraftService::migrateQuestModelPayload()` rewrites keys to the unified model, stamps `journal-model-v1`, and rejects conflicting dual shapes | Unified `task.goal`, `task.approaches`, `branch_choices`, `objectives`; builder stages `goal_text` only as row input and emits `task.goal` | `StorylineQuestModelMigrationTest` (fixture migration, idempotency, reserved-id rewrite, conflict rejection), `QuestRocksFlowAcceptanceTest`; schema retains only a compatibility alias for legacy drafts |
+| Legacy goal/way read fallbacks (`goal_text`, `ground_text`, `objective_completion_criteria`) | Reader/helper (compatibility) | Read-only compatibility during migration; no active writer remains. Locations include `StorylineAuthoringDraftService`, `StorylineManagerService`, `QuestStructureValidatorService`, `QuestDependencyProjectionService`, `ObjectVersionComparisonService`, and `StorylineDraftIdIntegrityService` | Canonical unified model and immutable `StorylinePublicationStorage` snapshots | Migration idempotency and conflict tests prove migration owns conversion; no active writer of these fields found by call-site review |
+| `journal_entries` as authored/edit source | Reader fallback | Q14: read-only migration fallback via `StorylineAuthoringDraftService::migrateChapterScenePayload()`; single publisher `buildChaptersFromDraft()`; validator projection uses explicit chapter/scene rows when present | Explicit `process_flow.chapters` / `process_flow.scenes` | `StorylineChapterSceneMigrationTest` (legacy migration, idempotency, conflict findings); no positional fallback in the publish path |
+| Player-choice bridge overwriting authored unlocks | Writer | Q07 complete: authored `unlocks_to` preserved; publish bridge derives runtime shape without replacing authored unlocks | `QuestGoalContract` runtime bridge (retained `goal.goal_text` is intentional published runtime shape, not a retired authoring path) | `QuestGoalBridgeParityTest`, `storyline_quest_goal_bridge_contract_test.js` |
+| Gold-text regex extraction during publish | Helper/writer | Q11: removed from the publish path; rewards come from authored `quest_defaults.rewards` (`gold` default `0`, `xp` default `60`); no gold regex remains in quest services | Authored `quest_metadata` / `quest_defaults`; GM-only `gm_notes` column via update `dungeoncrawler_content_update_10292()` | Q11 checklist evidence, `StorylineQuestRecordBuilderTest` (seeded defaults and `quest_metadata_default_used`) |
+| Reserved task identifier `available` | Data/ID path | Q12: `migrateReservedTaskIdentifier()` rewrites `available` → `task-available` in task IDs, unlocks, objectives, choices, effects, and item specs; reserved ID seed update `dungeoncrawler_content_update_10291()` | Catalog set `reserved_ids` and scoped task IDs | `StorylineQuestModelMigrationTest::testReservedLegacyTaskIdentifierRewritesEveryReference()` |
+| `open_resolution` authoring exposure | Unsupported option | Unexposed from builder task staging; retained only in contract checks | Explicit approaches only | `storyline_quest_model_contract_test.js` asserts absence from builder authoring surface |
+
+### Snapshot compatibility confirmation
+
+`dc_canonical_storyline_versions` snapshots are immutable. The load path
+(`StorylinePublicationStorage::load()`, `loadVersion()`,
+`loadLatestPublished()`, and `assertValidMetadata()`) validates identity,
+metadata, version, and sha256 without rewriting stored `template_data`; legacy
+unversioned rows are ignored for latest-version resolution. Recorded runs on
+2026-12-18:
+
+- `StorylineQuestModelMigrationTest` — 9 tests / 58 assertions OK.
+- `StorylineChapterSceneMigrationTest` — 10 tests / 52 assertions OK.
+- `CanonicalCatalogServiceTest` — 7 tests / 58 assertions OK.
+- `ObjectiveTypeAuthorityParityTest` — 4 tests / 9 assertions OK.
+- `ObjectiveTypeConsumerParityTest` — 3 tests / 54 assertions OK.
+- `ObjectiveTypeServiceTest` — 13 tests / 38 assertions OK.
+- `ObjectiveContractAuditTest` — 4 tests / 243 assertions OK.
+- `QuestGoalBridgeParityTest` — 10 tests / 66 assertions OK.
+- `StorylineQuestRecordBuilderTest` — 78 tests / 334 assertions OK.
+- `StorylineDraftPatchTest` focused publication receipt/rollback tests — 4
+  tests / 34 assertions OK (legacy receipt replay, incomplete-receipt rollback,
+  standalone quest publish rollback, real transactional source capture).
+- `storyline_quest_model_contract_test.js` — PASS. The sibling
+  `storyline_quest_goal_bridge_contract_test.js` retains one pre-existing
+  failing assertion (flat objective `task_id` ownership); unrelated to Q19.
+
+Pre-existing snapshot-suite caveat: `StorylinePublicationStorageTest` reports
+61 passing of 69 tests with 2 errors and 6 failures, all in dependency-graph
+cases that publish unversioned fixtures and expect `loadLatestPublished()` to
+resolve them. Those expectations conflict with the deliberate behavior that
+`loadLatestPublished()` ignores legacy unversioned rows (introduced in commit
+`fa7326f0fa4`). The snapshot load/immutability/versioned-pin tests pass; the
+stale dependency fixtures are recorded here as a pre-existing baseline gap and
+were not changed under Q19's documentation scope. Likewise, the baseline
+failures recorded in the checklist for `QuestStateServiceTest`,
+`StorylineQuestLifecycleServiceTest`, `QuestGeneratorServiceTest`, and the
+full `StorylineDraftPatchTest` suite predate Q19 and remain outside this gate.
+
+### Q19 handoff
+
+- Scope: retired-path inventory complete; prior publication snapshots/pins
+  remain immutable and loadable; rollback rehearsal deferred per the Board's
+  2026-12-17 scope revision.
+- Deliberate compatibility follow-up (optional, post-migration only): read-only
+  legacy fallbacks in `StorylineManagerService`,
+  `QuestStructureValidatorService`, `QuestDependencyProjectionService`,
+  `ObjectVersionComparisonService`, and `StorylineDraftIdIntegrityService` are
+  retained for migration/validation compatibility. They are not competing
+  active writers. Remove only if the Board later approves a cleanup pass.
+- `QuestGoalContract` / `QuestTrackerService` `goal.goal_text` is the retained
+  runtime bridge from Q07, not a retired authoring path.
+- Review evidence: this appendix plus
+  `docs/QUEST_SUBSYSTEM_DELIVERY_CHECKLIST.md` Q19 row, evidence log, and Q18
+  acceptance test.
