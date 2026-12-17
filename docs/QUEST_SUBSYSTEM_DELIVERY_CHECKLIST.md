@@ -1,8 +1,8 @@
 # DungeonCrawler quest subsystem: review and delivery checklist
 
 **Disposition:** Keep the architectural direction; revise the delivery plan
-before approving implementation. **Delivery progress: 5/19 core items
-verified (26%).** This review is complete; no application or live data changes
+before approving implementation. **Delivery progress: 6/19 core items
+verified (32%).** This review is complete; no application or live data changes
 were made.
 
 The [design and evidence appendix](QUEST_SUBSYSTEM_DESIGN_AND_PLAN.md) explains
@@ -215,9 +215,16 @@ write is needed to qualify these fixtures.
 
 ### Q2 — Dependencies, metadata, and readiness
 
-- [ ] **Q09** Build one typed dependency projection for objectives,
+- [x] **Q09** Build one typed dependency projection for objectives,
   prerequisites, rewards, scenes, and effects; distinguish missing definition,
   draft spec, canonical realization, and required runtime instances.
+  Evidence: `QuestDependencyProjectionService` projects `requirements`,
+  `item_dependencies`, and `findings` with distinct missing/draft-spec/
+  canonical/required-instance states; wired into `draftHierarchyStatus()`,
+  builder call sites, and `StorylineQuestRecordBuilder`. Exit audit found no
+  remaining ad hoc projection caller; `unlocks_after` predecessor derivation
+  is Q07 questline-graph authoring. `QuestDependencyProjectionServiceTest`
+  7/7 and `StorylineQuestRecordBuilderTest` 68/68 (77 tests, 321 assertions).
 - [ ] **Q10** Verify seven interchangeable rocks and seven distinct rocks as
   different fixtures, including pickup and exact completion. Cover exclusive
   vs simultaneous demand, nested collects, hidden routes, canonical identity,
@@ -304,4 +311,5 @@ Format: `Date | IDs | State | Owner | Evidence/result | Blocker or next action`
 - `2026-12-17 | Q07 | Partial | Copilot + Slave-1 | Reconciled design doc to journal-model-v1 and added §10.2 warning rows; registered choice_trigger_source_missing and choice_clone_signature_risk in troubleshooting config (StorylineValidationTroubleshootingGuideTest 13 tests/54 assertions, 1 pre-existing unrelated failure). Retirement check: builder JS is sole writer of task.goal/approaches and branch_choices with approach links; legacy goal_text/ways paths remain only in migration/read-model helpers. | Q07 stays open pending loading-browser test repair and Board decision D5 (GM-only resolution is schema-reserved but not exposed).`
 - `2026-12-17 | Q07 | Implemented pending D5 | Master + Slave-1 | Repaired loading-browser drift (stale district/item links, world editor flow, hidden inputs) and restored production regression from d7b741d7c5a: `find('storyline-controls').hidden = false;` at js/world-management.js:730, world-management library bumped to 20261217-quest-model-q07-1. Aligned troubleshooting key rename (`approach_rewards_invalid`, `storyline_quest_goal_invalid.fields`). Evidence: QuestGoalBridgeParityTest 10/10, StorylineDraftPatchTest choice findings 4/4, StorylineValidationTroubleshootingGuideTest 22/23 (1 pre-existing failure), JS: quest_model 13/13, goal_bridge 12/12, process_menu 10/10, object_headline 5/5, loading-browser PASS. | Q07 unchecked only for Board decision D5; implementation otherwise complete.`
 - `2026-12-17 | Q12 | In progress | Master | Added reserved_ids catalog seed (20 words, reserved-ids-v1) + update 10291 and StorylineDraftIdIntegrityService (format/reserved/tombstone/duplicate/orphan checks, referrer scan, atomic rename rewrite for process_flow + objects incl. list and typed target/subject references). Evidence: CanonicalCatalogServiceTest reserved seed 1 test/25 assertions; StorylineDraftIdIntegrityTest 10 tests/37 assertions. | Remaining: wiring into validateDraft (edit warning, publication block), rename/unlink endpoints + routes, builder UI, migration helper for available→task-available, Q12 audit test.`
+- `2026-12-17 | Q09 | Complete | Slave-2 + Master | Typed dependency projection service wired into draft hierarchy status, builder call sites, and quest record builder; missing definition vs draft spec vs canonical realization vs required runtime instances distinguished. Evidence: QuestDependencyProjectionServiceTest 7/7 + StorylineQuestRecordBuilderTest 68/68 (77 tests/321 assertions) OK. Exit audit classified `unlocks_after` graph derivation as Q07 questline authoring, not a duplicate projection, and reward normalization uses `QuestRewardContract`. | Q09 checked; progress 6/19 (32%).`
 - `2026-12-17 | Q12 | In progress | Master | Wired identifier integrity into draft validation as an editing non-blocking / publication blocking `id_integrity` stage; added rename and reference-resolution operations (Unlink and delete / Unlink and keep / Cancel) with controller routes, reserved task-id migration (`available` -> `task-available`), and extracted stage helpers. Evidence: StorylineDraftIdIntegrityTest 20 tests/133 assertions OK; StorylineAuthoringDraftControllerTest 4 tests/35 assertions OK; StorylineQuestModelMigrationTest 9 tests/58 assertions OK; StorylineDraftPatchTest route contract 1/6 OK. | Remaining: builder UI wiring + `storyline_draft_reference_repair_contract_test.js`, library version bump, Q12 audit test, and checklist closeout.`
