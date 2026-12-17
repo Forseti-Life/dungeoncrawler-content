@@ -155,6 +155,38 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
     return $payload;
   }
 
+  private function conflictPayload(): array {
+    return [
+      'metadata' => ['tombstones' => []],
+      'process_flow' => [
+        'journal_entries' => [
+          ['scene_id' => 'scene-a'],
+          ['scene_id' => 'scene-b'],
+        ],
+        'conflicts' => [
+          [
+            'conflict_id' => 'conflict-one',
+            'title' => 'The gate',
+            'introduced_scene_id' => 'scene-a',
+            'escalation_scene_ids' => 'scene-a',
+            'resolved_scene_id' => 'scene-b',
+            'resolved_scene_ids' => ['scene-a', 'scene-b'],
+            'open_thread_scene_ids' => ['scene-a'],
+            'status' => 'active',
+          ],
+          [
+            'conflict_id' => 'conflict-two',
+            'title' => 'The rift',
+            'introduced_scene_id' => 'scene-a',
+            'escalation_scene_ids' => ['scene-a', 'scene-b'],
+            'status' => 'branching',
+          ],
+        ],
+      ],
+      'objects' => [],
+    ];
+  }
+
   public function testValidDraftHasNoFindings(): void {
     $this->assertSame([], $this->service()->findings($this->payload()));
   }
@@ -208,6 +240,105 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
       '/process_flow/branch_choices/0/trigger/when/subject_id',
       '/process_flow/tasks/0/unlocks_after/1',
     ], $paths);
+  }
+
+  public function testConflictSceneReferencesAreCheckedAndListedAsReferrers(): void {
+    $service = $this->service();
+    $payload = $this->conflictPayload();
+    $this->assertSame([], $service->findings($payload));
+    $referrers_a = $service->referrers($payload, 'scene', 'scene-a');
+    sort($referrers_a);
+    $this->assertSame([
+      '/process_flow/conflicts/0/escalation_scene_ids',
+      '/process_flow/conflicts/0/introduced_scene_id',
+      '/process_flow/conflicts/0/open_thread_scene_ids/0',
+      '/process_flow/conflicts/0/resolved_scene_ids/0',
+      '/process_flow/conflicts/1/escalation_scene_ids/0',
+      '/process_flow/conflicts/1/introduced_scene_id',
+    ], $referrers_a);
+    $referrers_b = $service->referrers($payload, 'scene', 'scene-b');
+    sort($referrers_b);
+    $this->assertSame([
+      '/process_flow/conflicts/0/resolved_scene_id',
+      '/process_flow/conflicts/0/resolved_scene_ids/1',
+      '/process_flow/conflicts/1/escalation_scene_ids/1',
+    ], $referrers_b);
+
+    $payload['process_flow']['conflicts'][0]['escalation_scene_ids'] = 'scene-missing-scalar';
+    $payload['process_flow']['conflicts'][0]['resolved_scene_id'] = 'scene-missing-resolved';
+    $payload['process_flow']['conflicts'][0]['resolved_scene_ids'] = ['scene-a', 'scene-missing-list'];
+    $payload['process_flow']['conflicts'][0]['open_thread_scene_ids'] = ['scene-missing-open'];
+    $payload['process_flow']['conflicts'][1]['introduced_scene_id'] = 'scene-missing-intro';
+    $payload['process_flow']['conflicts'][1]['escalation_scene_ids'] = ['scene-a', 'scene-missing-array'];
+    $orphans = [];
+    foreach ($service->findings($payload) as $finding) {
+      if ($finding['code'] === 'orphan_reference' && $finding['entity_type'] === 'scene') {
+        $orphans[$finding['entity_id']][] = $finding['path'];
+      }
+    }
+    foreach ($orphans as &$paths) {
+      sort($paths);
+    }
+    unset($paths);
+    ksort($orphans);
+    $this->assertSame([
+      'scene-missing-array' => ['/process_flow/conflicts/1/escalation_scene_ids/1'],
+      'scene-missing-intro' => ['/process_flow/conflicts/1/introduced_scene_id'],
+      'scene-missing-list' => ['/process_flow/conflicts/0/resolved_scene_ids/1'],
+      'scene-missing-open' => ['/process_flow/conflicts/0/open_thread_scene_ids/0'],
+      'scene-missing-resolved' => ['/process_flow/conflicts/0/resolved_scene_id'],
+      'scene-missing-scalar' => ['/process_flow/conflicts/0/escalation_scene_ids'],
+    ], $orphans);
+  }
+
+  public function testRenameSceneRewritesConflictReferences(): void {
+    $service = $this->service();
+    $result = $service->renameReferences($this->conflictPayload(), 'scene', 'scene-a', 'scene-c');
+    $this->assertSame(6, $result['referrers']);
+    $this->assertSame(7, $result['references_rewritten']);
+    $payload = $result['payload'];
+    $this->assertSame('scene-c', $payload['process_flow']['journal_entries'][0]['scene_id']);
+    $this->assertSame('scene-b', $payload['process_flow']['journal_entries'][1]['scene_id']);
+    $this->assertSame('scene-c', $payload['process_flow']['conflicts'][0]['introduced_scene_id']);
+    $this->assertSame('scene-c', $payload['process_flow']['conflicts'][0]['escalation_scene_ids']);
+    $this->assertSame(['scene-c', 'scene-b'], $payload['process_flow']['conflicts'][0]['resolved_scene_ids']);
+    $this->assertSame(['scene-c'], $payload['process_flow']['conflicts'][0]['open_thread_scene_ids']);
+    $this->assertSame('scene-b', $payload['process_flow']['conflicts'][0]['resolved_scene_id']);
+    $this->assertSame('scene-c', $payload['process_flow']['conflicts'][1]['introduced_scene_id']);
+    $this->assertSame(['scene-c', 'scene-b'], $payload['process_flow']['conflicts'][1]['escalation_scene_ids']);
+    $this->assertSame([], $service->findings($payload));
+  }
+
+  public function testRemovingSceneClearsConflictReferences(): void {
+    $service = $this->service();
+    $kept = $service->removeReferences($this->conflictPayload(), 'scene', 'scene-a');
+    $this->assertTrue($service->identityExists($kept, 'scene', 'scene-a'));
+    $this->assertSame([], $service->referrers($kept, 'scene', 'scene-a'));
+    $this->assertSame('', $kept['process_flow']['conflicts'][0]['introduced_scene_id']);
+    $this->assertSame('', $kept['process_flow']['conflicts'][0]['escalation_scene_ids']);
+    $this->assertSame(['scene-b'], $kept['process_flow']['conflicts'][0]['resolved_scene_ids']);
+    $this->assertSame([], $kept['process_flow']['conflicts'][0]['open_thread_scene_ids']);
+    $this->assertSame(['scene-b'], $kept['process_flow']['conflicts'][1]['escalation_scene_ids']);
+    $this->assertSame([
+      '/process_flow/conflicts/0/resolved_scene_id',
+      '/process_flow/conflicts/0/resolved_scene_ids/0',
+      '/process_flow/conflicts/1/escalation_scene_ids/0',
+    ], $service->referrers($kept, 'scene', 'scene-b'));
+    foreach ($service->findings($kept) as $finding) {
+      $this->assertNotSame('orphan_reference', $finding['code']);
+    }
+
+    $deleted = $service->removeIdentity($kept, 'scene', 'scene-a');
+    $this->assertFalse($service->identityExists($deleted, 'scene', 'scene-a'));
+    $this->assertSame([], $service->referrers($deleted, 'scene', 'scene-a'));
+    $this->assertSame([
+      '/process_flow/conflicts/0/resolved_scene_id',
+      '/process_flow/conflicts/0/resolved_scene_ids/0',
+      '/process_flow/conflicts/1/escalation_scene_ids/0',
+    ], $service->referrers($deleted, 'scene', 'scene-b'));
+    foreach ($service->findings($deleted) as $finding) {
+      $this->assertNotSame('orphan_reference', $finding['code']);
+    }
   }
 
   public function testTombstonesPreventIdentifierReuse(): void {
