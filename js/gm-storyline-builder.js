@@ -572,13 +572,59 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           });
           return rows;
         };
-        const itemCreateHref = (id, name, purpose, questId, dependent) => {
+        const itemCreateContext = (dependency) => {
+          if (!dependency || typeof dependency !== 'object') {
+            return { action: null, row: null };
+          }
+          const nested = dependency.create_action && typeof dependency.create_action === 'object'
+            ? dependency.create_action
+            : null;
+          const direct = dependency.action === 'create_item' || Object.hasOwn(dependency, 'item_id')
+            ? dependency
+            : null;
+          return { action: nested || direct, row: dependency };
+        };
+        const itemHasCanonicalRealization = (row) => {
+          if (!row || typeof row !== 'object') return false;
+          const canonical = row.canonical_state;
+          if (canonical === true) return true;
+          if (canonical && typeof canonical === 'object') {
+            if (canonical.canonical_realization === true || canonical.sufficient === true
+              || canonical.canonical === true || canonical.resolved === true
+              || canonical.valid === true || canonical.missing_definition === false
+              || String(canonical.canonical_version ?? '').trim()) {
+              return true;
+            }
+          }
+          if (typeof canonical === 'string') {
+            const state = canonical.trim().toLowerCase();
+            if (['canonical_realization', 'canonical', 'sufficient', 'resolved'].includes(state)) return true;
+          }
+          if (row.canonical_realization === true || row.canonical === true
+            || row.has_canonical === true || row.canonical_valid === true
+            || row.states?.canonical_realization === true || row.states?.canonical === true
+            || String(row.canonical_version ?? '').trim()) {
+            return true;
+          }
+          if (row.canonical_item && typeof row.canonical_item === 'object'
+            && (row.canonical_item.valid === true
+              || String(row.canonical_item.item_id || row.canonical_item.definition_id || '').trim())) {
+            return true;
+          }
+          const state = String(row.state || '').trim().toLowerCase();
+          if (['canonical_realization', 'canonical', 'sufficient'].includes(state)) return true;
+          return row.draft_spec_present !== true && row.missing_definition === false;
+        };
+        const itemCreateHref = (id, name, purpose, questId, dependent, dependency) => {
           const template = String(objectEditorTemplates.itemCreate || '');
           if (!template || !id) {
             return '';
           }
           const url = new URL(template, window.location.origin);
-          const cleanPurpose = String(purpose || '').trim();
+          const { action, row } = itemCreateContext(dependency);
+          const cleanPurpose = String(purpose || '').trim()
+            || String(action?.purpose || '').trim()
+            || String(row?.purpose || '').trim();
           const fallbackName = cleanPurpose.replace(/[.\s]+$/, '').slice(0, 200);
           url.searchParams.set('item_id', String(id));
           url.searchParams.set('name', String(name || '').trim() || fallbackName || String(id));
@@ -589,11 +635,41 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           url.searchParams.set('schema_version', '1.0.0');
           const association = String(questId || '').trim();
           if (association) url.searchParams.set('quest_association', association);
+          const identity = String(action?.identity || row?.identity || '').trim();
+          if (identity) url.searchParams.set('identity', identity);
+          const demand = action?.demand ?? row?.demand;
+          if (demand !== undefined && demand !== null && String(demand).trim() !== '') {
+            url.searchParams.set('demand', String(demand));
+          }
+          const taskId = String(action?.task_id || row?.task_id || '').trim();
+          if (taskId) url.searchParams.set('task_id', taskId);
+          const objectiveId = String(action?.objective_id || row?.objective_id || '').trim();
+          if (objectiveId) url.searchParams.set('objective_id', objectiveId);
+          const referringPath = String(action?.referring_path || row?.referring_path
+            || (Array.isArray(row?.referring_paths) ? row.referring_paths[0] : '') || '').trim();
+          if (referringPath) url.searchParams.set('referring_path', referringPath);
+          const requiredByRows = Array.isArray(action?.required_by)
+            ? action.required_by
+            : (Array.isArray(row?.required_by) ? row.required_by : []);
+          const requiredBy = requiredByRows.map((entry) => {
+            if (typeof entry === 'string') return entry.trim();
+            if (!entry || typeof entry !== 'object') return '';
+            const task = String(entry.task_id || '').trim();
+            const objective = String(entry.objective_id || '').trim();
+            if (task && objective) return `${task}:${objective}`;
+            return task || objective;
+          }).filter(Boolean);
+          if (requiredBy.length) url.searchParams.set('required_by', requiredBy.join(','));
           if (draftId) {
             const builderPath = window.location.pathname.startsWith('/game-master/storyline-builder')
               ? window.location.pathname
               : '/game-master/storyline-builder';
-            url.searchParams.set('destination', `${builderPath}?draft_id=${encodeURIComponent(draftId)}`);
+            const destination = new URL(builderPath, window.location.origin);
+            destination.searchParams.set('draft_id', draftId);
+            if (objectiveId) destination.searchParams.set('objective_id', objectiveId);
+            if (taskId) destination.searchParams.set('task_id', taskId);
+            if (referringPath) destination.searchParams.set('referring_path', referringPath);
+            url.searchParams.set('destination', `${destination.pathname}${destination.search}`);
           }
           return url.toString();
         };
@@ -2794,7 +2870,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           const itemRows = hierarchyItemRows();
           const pendingItemDependency = (id) => {
             const row = itemRows.get(id);
-            if (!row) return false;
+            if (!row || itemHasCanonicalRealization(row)) return false;
+            const action = row.create_action;
+            if (action && typeof action === 'object' && String(action.action || '') === 'create_item') {
+              return true;
+            }
             return row.dependent === true || (Array.isArray(row.required_by) && row.required_by.length > 0);
           };
           const itemCreateAvailable = (id) => Boolean(objectEditorTemplates.itemCreate)
@@ -2879,31 +2959,34 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           unique.forEach((object) => {
             const item = document.createElement('li');
             if (object.kind === 'item' && (isDraftScopedObjectId(object.id) || pendingItemIds.has(object.id))) {
-              const dependency = pendingItemDependency(object.id);
-              const createHref = dependency
-                ? itemCreateHref(object.id, object.name, object.purpose, object.questId, true)
-                : '';
-              if (createHref) {
-                const create = document.createElement('a');
-                create.className = 'editor-page__linked-create';
-                create.href = createHref;
-                create.target = '_blank';
-                create.rel = 'noopener';
-                create.textContent = `Item: ${object.name || object.label} — create canonical item`;
-                create.title = `Create the canonical item ${object.id}, required by this storyline's tasks or quests. The form is prefilled from the item spec.`;
-                create.dataset.editorShortcut = `${object.kind}:${object.id}`;
-                item.appendChild(create);
+              const itemRow = itemRows.get(object.id);
+              if (!itemHasCanonicalRealization(itemRow)) {
+                const dependency = pendingItemDependency(object.id);
+                const createHref = dependency
+                  ? itemCreateHref(object.id, object.name, object.purpose, object.questId, true, itemRow)
+                  : '';
+                if (createHref) {
+                  const create = document.createElement('a');
+                  create.className = 'editor-page__linked-create';
+                  create.href = createHref;
+                  create.target = '_blank';
+                  create.rel = 'noopener';
+                  create.textContent = `Item: ${object.name || object.label} — create canonical item`;
+                  create.title = `Create the canonical item ${object.id}, required by this storyline's tasks or quests. The form is prefilled from the item spec.`;
+                  create.dataset.editorShortcut = `${object.kind}:${object.id}`;
+                  item.appendChild(create);
+                  appendStageLink(7, item);
+                  return;
+                }
+                const pending = document.createElement('span');
+                pending.className = 'editor-page__linked-pending';
+                pending.textContent = `Item: ${object.label} — pending publication`;
+                pending.title = `The canonical item for ${object.id} is created when this storyline is published. Edit its item row in the Items Framework step.`;
+                pending.dataset.editorShortcut = `${object.kind}:${object.id}`;
+                item.appendChild(pending);
                 appendStageLink(7, item);
                 return;
               }
-              const pending = document.createElement('span');
-              pending.className = 'editor-page__linked-pending';
-              pending.textContent = `Item: ${object.label} — pending publication`;
-              pending.title = `The canonical item for ${object.id} is created when this storyline is published. Edit its item row in the Items Framework step.`;
-              pending.dataset.editorShortcut = `${object.kind}:${object.id}`;
-              item.appendChild(pending);
-              appendStageLink(7, item);
-              return;
             }
             const link = document.createElement('a');
             const href = object.kind === 'dungeon'
