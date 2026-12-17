@@ -1993,6 +1993,15 @@ services:
     arguments:
       - '@dungeoncrawler_content.canonical_definitions'
 
+  dungeoncrawler_content.quest_structure_validator:
+    class: Drupal\dungeoncrawler_content\Service\QuestStructureValidatorService
+    arguments:
+      - '@dungeoncrawler_content.canonical_catalog'
+      - '@dungeoncrawler_content.objective_type'
+      - '@dungeoncrawler_content.canonical_definitions'
+      - '@dungeoncrawler_content.storyline_draft_id_integrity'
+      - '@dungeoncrawler_content.quest_dependency_projection'
+
   dungeoncrawler_content.storyline_authoring_drafts:
     class: Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService
     arguments:
@@ -2013,6 +2022,7 @@ services:
       - '@dungeoncrawler_content.object_image_validation'
       - '@dungeoncrawler_content.storyline_draft_id_integrity'
       - '@dungeoncrawler_content.quest_dependency_projection'
+      - '@dungeoncrawler_content.quest_structure_validator'
 
   dungeoncrawler_content.institution_library:
     class: Drupal\dungeoncrawler_content\Service\InstitutionLibraryService
