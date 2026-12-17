@@ -1,7 +1,7 @@
 # DungeonCrawler quest subsystem: review and delivery checklist
 
 **Disposition:** Keep the architectural direction; revise the delivery plan
-before approving implementation. **Delivery progress: 8/19 core items
+before approving implementation. **Delivery progress: 9/19 core items
 verified (47%).** This review is complete; no application or live data changes
 were made.
 
