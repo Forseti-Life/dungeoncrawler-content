@@ -139,6 +139,23 @@ final class QuestDependencyProjectionService {
     $findings = [];
     $sources = [];
 
+    $task_groups = [];
+    foreach ((array) ($process_flow['branch_choices'] ?? []) as $choice_index => $choice) {
+      if (!is_array($choice) || !empty($choice['terminal'])) {
+        continue;
+      }
+      $source_task_id = trim((string) ($choice['source_task_id'] ?? ''));
+      $target_task_id = trim((string) ($choice['target_task_id'] ?? ''));
+      if ($target_task_id === '' && trim((string) ($choice['approach_id'] ?? '')) !== '') {
+        $target_task_id = $this->approachTargetTaskId($process_flow, trim((string) $choice['approach_id']));
+      }
+      if ($target_task_id === '' || $target_task_id === $source_task_id) {
+        continue;
+      }
+      $decision_id = trim((string) ($choice['decision_id'] ?? ''));
+      $task_groups[$target_task_id] = 'branch:' . ($decision_id !== '' ? $decision_id : (string) $choice_index);
+    }
+
     $task_ids = [];
     foreach ((array) ($process_flow['tasks'] ?? []) as $index => $task) {
       if (!is_array($task)) {
@@ -184,6 +201,7 @@ final class QuestDependencyProjectionService {
         $specs,
         $sources,
         $findings,
+        $task_groups,
       );
     }
 
@@ -206,6 +224,7 @@ final class QuestDependencyProjectionService {
     }
 
     $requirements = $this->groupRequirements($sources, $specs);
+    $this->collectSupplyFindings($requirements, $findings);
     $item_dependencies = $this->buildItemDependencies($requirements);
     return [
       'requirements' => $requirements,
@@ -485,6 +504,7 @@ final class QuestDependencyProjectionService {
     array $specs,
     array &$sources,
     array &$findings,
+    array $task_groups = [],
   ): void {
     $type = strtolower(trim((string) ($objective['type'] ?? '')));
     $task_id = trim((string) ($objective['task_id'] ?? $objective['quest_id'] ?? ''));
@@ -510,6 +530,41 @@ final class QuestDependencyProjectionService {
     }
     $demand = $parsed['demand'];
 
+    $identity = 'interchangeable';
+    $raw_identity = strtolower(trim((string) ($objective['identity'] ?? $objective['collect_identity'] ?? '')));
+    if (!empty($objective['distinct']) || in_array($raw_identity, ['distinct', 'unique', 'individual'], TRUE)) {
+      $identity = 'distinct';
+    }
+    $runtime_spawn = TRUE;
+    $supply_source = strtolower(trim((string) ($objective['supply_source'] ?? $objective['spawn_source'] ?? '')));
+    if (array_key_exists('runtime_spawn', $objective)) {
+      $runtime_spawn = (bool) $objective['runtime_spawn'];
+    }
+    if (array_key_exists('spawn', $objective)) {
+      $spawn = $objective['spawn'];
+      if (is_bool($spawn)) {
+        $runtime_spawn = $spawn;
+      }
+      elseif (is_string($spawn)) {
+        $runtime_spawn = !in_array(strtolower(trim($spawn)), ['none', 'false', '0', 'authored', 'placed', 'world'], TRUE);
+      }
+    }
+    if ($supply_source === '') {
+      $supply_source = $runtime_spawn ? 'runtime' : 'authored';
+    }
+    elseif (in_array($supply_source, ['authored', 'placed', 'world', 'none'], TRUE)) {
+      $runtime_spawn = FALSE;
+    }
+    elseif ($supply_source === 'runtime') {
+      $runtime_spawn = TRUE;
+    }
+    $shared = !empty($objective['shares_supply']) || !empty($objective['shared_supply'])
+      || (array_key_exists('consumes', $objective) && !(bool) $objective['consumes']);
+    $base_group = trim((string) ($objective['exclusive_group'] ?? $objective['mutual_exclusion_group'] ?? ''));
+    if ($base_group === '' && $objective_id !== '' && isset($task_groups[$task_id])) {
+      $base_group = $task_groups[$task_id];
+    }
+
     $item_ref = trim((string) ($objective['item'] ?? $objective['item_id'] ?? $objective['target_item_id'] ?? $objective['required_item_id'] ?? ''));
     if ($item_ref === '' && in_array($type, self::ITEM_TYPES, TRUE)) {
       $item_ref = trim((string) ($objective['target'] ?? ''));
@@ -518,22 +573,124 @@ final class QuestDependencyProjectionService {
     $required_candidate = $countable && ctype_digit($raw_required) && (int) $raw_required > 0
       ? (int) $raw_required
       : 0;
-    if ($item_ref !== '') {
+
+    $declared_items = [];
+    if (is_array($objective['items'] ?? NULL)) {
+      foreach ($objective['items'] as $item_index => $entry) {
+        $entry_id = '';
+        $entry_raw = 1;
+        if (is_string($entry)) {
+          $entry_id = trim($entry);
+        }
+        elseif (is_array($entry)) {
+          $entry_id = trim((string) ($entry['item'] ?? $entry['item_id'] ?? $entry['id'] ?? $entry['target_item_id'] ?? $entry['required_item_id'] ?? ''));
+          $entry_raw = $entry['required'] ?? $entry['quantity'] ?? 1;
+        }
+        if ($entry_id !== '') {
+          $declared_items[] = ['id' => $entry_id, 'raw' => $entry_raw, 'index' => $item_index];
+        }
+      }
+    }
+
+    $group_for = static function (string $item_id) use ($identity, $shared, $base_group, $objective_id, $task_id, $path): string {
+      if ($shared) {
+        return 'share:item:' . ($item_id !== '' ? $item_id : $objective_id . ':' . $path);
+      }
+      if ($base_group !== '') {
+        return $base_group;
+      }
+      return $objective_id !== '' ? 'objective:' . $task_id . ':' . $objective_id : $path;
+    };
+
+    $add_item_source = function (string $item_id, string $source_identity, mixed $source_raw, string $source_required, int $source_demand, bool $source_valid, int $source_count, string $source_path) use (&$sources, $specs, $objective_id, $task_id, $runtime_spawn, $supply_source, $shared, $group_for): void {
       $this->addSource($sources, $specs, [
         'type' => 'item',
-        'id' => $item_ref,
+        'id' => $item_id,
         'source' => 'objective',
-        'path' => $path,
+        'path' => $source_path,
         'task_id' => $task_id,
         'objective_id' => $objective_id,
         'owner_id' => $objective_id,
         'purpose' => '',
-        'required' => $raw_required,
-        'demand' => $valid ? $demand : 0,
-        'demand_valid' => $valid,
-        'required_count_candidate' => $required_candidate,
-        'exclusive_group' => $objective_id !== '' ? 'objective:' . $task_id . ':' . $objective_id : $path,
+        'required' => $source_required,
+        'demand' => $source_valid ? $source_demand : 0,
+        'demand_valid' => $source_valid,
+        'required_count_candidate' => $source_valid ? $source_count : 0,
+        'exclusive_group' => $group_for($item_id),
+        'identity' => $source_identity,
+        'runtime_spawn' => $runtime_spawn,
+        'supply_source' => $supply_source,
+        'shared' => $shared,
       ]);
+    };
+
+    if ($declared_items !== []) {
+      $objective_demand = $valid ? $demand : 0;
+      if ($identity === 'distinct' && $valid && $objective_demand > 0 && count($declared_items) !== $objective_demand) {
+        $findings[] = [
+          'code' => 'quest_dependency_distinct_identity_missing',
+          'message' => 'quest_dependency_distinct_identity_missing:' . $path . ':' . $objective_demand . ':' . count($declared_items),
+          'path' => $path,
+          'task_id' => $task_id,
+          'objective_id' => $objective_id,
+          'demand' => $objective_demand,
+          'identities' => count($declared_items),
+        ];
+        $objective_demand = 0;
+        $valid = FALSE;
+      }
+      foreach ($declared_items as $entry) {
+        $entry_path = $path . '.items[' . $entry['index'] . ']';
+        $entry_parse = self::tryParseDemand($entry['raw'], $entry_path, $countable);
+        if ($entry_parse['error'] !== NULL) {
+          $findings[] = [
+            'code' => 'quest_dependency_demand_invalid',
+            'message' => $entry_parse['error'],
+            'path' => $entry_path,
+            'task_id' => $task_id,
+            'objective_id' => $objective_id,
+          ];
+        }
+        $entry_valid = $entry_parse['error'] === NULL && $objective_demand > 0;
+        $entry_required = is_string($entry['raw']) ? trim($entry['raw']) : (string) $entry['raw'];
+        $add_item_source(
+          $entry['id'],
+          $identity,
+          $entry['raw'],
+          $entry_required,
+          $entry_valid ? $entry_parse['demand'] : 0,
+          $entry_valid,
+          $entry_valid ? $entry_parse['demand'] : 0,
+          $entry_path,
+        );
+      }
+    }
+    elseif ($item_ref !== '') {
+      if ($identity === 'distinct' && $valid && $demand > 1) {
+        $findings[] = [
+          'code' => 'quest_dependency_distinct_identity_missing',
+          'message' => 'quest_dependency_distinct_identity_missing:' . $path . ':' . $demand . ':1',
+          'path' => $path,
+          'task_id' => $task_id,
+          'objective_id' => $objective_id,
+          'demand' => $demand,
+          'identities' => 1,
+        ];
+        $valid = FALSE;
+      }
+      $source_count = $identity === 'distinct'
+        ? ($valid ? 1 : 0)
+        : (!$valid ? 0 : $required_candidate);
+      $add_item_source(
+        $item_ref,
+        $identity,
+        $raw_required,
+        $raw_required,
+        $valid ? $demand : 0,
+        $valid,
+        $source_count,
+        $path,
+      );
     }
 
     $target = trim((string) ($objective['target'] ?? ''));
@@ -563,7 +720,7 @@ final class QuestDependencyProjectionService {
         'required' => $raw_required,
         'demand' => $actor_demand,
         'demand_valid' => $actor_valid,
-        'exclusive_group' => $objective_id !== '' ? 'objective:' . $task_id . ':' . $objective_id : $path,
+        'exclusive_group' => $base_group !== '' ? $base_group : ($objective_id !== '' ? 'objective:' . $task_id . ':' . $objective_id : $path),
       ]);
     }
 
@@ -588,8 +745,25 @@ final class QuestDependencyProjectionService {
         'purpose' => '',
         'required' => '',
         'demand' => 1,
-        'exclusive_group' => $objective_id !== '' ? 'objective:' . $task_id . ':' . $objective_id : $path,
+        'exclusive_group' => $base_group !== '' ? $base_group : ($objective_id !== '' ? 'objective:' . $task_id . ':' . $objective_id : $path),
       ]);
+    }
+
+    foreach (['objectives', 'children', 'sub_objectives'] as $nested_key) {
+      $nested = $objective[$nested_key] ?? NULL;
+      if (!is_array($nested)) {
+        continue;
+      }
+      foreach ($nested as $nested_index => $child) {
+        if (!is_array($child)) {
+          continue;
+        }
+        if (trim((string) ($child['task_id'] ?? $child['quest_id'] ?? '')) === '' && $task_id !== '') {
+          $child['task_id'] = $task_id;
+        }
+        $child_path = $path . '.' . $nested_key . '[' . $nested_index . ']';
+        $this->collectObjective($child, $child_path, $specs, $sources, $findings, $task_groups);
+      }
     }
   }
 
@@ -864,6 +1038,10 @@ final class QuestDependencyProjectionService {
     $source['legacy_item_id'] = $source['legacy_item_id'] ?? NULL;
     $source['reward_text'] = $source['reward_text'] ?? '';
     $source['runtime'] = (bool) ($source['runtime'] ?? TRUE);
+    $source['identity'] = $source['identity'] ?? NULL;
+    $source['runtime_spawn'] = (bool) ($source['runtime_spawn'] ?? TRUE);
+    $source['supply_source'] = $source['supply_source'] ?? ($source['runtime'] ? 'runtime' : 'authored');
+    $source['shared'] = (bool) ($source['shared'] ?? FALSE);
     if (!$source['demand_valid'] || $source['demand'] < 1) {
       $source['supply_status'] = 'invalid_demand';
     }
@@ -939,11 +1117,15 @@ final class QuestDependencyProjectionService {
         'legacy_item_id' => $source['legacy_item_id'],
         'reward_text' => $source['reward_text'],
         'runtime' => $source['runtime'],
+        'identity' => $source['identity'],
+        'runtime_spawn' => $source['runtime_spawn'],
+        'supply_source' => $source['supply_source'],
+        'shared' => $source['shared'],
       ];
       if (!in_array($source['path'], $grouped[$key]['paths'], TRUE)) {
         $grouped[$key]['paths'][] = $source['path'];
       }
-      if ($source['demand'] > 0 && $source['runtime']) {
+      if ($source['demand'] > 0 && $source['runtime'] && $source['runtime_spawn']) {
         $group = $source['exclusive_group'];
         $grouped[$key]['exclusive_demand'][$group] = max(
           $grouped[$key]['exclusive_demand'][$group] ?? 0,
@@ -976,11 +1158,38 @@ final class QuestDependencyProjectionService {
       $state = $canonical
         ? 'canonical_realization'
         : ($draft_spec_present ? 'draft_spec_present' : 'missing_definition');
+      $identity = NULL;
+      $runtime_spawn = FALSE;
+      $shared = FALSE;
+      $supply_sources = [];
+      $known_supply = NULL;
+      foreach ($requirement['sources'] as $source) {
+        if ($source['identity'] !== NULL) {
+          $identity = $identity === 'distinct' || $source['identity'] === 'distinct'
+            ? 'distinct'
+            : 'interchangeable';
+        }
+        if ($source['runtime_spawn']) {
+          $runtime_spawn = TRUE;
+        }
+        if ($source['shared']) {
+          $shared = TRUE;
+        }
+        $supply_sources[$source['supply_source']] = TRUE;
+        if ($known_supply === NULL && $source['known_supply'] !== NULL) {
+          $known_supply = $source['known_supply'];
+        }
+      }
       $requirements[$key] = [
         'type' => $requirement['type'],
         'id' => $requirement['id'],
         'key' => $requirement['key'],
         'state' => $state,
+        'identity' => $identity,
+        'runtime_spawn' => $runtime_spawn,
+        'shared' => $shared,
+        'supply_sources' => array_keys($supply_sources),
+        'known_supply' => $known_supply,
         'draft_spec_present' => $draft_spec_present,
         'draft_spec_path' => $draft_present['path'] ?? NULL,
         'canonical_version' => $canonical_version,
@@ -998,6 +1207,70 @@ final class QuestDependencyProjectionService {
       ];
     }
     return $requirements;
+  }
+
+  private function collectSupplyFindings(array $requirements, array &$findings): void {
+    foreach ($requirements as $requirement) {
+      if ($requirement['type'] !== 'item') {
+        continue;
+      }
+      $objective_sources = array_values(array_filter(
+        $requirement['sources'],
+        static fn(array $source): bool => $source['source'] === 'objective' && $source['runtime'] && $source['runtime_spawn'],
+      ));
+      if ($objective_sources === []) {
+        continue;
+      }
+      $dependencies_snapshot = $this->buildItemDependencies([$requirement]);
+      $dependency = $dependencies_snapshot[$requirement['id']] ?? NULL;
+      if ($dependency === NULL) {
+        continue;
+      }
+      if ($requirement['state'] === 'missing_definition') {
+        $findings[] = [
+          'code' => 'objective_item_spec_missing',
+          'severity' => 'error',
+          'message' => 'objective_item_spec_missing:' . $requirement['id'],
+          'item_id' => $requirement['id'],
+          'paths' => $dependency['referring_paths'],
+          'identity' => $dependency['identity'],
+          'demand' => $dependency['demand'],
+          'create_action' => $dependency['create_action'],
+        ];
+      }
+      foreach ($objective_sources as $source) {
+        if (!$source['demand_valid'] || $source['demand'] < 1) {
+          continue;
+        }
+        if ($source['known_supply'] === NULL) {
+          $findings[] = [
+            'code' => 'objective_item_quantity_unspecified',
+            'severity' => 'warning',
+            'message' => 'objective_item_quantity_unspecified:' . $requirement['id'] . ':' . $source['path'],
+            'item_id' => $requirement['id'],
+            'path' => $source['path'],
+            'task_id' => $source['task_id'],
+            'objective_id' => $source['objective_id'],
+            'demand' => $source['demand'],
+            'identity' => $requirement['identity'],
+          ];
+        }
+        elseif ($source['known_supply'] < $source['demand']) {
+          $findings[] = [
+            'code' => 'objective_item_quantity_insufficient',
+            'severity' => 'error',
+            'message' => 'objective_item_quantity_insufficient:' . $requirement['id'] . ':' . $source['demand'] . ':' . $source['known_supply'],
+            'item_id' => $requirement['id'],
+            'path' => $source['path'],
+            'task_id' => $source['task_id'],
+            'objective_id' => $source['objective_id'],
+            'demand' => $source['demand'],
+            'known_supply' => $source['known_supply'],
+            'identity' => $requirement['identity'],
+          ];
+        }
+      }
+    }
   }
 
   private function buildItemDependencies(array $requirements): array {
@@ -1029,9 +1302,49 @@ final class QuestDependencyProjectionService {
         }
       }
       if ($required_by !== []) {
+        $required_by_values = array_values($required_by);
+        $demand = max(
+          (int) $requirement['required_count'],
+          (int) $requirement['runtime_instances_required'],
+        );
+        if ($demand < 1) {
+          foreach ($required_by_values as $entry) {
+            $raw = trim((string) ($entry['required'] ?? ''));
+            if ($raw !== '' && ctype_digit($raw)) {
+              $demand = max($demand, (int) $raw);
+            }
+          }
+        }
+        $first = $required_by_values[0];
+        $statuses = array_values(array_unique(array_column($requirement['sources'], 'supply_status')));
+        $supply_status = in_array('invalid_demand', $statuses, TRUE)
+          ? 'invalid_demand'
+          : (in_array('shortfall', $statuses, TRUE)
+            ? 'shortfall'
+            : (in_array('unknown', $statuses, TRUE) ? 'unknown' : 'sufficient'));
+        $create_action = [
+          'action' => 'create_item',
+          'item_id' => $requirement['id'],
+          'identity' => $requirement['identity'] ?? 'interchangeable',
+          'demand' => $demand,
+          'purpose' => '',
+          'task_id' => $first['task_id'] ?? '',
+          'objective_id' => $first['objective_id'] ?? '',
+          'referring_path' => $requirement['paths'][0] ?? '',
+          'required_by' => $required_by_values,
+        ];
         $dependencies[$requirement['id']] = [
-          'required_by' => array_values($required_by),
+          'required_by' => $required_by_values,
           'required_count' => $requirement['required_count'],
+          'demand' => $demand,
+          'identity' => $requirement['identity'] ?? 'interchangeable',
+          'runtime_spawn' => $requirement['runtime_spawn'] ?? FALSE,
+          'shared' => $requirement['shared'] ?? FALSE,
+          'supply_sources' => $requirement['supply_sources'] ?? [],
+          'known_supply' => $requirement['known_supply'] ?? NULL,
+          'supply_status' => $supply_status,
+          'referring_paths' => $requirement['paths'] ?? [],
+          'create_action' => $create_action,
         ];
       }
     }
@@ -1044,7 +1357,22 @@ final class QuestDependencyProjectionService {
           continue;
         }
         $item_id = $source['legacy_item_id'];
-        $existing = $dependencies[$item_id] ?? ['required_by' => [], 'required_count' => 0];
+        $existing = $dependencies[$item_id] ?? [
+          'required_by' => [],
+          'required_count' => 0,
+          'demand' => 0,
+          'identity' => 'interchangeable',
+          'runtime_spawn' => TRUE,
+          'shared' => FALSE,
+          'supply_sources' => [],
+          'known_supply' => NULL,
+          'supply_status' => 'unknown',
+          'referring_paths' => [],
+          'create_action' => NULL,
+        ];
+        if (!empty($source['path']) && !in_array($source['path'], $existing['referring_paths'], TRUE)) {
+          $existing['referring_paths'][] = $source['path'];
+        }
         $quest_entry = [
           'task_id' => $source['task_id'],
           'objective_id' => '',
@@ -1060,6 +1388,25 @@ final class QuestDependencyProjectionService {
         }
         if (!$has_quest) {
           $existing['required_by'][] = $quest_entry;
+        }
+        $existing['demand'] = max((int) $existing['demand'], 1);
+        if ($existing['create_action'] === NULL) {
+          $first = $existing['required_by'][0];
+          $existing['create_action'] = [
+            'action' => 'create_item',
+            'item_id' => $item_id,
+            'identity' => $existing['identity'],
+            'demand' => $existing['demand'],
+            'purpose' => '',
+            'task_id' => $first['task_id'] ?? '',
+            'objective_id' => $first['objective_id'] ?? '',
+            'referring_path' => $existing['referring_paths'][0] ?? '',
+            'required_by' => $existing['required_by'],
+          ];
+        }
+        else {
+          $existing['create_action']['demand'] = max((int) $existing['create_action']['demand'], $existing['demand']);
+          $existing['create_action']['required_by'] = $existing['required_by'];
         }
         $dependencies[$item_id] = $existing;
       }

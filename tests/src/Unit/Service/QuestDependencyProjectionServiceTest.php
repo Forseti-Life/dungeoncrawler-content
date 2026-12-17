@@ -50,11 +50,40 @@ final class QuestDependencyProjectionServiceTest extends TestCase {
 
     $this->requirement($projection, 'quest', 'available');
     $this->requirement($projection, 'scene', 'scene-collect-rocks');
-    $this->assertSame([], $projection['findings']);
+    $this->assertSame([[
+      'code' => 'objective_item_quantity_unspecified',
+      'severity' => 'warning',
+      'message' => 'objective_item_quantity_unspecified:' . $item_id . ':process_flow.objective_completion_criteria[0]',
+      'item_id' => $item_id,
+      'path' => 'process_flow.objective_completion_criteria[0]',
+      'task_id' => 'available',
+      'objective_id' => 'draft-11111111-1111-4111-8111-111111111111-objective-collect-rocks',
+      'demand' => 7,
+      'identity' => 'interchangeable',
+    ]], $projection['findings']);
 
     $dependencies = $service->itemDependencies($payload);
     $this->assertArrayHasKey($item_id, $dependencies);
     $this->assertSame(7, $dependencies[$item_id]['required_count']);
+    $this->assertSame(7, $dependencies[$item_id]['demand']);
+    $this->assertSame('interchangeable', $dependencies[$item_id]['identity']);
+    $this->assertTrue($dependencies[$item_id]['runtime_spawn']);
+    $this->assertSame('unknown', $dependencies[$item_id]['supply_status']);
+    $this->assertSame([
+      'process_flow.objective_completion_criteria[0]',
+      'objects.items.generation_specs[0].quest_id',
+    ], $dependencies[$item_id]['referring_paths']);
+    $this->assertSame([
+      'action' => 'create_item',
+      'item_id' => $item_id,
+      'identity' => 'interchangeable',
+      'demand' => 7,
+      'purpose' => '',
+      'task_id' => 'available',
+      'objective_id' => 'draft-11111111-1111-4111-8111-111111111111-objective-collect-rocks',
+      'referring_path' => 'process_flow.objective_completion_criteria[0]',
+      'required_by' => $dependencies[$item_id]['required_by'],
+    ], $dependencies[$item_id]['create_action']);
     $by_source = [];
     foreach ($dependencies[$item_id]['required_by'] as $row) {
       $by_source[$row['source']] = $row;
@@ -315,6 +344,222 @@ final class QuestDependencyProjectionServiceTest extends TestCase {
     $this->assertSame(0, $many['runtime_instances_required']);
     $squad = $this->requirement($projection, 'actor', 'npc-squad');
     $this->assertSame(3, $squad['runtime_instances_required']);
+  }
+
+  public function testSevenDistinctRocksProjectSevenIdentityRequirements(): void {
+    $service = new QuestDependencyProjectionService();
+    $rock_ids = [];
+    for ($index = 1; $index <= 7; $index++) {
+      $rock_ids[] = 'rock-' . $index;
+    }
+    $payload = $this->payload([
+      'tasks' => [['task_id' => 'task-rocks', 'scene_id' => 'scene-rocks']],
+      'objectives' => [[
+        'objective_id' => 'obj-seven-distinct-rocks',
+        'task_id' => 'task-rocks',
+        'type' => 'collect',
+        'identity' => 'distinct',
+        'required' => '7',
+        'items' => array_map(static fn(string $id): array => ['item_id' => $id, 'quantity' => 1], $rock_ids),
+      ]],
+      'scenes' => [['scene_id' => 'scene-rocks', 'chapter_id' => 'chapter-rocks']],
+    ]);
+
+    $projection = $service->project($payload);
+    $dependencies = $service->itemDependencies($payload);
+    foreach ($rock_ids as $rock_id) {
+      $requirement = $this->requirement($projection, 'item', $rock_id);
+      $this->assertSame('distinct', $requirement['identity']);
+      $this->assertSame(1, $requirement['required_count']);
+      $this->assertSame(1, $requirement['runtime_instances_required']);
+      $this->assertSame(1, $dependencies[$rock_id]['demand']);
+      $this->assertSame('distinct', $dependencies[$rock_id]['create_action']['identity']);
+      $this->assertSame('obj-seven-distinct-rocks', $dependencies[$rock_id]['create_action']['objective_id']);
+    }
+    $this->assertCount(7, $dependencies);
+    $this->assertNotContains('quest_dependency_distinct_identity_missing', array_column($projection['findings'], 'code'));
+  }
+
+  public function testDistinctIdentityMismatchReportsFindingAndZeroesDemand(): void {
+    $service = new QuestDependencyProjectionService();
+    $payload = $this->payload([
+      'tasks' => [['task_id' => 'task-one', 'scene_id' => 'scene-one']],
+      'objectives' => [
+        [
+          'objective_id' => 'obj-single-distinct',
+          'task_id' => 'task-one',
+          'type' => 'collect',
+          'identity' => 'distinct',
+          'item_id' => 'rock-a',
+          'required' => '2',
+        ],
+        [
+          'objective_id' => 'obj-list-mismatch',
+          'task_id' => 'task-one',
+          'type' => 'collect',
+          'identity' => 'distinct',
+          'required' => '4',
+          'items' => ['rock-b', 'rock-c'],
+        ],
+      ],
+      'scenes' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
+    ]);
+
+    $projection = $service->project($payload);
+    $mismatch = array_values(array_filter(
+      $projection['findings'],
+      static fn(array $finding): bool => $finding['code'] === 'quest_dependency_distinct_identity_missing',
+    ));
+    $this->assertCount(2, $mismatch);
+    $this->assertSame([2, 4], array_column($mismatch, 'demand'));
+    $this->assertSame([1, 2], array_column($mismatch, 'identities'));
+    foreach (['rock-a', 'rock-b', 'rock-c'] as $rock_id) {
+      $requirement = $this->requirement($projection, 'item', $rock_id);
+      $this->assertSame(0, $requirement['runtime_instances_required']);
+      $this->assertSame(0, $requirement['required_count']);
+    }
+  }
+
+  public function testSharedExclusiveAndSimultaneousDemandAggregation(): void {
+    $service = new QuestDependencyProjectionService();
+    $branch_payload = $this->payload([
+      'tasks' => [
+        ['task_id' => 'task-root', 'scene_id' => 'scene-one'],
+        ['task_id' => 'task-left', 'scene_id' => 'scene-one'],
+        ['task_id' => 'task-right', 'scene_id' => 'scene-one'],
+      ],
+      'branch_choices' => [
+        [
+          'decision_id' => 'decision-gate',
+          'source_task_id' => 'task-root',
+          'choice_id' => 'left',
+          'target_task_id' => 'task-left',
+        ],
+        [
+          'decision_id' => 'decision-gate',
+          'source_task_id' => 'task-root',
+          'choice_id' => 'right',
+          'target_task_id' => 'task-right',
+        ],
+      ],
+      'objectives' => [
+        ['objective_id' => 'obj-left', 'task_id' => 'task-left', 'type' => 'collect', 'item_id' => 'rock-shared', 'required' => '3'],
+        ['objective_id' => 'obj-right', 'task_id' => 'task-right', 'type' => 'collect', 'item_id' => 'rock-shared', 'required' => '5'],
+        ['objective_id' => 'obj-sim-a', 'task_id' => 'task-root', 'type' => 'collect', 'item_id' => 'rope', 'required' => '2'],
+        ['objective_id' => 'obj-sim-b', 'task_id' => 'task-root', 'type' => 'collect', 'item_id' => 'rope', 'required' => '4'],
+        ['objective_id' => 'obj-exclusive-a', 'task_id' => 'task-root', 'type' => 'collect', 'item_id' => 'rope-alt', 'required' => '2', 'exclusive_group' => 'route-choice'],
+        ['objective_id' => 'obj-exclusive-b', 'task_id' => 'task-root', 'type' => 'collect', 'item_id' => 'rope-alt', 'required' => '3', 'exclusive_group' => 'route-choice'],
+      ],
+      'scenes' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
+    ]);
+
+    $branch_projection = $service->project($branch_payload);
+    $shared_branch = $this->requirement($branch_projection, 'item', 'rock-shared');
+    $this->assertSame(5, $shared_branch['runtime_instances_required']);
+    $this->assertSame(6, $this->requirement($branch_projection, 'item', 'rope')['runtime_instances_required']);
+    $this->assertSame(3, $this->requirement($branch_projection, 'item', 'rope-alt')['runtime_instances_required']);
+
+    $reusable_payload = $branch_payload;
+    $reusable_payload['process_flow']['objectives'][0]['shares_supply'] = TRUE;
+    $reusable_payload['process_flow']['objectives'][1]['shares_supply'] = TRUE;
+    $reusable_projection = $service->project($reusable_payload);
+    $reusable = $this->requirement($reusable_projection, 'item', 'rock-shared');
+    $this->assertSame(5, $reusable['runtime_instances_required']);
+    $this->assertTrue($reusable['shared']);
+    $this->assertSame(5, $service->itemDependencies($reusable_payload)['rock-shared']['demand']);
+
+    $reusable_payload['process_flow']['objectives'][2]['shares_supply'] = TRUE;
+    $reusable_payload['process_flow']['objectives'][3]['shares_supply'] = TRUE;
+    $reusable_rope = $service->project($reusable_payload);
+    $this->assertSame(4, $this->requirement($reusable_rope, 'item', 'rope')['runtime_instances_required']);
+  }
+
+  public function testSupplyFindingsAndNonRuntimeSpawnDemand(): void {
+    $service = new QuestDependencyProjectionService();
+    $payload = $this->payload([
+      'tasks' => [['task_id' => 'task-one', 'scene_id' => 'scene-one']],
+      'objectives' => [
+        ['objective_id' => 'obj-missing', 'task_id' => 'task-one', 'type' => 'collect', 'item_id' => 'missing-rock', 'required' => '2'],
+        ['objective_id' => 'obj-short', 'task_id' => 'task-one', 'type' => 'collect', 'item_id' => 'short-rock', 'required' => '4'],
+        ['objective_id' => 'obj-authored', 'task_id' => 'task-one', 'type' => 'collect', 'item_id' => 'authored-rock', 'required' => '3', 'supply_source' => 'authored'],
+      ],
+      'scenes' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
+    ], [
+      'items' => ['generation_specs' => [
+        ['item_id' => 'short-rock', 'quantity' => 2],
+        ['item_id' => 'authored-rock', 'quantity' => 3],
+      ]],
+    ]);
+
+    $projection = $service->project($payload);
+    $codes = array_column($projection['findings'], 'code');
+    $this->assertContains('objective_item_spec_missing', $codes);
+    $this->assertContains('objective_item_quantity_insufficient', $codes);
+
+    $missing = array_values(array_filter(
+      $projection['findings'],
+      static fn(array $finding): bool => $finding['code'] === 'objective_item_spec_missing',
+    ))[0];
+    $this->assertSame('error', $missing['severity']);
+    $this->assertSame('missing-rock', $missing['item_id']);
+    $this->assertSame(2, $missing['demand']);
+    $this->assertSame('create_item', $missing['create_action']['action']);
+    $this->assertSame('obj-missing', $missing['create_action']['objective_id']);
+
+    $short = array_values(array_filter(
+      $projection['findings'],
+      static fn(array $finding): bool => $finding['code'] === 'objective_item_quantity_insufficient',
+    ))[0];
+    $this->assertSame('short-rock', $short['item_id']);
+    $this->assertSame(4, $short['demand']);
+    $this->assertSame(2, $short['known_supply']);
+
+    $authored = $this->requirement($projection, 'item', 'authored-rock');
+    $this->assertFalse($authored['runtime_spawn']);
+    $this->assertSame(0, $authored['runtime_instances_required']);
+    $this->assertSame(['authored'], $authored['supply_sources']);
+    $this->assertFalse((bool) array_filter(
+      $projection['findings'],
+      static fn(array $finding): bool => ($finding['item_id'] ?? '') === 'authored-rock',
+    ));
+  }
+
+  public function testNestedCollectObjectivesProjectWithInheritedTaskAndPaths(): void {
+    $service = new QuestDependencyProjectionService();
+    $payload = $this->payload([
+      'tasks' => [['task_id' => 'task-nested', 'scene_id' => 'scene-one']],
+      'objectives' => [[
+        'objective_id' => 'obj-root',
+        'task_id' => 'task-nested',
+        'type' => 'sequence',
+        'children' => [[
+          'objective_id' => 'obj-child-rock',
+          'type' => 'collect',
+          'item_id' => 'nested-rock',
+          'required' => '2',
+        ]],
+        'sub_objectives' => [[
+          'objective_id' => 'obj-sub-key',
+          'type' => 'collect',
+          'item_id' => 'nested-key',
+          'required' => '1',
+        ]],
+      ]],
+      'scenes' => [['scene_id' => 'scene-one', 'chapter_id' => 'chapter-one']],
+    ]);
+
+    $projection = $service->project($payload);
+    $rock = $this->requirement($projection, 'item', 'nested-rock');
+    $rock_source = array_values(array_filter($rock['sources'], static fn(array $s): bool => $s['source'] === 'objective'))[0];
+    $this->assertSame('task-nested', $rock_source['task_id']);
+    $this->assertSame('obj-child-rock', $rock_source['objective_id']);
+    $this->assertSame('process_flow.objectives[0].children[0]', $rock_source['path']);
+    $this->assertSame(2, $rock['runtime_instances_required']);
+
+    $key = $this->requirement($projection, 'item', 'nested-key');
+    $key_source = array_values(array_filter($key['sources'], static fn(array $s): bool => $s['source'] === 'objective'))[0];
+    $this->assertSame('task-nested', $key_source['task_id']);
+    $this->assertSame('process_flow.objectives[0].sub_objectives[0]', $key_source['path']);
   }
 
   public function testParseDemandRejectsUnrecognizedValues(): void {
