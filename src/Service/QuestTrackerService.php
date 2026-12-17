@@ -420,6 +420,10 @@ class QuestTrackerService {
     $fallback_room_id = trim((string) ($quest['location_id'] ?? ''));
     $now = $this->time->getRequestTime();
     $collect_objectives = $this->collectQuestCollectObjectivesForPhase($objective_states, max(1, $active_phase));
+    $goal = $this->loadQuestGoal($quest);
+    $approach_map = ($goal !== NULL && isset($goal['approaches']) && is_array($goal['approaches']))
+      ? QuestGoalContract::approachObjectives($goal)
+      : [];
 
     foreach ($collect_objectives as $objective) {
       if (!is_array($objective)) {
@@ -433,81 +437,113 @@ class QuestTrackerService {
       if ($room_id === '') {
         continue;
       }
-
-      $target_count = max(1, (int) ($objective['target_count'] ?? $objective['completion_criteria']['target_count'] ?? 1));
-      $existing = $this->countRoomQuestCollectiblesForObjective($campaign_id, $room_id, $quest_source, $objective_id);
-      if ($existing >= $target_count) {
+      if ($this->collectObjectiveIsHiddenRoute($objective, $goal, $approach_map)) {
         continue;
       }
 
-      $raw_item_token = trim((string) ($objective['item'] ?? 'Quest Item'));
-      if ($raw_item_token === '') {
-        $raw_item_token = 'Quest Item';
+      $spec = $this->collectObjectiveDependencySpec($objective);
+      if (empty($spec['runtime_spawn']) || !empty($spec['ambiguous']) || $spec['requirements'] === []) {
+        continue;
       }
-      $item_name = $this->humanizeQuestCollectibleItemLabel($raw_item_token);
-      $item_id = $this->buildQuestCollectibleItemId($quest_source, $objective_id, $raw_item_token);
-      (new CampaignItemDefinitionStorage($this->database))->ensureGenerated($campaign_id, $item_id, [
-        'item_id' => $item_id,
-        'content_id' => $item_id,
-        'name' => $item_name,
-        'item_type' => 'quest_collectible_item',
-        'description' => sprintf('Collectible for %s.', (string) ($quest['quest_name'] ?? $quest_id)),
-        'quest_association' => $quest_source,
-        'tags' => ['collectible', 'quest_item'],
-      ]);
+      $approach_id = trim((string) ($objective['approach_id'] ?? $objective['_inherited_approach_id'] ?? ($approach_map[$objective_id] ?? '')));
+      $visibility = trim((string) ($objective['_effective_visibility'] ?? $objective['visibility'] ?? ''));
 
-      for ($slot = $existing + 1; $slot <= $target_count; $slot++) {
-        $item_instance_id = sprintf(
-          'quest_item_%d_%s_%02d',
+      foreach ($spec['requirements'] as $requirement) {
+        $canonical_item_id = $this->buildQuestCollectibleRequirementItemId($quest_source, $objective_id, $requirement);
+        $existing = $this->countQuestCollectibleRequirement(
           $campaign_id,
-          substr(hash('sha256', $quest_source . '|' . $objective_id), 0, 16),
-          $slot
+          $room_id,
+          $quest_source,
+          $objective_id,
+          $requirement,
+          (bool) $spec['shared'],
+          FALSE
         );
-        $item_state = [
-          'id' => $item_id,
-          'content_id' => $raw_item_token,
+        $required_instances = max(1, (int) $requirement['quantity']);
+        if ($existing >= $required_instances) {
+          continue;
+        }
+
+        $item_name = $this->humanizeQuestCollectibleItemLabel((string) $requirement['token']);
+        $description = sprintf('Collectible for %s.', (string) ($quest['quest_name'] ?? $quest_id));
+        (new CampaignItemDefinitionStorage($this->database))->ensureGenerated($campaign_id, $canonical_item_id, [
+          'item_id' => $canonical_item_id,
+          'content_id' => $canonical_item_id,
           'name' => $item_name,
-          'type' => 'quest_collectible_item',
-          'description' => sprintf('Collectible for %s.', (string) ($quest['quest_name'] ?? $quest_id)),
+          'item_type' => 'quest_collectible_item',
+          'description' => $description,
           'quest_association' => $quest_source,
-          'objective_id' => $objective_id,
           'tags' => ['collectible', 'quest_item'],
-          '_spawn' => [
+        ]);
+
+        $seed = $quest_source . '|' . $objective_id;
+        if (!empty($requirement['identity_seeded'])) {
+          $seed .= '|' . (string) $requirement['key'];
+        }
+        for ($slot = $existing + 1; $slot <= $required_instances; $slot++) {
+          $item_instance_id = sprintf(
+            'quest_item_%d_%s_%02d',
+            $campaign_id,
+            substr(hash('sha256', $seed), 0, 16),
+            $slot
+          );
+          $spawn = [
             'source' => 'quest_start',
             'quest_id' => $quest_id,
             'quest_source' => $quest_source,
             'objective_id' => $objective_id,
             'room_id' => $room_id,
-          ],
-        ];
+            'identity' => (string) $requirement['key'],
+            'shared' => (bool) $spec['shared'],
+          ];
+          if ($approach_id !== '') {
+            $spawn['route'] = $approach_id;
+          }
+          if ($visibility !== '') {
+            $spawn['visibility'] = $visibility;
+          }
+          $item_state = [
+            'id' => $canonical_item_id,
+            'content_id' => (string) $requirement['token'],
+            'name' => $item_name,
+            'type' => 'quest_collectible_item',
+            'description' => $description,
+            'quest_association' => $quest_source,
+            'objective_id' => $objective_id,
+            'collectible_identity' => (string) $requirement['key'],
+            'identity' => (string) $requirement['key'],
+            'tags' => ['collectible', 'quest_item'],
+            '_spawn' => $spawn,
+          ];
 
-        $this->database->merge('dc_campaign_item_instances')
-          ->insertFields([
-            'item_id' => $item_id,
-            'location_type' => 'room',
-            'location_ref' => $room_id,
-            'quantity' => 1,
-            'state_data' => json_encode($item_state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
-            'created' => $now,
-            'updated' => $now,
-          ])
-          ->keys([
-            'campaign_id' => $campaign_id,
-            'item_instance_id' => $item_instance_id,
-          ])
-          ->execute();
-        $rows = $this->database->select('dc_campaign_item_instances', 'i')
-          ->fields('i', ['campaign_id', 'item_instance_id', 'item_id'])
-          ->condition('campaign_id', $campaign_id)
-          ->condition('item_instance_id', $item_instance_id)
-          ->range(0, 2)
-          ->forUpdate()
-          ->execute()
-          ->fetchAll(\PDO::FETCH_ASSOC);
-        if (count($rows) !== 1 || (int) $rows[0]['campaign_id'] !== $campaign_id
-          || $rows[0]['item_instance_id'] !== $item_instance_id
-          || $rows[0]['item_id'] !== $item_id) {
-          throw new \UnexpectedValueException('storyline_quest_collectible_identity_conflict:' . $item_instance_id);
+          $this->database->merge('dc_campaign_item_instances')
+            ->insertFields([
+              'item_id' => $canonical_item_id,
+              'location_type' => 'room',
+              'location_ref' => $room_id,
+              'quantity' => 1,
+              'state_data' => json_encode($item_state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+              'created' => $now,
+              'updated' => $now,
+            ])
+            ->keys([
+              'campaign_id' => $campaign_id,
+              'item_instance_id' => $item_instance_id,
+            ])
+            ->execute();
+          $rows = $this->database->select('dc_campaign_item_instances', 'i')
+            ->fields('i', ['campaign_id', 'item_instance_id', 'item_id'])
+            ->condition('campaign_id', $campaign_id)
+            ->condition('item_instance_id', $item_instance_id)
+            ->range(0, 2)
+            ->forUpdate()
+            ->execute()
+            ->fetchAll(\PDO::FETCH_ASSOC);
+          if (count($rows) !== 1 || (int) $rows[0]['campaign_id'] !== $campaign_id
+            || $rows[0]['item_instance_id'] !== $item_instance_id
+            || $rows[0]['item_id'] !== $canonical_item_id) {
+            throw new \UnexpectedValueException('storyline_quest_collectible_identity_conflict:' . $item_instance_id);
+          }
         }
       }
     }
@@ -529,20 +565,52 @@ class QuestTrackerService {
   /**
    * Recursively collect "collect" objective nodes from a tree.
    */
-  protected function collectQuestCollectObjectiveNodes(array $objectives): array {
+  protected function collectQuestCollectObjectiveNodes(
+    array $objectives,
+    string $inherited_visibility = '',
+    string $inherited_approach = '',
+    string $inherited_location = ''
+  ): array {
     $result = [];
     foreach ($objectives as $objective) {
       if (!is_array($objective)) {
         continue;
       }
+      $visibility = strtolower(trim((string) ($objective['visibility'] ?? '')));
+      if (!empty($objective['hidden']) && $visibility === '') {
+        $visibility = 'hidden';
+      }
+      if ($visibility === '' || $visibility === 'visible') {
+        $visibility = $inherited_visibility;
+      }
+      elseif (!empty($objective['revealed']) || !empty($objective['completed'])) {
+        $visibility = '';
+      }
+      $approach_id = trim((string) ($objective['approach_id'] ?? $inherited_approach));
+      $location_id = trim((string) ($objective['location_id'] ?? $objective['location'] ?? $inherited_location));
       if (strtolower((string) ($objective['type'] ?? '')) === 'collect') {
-        $result[] = $objective;
+        $node = $objective;
+        if ($visibility !== '') {
+          $node['_effective_visibility'] = $visibility;
+        }
+        if ($approach_id !== '' && trim((string) ($objective['approach_id'] ?? '')) === '') {
+          $node['_inherited_approach_id'] = $approach_id;
+        }
+        if ($location_id !== '' && trim((string) ($objective['location_id'] ?? $objective['location'] ?? '')) === '') {
+          $node['location_id'] = $location_id;
+        }
+        $result[] = $node;
       }
       foreach (['objectives', 'children', 'sub_objectives'] as $children_key) {
         if (!is_array($objective[$children_key] ?? NULL)) {
           continue;
         }
-        $result = array_merge($result, $this->collectQuestCollectObjectiveNodes($objective[$children_key]));
+        $result = array_merge($result, $this->collectQuestCollectObjectiveNodes(
+          $objective[$children_key],
+          $visibility,
+          $approach_id,
+          $location_id
+        ));
       }
     }
     return $result;
@@ -552,29 +620,369 @@ class QuestTrackerService {
    * Count room or carried collectibles already present for one quest objective.
    */
   protected function countRoomQuestCollectiblesForObjective(int $campaign_id, string $room_id, string $quest_source, string $objective_id): int {
+    $spec = $this->collectObjectiveDependencySpec(['objective_id' => $objective_id, 'item' => 'Quest Item']);
+    $requirement = $spec['requirements'][0] ?? [
+      'key' => 'quest_item',
+      'token' => 'Quest Item',
+      'quantity' => 1,
+      'legacy' => TRUE,
+      'distinct' => FALSE,
+    ];
+    return $this->countQuestCollectibleRequirement(
+      $campaign_id,
+      $room_id,
+      $quest_source,
+      $objective_id,
+      $requirement,
+      FALSE,
+      TRUE
+    );
+  }
+
+  /**
+   * Normalize authored collect identity, supply, and spawn declarations.
+   */
+  protected function collectObjectiveDependencySpec(array $objective): array {
+    $identity_raw = strtolower(trim((string) ($objective['identity'] ?? '')));
+    $distinct = in_array($identity_raw, ['distinct', 'unique', 'individual'], TRUE)
+      || $this->truthyQuestFlag($objective['distinct'] ?? NULL)
+      || $this->truthyQuestFlag($objective['unique'] ?? NULL);
+    $mixed = in_array($identity_raw, ['mixed', 'mixed_identity'], TRUE);
+
+    $runtime_spawn = TRUE;
+    if (array_key_exists('runtime_spawn', $objective)) {
+      $runtime_spawn = $this->truthyQuestFlag($objective['runtime_spawn']);
+    }
+    elseif (array_key_exists('spawn', $objective)) {
+      $runtime_spawn = $this->truthyQuestFlag($objective['spawn']);
+    }
+    foreach (['supply_source', 'spawn_source'] as $source_key) {
+      if (!array_key_exists($source_key, $objective)) {
+        continue;
+      }
+      $source_value = $objective[$source_key];
+      if (is_bool($source_value)) {
+        $runtime_spawn = $source_value;
+      }
+      else {
+        $normalized = strtolower(trim((string) $source_value));
+        if (in_array($normalized, ['authored', 'placed', 'world', 'none', 'false', '0', 'no'], TRUE)) {
+          $runtime_spawn = FALSE;
+        }
+        elseif (in_array($normalized, ['runtime', 'generated', 'quest_start', 'true', '1', 'yes'], TRUE)) {
+          $runtime_spawn = TRUE;
+        }
+      }
+    }
+
+    $shared = $this->truthyQuestFlag($objective['shares_supply'] ?? NULL)
+      || $this->truthyQuestFlag($objective['shared_supply'] ?? NULL);
+    if (array_key_exists('consumes', $objective) && !$this->truthyQuestFlag($objective['consumes'])) {
+      $shared = TRUE;
+    }
+
+    $target_count = max(1, (int) ($objective['target_count'] ?? $objective['completion_criteria']['target_count'] ?? 1));
+    $base_token = trim((string) ($objective['item'] ?? $objective['item_id'] ?? $objective['target_item_id'] ?? $objective['required_item_id'] ?? ''));
+    if ($base_token === '') {
+      $base_token = 'Quest Item';
+    }
+
+    $declared_items = [];
+    foreach (['items', 'item_list', 'required_items'] as $items_key) {
+      if (is_array($objective[$items_key] ?? NULL) && $objective[$items_key] !== []) {
+        $declared_items = $objective[$items_key];
+        break;
+      }
+    }
+
+    $requirements = [];
+    $ambiguous = FALSE;
+    if ($declared_items !== []) {
+      foreach ($declared_items as $entry) {
+        $entry_distinct = $distinct;
+        $token = '';
+        $identity_hint = '';
+        $quantity = 1;
+        if (is_array($entry)) {
+          $token = trim((string) ($entry['item'] ?? $entry['item_id'] ?? $entry['id'] ?? $entry['target_item_id'] ?? $entry['required_item_id'] ?? $entry['name'] ?? ''));
+          $identity_hint = trim((string) ($entry['identity_key'] ?? $entry['collectible_id'] ?? $entry['name'] ?? $entry['label'] ?? ''));
+          $quantity = max(1, (int) ($entry['quantity'] ?? $entry['required'] ?? $entry['target_count'] ?? 1));
+          if (array_key_exists('identity', $entry)) {
+            $entry_identity = strtolower(trim((string) $entry['identity']));
+            $entry_distinct = in_array($entry_identity, ['distinct', 'unique', 'individual'], TRUE);
+          }
+          elseif (array_key_exists('distinct', $entry) || array_key_exists('unique', $entry)) {
+            $entry_distinct = $this->truthyQuestFlag($entry['distinct'] ?? $entry['unique'] ?? NULL);
+          }
+          elseif ($mixed) {
+            $entry_distinct = $quantity <= 1 && !$this->truthyQuestFlag($entry['interchangeable'] ?? NULL);
+          }
+          elseif ($this->truthyQuestFlag($entry['interchangeable'] ?? NULL)) {
+            $entry_distinct = FALSE;
+          }
+        }
+        else {
+          $token = trim((string) $entry);
+          if ($mixed) {
+            $entry_distinct = TRUE;
+          }
+        }
+        if ($token === '') {
+          $token = $base_token;
+        }
+        $key_source = ($entry_distinct && $identity_hint !== '') ? $identity_hint : $token;
+        $key = $this->normalizeQuestCollectibleIdentity($key_source);
+        if ($key === '') {
+          $key = 'quest_item';
+        }
+        if (!isset($requirements[$key])) {
+          $requirements[$key] = [
+            'key' => $key,
+            'token' => $token,
+            'quantity' => 0,
+            'distinct' => (bool) $entry_distinct,
+            'legacy' => FALSE,
+            'identity_seeded' => TRUE,
+          ];
+        }
+        $requirements[$key]['quantity'] += $quantity;
+        $requirements[$key]['distinct'] = $requirements[$key]['distinct'] || (bool) $entry_distinct;
+      }
+    }
+    elseif ($distinct && $target_count > 1) {
+      $ambiguous = TRUE;
+    }
+    else {
+      $key = $this->normalizeQuestCollectibleIdentity($base_token);
+      if ($key === '') {
+        $key = 'quest_item';
+      }
+      $legacy = !$distinct && !$mixed && !$shared;
+      $requirements[$key] = [
+        'key' => $key,
+        'token' => $base_token,
+        'quantity' => $target_count,
+        'distinct' => FALSE,
+        'legacy' => $legacy,
+        'identity_seeded' => !$legacy,
+      ];
+    }
+
+    return [
+      'identity' => $distinct ? 'distinct' : ($mixed ? 'mixed' : 'interchangeable'),
+      'distinct' => $distinct,
+      'mixed' => $mixed,
+      'exact' => ($distinct || $mixed || $declared_items !== []),
+      'runtime_spawn' => $runtime_spawn,
+      'shared' => $shared,
+      'target_count' => $target_count,
+      'requirements' => array_values($requirements),
+      'ambiguous' => $ambiguous,
+    ];
+  }
+
+  /**
+   * Convert a declared flag-like value to a boolean.
+   */
+  protected function truthyQuestFlag(mixed $value): bool {
+    if (is_bool($value)) {
+      return $value;
+    }
+    if (is_int($value) || is_float($value)) {
+      return $value != 0;
+    }
+    if (is_string($value)) {
+      return in_array(strtolower(trim($value)), ['1', 'true', 'yes', 'on', 'runtime', 'generated', 'quest_start'], TRUE);
+    }
+    return FALSE;
+  }
+
+  /**
+   * Build the canonical catalog item id for one collect requirement.
+   */
+  protected function buildQuestCollectibleRequirementItemId(string $quest_source, string $objective_id, array $requirement): string {
+    $token = trim((string) ($requirement['token'] ?? ''));
+    if ($token === '') {
+      return '';
+    }
+    $label = $token;
+    $key = trim((string) ($requirement['key'] ?? ''));
+    if (!empty($requirement['distinct']) && $key !== '' && $key !== $this->normalizeQuestCollectibleIdentity($token)) {
+      $label = $token . '-' . $key;
+    }
+    return $this->buildQuestCollectibleItemId($quest_source, $objective_id, $label);
+  }
+
+  /**
+   * Normalize item labels and identities for matching.
+   */
+  protected function normalizeQuestCollectibleIdentity(string $value): string {
+    return strtolower(trim(preg_replace('/[^a-z0-9]+/i', '_', $value) ?? '', '_'));
+  }
+
+  /**
+   * Whether the collect node belongs to an unrevealed hidden or discoverable route.
+   */
+  protected function collectObjectiveIsHiddenRoute(array $objective, ?array $goal, array $approach_map): bool {
+    $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+    $approach_id = trim((string) ($objective['approach_id'] ?? $objective['_inherited_approach_id'] ?? ''));
+    if ($approach_id === '' && $objective_id !== '') {
+      $approach_id = trim((string) ($approach_map[$objective_id] ?? ''));
+    }
+    if ($approach_id !== '' && $goal !== NULL && isset($goal['approaches']) && is_array($goal['approaches'])) {
+      if (!QuestGoalContract::isRevealed($goal, $approach_id)) {
+        return TRUE;
+      }
+    }
+    $visibility = strtolower(trim((string) ($objective['_effective_visibility'] ?? $objective['visibility'] ?? '')));
+    if (in_array($visibility, ['hidden', 'discoverable'], TRUE)
+      && empty($objective['revealed'])
+      && empty($objective['completed'])) {
+      return TRUE;
+    }
+    if ($this->truthyQuestFlag($objective['hidden_route'] ?? NULL)
+      && empty($objective['revealed'])
+      && empty($objective['completed'])) {
+      return TRUE;
+    }
+    return FALSE;
+  }
+
+  /**
+   * Count matching collectible rows for one normalized requirement.
+   */
+  protected function countQuestCollectibleRequirement(
+    int $campaign_id,
+    string $room_id,
+    string $quest_source,
+    string $objective_id,
+    array $requirement,
+    bool $shared,
+    bool $legacy_fallback
+  ): int {
     $rows = $this->database->select('dc_campaign_item_instances', 'i')
-      ->fields('i', ['state_data', 'quantity', 'location_type', 'location_ref'])
+      ->fields('i', ['state_data', 'quantity', 'location_type', 'location_ref', 'item_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('location_type', ['room', 'carried', 'inventory', 'equipped', 'worn', 'stashed'], 'IN')
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+    return $this->sumMatchingQuestCollectibles(
+      $rows,
+      $room_id,
+      $quest_source,
+      $objective_id,
+      $requirement,
+      $shared,
+      $legacy_fallback
+    );
+  }
 
+  /**
+   * Sum rows matching a requirement identity and quest scope.
+   */
+  protected function sumMatchingQuestCollectibles(
+    array $rows,
+    string $room_id,
+    string $quest_source,
+    string $objective_id,
+    array $requirement,
+    bool $shared,
+    bool $legacy_fallback
+  ): int {
     $count = 0;
+    $key = (string) ($requirement['key'] ?? '');
+    $token = $this->normalizeQuestCollectibleIdentity((string) ($requirement['token'] ?? ''));
+    $canonical_item_id = trim((string) ($requirement['canonical_item_id'] ?? ''));
     foreach ($rows as $row) {
       $loc_type = (string) ($row['location_type'] ?? '');
       $loc_ref = (string) ($row['location_ref'] ?? '');
-      if ($loc_type === 'room' && $loc_ref !== $room_id) {
+      if ($loc_type === 'room' && $room_id !== '' && $loc_ref !== $room_id) {
         continue;
       }
       $state = json_decode((string) ($row['state_data'] ?? '{}'), TRUE);
       $state = is_array($state) ? $state : [];
-      $association = trim((string) ($state['quest_association'] ?? $state['_spawn']['quest_source'] ?? $state['_spawn']['quest_association'] ?? ''));
-      $state_objective_id = trim((string) ($state['objective_id'] ?? $state['_spawn']['objective_id'] ?? ''));
-      if ($association === $quest_source && ($state_objective_id === '' || $state_objective_id === $objective_id)) {
+      $spawn = is_array($state['_spawn'] ?? NULL) ? $state['_spawn'] : [];
+      $association = trim((string) ($state['quest_association'] ?? $spawn['quest_source'] ?? $spawn['quest_association'] ?? ''));
+      if ($association !== '' && $quest_source !== '' && $association !== $quest_source) {
+        continue;
+      }
+      $state_objective_id = trim((string) ($state['objective_id'] ?? $spawn['objective_id'] ?? ''));
+      if (!$shared && !$legacy_fallback && $state_objective_id !== '' && $state_objective_id !== $objective_id) {
+        continue;
+      }
+      if (!$shared && $legacy_fallback && $state_objective_id !== '' && $state_objective_id !== $objective_id) {
+        continue;
+      }
+      $row_identity = trim((string) ($state['collectible_identity'] ?? $state['identity'] ?? $spawn['identity'] ?? ''));
+      if ($row_identity !== '') {
+        if ($key !== '' && $this->normalizeQuestCollectibleIdentity($row_identity) !== $key) {
+          continue;
+        }
         $count += max(1, (int) ($row['quantity'] ?? 1));
+        continue;
+      }
+      if ($legacy_fallback && !$shared) {
+        $count += max(1, (int) ($row['quantity'] ?? 1));
+        continue;
+      }
+      $item_id = trim((string) ($row['item_id'] ?? $state['id'] ?? ''));
+      if ($canonical_item_id !== '' && $item_id === $canonical_item_id) {
+        $count += max(1, (int) ($row['quantity'] ?? 1));
+        continue;
+      }
+      foreach ([
+        $item_id,
+        (string) ($state['item_id'] ?? ''),
+        (string) ($state['id'] ?? ''),
+        (string) ($state['content_id'] ?? ''),
+        (string) ($state['name'] ?? ''),
+      ] as $candidate) {
+        $norm = $this->normalizeQuestCollectibleIdentity($candidate);
+        if ($norm !== '' && ($norm === $key || $norm === $token)) {
+          $count += max(1, (int) ($row['quantity'] ?? 1));
+          break;
+        }
       }
     }
     return $count;
+  }
+
+  /**
+   * Whether carried rows satisfy one exact collect requirement set.
+   */
+  protected function characterCarriedQuestCollectiblesSatisfy(
+    int $campaign_id,
+    string $character_id,
+    string $quest_source,
+    string $objective_id,
+    array $spec
+  ): bool {
+    if ($campaign_id <= 0 || $character_id === '' || !$this->database->schema()->tableExists('dc_campaign_item_instances')) {
+      return TRUE;
+    }
+    $rows = $this->database->select('dc_campaign_item_instances', 'i')
+      ->fields('i', ['state_data', 'quantity', 'location_type', 'location_ref', 'item_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('location_type', ['carried', 'inventory', 'equipped', 'worn', 'stashed'], 'IN')
+      ->condition('location_ref', $character_id)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+    foreach ($spec['requirements'] as $requirement) {
+      $required = max(1, (int) ($requirement['quantity'] ?? 1));
+      $available = $this->sumMatchingQuestCollectibles(
+        $rows,
+        '',
+        $quest_source,
+        $objective_id,
+        $requirement,
+        (bool) $spec['shared'],
+        FALSE
+      );
+      if ($available < $required) {
+        return FALSE;
+      }
+    }
+    return TRUE;
   }
 
   /**
@@ -623,6 +1031,10 @@ class QuestTrackerService {
     if ($collect_objectives === []) {
       return;
     }
+    $goal = $this->loadQuestGoal($quest);
+    $approach_map = ($goal !== NULL && isset($goal['approaches']) && is_array($goal['approaches']))
+      ? QuestGoalContract::approachObjectives($goal)
+      : [];
 
     $carried_rows = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i', ['state_data', 'quantity', 'item_id'])
@@ -643,47 +1055,56 @@ class QuestTrackerService {
       if ($objective_id === '') {
         continue;
       }
-      $target_count = max(1, (int) ($objective['target_count'] ?? $objective['completion_criteria']['target_count'] ?? 1));
+      if ($this->collectObjectiveIsHiddenRoute($objective, $goal, $approach_map)) {
+        continue;
+      }
+      $spec = $this->collectObjectiveDependencySpec($objective);
+      if ($spec['requirements'] === []) {
+        continue;
+      }
+      $target_count = max(1, (int) $spec['target_count']);
       $current_count = max(0, (int) ($objective['current'] ?? 0));
       if ($current_count >= $target_count) {
         continue;
       }
 
-      $objective_item_token = strtolower(trim(preg_replace('/[^a-z0-9]+/i', '_', (string) ($objective['item'] ?? '')) ?? '', '_'));
-      $carried_count = 0;
-      foreach ($carried_rows as $row) {
-        $state = json_decode((string) ($row['state_data'] ?? '{}'), TRUE);
-        $state = is_array($state) ? $state : [];
-        $spawn = is_array($state['_spawn'] ?? NULL) ? $state['_spawn'] : [];
-        $state_objective_id = trim((string) ($state['objective_id'] ?? $spawn['objective_id'] ?? ''));
-        if ($state_objective_id !== '' && $state_objective_id !== $objective_id) {
-          continue;
-        }
-        $state_quest_id = trim((string) ($state['quest_id'] ?? $spawn['quest_id'] ?? ''));
-        $state_quest_source = trim((string) ($state['quest_association'] ?? $spawn['quest_source'] ?? $spawn['quest_association'] ?? $state['source_template_id'] ?? ''));
-        $matched = ($state_quest_id !== '' && $state_quest_id === $quest_id)
-          || ($quest_source !== '' && $state_quest_source === $quest_source);
-        if (!$matched && $objective_item_token !== '') {
-          foreach ([
-            (string) ($row['item_id'] ?? ''),
-            (string) ($state['item_id'] ?? ''),
-            (string) ($state['id'] ?? ''),
-            (string) ($state['content_id'] ?? ''),
-            (string) ($state['name'] ?? ''),
-          ] as $candidate) {
-            $norm = strtolower(trim(preg_replace('/[^a-z0-9]+/i', '_', $candidate) ?? '', '_'));
-            if ($norm !== '' && $norm === $objective_item_token) {
-              $matched = TRUE;
-              break;
-            }
+      $satisfied = 0;
+      foreach ($spec['requirements'] as $requirement) {
+        $required = max(1, (int) $requirement['quantity']);
+        $available = $this->sumMatchingQuestCollectibles(
+          $carried_rows,
+          '',
+          $quest_source,
+          $objective_id,
+          $requirement,
+          (bool) $spec['shared'],
+          !empty($requirement['legacy'])
+        );
+        $satisfied += min($required, $available);
+      }
+      if (!empty($spec['exact'])) {
+        $all_present = TRUE;
+        foreach ($spec['requirements'] as $requirement) {
+          $required = max(1, (int) $requirement['quantity']);
+          $available = $this->sumMatchingQuestCollectibles(
+            $carried_rows,
+            '',
+            $quest_source,
+            $objective_id,
+            $requirement,
+            (bool) $spec['shared'],
+            FALSE
+          );
+          if ($available < $required) {
+            $all_present = FALSE;
+            break;
           }
         }
-        if ($matched) {
-          $carried_count += max(1, (int) ($row['quantity'] ?? 1));
+        if (!$all_present) {
+          continue;
         }
       }
-
-      $delta = min($target_count, $carried_count) - $current_count;
+      $delta = min($target_count, $satisfied) - $current_count;
       if ($delta > 0) {
         $this->updateObjectiveProgress($campaign_id, $quest_id, $objective_id, $delta, $character_id);
       }
@@ -746,6 +1167,36 @@ class QuestTrackerService {
       $progress_character_id = !empty($progress_record['character_id']) ? (int) $progress_record['character_id'] : $character_id;
       $progress_party_id = !empty($progress_record['party_id']) ? (int) $progress_record['party_id'] : NULL;
       $quest = $this->loadCampaignQuest($campaign_id, $quest_id);
+      if (
+        is_array($objective)
+        && strtolower((string) ($objective['type'] ?? '')) === 'collect'
+        && !empty($quest)
+        && $progress_character_id > 0
+      ) {
+        $spec = $this->collectObjectiveDependencySpec($objective);
+        if (!empty($spec['exact']) && $spec['requirements'] !== []) {
+          $target = max(1, (int) $spec['target_count']);
+          $current = max(0, (int) ($objective['current'] ?? 0));
+          if (min($target, $current + max(0, $progress)) >= $target) {
+            $quest_source = trim((string) ($quest['source_template_id'] ?? $quest_id));
+            if ($quest_source === '') {
+              $quest_source = $quest_id;
+            }
+            if (!$this->characterCarriedQuestCollectiblesSatisfy(
+              $campaign_id,
+              (string) $progress_character_id,
+              $quest_source,
+              $objective_id,
+              $spec
+            )) {
+              return [
+                'success' => FALSE,
+                'error' => 'quest_collect_requirements_incomplete:' . $objective_id,
+              ];
+            }
+          }
+        }
+      }
 
       ['updated' => $updated, 'objective_completed' => $objective_completed] = $this->applyObjectiveUpdate(
         $objective_states,
@@ -3055,6 +3506,34 @@ class QuestTrackerService {
         continue;
       }
 
+      $spec = $this->collectObjectiveDependencySpec($dependency_objective);
+      if (!empty($spec['shared'])) {
+        continue;
+      }
+      if (!empty($spec['requirements'])) {
+        foreach ($spec['requirements'] as $requirement) {
+          $requirement_quantity = max(1, (int) ($requirement['quantity'] ?? 1));
+          $requirement_token = trim((string) ($requirement['token'] ?? ''));
+          $canonical_item_id = $this->buildQuestCollectibleRequirementItemId(
+            $quest_source,
+            $dependency_objective_id,
+            $requirement
+          );
+          $this->transferQuestCollectibleInventoryByObjective(
+            $campaign_id,
+            (string) $character_id,
+            (string) $target_character_id,
+            $quest_source,
+            $quest_id,
+            $dependency_objective_id,
+            $canonical_item_id,
+            $requirement_quantity,
+            !empty($requirement['legacy']) ? '' : (string) ($requirement['key'] ?? '')
+          );
+        }
+        continue;
+      }
+
       $target_quantity = max(
         1,
         (int) ($dependency_objective['target_count'] ?? $dependency_objective['completion_criteria']['target_count'] ?? 1)
@@ -3088,7 +3567,8 @@ class QuestTrackerService {
     string $quest_id,
     string $objective_id,
     string $canonical_item_id,
-    int $required_quantity
+    int $required_quantity,
+    string $required_identity = ''
   ): void {
     if ($required_quantity <= 0) {
       return;
@@ -3132,6 +3612,27 @@ class QuestTrackerService {
       );
       $matches_quest_id = $state_spawn_quest_id !== '' && $state_spawn_quest_id === $quest_id;
       $matches_canonical_item_id = $canonical_item_id !== '' && $item_id === $canonical_item_id;
+      $row_identity = trim((string) ($state['collectible_identity'] ?? $state['identity'] ?? $spawn['identity'] ?? ''));
+      if ($required_identity !== '') {
+        $matches_identity = $row_identity !== ''
+          && $this->normalizeQuestCollectibleIdentity($row_identity) === $required_identity;
+        if (!$matches_identity && $row_identity === '') {
+          foreach ([
+            $item_id,
+            (string) ($state['content_id'] ?? ''),
+            (string) ($state['id'] ?? ''),
+            (string) ($state['name'] ?? ''),
+          ] as $candidate_label) {
+            if ($this->normalizeQuestCollectibleIdentity($candidate_label) === $required_identity) {
+              $matches_identity = TRUE;
+              break;
+            }
+          }
+        }
+        if (!$matches_identity) {
+          continue;
+        }
+      }
 
       if (!$matches_objective && !$matches_association && !$matches_quest_id && !$matches_canonical_item_id) {
         continue;
@@ -3194,7 +3695,7 @@ class QuestTrackerService {
       'canonical_item_id' => $canonical_item_id,
       'candidate_count' => count($candidates),
     ]);
-    $remaining = max($required_quantity, $available_quantity);
+    $remaining = $required_quantity;
     foreach ($candidates as $candidate) {
       if ($remaining <= 0) {
         break;
