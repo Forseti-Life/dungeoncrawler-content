@@ -308,4 +308,29 @@ assert(
   'identity repair targets the draft identity routes only and never touches live draft data',
 );
 
+const allocatorBlock = sliceBetween('function sanitizeIdentifier(value)', 'Drupal.behaviors.gmStorylineBuilder');
+assert(allocatorBlock, 'identifier sanitizer and allocator block is present');
+if (allocatorBlock) {
+  const { createIdentifierAllocator } = new Function(
+    `${allocatorBlock}\nreturn { createIdentifierAllocator };`,
+  )();
+  const allocator = createIdentifierAllocator([]);
+  const allocatorPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const oneChar = allocator('X', 'item');
+  const normalized = allocator('Bad__ID!!', 'item');
+  const longBase = 'A'.repeat(200);
+  const longFirst = allocator(longBase, 'item');
+  const longSecond = allocator(longBase, 'item');
+  assert(
+    oneChar === 'item'
+      && normalized === 'bad-id'
+      && longFirst.length === 96
+      && allocatorPattern.test(longFirst)
+      && longSecond.length === 96
+      && longSecond.endsWith('-2')
+      && allocatorPattern.test(longSecond),
+    'identifier allocator enforces pattern and 2-96 length bounds while deduping',
+  );
+}
+
 process.exitCode = failed ? 1 : 0;

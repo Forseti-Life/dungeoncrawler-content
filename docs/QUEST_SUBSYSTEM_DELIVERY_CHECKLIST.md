@@ -1,8 +1,8 @@
 # DungeonCrawler quest subsystem: review and delivery checklist
 
 **Disposition:** Keep the architectural direction; revise the delivery plan
-before approving implementation. **Delivery progress: 6/19 core items
-verified (32%).** This review is complete; no application or live data changes
+before approving implementation. **Delivery progress: 7/19 core items
+verified (37%).** This review is complete; no application or live data changes
 were made.
 
 The [design and evidence appendix](QUEST_SUBSYSTEM_DESIGN_AND_PLAN.md) explains
@@ -233,7 +233,7 @@ write is needed to qualify these fixtures.
 - [ ] **Q11** Round-trip metadata and legacy defaults through the canonical
   writer. Confirm the selected route alone determines approach rewards and
   that player projections do not expose GM-only notes or hidden details.
-- [ ] **Q12** Enforce ID format, atomic rename/unlink, unknown-target findings,
+- [x] **Q12** Enforce ID format, atomic rename/unlink, unknown-target findings,
   and stable reference mapping. Keep published IDs and older pins valid.
 - [ ] **Q13** Share scoped findings across editing, Stage 2, object stages,
   and publish. Test catalog and linked-object changes at unchanged revision,
@@ -313,3 +313,4 @@ Format: `Date | IDs | State | Owner | Evidence/result | Blocker or next action`
 - `2026-12-17 | Q12 | In progress | Master | Added reserved_ids catalog seed (20 words, reserved-ids-v1) + update 10291 and StorylineDraftIdIntegrityService (format/reserved/tombstone/duplicate/orphan checks, referrer scan, atomic rename rewrite for process_flow + objects incl. list and typed target/subject references). Evidence: CanonicalCatalogServiceTest reserved seed 1 test/25 assertions; StorylineDraftIdIntegrityTest 10 tests/37 assertions. | Remaining: wiring into validateDraft (edit warning, publication block), rename/unlink endpoints + routes, builder UI, migration helper for available→task-available, Q12 audit test.`
 - `2026-12-17 | Q09 | Complete | Slave-2 + Master | Typed dependency projection service wired into draft hierarchy status, builder call sites, and quest record builder; missing definition vs draft spec vs canonical realization vs required runtime instances distinguished. Evidence: QuestDependencyProjectionServiceTest 7/7 + StorylineQuestRecordBuilderTest 68/68 (77 tests/321 assertions) OK. Exit audit classified `unlocks_after` graph derivation as Q07 questline authoring, not a duplicate projection, and reward normalization uses `QuestRewardContract`. | Q09 checked; progress 6/19 (32%).`
 - `2026-12-17 | Q12 | In progress | Master | Wired identifier integrity into draft validation as an editing non-blocking / publication blocking `id_integrity` stage; added rename and reference-resolution operations (Unlink and delete / Unlink and keep / Cancel) with controller routes, reserved task-id migration (`available` -> `task-available`), and extracted stage helpers. Evidence: StorylineDraftIdIntegrityTest 20 tests/133 assertions OK; StorylineAuthoringDraftControllerTest 4 tests/35 assertions OK; StorylineQuestModelMigrationTest 9 tests/58 assertions OK; StorylineDraftPatchTest route contract 1/6 OK. | Remaining: builder UI wiring + `storyline_draft_reference_repair_contract_test.js`, library version bump, Q12 audit test, and checklist closeout.`
+- `2026-12-17 | Q12 | Complete | Master + Slave-1 + Slave-3b | Delivered identifier hygiene and reference integrity end-to-end: catalog reserved_ids seed (reserved-ids-v1, update 10291), `StorylineDraftIdIntegrityService` (format/reserved/tombstone/duplicate/orphan and conflict-scene checks, referrer scan, atomic rename rewriting, unlink-and-delete / unlink-and-keep / cancel), edit-time `id_integrity` stage with publish blocking, controller rename/remove routes, reserved task-id migration (`available` -> `task-available`), and builder UI controls plus tombstone warnings. Builder identifier allocator now enforces the documented pattern and 2-96 length bounds (library version 20261217-quest-model-q12-2). Create-path decision: legacy server `sanitizeIdentifier` stays tolerant for template/default paths; any malformed generated identity surfaces as edit-time `id_integrity` findings and blocks stage/publish per design §9.4/A.8, while rename enforces format strictly and `metadata.tombstones` is preserved by save (top-level schema allows additional properties; migration/normalizers leave `metadata` untouched). Evidence: StorylineDraftIdIntegrityTest 32 tests/265 assertions OK; StorylineAuthoringDraftControllerTest 4 tests/35 assertions OK; StorylineQuestModelMigrationTest 9 tests/58 assertions OK; `storyline_draft_reference_repair_contract_test.js` 18/18 PASS; `storyline_quest_model_contract_test.js` 13/13 PASS. | Q12 checked; progress 7/19 (37%).`

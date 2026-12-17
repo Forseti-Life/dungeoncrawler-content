@@ -282,6 +282,23 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
       .replace(/-{2,}/g, '-');
   }
 
+  const IDENTIFIER_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const IDENTIFIER_MAX_LENGTH = 96;
+
+  function boundedIdentifier(value) {
+    const normalized = sanitizeIdentifier(value);
+    if (normalized.length <= IDENTIFIER_MAX_LENGTH) {
+      return normalized;
+    }
+    return normalized.slice(0, IDENTIFIER_MAX_LENGTH).replace(/-+$/g, '');
+  }
+
+  function isValidIdentifier(value) {
+    return value.length >= 2
+      && value.length <= IDENTIFIER_MAX_LENGTH
+      && IDENTIFIER_PATTERN.test(value);
+  }
+
   function createIdentifierAllocator(existing = []) {
     const used = new Set(
       (Array.isArray(existing) ? existing : [])
@@ -289,11 +306,21 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         .filter((value) => value !== '')
     );
     return (preferred, fallbackPrefix = 'id') => {
-      const base = sanitizeIdentifier(preferred) || sanitizeIdentifier(fallbackPrefix) || 'id';
+      let base = boundedIdentifier(preferred);
+      if (!isValidIdentifier(base)) {
+        base = boundedIdentifier(fallbackPrefix);
+      }
+      if (!isValidIdentifier(base)) {
+        base = 'id';
+      }
       let candidate = base;
       let suffix = 2;
       while (used.has(candidate)) {
-        candidate = `${base}-${suffix}`;
+        const suffixText = `-${suffix}`;
+        const stem = base
+          .slice(0, IDENTIFIER_MAX_LENGTH - suffixText.length)
+          .replace(/-+$/g, '') || 'id';
+        candidate = `${stem}${suffixText}`;
         suffix += 1;
       }
       used.add(candidate);
