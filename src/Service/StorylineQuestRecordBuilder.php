@@ -15,7 +15,7 @@ final class StorylineQuestRecordBuilder {
    * The draft field that carries each objective type's target, and the
    * canonical fields it fills.
    */
-  private const TARGET_FIELDS = [
+  private const DRAFT_TARGET_FIELDS = [
     'collect' => ['item' => ['item'], 'location' => ['location', 'location_id']],
     'kill' => ['target' => ['target'], 'location' => ['location', 'location_id']],
     'investigate' => ['target' => ['target'], 'location' => ['location', 'location_id']],
@@ -143,7 +143,7 @@ final class StorylineQuestRecordBuilder {
       'depends_on' => [],
     ];
     $location_id = trim((string) ($row['location_id'] ?? ''));
-    foreach (self::TARGET_FIELDS[$type] ?? [] as $draft_field => $canonical_fields) {
+    foreach (self::DRAFT_TARGET_FIELDS[$type] ?? [] as $draft_field => $canonical_fields) {
       if ($location_id !== '' && in_array($draft_field, ['location', 'destination'], TRUE)) {
         continue;
       }
@@ -219,11 +219,23 @@ final class StorylineQuestRecordBuilder {
     $errors = [];
     $objective_id = trim((string) ($row['objective_id'] ?? ''));
     $type = strtolower(trim((string) ($row['type'] ?? '')));
-    if (!isset(self::TARGET_FIELDS[$type])) {
-      return [$type === ''
-        ? "Objective '{$objective_id}' has no type. Set type to one of: " . implode(', ', array_keys(self::TARGET_FIELDS)) . '.'
-        : "Objective '{$objective_id}' has type '{$type}', which a storyline objective row cannot express. Allowed: " . implode(', ', array_keys(self::TARGET_FIELDS)) . '.',
-      ];
+    $catalog_item = NULL;
+    foreach ($this->objectiveTypes->getObjectiveTypeCatalog(TRUE) as $item) {
+      $catalog_type = strtolower(trim((string) ($item['definition']['type'] ?? ($item['entry_key'] ?? ''))));
+      if ($catalog_type === $type) {
+        $catalog_item = $item;
+        break;
+      }
+    }
+    if ($catalog_item === NULL || !isset(self::DRAFT_TARGET_FIELDS[$type])) {
+      $allowed = $this->objectiveTypes->getAuthoringObjectiveTypeSlugs();
+      if ($type === '') {
+        return ["Objective '{$objective_id}' has no type. Set type to one of: " . implode(', ', $allowed) . '.'];
+      }
+      if ($catalog_item !== NULL && $this->objectiveTypes->isObjectiveTypeDeprecated($type)) {
+        return ["Objective '{$objective_id}' has type '{$type}', which is deprecated and cannot be used for new storyline rows. Allowed: " . implode(', ', $allowed) . '.'];
+      }
+      return ["Objective '{$objective_id}' has type '{$type}', which a storyline objective row cannot express. Allowed: " . implode(', ', $allowed) . '.'];
     }
     $definition = $this->objectiveTypes->getObjectiveTypeDefinition($type);
     if ($type !== 'explore' && trim((string) ($row['search_narration'] ?? '')) !== '') {
@@ -254,10 +266,10 @@ final class StorylineQuestRecordBuilder {
     elseif ($requires_check !== '' && trim((string) ($row['target'] ?? '')) === '') {
       $errors[] = "Objective '{$objective_id}' requires a successful {$requires_check} but names no target. Set target to the actor who must agree.";
     }
-    foreach (array_keys(self::TARGET_FIELDS) as $other_type) {
-      foreach (array_keys(self::TARGET_FIELDS[$other_type]) as $draft_field) {
-        if (!isset(self::TARGET_FIELDS[$type][$draft_field]) && trim((string) ($row[$draft_field] ?? '')) !== '') {
-          $errors[] = "Objective '{$objective_id}' has type '{$type}' but sets '{$draft_field}', which that type does not use. Use '" . implode("', '", array_keys(self::TARGET_FIELDS[$type])) . "'.";
+    foreach (array_keys(self::DRAFT_TARGET_FIELDS) as $other_type) {
+      foreach (array_keys(self::DRAFT_TARGET_FIELDS[$other_type]) as $draft_field) {
+        if (!isset(self::DRAFT_TARGET_FIELDS[$type][$draft_field]) && trim((string) ($row[$draft_field] ?? '')) !== '') {
+          $errors[] = "Objective '{$objective_id}' has type '{$type}' but sets '{$draft_field}', which that type does not use. Use '" . implode("', '", array_keys(self::DRAFT_TARGET_FIELDS[$type])) . "'.";
         }
       }
     }
@@ -268,7 +280,7 @@ final class StorylineQuestRecordBuilder {
    * Whether a row names a type a storyline objective row can express.
    */
   public static function hasExpressibleType(array $row): bool {
-    return isset(self::TARGET_FIELDS[strtolower(trim((string) ($row['type'] ?? '')))]);
+    return isset(self::DRAFT_TARGET_FIELDS[strtolower(trim((string) ($row['type'] ?? '')))]);
   }
 
   /**

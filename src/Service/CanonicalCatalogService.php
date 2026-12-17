@@ -38,7 +38,43 @@ class CanonicalCatalogService {
    * Returns metadata for the current published version of one set.
    */
   public function set(string $set_key): array {
-    $row = $this->currentSet($set_key);
+    return $this->formatSetRow($this->currentSet($set_key));
+  }
+
+  /**
+   * Returns metadata for one exact published version of a set.
+   */
+  public function setVersion(string $set_key, string $set_version): array {
+    $this->assertSupportedSet($set_key);
+    $row = $this->database->select('dc_canonical_catalog_sets', 's')
+      ->fields('s')
+      ->condition('set_key', $set_key)
+      ->condition('set_version', $set_version)
+      ->execute()
+      ->fetchAssoc();
+    if (!$row) {
+      throw new \RuntimeException('canonical_catalog_set_version_missing:' . $set_key . ':' . $set_version);
+    }
+    return $this->formatSetRow($row);
+  }
+
+  /**
+   * Returns active catalog entries for the current published version.
+   */
+  public function entries(string $set_key, bool $include_deprecated = FALSE): array {
+    $set = $this->currentSet($set_key);
+    return $this->entriesAtVersion($set_key, (string) $set['set_version'], $include_deprecated);
+  }
+
+  /**
+   * Returns active catalog entries for one exact published version.
+   */
+  public function entriesForVersion(string $set_key, string $set_version, bool $include_deprecated = FALSE): array {
+    $set = $this->setVersion($set_key, $set_version);
+    return $this->entriesAtVersion($set_key, (string) $set['set_version'], $include_deprecated);
+  }
+
+  private function formatSetRow(array $row): array {
     return [
       'set_key' => (string) $row['set_key'],
       'set_version' => (string) $row['set_version'],
@@ -50,12 +86,8 @@ class CanonicalCatalogService {
     ];
   }
 
-  /**
-   * Returns active catalog entries for the current published version.
-   */
-  public function entries(string $set_key, bool $include_deprecated = FALSE): array {
-    $set = $this->currentSet($set_key);
-    $cid = 'canonical_catalog:' . $set_key . ':' . $set['set_version'] . ($include_deprecated ? ':d' : ':a');
+  private function entriesAtVersion(string $set_key, string $set_version, bool $include_deprecated): array {
+    $cid = 'canonical_catalog:' . $set_key . ':' . $set_version . ($include_deprecated ? ':d' : ':a');
     if ($this->cache) {
       $cached = $this->cache->get($cid);
       if ($cached !== FALSE) {
@@ -66,7 +98,7 @@ class CanonicalCatalogService {
     $rows = $this->database->select('dc_canonical_catalog_entries', 'e')
       ->fields('e')
       ->condition('set_key', $set_key)
-      ->condition('set_version', $set['set_version'])
+      ->condition('set_version', $set_version)
       ->condition('status', $statuses, 'IN')
       ->orderBy('sort_order')
       ->orderBy('entry_key')

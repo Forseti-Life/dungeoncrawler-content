@@ -1803,8 +1803,9 @@ class StorylineManagerService {
     }
 
     $errors = [];
-    $player_interaction_types = ['interact', 'collect', 'explore', 'escort', 'investigate', 'kill'];
-    $supports_children_types = ['composite', 'escort'];
+    $player_interaction_types = $this->objectiveTypeService->getPlayerInteractionTypes();
+    $supports_children_types = $this->objectiveTypeService->getSupportsChildrenTypes(TRUE);
+    $completion_kinds = $this->objectiveTypeService->getCompletionKinds();
     $quest_ids = $this->collectStorylineQuestIdsForObjectiveValidation($storyline_data);
 
     foreach ($quest_ids as $quest_id) {
@@ -1873,7 +1874,7 @@ class StorylineManagerService {
             }
             else {
               $kind = strtolower(trim((string) ($task_criteria['kind'] ?? '')));
-              if (!in_array($kind, ['count', 'flag', 'all_children'], TRUE)) {
+              if (!in_array($kind, $completion_kinds, TRUE)) {
                 $errors[] = "{$task_path}: completion_criteria.kind must be count, flag, or all_children";
               }
               if (trim((string) ($task_criteria['metric'] ?? '')) === '') {
@@ -1955,7 +1956,9 @@ class StorylineManagerService {
   protected function validateObjectivePlayabilityNodeRecursive(array $objective, string $path): array {
     $errors = [];
     $objective_type = strtolower(trim((string) ($objective['type'] ?? '')));
-    $requires_actionability = in_array($objective_type, ['interact', 'collect', 'explore', 'escort', 'investigate', 'kill'], TRUE);
+    $player_interaction_types = $this->objectiveTypeService?->getPlayerInteractionTypes()
+      ?? ObjectiveTypeService::FALLBACK_PLAYER_INTERACTION_TYPES;
+    $requires_actionability = in_array($objective_type, $player_interaction_types, TRUE);
     if ($requires_actionability) {
       $next_step = trim((string) ($objective['next_step'] ?? ''));
       if ($next_step === '') {
@@ -2078,8 +2081,10 @@ class StorylineManagerService {
     }
 
     $errors = [];
-    $strict_actor_target_types = ['kill', 'escort'];
-    $anchored_target_types = ['interact', 'investigate'];
+    $strict_actor_target_types = $this->objectiveTypeService?->getStrictActorTargetTypes()
+      ?? ObjectiveTypeService::FALLBACK_STRICT_ACTOR_TARGET_TYPES;
+    $anchored_target_types = $this->objectiveTypeService?->getAnchoredTargetTypes()
+      ?? ObjectiveTypeService::FALLBACK_ANCHORED_TARGET_TYPES;
     $contact_runtime_contracts = $this->buildContactRuntimeMaterializationContractIndex($storyline_data);
     $anchors = $this->collectObjectiveReferenceAnchors($storyline_data);
     $canonical_index = $this->loadCanonicalLocationTemplateIndex();
@@ -7283,6 +7288,8 @@ class StorylineManagerService {
     array &$errors,
     string $parent_id = ''
   ): void {
+    $player_interaction_types = $this->objectiveTypeService?->getPlayerInteractionTypes()
+      ?? ObjectiveTypeService::FALLBACK_PLAYER_INTERACTION_TYPES;
     foreach ($objectives as $index => $objective) {
       if (!is_array($objective)) {
         continue;
@@ -7315,7 +7322,7 @@ class StorylineManagerService {
         || $item_ref !== ''
         || $location_ref !== ''
         || $destination_ref !== ''
-        || in_array($type, ['interact', 'collect', 'explore', 'escort', 'investigate', 'kill'], TRUE);
+        || in_array($type, $player_interaction_types, TRUE);
 
       $nodes[$objective_id] = [
         'objective' => $objective,

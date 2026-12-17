@@ -6,6 +6,7 @@ use Drupal\Component\Utility\Html;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Render\Markup;
 use Drupal\Core\Url;
+use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
@@ -20,8 +21,11 @@ class StorylineExplorerPageController extends ControllerBase {
 
   protected ?StorylineManagerService $storylineManager;
 
-  public function __construct(?StorylineManagerService $storyline_manager = NULL) {
+  protected ?ObjectiveTypeService $objectiveTypeService;
+
+  public function __construct(?StorylineManagerService $storyline_manager = NULL, ?ObjectiveTypeService $objective_type_service = NULL) {
     $this->storylineManager = $storyline_manager;
+    $this->objectiveTypeService = $objective_type_service;
   }
 
   /**
@@ -31,8 +35,11 @@ class StorylineExplorerPageController extends ControllerBase {
     $storyline_manager = $container->has('dungeoncrawler_content.storyline_manager')
       ? $container->get('dungeoncrawler_content.storyline_manager')
       : NULL;
+    $objective_type_service = $container->has('dungeoncrawler_content.objective_type')
+      ? $container->get('dungeoncrawler_content.objective_type')
+      : NULL;
 
-    return new static($storyline_manager);
+    return new static($storyline_manager, $objective_type_service);
   }
 
   /**
@@ -2305,8 +2312,12 @@ class StorylineExplorerPageController extends ControllerBase {
       return [];
     }
     $errors = [];
-    $player_interaction_types = ['interact', 'collect', 'explore', 'escort', 'investigate', 'kill'];
-    $supports_children_types = ['composite', 'escort'];
+    $player_interaction_types = $this->objectiveTypeService?->getPlayerInteractionTypes()
+      ?? ObjectiveTypeService::FALLBACK_PLAYER_INTERACTION_TYPES;
+    $supports_children_types = $this->objectiveTypeService?->getSupportsChildrenTypes(TRUE)
+      ?? ObjectiveTypeService::FALLBACK_SUPPORTS_CHILDREN_TYPES;
+    $completion_kinds = $this->objectiveTypeService?->getCompletionKinds()
+      ?? ObjectiveTypeService::FALLBACK_COMPLETION_KINDS;
 
     foreach ((array) ($template_data['chapters'] ?? []) as $chapter) {
       foreach ((array) ($chapter['scenes'] ?? []) as $scene) {
@@ -2381,7 +2392,7 @@ class StorylineExplorerPageController extends ControllerBase {
                 }
                 else {
                   $kind = strtolower(trim((string) ($task_criteria['kind'] ?? '')));
-                  if (!in_array($kind, ['count', 'flag', 'all_children'], TRUE)) {
+                  if (!in_array($kind, $completion_kinds, TRUE)) {
                     $errors[] = "{$task_path}: completion_criteria.kind must be count, flag, or all_children";
                   }
                   if (trim((string) ($task_criteria['metric'] ?? '')) === '') {
@@ -2494,8 +2505,10 @@ class StorylineExplorerPageController extends ControllerBase {
       $target_registry[(string) $dungeon_id] = TRUE;
     }
 
-    $strict_actor_target_types = ['kill', 'escort'];
-    $anchored_target_types = ['interact', 'investigate'];
+    $strict_actor_target_types = $this->objectiveTypeService?->getStrictActorTargetTypes()
+      ?? ObjectiveTypeService::FALLBACK_STRICT_ACTOR_TARGET_TYPES;
+    $anchored_target_types = $this->objectiveTypeService?->getAnchoredTargetTypes()
+      ?? ObjectiveTypeService::FALLBACK_ANCHORED_TARGET_TYPES;
 
     foreach ((array) ($template_data['chapters'] ?? []) as $chapter) {
       foreach ((array) ($chapter['scenes'] ?? []) as $scene) {
@@ -2691,7 +2704,8 @@ class StorylineExplorerPageController extends ControllerBase {
       $canonical_location_ids[(string) $dungeon_id] = TRUE;
     }
 
-    $strict_actor_target_types = ['kill', 'escort'];
+    $strict_actor_target_types = $this->objectiveTypeService?->getStrictActorTargetTypes()
+      ?? ObjectiveTypeService::FALLBACK_STRICT_ACTOR_TARGET_TYPES;
     foreach ((array) ($template_data['chapters'] ?? []) as $chapter) {
       foreach ((array) ($chapter['scenes'] ?? []) as $scene) {
         foreach ((array) ($scene['quest_ids'] ?? []) as $quest_id) {

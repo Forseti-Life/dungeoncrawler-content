@@ -10,6 +10,26 @@ class ObjectiveTypeService {
   private const COMPLETION_KINDS = ['count', 'flag', 'all_children'];
 
   /**
+   * Canonical order for objective row types authored by storyline consumers.
+   */
+  public const AUTHORING_TYPE_ORDER = ['collect', 'kill', 'investigate', 'interact', 'explore', 'escort'];
+
+  /**
+   * Actor-target types that accept anchored entities instead of roster actors.
+   */
+  public const ANCHORED_ACTOR_TARGET_TYPES = ['interact', 'investigate'];
+
+  /**
+   * Fallback inventories used only when no catalog or pinned registry is set.
+   */
+  public const FALLBACK_PLAYER_INTERACTION_TYPES = ['interact', 'collect', 'explore', 'escort', 'investigate', 'kill'];
+  public const FALLBACK_SUPPORTS_CHILDREN_TYPES = ['composite', 'escort'];
+  public const FALLBACK_COMPLETION_KINDS = ['count', 'flag', 'all_children'];
+  public const FALLBACK_STRICT_ACTOR_TARGET_TYPES = ['kill', 'escort'];
+  public const FALLBACK_ANCHORED_TARGET_TYPES = ['interact', 'investigate'];
+  public const FALLBACK_ACTOR_TARGET_TYPES = ['kill', 'interact', 'investigate', 'escort'];
+
+  /**
    * Captured objective type registry payload for historical replay.
    */
   protected ?array $objectiveTypeRegistry = NULL;
@@ -69,6 +89,405 @@ class ObjectiveTypeService {
   public function getObjectiveTypeOptions(): array {
     $registry = $this->loadObjectiveTypeRegistry(TRUE);
     return array_values(array_filter(is_array($registry['objective_options'] ?? NULL) ? $registry['objective_options'] : [], 'is_array'));
+  }
+
+  /**
+   * Return objective type options with catalog status and handler metadata.
+   */
+  public function getObjectiveTypeOptionsWithMetadata(bool $include_deprecated = TRUE): array {
+    $options = [];
+    foreach ($this->getObjectiveTypeCatalogItems($include_deprecated) as $item) {
+      $option = $item['definition'];
+      $option['status'] = $item['status'];
+      $option['deprecated'] = $this->isDeprecatedStatus($item['status']);
+      $option['handler'] = $item['handler'];
+      $options[] = $option;
+    }
+    return $options;
+  }
+
+  /**
+   * Return the objective type catalog entries with status and handler.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  public function getObjectiveTypeCatalog(bool $include_deprecated = TRUE): array {
+    return $this->getObjectiveTypeCatalogItems($include_deprecated);
+  }
+
+  /**
+   * Return normalized catalog items with status, handler, and definition.
+   */
+  public function getObjectiveTypeCatalogItems(bool $include_deprecated = TRUE): array {
+    $items = [];
+    if ($this->objectiveTypeRegistry !== NULL) {
+      foreach ((array) ($this->objectiveTypeRegistry['objective_options'] ?? []) as $option) {
+        if (!is_array($option)) {
+          continue;
+        }
+        $handler = is_string($option['handler'] ?? NULL) ? $option['handler'] : ($option['status_check']['mode'] ?? NULL);
+        unset($option['handler']);
+        $items[] = [
+          'entry_key' => strtolower(trim((string) ($option['type'] ?? ''))),
+          'label' => (string) ($option['label'] ?? ''),
+          'description' => $option['description'] ?? NULL,
+          'sort_order' => 0,
+          'status' => 'pinned',
+          'handler' => is_string($handler) ? $handler : NULL,
+          'definition' => $option,
+        ];
+      }
+      return $items;
+    }
+    if ($this->catalog !== NULL) {
+      foreach ($this->catalog->entries(CanonicalCatalogService::SET_OBJECTIVE_TYPES, $include_deprecated) as $entry) {
+        $payload = $entry['payload'] ?? NULL;
+        if (!is_array($payload)) {
+          throw new \UnexpectedValueException('objective_type_catalog_payload_invalid:' . ($entry['entry_key'] ?? ''));
+        }
+        $handler = is_string($payload['handler'] ?? NULL) ? $payload['handler'] : ($payload['status_check']['mode'] ?? NULL);
+        unset($payload['handler']);
+        $items[] = [
+          'entry_key' => (string) ($entry['entry_key'] ?? ($payload['type'] ?? '')),
+          'label' => (string) ($entry['label'] ?? ($payload['label'] ?? '')),
+          'description' => $entry['description'] ?? ($payload['description'] ?? NULL),
+          'sort_order' => (int) ($entry['sort_order'] ?? 0),
+          'status' => (string) ($entry['status'] ?? 'active'),
+          'handler' => is_string($handler) ? $handler : NULL,
+          'definition' => $payload,
+        ];
+      }
+      return $items;
+    }
+    throw new \LogicException('objective_type_canonical_catalog_missing');
+  }
+
+  /**
+   * Determine whether a status denies new authoring acceptance.
+   */
+  protected function isDeprecatedStatus(string $status): bool {
+    return in_array($status, ['deprecated', 'retired'], TRUE);
+  }
+
+  /**
+   * Locate the catalog item for a canonical type or alias.
+   */
+  protected function findObjectiveTypeItem(string $type, bool $include_deprecated = TRUE): ?array {
+    $normalized = strtolower(trim($type));
+    if ($normalized === '') {
+      return NULL;
+    }
+    foreach ($this->getObjectiveTypeCatalogItems($include_deprecated) as $item) {
+      $definition = $item['definition'];
+      $canonical = strtolower(trim((string) ($definition['type'] ?? '')));
+      if ($canonical === $normalized || strtolower(trim((string) ($definition['entry_key'] ?? ''))) === $normalized) {
+        return $item;
+      }
+      foreach ((array) ($definition['aliases'] ?? []) as $alias) {
+        if (strtolower(trim((string) $alias)) === $normalized) {
+          return $item;
+        }
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * Return active, authorable row objective type slugs from the catalog.
+   */
+  public function getAuthoringObjectiveTypeSlugs(): array {
+    $active = [];
+    foreach ($this->getObjectiveTypeCatalogItems(TRUE) as $item) {
+      $status = $item['status'];
+      $definition = $item['definition'];
+      if ($this->isDeprecatedStatus($status)) {
+        continue;
+      }
+      $nested_only = ($definition['status_check']['mode'] ?? NULL) === 'all_children'
+        || ($definition['default_completion_criteria']['kind'] ?? NULL) === 'all_children';
+      if ($nested_only) {
+        continue;
+      }
+      $type = strtolower(trim((string) ($definition['type'] ?? '')));
+      if ($type !== '') {
+        $active[] = $type;
+      }
+    }
+    $ordered = [];
+    foreach (self::AUTHORING_TYPE_ORDER as $type) {
+      if (in_array($type, $active, TRUE)) {
+        $ordered[] = $type;
+      }
+    }
+    foreach ($active as $type) {
+      if (!in_array($type, $ordered, TRUE)) {
+        $ordered[] = $type;
+      }
+    }
+    return $ordered;
+  }
+
+  /**
+   * Determine whether a type is active for new authoring.
+   */
+  public function isAuthoringObjectiveType(string $type): bool {
+    return in_array(strtolower(trim($type)), $this->getAuthoringObjectiveTypeSlugs(), TRUE);
+  }
+
+  /**
+   * Return deprecated or retired objective type slugs.
+   */
+  public function getDeprecatedObjectiveTypes(): array {
+    $types = [];
+    foreach ($this->getObjectiveTypeCatalogItems(TRUE) as $item) {
+      if ($this->isDeprecatedStatus($item['status'])) {
+        $type = strtolower(trim((string) ($item['definition']['type'] ?? $item['entry_key'])));
+        if ($type !== '') {
+          $types[] = $type;
+        }
+      }
+    }
+    return $types;
+  }
+
+  /**
+   * Return the catalog status for a type or alias.
+   */
+  public function getObjectiveTypeStatus(string $type): ?string {
+    return $this->findObjectiveTypeItem($type, TRUE)['status'] ?? NULL;
+  }
+
+  /**
+   * Determine whether a type or alias is deprecated or retired.
+   */
+  public function isObjectiveTypeDeprecated(string $type): bool {
+    $status = $this->getObjectiveTypeStatus($type);
+    return $status !== NULL && $this->isDeprecatedStatus($status);
+  }
+
+  /**
+   * Return active player-interaction objective type slugs.
+   */
+  public function getPlayerInteractionTypes(): array {
+    $types = [];
+    foreach ($this->getObjectiveTypeCatalogItems(TRUE) as $item) {
+      $definition = $item['definition'];
+      if ($this->isDeprecatedStatus($item['status'])) {
+        continue;
+      }
+      if (($definition['status_check']['mode'] ?? NULL) === 'all_children') {
+        continue;
+      }
+      $type = strtolower(trim((string) ($definition['type'] ?? '')));
+      if ($type !== '') {
+        $types[] = $type;
+      }
+    }
+    return $types;
+  }
+
+  /**
+   * Return objective types whose definitions support nested children.
+   */
+  public function getSupportsChildrenTypes(bool $include_deprecated = TRUE): array {
+    $types = [];
+    foreach ($this->getObjectiveTypeCatalogItems($include_deprecated) as $item) {
+      if (($item['definition']['supports_children'] ?? FALSE) === TRUE) {
+        $type = strtolower(trim((string) ($item['definition']['type'] ?? $item['entry_key'])));
+        if ($type !== '') {
+          $types[] = $type;
+        }
+      }
+    }
+    return $types;
+  }
+
+  /**
+   * Return objective types that declare an actor or anchored target field.
+   */
+  public function getObjectiveTargetTypes(): array {
+    $types = [];
+    foreach ($this->getObjectiveTypeCatalogItems(TRUE) as $item) {
+      $target_fields = (array) ($item['definition']['object_contract']['target_fields'] ?? []);
+      if (in_array('target', array_map('strval', $target_fields), TRUE)) {
+        $type = strtolower(trim((string) ($item['definition']['type'] ?? $item['entry_key'])));
+        if ($type !== '') {
+          $types[] = $type;
+        }
+      }
+    }
+    return $types;
+  }
+
+  /**
+   * Return target-bearing types that require roster actors.
+   */
+  public function getStrictActorTargetTypes(): array {
+    return array_values(array_filter(
+      $this->getObjectiveTargetTypes(),
+      fn(string $type): bool => !in_array($type, self::ANCHORED_ACTOR_TARGET_TYPES, TRUE),
+    ));
+  }
+
+  /**
+   * Return target-bearing types that accept anchored entities.
+   */
+  public function getAnchoredTargetTypes(): array {
+    return array_values(array_filter(
+      $this->getObjectiveTargetTypes(),
+      fn(string $type): bool => in_array($type, self::ANCHORED_ACTOR_TARGET_TYPES, TRUE),
+    ));
+  }
+
+  /**
+   * Return supported completion criteria kinds from the catalog.
+   */
+  public function getCompletionKinds(): array {
+    $kinds = [];
+    foreach ($this->getObjectiveTypeCatalogItems(TRUE) as $item) {
+      $kind = $item['definition']['status_check']['mode'] ?? NULL;
+      if (is_string($kind) && $kind !== '' && !in_array($kind, $kinds, TRUE)) {
+        $kinds[] = $kind;
+      }
+    }
+    return $kinds !== [] ? $kinds : self::COMPLETION_KINDS;
+  }
+
+  /**
+   * Return the runtime handler map for all catalog objective types.
+   */
+  public function getObjectiveTypeHandlerMap(): array {
+    $map = [];
+    foreach ($this->getObjectiveTypeCatalogItems(TRUE) as $item) {
+      $type = strtolower(trim((string) ($item['definition']['type'] ?? $item['entry_key'])));
+      if ($type !== '' && is_string($item['handler']) && $item['handler'] !== '') {
+        $map[$type] = $item['handler'];
+      }
+    }
+    return $map;
+  }
+
+  /**
+   * Return the runtime handler for one objective type.
+   */
+  public function getObjectiveTypeHandler(string $type): ?string {
+    $item = $this->findObjectiveTypeItem($type, TRUE);
+    if ($item === NULL) {
+      return NULL;
+    }
+    return $item['handler'];
+  }
+
+  /**
+   * Return current catalog provenance for objective-type consumers.
+   */
+  public function describeObjectiveTypeCatalogProvenance(): array {
+    if ($this->catalog !== NULL) {
+      $set = $this->catalog->set(CanonicalCatalogService::SET_OBJECTIVE_TYPES);
+      return [
+        'source' => 'catalog',
+        'set_key' => CanonicalCatalogService::SET_OBJECTIVE_TYPES,
+        'set_version' => $set['set_version'] ?? NULL,
+        'schema_version' => $set['schema_version'] ?? NULL,
+        'source_hash' => $set['source_hash'] ?? NULL,
+        'published_at' => $set['published_at'] ?? NULL,
+      ];
+    }
+    $registry = $this->loadObjectiveTypeRegistry(TRUE);
+    return [
+      'source' => 'pinned',
+      'set_key' => CanonicalCatalogService::SET_OBJECTIVE_TYPES,
+      'set_version' => NULL,
+      'schema_version' => $registry['schema_version'] ?? NULL,
+      'source_hash' => NULL,
+      'published_at' => NULL,
+    ];
+  }
+
+  /**
+   * Report explicit staleness for recorded catalog bindings without remapping.
+   */
+  public function describeObjectiveTypeCatalogStaleness(?string $recorded_set_version, ?string $recorded_schema_version, ?string $recorded_source_hash): array {
+    $current = $this->describeObjectiveTypeCatalogProvenance();
+    $reasons = [];
+    if ($current['source'] === 'pinned') {
+      return [
+        'status' => 'pinned_replay',
+        'stale' => FALSE,
+        'remapped' => FALSE,
+        'recorded' => [
+          'set_version' => $recorded_set_version,
+          'schema_version' => $recorded_schema_version,
+          'source_hash' => $recorded_source_hash,
+        ],
+        'current' => $current,
+        'reasons' => [],
+      ];
+    }
+    if ($recorded_set_version === NULL || $recorded_set_version === '') {
+      $reasons[] = 'set_version_missing';
+    }
+    elseif ($recorded_set_version !== $current['set_version']) {
+      $reasons[] = 'set_version_mismatch';
+    }
+    if ($recorded_schema_version === NULL || $recorded_schema_version === '') {
+      $reasons[] = 'schema_version_missing';
+    }
+    elseif ($recorded_schema_version !== $current['schema_version']) {
+      $reasons[] = 'schema_version_mismatch';
+    }
+    if ($recorded_source_hash === NULL || $recorded_source_hash === '') {
+      $reasons[] = 'source_hash_missing';
+    }
+    elseif (!hash_equals((string) $current['source_hash'], $recorded_source_hash)) {
+      $reasons[] = 'source_hash_mismatch';
+    }
+    return [
+      'status' => $reasons === [] ? 'current' : 'stale',
+      'stale' => $reasons !== [],
+      'remapped' => FALSE,
+      'recorded' => [
+        'set_version' => $recorded_set_version,
+        'schema_version' => $recorded_schema_version,
+        'source_hash' => $recorded_source_hash,
+      ],
+      'current' => $current,
+      'reasons' => $reasons,
+    ];
+  }
+
+  /**
+   * Read and validate a historical objective-type catalog version verbatim.
+   */
+  public function readObjectiveTypeCatalogVersion(string $set_version, StateValidationService $validation, bool $include_deprecated = TRUE): array {
+    if ($this->catalog === NULL || !method_exists($this->catalog, 'setVersion') || !method_exists($this->catalog, 'entriesForVersion')) {
+      throw new \LogicException('objective_type_catalog_history_unavailable');
+    }
+    $set = $this->catalog->setVersion(CanonicalCatalogService::SET_OBJECTIVE_TYPES, $set_version);
+    $options = [];
+    foreach ($this->catalog->entriesForVersion(CanonicalCatalogService::SET_OBJECTIVE_TYPES, $set_version, $include_deprecated) as $entry) {
+      $payload = $entry['payload'] ?? NULL;
+      if (!is_array($payload)) {
+        throw new \UnexpectedValueException('objective_type_catalog_payload_invalid:' . ($entry['entry_key'] ?? ''));
+      }
+      unset($payload['handler']);
+      $options[] = $payload;
+    }
+    $registry = [
+      'schema_version' => $set['schema_version'] ?? NULL,
+      'objective_options' => $options,
+    ];
+    $result = $validation->validateObjectiveTypeOptions($registry);
+    if (empty($result['valid'])) {
+      throw new \UnexpectedValueException('objective_type_catalog_version_invalid:' . $set_version);
+    }
+    return [
+      'set_key' => CanonicalCatalogService::SET_OBJECTIVE_TYPES,
+      'set_version' => $set_version,
+      'schema_version' => $registry['schema_version'],
+      'source_hash' => $set['source_hash'] ?? NULL,
+      'registry' => $registry,
+    ];
   }
 
   /**
@@ -267,7 +686,7 @@ class ObjectiveTypeService {
     }
 
     $kind = strtolower(trim((string) ($criteria['kind'] ?? $default['kind'] ?? 'flag')));
-    if (!in_array($kind, self::COMPLETION_KINDS, TRUE)) {
+    if (!in_array($kind, $this->getCompletionKinds(), TRUE)) {
       throw new \InvalidArgumentException('objective_completion_kind_unknown:' . $kind);
     }
 

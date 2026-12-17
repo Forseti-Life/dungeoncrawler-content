@@ -675,8 +675,12 @@ class StorylineGenerationService {
    */
   protected function validateTaskContractForBundle(array $quest_templates): array {
     $errors = [];
-    $player_interaction_types = ['interact', 'collect', 'explore', 'escort', 'investigate', 'kill'];
-    $supports_children_types = ['composite', 'escort'];
+    $player_interaction_types = $this->objectiveTypeService?->getPlayerInteractionTypes()
+      ?? ObjectiveTypeService::FALLBACK_PLAYER_INTERACTION_TYPES;
+    $supports_children_types = $this->objectiveTypeService?->getSupportsChildrenTypes(TRUE)
+      ?? ObjectiveTypeService::FALLBACK_SUPPORTS_CHILDREN_TYPES;
+    $completion_kinds = $this->objectiveTypeService?->getCompletionKinds()
+      ?? ObjectiveTypeService::FALLBACK_COMPLETION_KINDS;
 
     foreach ($quest_templates as $template) {
       if (!is_array($template)) {
@@ -741,7 +745,7 @@ class StorylineGenerationService {
             }
             else {
               $kind = strtolower(trim((string) ($task_criteria['kind'] ?? '')));
-              if (!in_array($kind, ['count', 'flag', 'all_children'], TRUE)) {
+              if (!in_array($kind, $completion_kinds, TRUE)) {
                 $errors[] = "{$task_path}: completion_criteria.kind must be count, flag, or all_children";
               }
               if (trim((string) ($task_criteria['metric'] ?? '')) === '') {
@@ -902,8 +906,12 @@ class StorylineGenerationService {
       $locations[(string) $dungeon_id] = TRUE;
     }
 
-    // Types where 'target' is an actor reference.
-    $actor_target_types = ['kill', 'interact', 'investigate', 'escort'];
+    // Types where 'target' is an actor or anchored reference.
+    $strict_actor_target_types = $this->objectiveTypeService?->getStrictActorTargetTypes()
+      ?? ObjectiveTypeService::FALLBACK_STRICT_ACTOR_TARGET_TYPES;
+    $anchored_target_types = $this->objectiveTypeService?->getAnchoredTargetTypes()
+      ?? ObjectiveTypeService::FALLBACK_ANCHORED_TARGET_TYPES;
+    $actor_target_types = array_values(array_unique(array_merge($strict_actor_target_types, $anchored_target_types)));
 
     foreach ($quest_templates as $template) {
       if (!is_array($template)) {
