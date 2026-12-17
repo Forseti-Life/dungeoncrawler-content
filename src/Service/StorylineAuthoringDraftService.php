@@ -162,7 +162,129 @@ class StorylineAuthoringDraftService {
     protected ?ObjectImageValidationService $imageValidation = NULL,
     protected ?StorylineDraftIdIntegrityService $idIntegrity = NULL,
     protected ?QuestDependencyProjectionService $questDependencies = NULL,
+    protected ?QuestStructureValidatorService $structureValidator = NULL,
   ) {}
+
+  /**
+   * Lazy structural validator so legacy fixtures without the service still build.
+   */
+  private function structureValidator(): QuestStructureValidatorService {
+    if (!isset($this->structureValidator)) {
+      $dependencies = isset($this->questDependencies)
+        ? $this->questDependencies
+        : (isset($this->definitions) ? new QuestDependencyProjectionService($this->definitions) : NULL);
+      $this->structureValidator = new QuestStructureValidatorService(
+        NULL,
+        isset($this->objectiveTypes) ? $this->objectiveTypes : NULL,
+        isset($this->definitions) ? $this->definitions : NULL,
+        isset($this->idIntegrity) ? $this->idIntegrity : NULL,
+        $dependencies,
+      );
+    }
+    return $this->structureValidator;
+  }
+
+  /**
+   * Scoped structural findings and task playability for one draft payload.
+   */
+  private function structureValidation(array $draft, string $profile = 'editing'): array {
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    try {
+      $result = $this->structureValidator()->validateDraft($draft, $profile);
+    }
+    catch (\Throwable $exception) {
+      return [
+        'findings' => [[
+          'code' => 'structure_validator_failed',
+          'severity' => 'error',
+          'path' => '',
+          'message' => 'Structural validation failed: ' . $exception->getMessage(),
+        ]],
+        'bindings' => [],
+        'playable_tasks' => [],
+        'task_playability' => [],
+        'completeness_percent' => 0,
+      ];
+    }
+    return [
+      'findings' => array_values(array_filter((array) ($result['findings'] ?? []), 'is_array')),
+      'bindings' => is_array($result['bindings'] ?? NULL) ? $result['bindings'] : [],
+      'playable_tasks' => array_values(array_filter((array) ($result['playable_tasks'] ?? []), 'is_string')),
+      'task_playability' => is_array($result['task_playability'] ?? NULL) ? $result['task_playability'] : [],
+      'completeness_percent' => (int) ($result['completeness_percent'] ?? 0),
+    ];
+  }
+
+  /**
+   * Whether the stored validation bindings match the current catalog state.
+   */
+  private function bindingsMatchStored(array $draft, array $stored): bool {
+    try {
+      $current = $this->structureValidator()->bindings($draft);
+    }
+    catch (\Throwable $exception) {
+      return FALSE;
+    }
+    return $current == $stored;
+  }
+
+  /**
+   * Legacy stage findings normalized into the scoped finding shape.
+   *
+   * @param array<int, array<string, mixed>> $stage_summaries
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  private static function legacyScopedFindings(array $stage_summaries): array {
+    $findings = [];
+    $seen = [];
+    foreach ($stage_summaries as $stage) {
+      foreach ((array) ($stage['findings'] ?? []) as $finding) {
+        if (!is_array($finding)) {
+          continue;
+        }
+        $message = (string) ($finding['message'] ?? '');
+        $severity = ($finding['severity'] ?? 'error') === 'warning' ? 'warning' : 'error';
+        $normalized = $finding + [
+          'code' => '',
+          'severity' => $severity,
+          'path' => '',
+          'message' => $message,
+        ];
+        $normalized['severity'] = $severity;
+        $normalized['path'] = (string) ($finding['path'] ?? '');
+        $findings[] = $normalized;
+        $seen[$severity . ':' . $message] = TRUE;
+      }
+      foreach ((array) ($stage['warnings'] ?? []) as $warning) {
+        $message = (string) $warning;
+        if ($message === '' || isset($seen['warning:' . $message])) {
+          continue;
+        }
+        $seen['warning:' . $message] = TRUE;
+        $findings[] = [
+          'code' => '',
+          'severity' => 'warning',
+          'path' => '',
+          'message' => $message,
+        ];
+      }
+      foreach ((array) ($stage['errors'] ?? []) as $error) {
+        $message = (string) $error;
+        if ($message === '' || isset($seen['error:' . $message])) {
+          continue;
+        }
+        $seen['error:' . $message] = TRUE;
+        $findings[] = [
+          'code' => '',
+          'severity' => 'error',
+          'path' => '',
+          'message' => $message,
+        ];
+      }
+    }
+    return $findings;
+  }
 
   private function dependencyProjection(): QuestDependencyProjectionService {
     return $this->questDependencies ??= new QuestDependencyProjectionService(
@@ -1796,6 +1918,15 @@ class StorylineAuthoringDraftService {
       'world' => $world,
       'definition' => $definition,
     ];
+    $structure = $this->structureValidation($draft, $profile);
+    $validation['findings'] = array_merge(
+      $structure['findings'],
+      self::legacyScopedFindings(array_values(array_filter($stage_summaries, 'is_array'))),
+    );
+    $validation['validation_bindings'] = $structure['bindings'];
+    $validation['playable_tasks'] = $structure['playable_tasks'];
+    $validation['task_playability'] = $structure['task_playability'];
+    $validation['completeness_percent'] = $structure['completeness_percent'];
     return $validation;
   }
 
@@ -2151,7 +2282,13 @@ class StorylineAuthoringDraftService {
           $this->pendingPublicationStorylineId($projected['payload'] ?? [], $validation),
         ),
       );
-      if (!$this->hierarchySnapshotMatches($validation['hierarchy'] ?? NULL, $live_hierarchy)) {
+      $stored_bindings = is_array($validation['validation_bindings'] ?? NULL)
+        ? $validation['validation_bindings']
+        : NULL;
+      $bindings_stale = $stored_bindings === NULL
+        || !$this->bindingsMatchStored($projected, $stored_bindings);
+      if ($bindings_stale
+        || !$this->hierarchySnapshotMatches($validation['hierarchy'] ?? NULL, $live_hierarchy)) {
         $profile = in_array(($run['profile'] ?? ''), ['editing', 'publication'], TRUE) ? (string) $run['profile'] : 'editing';
         try {
           $validation = $this->validateDraft($draft_id, $profile);
@@ -2159,8 +2296,35 @@ class StorylineAuthoringDraftService {
           return $this->summarizeDraftState($projected, $validation);
         }
         catch (\Throwable $exception) {
-          // Fall back to the live hierarchy projection when the stored run is
-          // already stale and a full revalidation cannot complete.
+          // Refresh failures surface as a visible error instead of stale findings.
+          $message = 'Draft validation refresh failed: ' . $exception->getMessage();
+          $failure_finding = [
+            'code' => 'validation_refresh_failed',
+            'severity' => 'error',
+            'path' => '',
+            'message' => $message,
+          ];
+          return $this->summarizeDraftState($projected, [
+            'valid' => FALSE,
+            'profile' => $profile,
+            'error_count' => 1,
+            'warning_count' => 0,
+            'errors' => [$message],
+            'warnings' => [],
+            'findings' => [$failure_finding],
+            'pending_publication' => [],
+            'stages' => [[
+              'stage' => 'status_refresh',
+              'valid' => FALSE,
+              'errors' => [$message],
+              'warnings' => [],
+              'findings' => [$failure_finding],
+            ]],
+            'analysis' => [],
+            'hierarchy' => $live_hierarchy,
+            'world' => [],
+            'definition' => [],
+          ]);
         }
       }
       $validation['hierarchy'] = $live_hierarchy;
@@ -3313,19 +3477,39 @@ class StorylineAuthoringDraftService {
       }
     }
     $task_statuses = [];
+    $task_playability = [];
+    if ((array) ($payload['process_flow']['tasks'] ?? []) !== []) {
+      try {
+        $task_playability = $this->structureValidator()->taskPlayability($payload);
+      }
+      catch (\Throwable $exception) {
+        $task_playability = [];
+      }
+    }
     foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $task) {
       if (!is_array($task)) {
         continue;
       }
-      $fields = ['task_id', 'status'];
-      $percent = (int) round(100 * count(array_filter(
-        $fields,
-        static fn(string $field): bool => trim((string) ($task[$field] ?? '')) !== '',
-      )) / count($fields));
+      $task_id = (string) ($task['task_id'] ?? '');
+      $playability = $task_id !== '' && is_array($task_playability[$task_id] ?? NULL)
+        ? $task_playability[$task_id]
+        : NULL;
+      if ($playability !== NULL) {
+        $percent = max(0, min(100, (int) ($playability['completion_percent'] ?? 0)));
+        $valid = (bool) ($playability['playable'] ?? FALSE);
+      }
+      else {
+        $fields = ['task_id', 'status'];
+        $percent = (int) round(100 * count(array_filter(
+          $fields,
+          static fn(string $field): bool => trim((string) ($task[$field] ?? '')) !== '',
+        )) / count($fields));
+        $valid = $percent === 100;
+      }
       $task_statuses[] = [
-        'task_id' => (string) ($task['task_id'] ?? ''),
+        'task_id' => $task_id,
         'completion_percent' => $percent,
-        'valid' => $percent === 100,
+        'valid' => $valid,
       ];
     }
     $group_percentages = [];
@@ -3830,6 +4014,32 @@ class StorylineAuthoringDraftService {
     $fallback_errors = 0;
     $fallback_warnings = 0;
     $has_progression_stages = FALSE;
+    if (array_key_exists('validation_bindings', $validation)) {
+      $has_progression_stages = TRUE;
+      try {
+        $profile = ($validation['profile'] ?? 'editing') === 'publication' ? 'publication' : 'editing';
+        $structural = $this->structureValidator()->validateDraft($draft, $profile);
+        foreach ((array) ($structural['findings'] ?? []) as $finding) {
+          if (!is_array($finding)) {
+            continue;
+          }
+          $message = trim((string) ($finding['message'] ?? ''));
+          if ($message === '') {
+            continue;
+          }
+          $severity = strtolower(trim((string) ($finding['severity'] ?? 'error')));
+          if ($severity === 'error') {
+            $error_messages[$normalize($message)] ??= $message;
+          }
+          elseif ($severity === 'warning') {
+            $warning_messages[$normalize($message)] ??= $message;
+          }
+        }
+      }
+      catch (\Throwable $exception) {
+        $error_messages[$normalize($exception->getMessage())] = 'Draft validation refresh failed: ' . $exception->getMessage();
+      }
+    }
     foreach ((array) ($validation['stages'] ?? []) as $key => $stage) {
       if (!is_array($stage)) {
         continue;
@@ -4291,8 +4501,9 @@ class StorylineAuthoringDraftService {
           'is_array',
         )),
     ];
+    $result['findings'] = array_values(array_filter((array) ($validation['findings'] ?? []), 'is_array'));
     $result += $review;
-    $result['reviewable_warnings'] = isset($this->warningReview) && EditorWarningReview::isEditable('storyline', $draft)
+    $result['reviewable_warnings'] = isset($this->warningReview)
       ? $this->warningReview->warnings('storyline', (string) $draft['draft_id'], $validation)
       : [];
     $result['next_steps'] = self::recommendNextAuthoringAction($result);
@@ -9031,10 +9242,30 @@ class StorylineAuthoringDraftService {
   private function validationFindings(array $validation): array {
     $findings = [];
     foreach ((array) ($validation['stages'] ?? []) as $stage_key => $stage) {
+      if (!is_array($stage)) {
+        continue;
+      }
+      $stage_name = (string) ($stage['stage'] ?? $stage_key);
+      $structured = array_values(array_filter((array) ($stage['findings'] ?? []), 'is_array'));
+      if ($structured !== []) {
+        foreach ($structured as $finding) {
+          if (($finding['severity'] ?? 'error') !== 'error') {
+            continue;
+          }
+          $findings[] = [
+            'severity' => 'error',
+            'stage' => $stage_name,
+            'code' => (string) ($finding['code'] ?? ''),
+            'path' => (string) ($finding['path'] ?? ''),
+            'message' => (string) ($finding['message'] ?? ''),
+          ];
+        }
+        continue;
+      }
       foreach ((array) ($stage['errors'] ?? []) as $error) {
         $findings[] = [
           'severity' => 'error',
-          'stage' => (string) $stage_key,
+          'stage' => $stage_name,
           'message' => (string) $error,
         ];
       }
