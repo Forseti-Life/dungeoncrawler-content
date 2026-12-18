@@ -19,6 +19,7 @@ use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
 use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessManagementService;
 use Drupal\dungeoncrawler_content\Service\CampaignStateService;
 use Drupal\dungeoncrawler_content\Service\CampaignLifecycleService;
+use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
@@ -4363,6 +4364,261 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('fail', $checks['canon:institution:' . $institution_id]['state']);
     $this->assertStringContainsString('quarantined', $checks['canon:institution:' . $institution_id]['detail']);
     $this->assertFalse($status['valid']);
+  }
+
+  /**
+   * A library-backed actor passes when version, recorded source, and sheet provenance resolve.
+   */
+  public function testActorCanonicalCheckPassesCanonicalActor(): void {
+    [$service] = $this->fixture();
+    $hash = str_repeat('a', 64);
+    $snapshot = ['actor' => ['actor_id' => 'actor-first', 'version' => '1.0.0']];
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->with('actor', 'actor-first')->willReturn(FALSE);
+    $definitions->method('currentVersion')->with('actor', 'actor-first')->willReturn('1.0.0');
+    $definitions->method('definitionLifecycle')->with('actor', 'actor-first')->willReturn([
+      'family' => 'actor',
+      'definition_id' => 'actor-first',
+      'definition_version' => '1.0.0',
+      'status' => 'active',
+    ]);
+    $definitions->method('describeStorylineActorDefinition')->with('actor-first')->willReturn([
+      'snapshot' => $snapshot,
+      'snapshot_hash' => $hash,
+    ]);
+    $definitions->method('describeRecordedStorylineActorDefinition')->with('actor-first', $hash)->willReturn([
+      'snapshot' => $snapshot,
+      'snapshot_hash' => $hash,
+    ]);
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->method('libraryRow')->with('actor-first')->willReturn([
+      'id' => 42,
+      'version' => 3,
+      'character_data' => '{}',
+    ]);
+    $mirror->method('definitionRecords')->with('actor-first')->willReturn([[
+      'actor_id' => 'actor-first',
+      'version' => '1.0.0',
+    ]]);
+    $characters = $this->createMock(CharacterCreationGmService::class);
+    $characters->method('lastValidationStatus')->with(42)->willReturn([
+      'valid' => TRUE,
+      'completion_percent' => 100,
+      'error_count' => 0,
+      'warning_count' => 0,
+      'validated_at' => 1700000000,
+      'validation_revision' => 5,
+    ]);
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, $characters, [
+      'actor_id' => 'actor-first',
+      'contact_id' => 'contact-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+      'character_id' => 42,
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('pass', $checks['canon:actor:actor-first']['state']);
+    $this->assertSame('library_backed', $status['canonical_source']);
+    $this->assertSame($hash, $checks['canon:actor:actor-first']['evidence']['snapshot_hash']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['valid']);
+  }
+
+  /**
+   * A draft-local actor that is not yet canonicalized is reported as a non-blocking warning.
+   */
+  public function testActorCanonicalCheckWarnsDraftLocalActor(): void {
+    [$service] = $this->fixture();
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->method('libraryRow')->with('grubba')->willReturn(NULL);
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->with('actor', 'grubba')->willReturn(FALSE);
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, NULL, [
+      'actor_id' => 'grubba',
+      'contact_id' => 'contact-grubba',
+      'role' => 'innkeeper',
+      'display_name' => 'Grubba',
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('warn', $checks['canon:actor:grubba']['state']);
+    $this->assertSame('draft_local', $status['canonical_source']);
+    $this->assertFalse($checks['canon:actor:grubba']['blocks_publish']);
+    $this->assertFalse($checks['canon:actor:grubba']['counts_toward_completion']);
+    $this->assertNotContains('storyline_actor_canonical_invalid', array_column($hierarchy['findings'], 'code'));
+  }
+
+  /**
+   * A quarantined canonical actor fails validation and blocks publication.
+   */
+  public function testActorCanonicalCheckFailsQuarantinedActor(): void {
+    [$service] = $this->fixture();
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->with('actor', 'actor-first')->willReturn(TRUE);
+    $hierarchy = $this->actorHierarchy($service, NULL, $definitions, NULL, [
+      'actor_id' => 'actor-first',
+      'contact_id' => 'contact-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $checks['canon:actor:actor-first']['state']);
+    $this->assertTrue($checks['canon:actor:actor-first']['blocks_publish']);
+    $this->assertStringContainsString('quarantined', $checks['canon:actor:actor-first']['detail']);
+    $this->assertFalse($status['valid']);
+    $this->assertContains('storyline_actor_canonical_invalid', array_column($hierarchy['findings'], 'code'));
+  }
+
+  /**
+   * A retired canonical actor fails validation.
+   */
+  public function testActorCanonicalCheckFailsRetiredActor(): void {
+    [$service] = $this->fixture();
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->willReturn(FALSE);
+    $definitions->method('currentVersion')->with('actor', 'actor-first')->willReturn('1.0.0');
+    $definitions->method('definitionLifecycle')->with('actor', 'actor-first')->willReturn([
+      'status' => 'retired',
+      'definition_version' => '1.0.0',
+    ]);
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->method('libraryRow')->with('actor-first')->willReturn(['id' => 42, 'version' => 1]);
+    $mirror->method('definitionRecords')->with('actor-first')->willReturn([[
+      'actor_id' => 'actor-first',
+      'version' => '1.0.0',
+    ]]);
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, NULL, [
+      'actor_id' => 'actor-first',
+      'contact_id' => 'contact-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $checks['canon:actor:actor-first']['state']);
+    $this->assertStringContainsString('retired', $checks['canon:actor:actor-first']['detail']);
+    $this->assertFalse($status['valid']);
+  }
+
+  /**
+   * A library actor version differing from the canonical current version fails validation.
+   */
+  public function testActorCanonicalCheckFailsVersionMismatch(): void {
+    [$service] = $this->fixture();
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->willReturn(FALSE);
+    $definitions->method('currentVersion')->with('actor', 'actor-first')->willReturn('2.0.0');
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->method('libraryRow')->with('actor-first')->willReturn(['id' => 42, 'version' => 1]);
+    $mirror->method('definitionRecords')->with('actor-first')->willReturn([[
+      'actor_id' => 'actor-first',
+      'version' => '1.0.0',
+    ]]);
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, NULL, [
+      'actor_id' => 'actor-first',
+      'contact_id' => 'contact-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $checks['canon:actor:actor-first']['state']);
+    $this->assertStringContainsString('version', $checks['canon:actor:actor-first']['detail']);
+    $this->assertFalse($status['valid']);
+  }
+
+  /**
+   * A recorded source hash differing from the current canonical snapshot hash fails validation.
+   */
+  public function testActorCanonicalCheckFailsMismatchedRecordedSourceHash(): void {
+    [$service] = $this->fixture();
+    $hash = str_repeat('a', 64);
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->willReturn(FALSE);
+    $definitions->method('currentVersion')->with('actor', 'actor-first')->willReturn('1.0.0');
+    $definitions->method('definitionLifecycle')->with('actor', 'actor-first')->willReturn([
+      'status' => 'active',
+      'definition_version' => '1.0.0',
+    ]);
+    $definitions->method('describeStorylineActorDefinition')->with('actor-first')->willReturn([
+      'snapshot' => ['actor' => ['actor_id' => 'actor-first']],
+      'snapshot_hash' => $hash,
+    ]);
+    $definitions->method('describeRecordedStorylineActorDefinition')->with('actor-first', $hash)->willReturn([
+      'snapshot' => ['actor' => ['actor_id' => 'other']],
+      'snapshot_hash' => str_repeat('b', 64),
+    ]);
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->method('libraryRow')->with('actor-first')->willReturn(['id' => 42, 'version' => 1]);
+    $mirror->method('definitionRecords')->with('actor-first')->willReturn([[
+      'actor_id' => 'actor-first',
+      'version' => '1.0.0',
+    ]]);
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, NULL, [
+      'actor_id' => 'actor-first',
+      'contact_id' => 'contact-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $checks['canon:actor:actor-first']['state']);
+    $this->assertStringContainsString('recorded source hash', $checks['canon:actor:actor-first']['detail']);
+    $this->assertFalse($status['valid']);
+  }
+
+  /**
+   * A sheet attachment whose character ID disagrees with the library actor fails provenance validation.
+   */
+  public function testActorCanonicalCheckFailsInvalidSheetProvenance(): void {
+    [$service] = $this->fixture();
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->willReturn(FALSE);
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->method('libraryRow')->with('actor-first')->willReturn(['id' => 42, 'version' => 1]);
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, NULL, [
+      'actor_id' => 'actor-first',
+      'contact_id' => 'contact-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+      'character_id' => 99,
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $checks['canon:actor:actor-first']['state']);
+    $this->assertStringContainsString('provenance', $checks['canon:actor:actor-first']['detail']);
+    $this->assertFalse($status['valid']);
+  }
+
+  private function actorHierarchy(
+    StorylineAuthoringDraftService $service,
+    ?ActorDefinitionMirror $mirror,
+    ?CanonicalDefinitionService $definitions,
+    ?CharacterCreationGmService $characters,
+    array $actor,
+  ): array {
+    foreach ([
+      'actorMirror' => $mirror,
+      'definitions' => $definitions,
+      'characters' => $characters,
+    ] as $name => $value) {
+      $property = new \ReflectionProperty(StorylineAuthoringDraftService::class, $name);
+      $property->setAccessible(TRUE);
+      $property->setValue($service, $value);
+    }
+    return (new \ReflectionMethod($service, 'draftHierarchyStatus'))->invoke($service, [
+      'draft_id' => 'draft-1',
+      'payload' => ['objects' => ['actors' => ['generation_specs' => [$actor]]]],
+    ]);
   }
 
   private function institutionHierarchy(StorylineAuthoringDraftService $service, ?InstitutionLibraryService $library, array $institution): array {

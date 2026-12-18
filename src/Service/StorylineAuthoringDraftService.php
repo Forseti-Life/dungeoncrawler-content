@@ -3378,11 +3378,6 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Child-object validation and completion used as the Storyline ceiling.
-   *
-   * @return array<string, mixed>
-   */
-  /**
    * Projects canonical identity evidence for one authored institution.
    *
    * @param array<string, mixed> $entry
@@ -3550,6 +3545,232 @@ class StorylineAuthoringDraftService {
     );
   }
 
+  /**
+   * Projects canonical definition, recorded source, and sheet provenance for an actor.
+   *
+   * @param array<string, mixed> $spec
+   *
+   * @return array<string, mixed>
+   */
+  private function actorCanonicalCheck(array $spec): array {
+    $actor_id = trim((string) ($spec['actor_id'] ?? ''));
+    $character_id = (int) ($spec['character_id'] ?? 0);
+    $fail = function (string $detail, array $evidence = []) use ($actor_id): array {
+      return EditorDraftStatusProjection::check(
+        'canon:actor:' . $actor_id,
+        'canon',
+        'Actor canonical definition valid',
+        'fail',
+        [
+          'object_type' => 'actor',
+          'object_id' => $actor_id,
+          'detail' => $detail,
+          'source' => 'actor_canonical_definition',
+          'evidence' => $evidence,
+          'resolution' => 'automated',
+          'blocks_publish' => TRUE,
+        ],
+      );
+    };
+    $pending = function (string $detail, array $evidence = []) use ($actor_id): array {
+      return EditorDraftStatusProjection::check(
+        'canon:actor:' . $actor_id,
+        'canon',
+        'Actor canonical definition valid',
+        'warn',
+        [
+          'object_type' => 'actor',
+          'object_id' => $actor_id,
+          'detail' => $detail,
+          'source' => 'actor_canonical_definition',
+          'evidence' => $evidence,
+          'resolution' => 'automated',
+          'counts_toward_completion' => FALSE,
+        ],
+      );
+    };
+    if ($actor_id === '') {
+      return $fail('Actor has no canonical actor ID.', ['canonical_source' => 'draft_local']);
+    }
+    if ($this->definitions === NULL) {
+      return $pending(
+        sprintf('Actor "%s" is draft-local and not yet canonicalized.', $actor_id),
+        ['canonical_source' => 'draft_local'],
+      );
+    }
+    try {
+      if ($this->definitions->isQuarantined('actor', $actor_id)) {
+        return $fail(
+          sprintf('Canonical actor "%s" is quarantined.', $actor_id),
+          ['canonical_source' => 'library_backed', 'quarantined' => TRUE],
+        );
+      }
+      if ($this->actorMirror === NULL) {
+        return $pending(
+          sprintf('Actor "%s" is draft-local and not yet canonicalized.', $actor_id),
+          ['canonical_source' => 'draft_local'],
+        );
+      }
+      $row = $this->actorMirror->libraryRow($actor_id);
+      if ($row === NULL) {
+        return $pending(
+          sprintf('Actor "%s" is draft-local and not yet canonicalized.', $actor_id),
+          ['canonical_source' => 'draft_local'],
+        );
+      }
+      $library_character_id = (int) ($row['id'] ?? 0);
+      if ($character_id > 0 && $library_character_id !== $character_id) {
+        return $fail(
+          sprintf(
+            'Canonical actor "%s" sheet attachment provenance links character %d but the library row is %d.',
+            $actor_id,
+            $character_id,
+            $library_character_id,
+          ),
+          [
+            'canonical_source' => 'library_backed',
+            'character_id' => $character_id,
+            'library_character_id' => $library_character_id,
+          ],
+        );
+      }
+      $record = NULL;
+      foreach ($this->actorMirror->definitionRecords($actor_id) as $candidate) {
+        if (is_array($candidate) && (string) ($candidate['actor_id'] ?? '') === $actor_id) {
+          $record = $candidate;
+          break;
+        }
+      }
+      if ($record === NULL) {
+        return $fail(
+          sprintf('Canonical actor "%s" has no library definition record.', $actor_id),
+          ['canonical_source' => 'library_backed', 'error' => 'actor_definition_record_missing'],
+        );
+      }
+      $current_version = $this->definitions->currentVersion('actor', $actor_id);
+      if ($current_version === NULL) {
+        return $fail(
+          sprintf('Canonical actor "%s" has no current canonical definition version.', $actor_id),
+          ['canonical_source' => 'library_backed', 'error' => 'definition_not_found'],
+        );
+      }
+      $record_version = (string) ($record['version'] ?? '');
+      if ($record_version !== (string) $current_version) {
+        return $fail(
+          sprintf(
+            'Canonical actor "%s" library definition version "%s" does not match current version "%s".',
+            $actor_id,
+            $record_version,
+            (string) $current_version,
+          ),
+          [
+            'canonical_source' => 'library_backed',
+            'library_version' => $record_version,
+            'current_version' => (string) $current_version,
+          ],
+        );
+      }
+      $lifecycle = $this->definitions->definitionLifecycle('actor', $actor_id);
+      if (($lifecycle['status'] ?? '') === 'retired') {
+        return $fail(
+          sprintf('Canonical actor "%s" is retired and cannot be published.', $actor_id),
+          [
+            'canonical_source' => 'library_backed',
+            'lifecycle_status' => 'retired',
+            'canonical_version' => (string) $current_version,
+          ],
+        );
+      }
+      $candidate = $this->definitions->describeStorylineActorDefinition($actor_id);
+      $snapshot_hash = (string) ($candidate['snapshot_hash'] ?? '');
+      if ($snapshot_hash === '') {
+        return $fail(
+          sprintf('Canonical actor "%s" has no current source snapshot hash.', $actor_id),
+          ['canonical_source' => 'library_backed', 'error' => 'storyline_actor_definition_source_invalid:' . $actor_id],
+        );
+      }
+      $recorded = $this->definitions->describeRecordedStorylineActorDefinition($actor_id, $snapshot_hash);
+      if ((string) ($recorded['snapshot_hash'] ?? '') !== $snapshot_hash
+        || ($recorded['snapshot'] ?? NULL) !== ($candidate['snapshot'] ?? NULL)) {
+        return $fail(
+          sprintf('Canonical actor "%s" recorded source hash does not match its current definition.', $actor_id),
+          [
+            'canonical_source' => 'library_backed',
+            'current_snapshot_hash' => $snapshot_hash,
+            'recorded_snapshot_hash' => (string) ($recorded['snapshot_hash'] ?? ''),
+          ],
+        );
+      }
+      $evidence = [
+        'canonical_source' => 'library_backed',
+        'canonical_version' => (string) $current_version,
+        'lifecycle_status' => (string) ($lifecycle['status'] ?? 'active'),
+        'snapshot_hash' => $snapshot_hash,
+        'library_character_id' => $library_character_id,
+        'character_id' => $character_id,
+        'library_revision' => (int) ($row['version'] ?? 0),
+      ];
+      return EditorDraftStatusProjection::check(
+        'canon:actor:' . $actor_id,
+        'canon',
+        'Actor canonical definition valid',
+        'pass',
+        [
+          'object_type' => 'actor',
+          'object_id' => $actor_id,
+          'detail' => sprintf(
+            'Canonical actor "%s" definition, recorded source, and sheet provenance resolve.',
+            $actor_id,
+          ),
+          'source' => 'actor_canonical_definition',
+          'evidence' => $evidence,
+          'resolution' => 'automated',
+        ],
+      );
+    }
+    catch (\Throwable $exception) {
+      $message = $exception->getMessage();
+      if (str_contains($message, 'definition_quarantined')) {
+        return $fail(
+          sprintf('Canonical actor "%s" is quarantined.', $actor_id),
+          ['canonical_source' => 'library_backed', 'error' => $message],
+        );
+      }
+      if (str_contains($message, 'definition_retired')) {
+        return $fail(
+          sprintf('Canonical actor "%s" is retired and cannot be published.', $actor_id),
+          ['canonical_source' => 'library_backed', 'error' => $message],
+        );
+      }
+      if (str_contains($message, 'history_missing')
+        || str_contains($message, 'history_invalid')
+        || str_contains($message, 'revision_conflict')
+        || str_contains($message, 'source_invalid')) {
+        return $fail(
+          sprintf('Canonical actor "%s" recorded source does not match its current definition hash.', $actor_id),
+          ['canonical_source' => 'library_backed', 'error' => $message],
+        );
+      }
+      if (str_contains($message, 'actor_definition_row_invalid')
+        || str_contains($message, 'sheet_identity_conflict')
+        || str_contains($message, 'sheet_not_owned_library')) {
+        return $fail(
+          sprintf('Canonical actor "%s" has invalid sheet attachment provenance.', $actor_id),
+          ['canonical_source' => 'library_backed', 'error' => $message],
+        );
+      }
+      return $fail(
+        sprintf('Canonical actor "%s" definition is unavailable or invalid.', $actor_id),
+        ['canonical_source' => 'library_backed', 'error' => $message],
+      );
+    }
+  }
+
+  /**
+   * Child-object validation and completion used as the Storyline ceiling.
+   *
+   * @return array<string, mixed>
+   */
   private function draftHierarchyStatus(array $draft, array $pending_item_ids = []): array {
     $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
     $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
@@ -3632,6 +3853,22 @@ class StorylineAuthoringDraftService {
     $actors = [];
     foreach (array_filter((array) ($objects['actors']['generation_specs'] ?? []), 'is_array') as $spec) {
       $status = $this->actorHierarchyStatus($spec);
+      $actor_id = trim((string) ($spec['actor_id'] ?? ''));
+      $canonical_check = $this->actorCanonicalCheck($spec);
+      $sheet_percent = max(0, min(100, (int) ($status['completion_percent'] ?? 0)));
+      $canonical_percent = match ((string) ($canonical_check['state'] ?? '')) {
+        'pass' => 100,
+        'warn' => 50,
+        default => 0,
+      };
+      $status['validation_checks'] = [$canonical_check];
+      $status['canonical_source'] = $canonical_check['evidence']['canonical_source'] ?? NULL;
+      $status['completion_percent'] = (int) round($sheet_percent * $canonical_percent / 100);
+      if (($canonical_check['state'] ?? '') === 'fail') {
+        $status['valid'] = FALSE;
+        $status['code'] = 'storyline_actor_canonical_invalid';
+        $status['message'] = (string) ($canonical_check['detail'] ?? 'Actor canonical definition is invalid.');
+      }
       $actors[] = $status;
       $groups['actors'][] = (int) $status['completion_percent'];
       if (($status['valid'] ?? FALSE) !== TRUE) {
