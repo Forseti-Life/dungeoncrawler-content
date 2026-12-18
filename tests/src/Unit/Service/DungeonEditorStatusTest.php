@@ -16,6 +16,9 @@ use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
+use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Drupal\dungeoncrawler_content\Service\ObjectImageTargetResolver;
+use Drupal\dungeoncrawler_content\Service\ObjectImageValidationService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use PHPUnit\Framework\TestCase;
@@ -370,7 +373,13 @@ class DungeonEditorStatusTest extends TestCase {
   /**
    * A service whose room-version lookups are served from memory.
    */
-  private function service(array $rooms, array $districts = [], ?Connection $database = NULL): DungeonEditorService {
+  private function service(
+    array $rooms,
+    array $districts = [],
+    ?Connection $database = NULL,
+    ?StorylineAuthoringDraftService $storylines = NULL,
+    ?ObjectImageValidationService $imageValidation = NULL,
+  ): DungeonEditorService {
     return new class(
       $database ?? $this->createMock(Connection::class),
       $this->createMock(AccountProxyInterface::class),
@@ -380,6 +389,8 @@ class DungeonEditorStatusTest extends TestCase {
       dirname(__DIR__, 4) . '/config/schemas',
       $rooms,
       $districts,
+      $storylines,
+      $imageValidation,
     ) extends DungeonEditorService {
 
       public function __construct(
@@ -391,8 +402,10 @@ class DungeonEditorStatusTest extends TestCase {
         string $schema_directory,
         private readonly array $rooms,
         private readonly array $districts,
+        ?StorylineAuthoringDraftService $storylines,
+        ?ObjectImageValidationService $imageValidation,
       ) {
-        parent::__construct($database, $current_user, $uuid, $validator, $definitions, $schema_directory);
+        parent::__construct($database, $current_user, $uuid, $validator, $definitions, $schema_directory, NULL, $storylines, NULL, $imageValidation);
       }
 
       public function roomVersion(string $version_id): ?array {
@@ -413,6 +426,49 @@ class DungeonEditorStatusTest extends TestCase {
       }
 
     };
+  }
+
+  private function storylineService(array $briefs, array $graphs = []): StorylineAuthoringDraftService {
+    $stories = $this->createMock(StorylineAuthoringDraftService::class);
+    $stories->method('readStoryBriefs')->willReturn(['storylines' => $briefs]);
+    $stories->method('dependencyGraphsForSubject')->willReturn($graphs);
+    return $stories;
+  }
+
+  private function storylineBrief(array $room_ids, string $entrance_room): array {
+    return [
+      'draft_id' => self::uuid(77),
+      'title' => 'Crypt story',
+      'status' => 'active',
+      'entrance_room' => $entrance_room,
+      'rooms' => array_map(static fn(string $room_id): array => ['room_id' => $room_id], $room_ids),
+    ];
+  }
+
+  private function serviceWithImage(GeneratedImageRepository $repository, array $rooms = []): DungeonEditorService {
+    $validation = new ObjectImageValidationService(
+      $repository,
+      new ObjectImageTargetResolver($this->createMock(Connection::class)),
+    );
+    return $this->service($rooms, [], NULL, NULL, $validation);
+  }
+
+  private function cleanValidation(): array {
+    return [
+      'profile' => 'editing',
+      'is_valid' => TRUE,
+      'findings' => [],
+      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ];
+  }
+
+  private function validationCheck(array $status, string $check_id): array {
+    $rows = array_values(array_filter(
+      $status['validation_checks'],
+      static fn(array $row): bool => $row['check_id'] === $check_id,
+    ));
+    $this->assertCount(1, $rows, $check_id);
+    return $rows[0];
   }
 
   private static function uuid(int $n): string {
@@ -1246,6 +1302,475 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(['Review the dungeon and check its publication readiness.'], $status['next_steps']);
   }
 
+  public function testDistrictDependencyPassesWhenStorylineGraphResolves(): void {
+    $stories = $this->createMock(StorylineAuthoringDraftService::class);
+    $stories->method('readStoryBriefs')->willReturn(['storylines' => []]);
+    $stories->expects($this->once())
+      ->method('dependencyGraphsForSubject')
+      ->with('district', 'status-fixture')
+      ->willReturn([[
+        'draft_id' => self::uuid(77),
+        'graph' => [
+          'edges' => [[
+            'from_type' => 'district',
+            'from_id' => 'status-fixture',
+            'relation' => 'entrance_room',
+            'to_type' => 'room',
+            'to_id' => 'crypt',
+            'path' => 'objects.dungeons.generation_specs.status-fixture.entrance_room',
+            'resolved' => TRUE,
+          ]],
+          'findings' => [],
+        ],
+      ]]);
+    $object = [
+      'definition_ref' => [
+        'family' => 'actor',
+        'definition_id' => 'skeleton',
+        'version' => '1.0.0',
+      ],
+    ];
+    $service = $this->service(
+      [self::VERSION => $this->room([$object])],
+      [],
+      NULL,
+      $stories,
+    );
+    $draft = $this->draft(
+      ['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'],
+      [$this->placement(1, self::VERSION, 0, TRUE)],
+    );
+
+    $status = $service->summarizeDraftState($draft, $this->cleanValidation());
+
+    $this->assertSame([
+      'state' => 'pass',
+      'counts' => ['references_checked' => 1, 'unresolved' => 0, 'findings' => 0],
+    ], $status['dependency']);
+    $row = $this->validationCheck($status, 'dependency:district:status-fixture');
+    $this->assertSame('dependency', $row['check_type']);
+    $this->assertSame('Dependency links resolve', $row['label']);
+    $this->assertSame('pass', $row['state']);
+    $this->assertTrue($row['applicable']);
+    $this->assertFalse($row['blocks_publish']);
+    $this->assertTrue($row['counts_toward_completion']);
+    $this->assertSame('dependency_graph', $row['source']);
+    $this->assertSame(1, $row['evidence']['references_checked']);
+    $this->assertSame(0, $row['evidence']['unresolved']);
+    $this->assertSame(12, $status['completed_checks']);
+    $this->assertSame(12, $status['total_checks']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['canonical_valid']);
+    $this->assertSame(3, $status['stages'][1]['total_checks']);
+    $this->assertSame(3, $status['stages'][1]['complete_checks']);
+    $this->assertSame(100, $status['stages'][1]['completion_percent']);
+  }
+
+  public function testDistrictDependencyFailsOnDanglingEntranceRoom(): void {
+    $stories = $this->createMock(StorylineAuthoringDraftService::class);
+    $stories->method('readStoryBriefs')->willReturn(['storylines' => []]);
+    $stories->expects($this->once())
+      ->method('dependencyGraphsForSubject')
+      ->with('district', 'status-fixture')
+      ->willReturn([[
+        'draft_id' => self::uuid(77),
+        'graph' => [
+          'edges' => [[
+            'from_type' => 'district',
+            'from_id' => 'status-fixture',
+            'relation' => 'entrance_room',
+            'to_type' => 'room',
+            'to_id' => 'missing-room',
+            'path' => 'objects.dungeons.generation_specs.status-fixture.entrance_room',
+            'resolved' => FALSE,
+          ]],
+          'findings' => [[
+            'object_type' => 'district',
+            'object_id' => 'status-fixture',
+            'code' => 'graph_dangling_reference',
+            'path' => 'objects.dungeons.generation_specs.status-fixture.entrance_room',
+            'relation' => 'entrance_room',
+            'target_id' => 'missing-room',
+            'detail' => 'The entrance references a room that no longer exists.',
+          ]],
+        ],
+      ]]);
+    $object = [
+      'definition_ref' => [
+        'family' => 'actor',
+        'definition_id' => 'skeleton',
+        'version' => '1.0.0',
+      ],
+    ];
+    $service = $this->service(
+      [self::VERSION => $this->room([$object])],
+      [],
+      NULL,
+      $stories,
+    );
+    $draft = $this->draft(
+      ['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'],
+      [$this->placement(1, self::VERSION, 0, TRUE)],
+    );
+
+    $status = $service->summarizeDraftState($draft, $this->cleanValidation());
+
+    $this->assertSame([
+      'state' => 'fail',
+      'counts' => ['references_checked' => 1, 'unresolved' => 1, 'findings' => 1],
+    ], $status['dependency']);
+    $row = $this->validationCheck($status, 'dependency:district:status-fixture');
+    $this->assertSame('fail', $row['state']);
+    $this->assertTrue($row['applicable']);
+    $this->assertTrue($row['blocks_publish']);
+    $this->assertTrue($row['counts_toward_completion']);
+    $this->assertSame('graph_dangling_reference', $row['finding_code']);
+    $this->assertFalse($status['canonical_valid']);
+    $this->assertLessThan(100, $status['completion_percent']);
+    $this->assertSame(3, $status['stages'][1]['total_checks']);
+    $this->assertSame(2, $status['stages'][1]['complete_checks']);
+    $this->assertContains(
+      'dependency:district:status-fixture',
+      array_column($status['stages'][1]['incomplete_checks'], 'id'),
+    );
+    $this->assertSame([], $status['missing_content']);
+
+    $mismatch = $this->createMock(StorylineAuthoringDraftService::class);
+    $mismatch->method('readStoryBriefs')->willReturn(['storylines' => []]);
+    $mismatch->expects($this->once())
+      ->method('dependencyGraphsForSubject')
+      ->with('district', 'status-fixture')
+      ->willReturn([[
+        'draft_id' => self::uuid(78),
+        'graph' => [
+          'edges' => [[
+            'from_type' => 'district',
+            'from_id' => 'status-fixture',
+            'relation' => 'entrance_room',
+            'to_type' => 'room',
+            'to_id' => 'crypt',
+            'path' => 'objects.dungeons.generation_specs.status-fixture.entrance_room',
+            'resolved' => TRUE,
+          ]],
+          'findings' => [[
+            'code' => 'graph_inverse_mismatch',
+            'object_type' => 'room',
+            'object_id' => 'crypt',
+            'relation' => 'dungeon_id',
+            'path' => 'objects.rooms.generation_specs.crypt.dungeon_id',
+            'target_id' => 'status-fixture',
+            'expected' => 'status-fixture',
+            'actual' => 'other-district',
+            'detail' => 'Room dungeon back-reference does not match the owning district.',
+          ]],
+        ],
+      ]]);
+    $mismatch_service = $this->service(
+      [self::VERSION => $this->room([$object])],
+      [],
+      NULL,
+      $mismatch,
+    );
+
+    $mismatch_status = $mismatch_service->summarizeDraftState($draft, $this->cleanValidation());
+
+    $this->assertSame('fail', $mismatch_status['dependency']['state']);
+    $this->assertSame([
+      'references_checked' => 1,
+      'unresolved' => 0,
+      'findings' => 1,
+    ], $mismatch_status['dependency']['counts']);
+    $mismatch_row = $this->validationCheck($mismatch_status, 'dependency:district:status-fixture');
+    $this->assertSame('fail', $mismatch_row['state']);
+    $this->assertTrue($mismatch_row['blocks_publish']);
+    $this->assertSame('graph_inverse_mismatch', $mismatch_row['finding_code']);
+    $this->assertFalse($mismatch_status['canonical_valid']);
+
+    $unplaced = $this->createMock(StorylineAuthoringDraftService::class);
+    $unplaced->method('readStoryBriefs')->willReturn(['storylines' => []]);
+    $unplaced->expects($this->once())
+      ->method('dependencyGraphsForSubject')
+      ->with('district', 'status-fixture')
+      ->willReturn([]);
+    $unplaced_service = $this->service(
+      [self::VERSION => $this->room([$object])],
+      [],
+      NULL,
+      $unplaced,
+    );
+    $mismatched_room = $this->placement(1, self::VERSION, 0, TRUE);
+    $mismatched_room['room_id'] = 'vault';
+    $unplaced_draft = $this->draft(
+      ['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'],
+      [$mismatched_room],
+    );
+    $unplaced_validation = $this->cleanValidation();
+    $unplaced_validation['findings'] = [[
+      'severity' => 'error',
+      'code' => 'placement_version_unresolved',
+      'message' => 'The pinned room version is unavailable.',
+      'subjects' => [['placement_id' => self::uuid(1)]],
+    ]];
+
+    $unplaced_status = $unplaced_service->summarizeDraftState($unplaced_draft, $unplaced_validation);
+
+    $this->assertSame('fail', $unplaced_status['dependency']['state']);
+    $this->assertSame([
+      'references_checked' => 0,
+      'unresolved' => 0,
+      'findings' => 1,
+    ], $unplaced_status['dependency']['counts']);
+    $unplaced_row = $this->validationCheck($unplaced_status, 'dependency:district:status-fixture');
+    $this->assertSame('fail', $unplaced_row['state']);
+    $this->assertTrue($unplaced_row['blocks_publish']);
+    $this->assertSame('placement_version_unresolved', $unplaced_row['finding_code']);
+  }
+
+  public function testStandaloneDistrictDependencyIsNaAndPreservesTotals(): void {
+    $stories = $this->createMock(StorylineAuthoringDraftService::class);
+    $stories->method('readStoryBriefs')->willReturn(['storylines' => []]);
+    $stories->expects($this->exactly(2))
+      ->method('dependencyGraphsForSubject')
+      ->with('district', 'status-fixture')
+      ->willReturn([]);
+    $object = [
+      'definition_ref' => [
+        'family' => 'actor',
+        'definition_id' => 'skeleton',
+        'version' => '1.0.0',
+      ],
+    ];
+    $service = $this->service(
+      [self::VERSION => $this->room([$object])],
+      [],
+      NULL,
+      $stories,
+    );
+
+    $empty = $service->summarizeDraftState(
+      $this->draft(
+        [
+          'name' => 'Untitled Dungeon',
+          'description' => 'A new canonical dungeon level.',
+          'theme' => 'unthemed',
+          'kind' => 'district',
+        ],
+        [],
+      ),
+      $this->cleanValidation(),
+    );
+    $this->assertSame([
+      'state' => 'na',
+      'counts' => ['references_checked' => 0, 'unresolved' => 0, 'findings' => 0],
+    ], $empty['dependency']);
+    $empty_row = $this->validationCheck($empty, 'dependency:district:status-fixture');
+    $this->assertSame('na', $empty_row['state']);
+    $this->assertFalse($empty_row['applicable']);
+    $this->assertFalse($empty_row['blocks_publish']);
+    $this->assertFalse($empty_row['counts_toward_completion']);
+    $flow_row = $this->validationCheck($empty, 'flow:district:status-fixture');
+    $this->assertSame('na', $flow_row['state']);
+    $this->assertSame('No storyline process flow uses this district yet.', $flow_row['detail']);
+    $this->assertFalse($flow_row['blocks_publish']);
+    $this->assertSame(1, $empty['completed_checks']);
+    $this->assertSame(11, $empty['total_checks']);
+    $this->assertSame(2, $empty['deferred_checks']);
+    $this->assertSame(0, $empty['completion_percent']);
+    $this->assertSame([0, 0, 0, 0, 0], array_column($empty['stages'], 'completion_percent'));
+    $this->assertSame(2, $empty['stages'][1]['total_checks']);
+    $this->assertCount(9, $empty['missing_content']);
+
+    $built = $service->summarizeDraftState(
+      $this->draft(
+        [
+          'name' => 'Barrow',
+          'description' => 'A barrow.',
+          'theme' => 'undead',
+          'kind' => 'district',
+        ],
+        [$this->placement(1, self::VERSION, 0, TRUE)],
+      ),
+      $this->cleanValidation(),
+    );
+    $this->assertSame('na', $built['dependency']['state']);
+    $built_row = $this->validationCheck($built, 'dependency:district:status-fixture');
+    $this->assertFalse($built_row['applicable']);
+    $this->assertFalse($built_row['blocks_publish']);
+    $this->assertSame('na', $built['flow']['state']);
+    $this->assertSame(11, $built['completed_checks']);
+    $this->assertSame(11, $built['total_checks']);
+    $this->assertSame(2, $built['deferred_checks']);
+    $this->assertSame(100, $built['completion_percent']);
+    $this->assertTrue($built['canonical_valid']);
+    $this->assertSame([], $built['missing_content']);
+    $this->assertSame(2, $built['stages'][1]['total_checks']);
+    $this->assertSame([100, 100, 100, 100, 0], array_column($built['stages'], 'completion_percent'));
+    $this->assertSame(5, $built['current_stage']);
+  }
+
+  public function testDistrictFlowPassesWhenStoryRoomsArePlaced(): void {
+    $stories = $this->storylineService([$this->storylineBrief(['crypt'], 'crypt')]);
+    $object = [
+      'definition_ref' => [
+        'family' => 'actor',
+        'definition_id' => 'skeleton',
+        'version' => '1.0.0',
+      ],
+    ];
+    $service = $this->service([self::VERSION => $this->room([$object])], [], NULL, $stories);
+    $draft = $this->draft(
+      ['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead', 'kind' => 'district'],
+      [$this->placement(1, self::VERSION, 0, TRUE)],
+    );
+
+    $status = $service->summarizeDraftState($draft, $this->cleanValidation());
+
+    $this->assertSame('pass', $status['flow']['state']);
+    $this->assertSame(1, $status['flow']['counts']['required_rooms']);
+    $row = $this->validationCheck($status, 'flow:district:status-fixture');
+    $this->assertSame('flow', $row['check_type']);
+    $this->assertSame('Storyline process flow resolves', $row['label']);
+    $this->assertSame('pass', $row['state']);
+    $this->assertTrue($row['applicable']);
+    $this->assertFalse($row['blocks_publish']);
+    $this->assertSame('district_flow_facts', $row['source']);
+    $this->assertSame('automated', $row['resolution']);
+    $this->assertSame('1 flow requirement(s) resolve.', $row['detail']);
+    $this->assertSame(12, $status['completed_checks']);
+    $this->assertSame(12, $status['total_checks']);
+    $this->assertSame(1, $status['deferred_checks']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['canonical_valid']);
+    $this->assertSame(3, $status['stages'][1]['total_checks']);
+    $this->assertSame(3, $status['stages'][1]['complete_checks']);
+  }
+
+  public function testDistrictFlowFailsWhenRequiredStoryRoomIsMissing(): void {
+    $stories = $this->storylineService([$this->storylineBrief(['crypt', 'tower'], 'crypt')]);
+    $service = $this->service([self::VERSION => $this->room([])], [], NULL, $stories);
+    $draft = $this->draft(
+      ['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead', 'kind' => 'district'],
+      [$this->placement(1, self::VERSION, 0, TRUE)],
+    );
+
+    $status = $service->summarizeDraftState($draft, $this->cleanValidation());
+
+    $this->assertSame('fail', $status['flow']['state']);
+    $this->assertSame(1, $status['flow']['counts']['missing_rooms']);
+    $row = $this->validationCheck($status, 'flow:district:status-fixture');
+    $this->assertSame('fail', $row['state']);
+    $this->assertTrue($row['blocks_publish']);
+    $this->assertSame('story_room_not_placed', $row['finding_code']);
+    $this->assertSame('draft_command', $row['route']);
+    $this->assertStringContainsString('1 required room(s) are not placed', $row['detail']);
+    $this->assertFalse($status['canonical_valid']);
+    $this->assertLessThanOrEqual(99, $status['completion_percent']);
+  }
+
+  public function testDistrictFlowFailsWhenStoryRoomIsUnreachable(): void {
+    $stories = $this->storylineService([$this->storylineBrief(['crypt'], 'crypt')]);
+    $service = $this->service([self::VERSION => $this->room([])], [], NULL, $stories);
+    $draft = $this->draft(
+      ['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead', 'kind' => 'district'],
+      [$this->placement(1, self::VERSION, 0, TRUE)],
+    );
+    $validation = $this->cleanValidation();
+    $validation['is_valid'] = FALSE;
+    $validation['findings'][] = [
+      'code' => 'placement_unreachable',
+      'severity' => 'error',
+      'message' => 'The crypt cannot be reached from the entrance.',
+      'subjects' => [['placement_id' => self::uuid(1)]],
+    ];
+
+    $status = $service->summarizeDraftState($draft, $validation);
+
+    $this->assertSame('fail', $status['flow']['state']);
+    $this->assertSame(1, $status['flow']['counts']['unreachable_rooms']);
+    $row = $this->validationCheck($status, 'flow:district:status-fixture');
+    $this->assertSame('placement_unreachable', $row['finding_code']);
+    $this->assertSame('draft_command', $row['route']);
+    $this->assertStringContainsString('1 required room(s) are unreachable', $row['detail']);
+    $this->assertTrue($row['blocks_publish']);
+  }
+
+  public function testDistrictFlowFailsWhenStoryEntranceIsNotPlaced(): void {
+    $stories = $this->storylineService([$this->storylineBrief(['crypt'], 'gate')]);
+    $service = $this->service([self::VERSION => $this->room([])], [], NULL, $stories);
+    $draft = $this->draft(
+      ['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead', 'kind' => 'district'],
+      [$this->placement(1, self::VERSION, 0, TRUE)],
+    );
+
+    $status = $service->summarizeDraftState($draft, $this->cleanValidation());
+
+    $this->assertSame('fail', $status['flow']['state']);
+    $this->assertSame(1, $status['flow']['counts']['missing_entrances']);
+    $row = $this->validationCheck($status, 'flow:district:status-fixture');
+    $this->assertSame('story_entrance_not_placed', $row['finding_code']);
+    $this->assertSame('draft_command', $row['route']);
+    $this->assertStringContainsString('1 required entrance room(s) are not placed', $row['detail']);
+  }
+
+  public function testDistrictFlowFailsWhenRequiredExitIsDangling(): void {
+    $stories = $this->storylineService([$this->storylineBrief(['crypt'], 'crypt')]);
+    $service = $this->service([self::VERSION => $this->room([])], [], NULL, $stories);
+    $draft = $this->draft(
+      ['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead', 'kind' => 'district'],
+      [$this->placement(1, self::VERSION, 0, TRUE)],
+    );
+    $validation = $this->cleanValidation();
+    $validation['is_valid'] = FALSE;
+    $validation['findings'][] = [
+      'code' => 'exit_port_dangling',
+      'severity' => 'error',
+      'message' => 'An exit port has no matching link.',
+      'subjects' => [['placement_id' => self::uuid(1)]],
+    ];
+
+    $status = $service->summarizeDraftState($draft, $validation);
+
+    $this->assertSame('fail', $status['flow']['state']);
+    $this->assertSame(1, $status['flow']['counts']['dangling_exits']);
+    $row = $this->validationCheck($status, 'flow:district:status-fixture');
+    $this->assertSame('exit_port_dangling', $row['finding_code']);
+    $this->assertSame('draft_command', $row['route']);
+    $this->assertStringContainsString('1 exit(s) needed by the flow are not linked', $row['detail']);
+  }
+
+  public function testDistrictFlowFailsOnDanglingFlowGraphReference(): void {
+    $graphs = [[
+      'draft_id' => self::uuid(77),
+      'graph' => [
+        'edges' => [[
+          'from_type' => 'room',
+          'from_id' => 'crypt',
+          'relation' => 'dungeon',
+          'to_type' => 'dungeon',
+          'to_id' => 'status-fixture',
+          'path' => 'objects.rooms.generation_specs.crypt.dungeon_id',
+          'resolved' => FALSE,
+        ]],
+        'findings' => [],
+      ],
+    ]];
+    $stories = $this->storylineService([$this->storylineBrief(['crypt'], 'crypt')], $graphs);
+    $service = $this->service([self::VERSION => $this->room([])], [], NULL, $stories);
+    $draft = $this->draft(
+      ['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead', 'kind' => 'district'],
+      [$this->placement(1, self::VERSION, 0, TRUE)],
+    );
+
+    $status = $service->summarizeDraftState($draft, $this->cleanValidation());
+
+    $this->assertSame('fail', $status['flow']['state']);
+    $this->assertSame(1, $status['flow']['counts']['unresolved_references']);
+    $row = $this->validationCheck($status, 'flow:district:status-fixture');
+    $this->assertSame('graph_dangling_reference', $row['finding_code']);
+    $this->assertSame('draft_command', $row['route']);
+    $this->assertStringContainsString('1 flow reference(s) do not resolve', $row['detail']);
+  }
+
   public function testStoredSnapshotWithRetiredStageLayoutIsReplaced(): void {
     $captured = [];
     $update = $this->createMock(Update::class);
@@ -1499,6 +2024,71 @@ class DungeonEditorStatusTest extends TestCase {
       ['stage' => 8, 'completion_percent' => 100],
     ];
     $this->assertSame(99, EditorDraftStatusProjection::authoringCompletionPercent($stages, 8));
+  }
+
+  public function testDungeonIMGMissingPreviewImageWarnsWithoutBlockingPublish(): void {
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $repository->expects($this->once())
+      ->method('loadImagesForObject')
+      ->with('dungeoncrawler_content_dungeons', 'status-fixture', NULL, 'preview', 'original')
+      ->willReturn([]);
+    $object = ['definition_ref' => ['family' => 'actor', 'definition_id' => 'skeleton', 'version' => '1.0.0']];
+    $rooms = [self::VERSION => $this->room([$object])];
+    $service = $this->serviceWithImage($repository, $rooms);
+    $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], [
+      $this->placement(1, self::VERSION, 0, TRUE),
+    ]);
+    $validation = $this->cleanValidation();
+    $baseline = $this->service($rooms)->summarizeDraftState($draft, $validation);
+    $status = $service->summarizeDraftState($draft, $validation);
+
+    $image = $this->validationCheck($status, 'image:dungeon:status-fixture');
+    $this->assertSame('warn', $image['state']);
+    $this->assertSame('image', $image['check_type']);
+    $this->assertTrue($image['applicable']);
+    $this->assertTrue($image['counts_toward_completion']);
+    $this->assertFalse($image['blocks_publish']);
+    $this->assertSame('creative', $image['resolution']);
+    $this->assertSame('image_editor', $image['route']);
+    $this->assertSame('generated_image_missing', $image['finding_code']);
+    $this->assertSame(['state' => 'warn', 'reason' => 'generated_image_missing'], $status['image']);
+    $this->assertSame($baseline['total_checks'] + 1, $status['total_checks']);
+    $this->assertSame($baseline['completed_checks'], $status['completed_checks']);
+    $this->assertLessThan($baseline['completion_percent'], $status['completion_percent']);
+    $this->assertTrue($status['canonical_valid']);
+    $this->assertContains('image:dungeon:status-fixture', array_column($status['stages'][0]['incomplete_checks'], 'id'));
+  }
+
+  public function testDungeonIMGPreviewLinkedPassesWithoutCompletionLoss(): void {
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $repository->expects($this->once())
+      ->method('loadImagesForObject')
+      ->with('dungeoncrawler_content_dungeons', 'status-fixture', NULL, 'preview', 'original')
+      ->willReturn([['file_uri' => 'public://dungeon.png']]);
+    $repository->expects($this->once())
+      ->method('resolveClientUrl')
+      ->willReturn('/sites/default/files/dungeon.png');
+    $object = ['definition_ref' => ['family' => 'actor', 'definition_id' => 'skeleton', 'version' => '1.0.0']];
+    $rooms = [self::VERSION => $this->room([$object])];
+    $service = $this->serviceWithImage($repository, $rooms);
+    $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], [
+      $this->placement(1, self::VERSION, 0, TRUE),
+    ]);
+    $validation = $this->cleanValidation();
+    $baseline = $this->service($rooms)->summarizeDraftState($draft, $validation);
+    $status = $service->summarizeDraftState($draft, $validation);
+
+    $image = $this->validationCheck($status, 'image:dungeon:status-fixture');
+    $this->assertSame('pass', $image['state']);
+    $this->assertSame('image', $image['check_type']);
+    $this->assertFalse($image['blocks_publish']);
+    $this->assertSame(['state' => 'pass', 'reason' => ''], $status['image']);
+    $this->assertSame($baseline['total_checks'] + 1, $status['total_checks']);
+    $this->assertSame($baseline['completed_checks'] + 1, $status['completed_checks']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['canonical_valid']);
+    $this->assertSame($baseline['stages'][0]['total_checks'] + 1, $status['stages'][0]['total_checks']);
+    $this->assertSame([], $status['stages'][0]['incomplete_checks']);
   }
 
 }
