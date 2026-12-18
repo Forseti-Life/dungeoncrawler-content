@@ -3820,6 +3820,338 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Projects QuestStructureValidator findings into one canonical check.
+   */
+  private function structureCanonicalCheck(
+    string $check_id,
+    string $object_type,
+    string $object_id,
+    string $label,
+    array $findings,
+    string $pass_detail,
+    string $source = 'quest_structure_validator',
+  ): array {
+    $entries = [];
+    foreach ($findings as $finding) {
+      if (!is_array($finding)) {
+        continue;
+      }
+      $entries[] = [
+        'code' => (string) ($finding['code'] ?? ''),
+        'severity' => strtolower((string) ($finding['severity'] ?? 'error')) === 'warning' ? 'warning' : 'error',
+        'path' => (string) ($finding['path'] ?? ''),
+        'message' => (string) ($finding['message'] ?? ''),
+      ];
+    }
+    $errors = array_values(array_filter($entries, static fn(array $entry): bool => $entry['severity'] === 'error'));
+    $warnings = array_values(array_filter($entries, static fn(array $entry): bool => $entry['severity'] !== 'error'));
+    $evidence = [
+      'findings' => $entries,
+      'finding_codes' => array_values(array_unique(array_filter(array_map(static fn(array $entry): string => $entry['code'], $entries)))),
+    ];
+    if ($errors !== []) {
+      $primary = $errors[0];
+      return EditorDraftStatusProjection::check($check_id, 'canon', $label, 'fail', [
+        'object_type' => $object_type,
+        'object_id' => $object_id,
+        'detail' => $primary['message'] !== '' ? $primary['message'] : sprintf('Canonical %s contract is invalid.', $object_type),
+        'source' => $source,
+        'evidence' => $evidence,
+        'finding_code' => $primary['code'] !== '' ? $primary['code'] : NULL,
+        'resolution' => 'automated',
+        'blocks_publish' => TRUE,
+      ]);
+    }
+    if ($warnings !== []) {
+      $primary = $warnings[0];
+      return EditorDraftStatusProjection::check($check_id, 'canon', $label, 'warn', [
+        'object_type' => $object_type,
+        'object_id' => $object_id,
+        'detail' => $primary['message'] !== '' ? $primary['message'] : sprintf('Canonical %s contract has unresolved warnings.', $object_type),
+        'source' => $source,
+        'evidence' => $evidence,
+        'finding_code' => $primary['code'] !== '' ? $primary['code'] : NULL,
+        'resolution' => 'automated',
+      ]);
+    }
+    return EditorDraftStatusProjection::check($check_id, 'canon', $label, 'pass', [
+      'object_type' => $object_type,
+      'object_id' => $object_id,
+      'detail' => $pass_detail,
+      'source' => $source,
+      'evidence' => ['findings' => [], 'finding_codes' => []],
+      'resolution' => 'automated',
+    ]);
+  }
+
+  /**
+   * Canonical lifecycle check for one referenced canonical target.
+   */
+  private function canonicalTargetCheck(
+    string $check_id,
+    string $object_type,
+    string $object_id,
+    string $family,
+    string $target_id,
+    string $source,
+  ): array {
+    $label = sprintf('%s target "%s" canonical definition valid', ucfirst($object_type), $target_id);
+    $draftLocal = static fn(string $detail, string $reason): array => EditorDraftStatusProjection::check($check_id, 'canon', $label, 'warn', [
+      'object_type' => $object_type,
+      'object_id' => $object_id,
+      'detail' => $detail,
+      'source' => $source,
+      'evidence' => [
+        'canonical_source' => 'draft_local',
+        'family' => $family,
+        'definition_id' => $target_id,
+        'reason' => $reason,
+      ],
+      'resolution' => 'automated',
+    ]);
+    $fail = static fn(string $detail, string $code, array $evidence = []): array => EditorDraftStatusProjection::check($check_id, 'canon', $label, 'fail', [
+      'object_type' => $object_type,
+      'object_id' => $object_id,
+      'detail' => $detail,
+      'source' => $source,
+      'evidence' => $evidence + [
+        'canonical_source' => 'library_backed',
+        'family' => $family,
+        'definition_id' => $target_id,
+      ],
+      'finding_code' => $code,
+      'resolution' => 'automated',
+      'blocks_publish' => TRUE,
+    ]);
+    $pass = static fn(string $version, string $lifecycle): array => EditorDraftStatusProjection::check($check_id, 'canon', $label, 'pass', [
+      'object_type' => $object_type,
+      'object_id' => $object_id,
+      'detail' => sprintf('%s target "%s" resolves to canonical %s definition.', ucfirst($object_type), $target_id, $family),
+      'source' => $source,
+      'evidence' => [
+        'canonical_source' => 'library_backed',
+        'family' => $family,
+        'definition_id' => $target_id,
+        'canonical_version' => $version,
+        'lifecycle_status' => $lifecycle,
+      ],
+      'resolution' => 'automated',
+    ]);
+    if (!isset($this->definitions) || $this->definitions === NULL) {
+      return $draftLocal(
+        sprintf('%s target "%s" is draft-local and pending canonical publication.', ucfirst($object_type), $target_id),
+        'canonical_definitions_unavailable',
+      );
+    }
+    try {
+      if ($this->definitions->isQuarantined($family, $target_id)) {
+        return $fail(
+          sprintf('%s target "%s" canonical %s definition is quarantined.', ucfirst($object_type), $target_id, $family),
+          'definition_quarantined',
+          ['error' => 'definition_quarantined:' . $family . ':' . $target_id, 'quarantined' => TRUE],
+        );
+      }
+      $version = $this->definitions->currentVersion($family, $target_id);
+      if ($version === NULL || trim((string) $version) === '') {
+        return $draftLocal(
+          sprintf('%s target "%s" is draft-local and pending canonical %s publication.', ucfirst($object_type), $target_id, $family),
+          'definition_missing',
+        );
+      }
+      $lifecycle = $this->definitions->definitionLifecycle($family, $target_id);
+      $status = (string) ($lifecycle['status'] ?? '');
+      if ($status === 'retired') {
+        return $fail(
+          sprintf('%s target "%s" canonical %s definition is retired.', ucfirst($object_type), $target_id, $family),
+          'definition_retired',
+          ['error' => 'definition_retired:' . $family . ':' . $target_id, 'lifecycle_status' => $status],
+        );
+      }
+      if ($status !== 'active') {
+        return $fail(
+          sprintf('%s target "%s" canonical %s definition has invalid lifecycle status.', ucfirst($object_type), $target_id, $family),
+          'definition_lifecycle_invalid',
+          ['error' => 'definition_lifecycle_status_invalid:' . $family . ':' . $target_id, 'lifecycle_status' => $status],
+        );
+      }
+      return $pass((string) $version, $status);
+    }
+    catch (\Throwable $exception) {
+      $message = $exception->getMessage();
+      if (str_starts_with($message, 'definition_quarantined')) {
+        return $fail(
+          sprintf('%s target "%s" canonical %s definition is quarantined.', ucfirst($object_type), $target_id, $family),
+          'definition_quarantined',
+          ['error' => $message, 'quarantined' => TRUE],
+        );
+      }
+      if (str_starts_with($message, 'definition_retired')) {
+        return $fail(
+          sprintf('%s target "%s" canonical %s definition is retired.', ucfirst($object_type), $target_id, $family),
+          'definition_retired',
+          ['error' => $message],
+        );
+      }
+      if (str_starts_with($message, 'definition_missing') || $message === 'definition_not_found') {
+        return $draftLocal(
+          sprintf('%s target "%s" is draft-local and pending canonical %s publication.', ucfirst($object_type), $target_id, $family),
+          'definition_missing',
+        );
+      }
+      return $fail(
+        sprintf('%s target "%s" canonical %s definition is unavailable or invalid.', ucfirst($object_type), $target_id, $family),
+        'definition_unavailable',
+        ['error' => $message],
+      );
+    }
+  }
+
+  /**
+   * Canonical source projected from its target checks.
+   */
+  private function canonicalSourceForChecks(array $checks, string $default = 'storyline_derived'): string {
+    $sources = [];
+    foreach ($checks as $check) {
+      $source = is_array($check) ? ($check['evidence']['canonical_source'] ?? NULL) : NULL;
+      if (is_string($source) && $source !== '') {
+        $sources[$source] = TRUE;
+      }
+    }
+    if (isset($sources['draft_local'])) {
+      return 'draft_local';
+    }
+    if (isset($sources['library_backed'])) {
+      return 'library_backed';
+    }
+    return $default;
+  }
+
+  /**
+   * Whether any canonical check failed publication gating.
+   */
+  private function canonicalChecksContainFail(array $checks): bool {
+    foreach ($checks as $check) {
+      if (is_array($check) && ($check['state'] ?? '') === 'fail') {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * First failed canonical check for finding details.
+   */
+  private function firstFailedCanonicalCheck(array $checks): ?array {
+    foreach ($checks as $check) {
+      if (is_array($check) && ($check['state'] ?? '') === 'fail') {
+        return $check;
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * Canonical targets referenced by one objective.
+   *
+   * @return array<int, array{family: string, id: string}>
+   */
+  private function objectiveCanonicalTargets(array $objective): array {
+    $type = strtolower(trim((string) ($objective['type'] ?? '')));
+    $definition = [];
+    if ($type !== '' && isset($this->objectiveTypes) && $this->objectiveTypes !== NULL) {
+      try {
+        $definition = $this->objectiveTypes->getObjectiveTypeDefinition($type);
+      }
+      catch (\Throwable) {
+        $definition = [];
+      }
+    }
+    $canonical = strtolower(trim((string) ($definition['type'] ?? $type)));
+    $required = [];
+    if (is_array($definition['object_contract']['required_fields'] ?? NULL)) {
+      $required = $definition['object_contract']['required_fields'];
+    }
+    elseif (is_array($definition['required_fields'] ?? NULL)) {
+      $required = $definition['required_fields'];
+    }
+    $targets = [];
+    if ($canonical === 'collect' || in_array('item', $required, TRUE)) {
+      $item_id = trim((string) ($objective['item'] ?? ''));
+      if ($item_id !== '') {
+        $targets['item:' . $item_id] = ['family' => 'item', 'id' => $item_id];
+      }
+    }
+    if (in_array($canonical, ['kill', 'interact', 'investigate'], TRUE)) {
+      $target_id = trim((string) ($objective['target'] ?? ''));
+      if ($target_id !== '') {
+        $targets['actor:' . $target_id] = ['family' => 'actor', 'id' => $target_id];
+      }
+    }
+    return array_values($targets);
+  }
+
+  /**
+   * Canonical targets referenced by one task's metadata.
+   *
+   * @return array<int, array{family: string, id: string}>
+   */
+  private function taskCanonicalTargets(array $task, array $process_flow): array {
+    $targets = [];
+    $add = static function (string $family, string $id) use (&$targets): void {
+      $id = trim($id);
+      if ($id !== '') {
+        $targets[$family . ':' . $id] = ['family' => $family, 'id' => $id];
+      }
+    };
+    $metadata = is_array($task['quest_metadata'] ?? NULL) ? $task['quest_metadata'] : [];
+    $prerequisites = is_array($metadata['prerequisites'] ?? NULL) ? $metadata['prerequisites'] : [];
+    foreach (is_array($prerequisites['items'] ?? NULL) ? $prerequisites['items'] : [] as $row) {
+      if (is_array($row) && is_string($row['item_id'] ?? NULL)) {
+        $add('item', $row['item_id']);
+      }
+    }
+    $sources = [];
+    if (is_array($process_flow['quest_defaults'] ?? NULL)) {
+      $sources[] = $process_flow['quest_defaults'];
+    }
+    if ($metadata !== []) {
+      $sources[] = $metadata;
+    }
+    $actor_refs = ['actor_id', 'actor', 'actor_ref', 'target_actor', 'target_actor_id'];
+    foreach ($sources as $source) {
+      $rewards = is_array($source['rewards'] ?? NULL) ? $source['rewards'] : [];
+      foreach (is_array($rewards['items'] ?? NULL) ? $rewards['items'] : [] as $row) {
+        if (is_array($row) && is_string($row['item_id'] ?? NULL)) {
+          $add('item', $row['item_id']);
+        }
+      }
+      $story_impact = is_array($source['story_impact'] ?? NULL) ? $source['story_impact'] : [];
+      foreach ($story_impact as $rows) {
+        foreach (is_array($rows) ? $rows : [] as $row) {
+          if (!is_array($row)) {
+            continue;
+          }
+          foreach ($actor_refs as $ref_key) {
+            if (!array_key_exists($ref_key, $row)) {
+              continue;
+            }
+            $values = is_array($row[$ref_key]) ? $row[$ref_key] : [$row[$ref_key]];
+            foreach ($values as $value) {
+              if (is_string($value)) {
+                $add('actor', $value);
+              }
+            }
+          }
+          if (strtolower(trim((string) ($row['target_type'] ?? ''))) === 'actor' && is_string($row['target_id'] ?? NULL)) {
+            $add('actor', $row['target_id']);
+          }
+        }
+      }
+    }
+    return array_values($targets);
+  }
+
+  /**
    * Child-object validation and completion used as the Storyline ceiling.
    *
    * @return array<string, mixed>
@@ -4025,41 +4357,184 @@ class StorylineAuthoringDraftService {
         }
       }
     }
-    $task_statuses = [];
-    $task_playability = [];
-    if ((array) ($payload['process_flow']['tasks'] ?? []) !== []) {
-      try {
-        $task_playability = $this->structureValidator()->taskPlayability($this->payloadForStructureValidator($payload));
+    $process_flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $tasks = array_values(array_filter(is_array($process_flow['tasks'] ?? NULL) ? $process_flow['tasks'] : [], 'is_array'));
+    $objectives_key = (!empty($process_flow['objectives']) && is_array($process_flow['objectives']))
+      ? 'objectives'
+      : 'objective_completion_criteria';
+    $objective_rows = array_values(array_filter(is_array($process_flow[$objectives_key] ?? NULL) ? $process_flow[$objectives_key] : [], 'is_array'));
+    $structure = [];
+    if ($tasks !== [] || $objective_rows !== []) {
+      $structure = $this->structureValidation($draft, 'editing');
+    }
+    $task_playability = is_array($structure['task_playability'] ?? NULL) ? $structure['task_playability'] : [];
+    $structure_findings = is_array($structure['findings'] ?? NULL) ? $structure['findings'] : [];
+    $task_index_by_id = [];
+    $approach_owner_index = [];
+    foreach ($tasks as $idx => $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      if ($task_id !== '' && !isset($task_index_by_id[$task_id])) {
+        $task_index_by_id[$task_id] = $idx;
       }
-      catch (\Throwable $exception) {
-        $task_playability = [];
+      foreach (is_array($task['approaches'] ?? NULL) ? $task['approaches'] : [] as $approach) {
+        if (!is_array($approach)) {
+          continue;
+        }
+        $approach_id = trim((string) ($approach['approach_id'] ?? ''));
+        if ($approach_id !== '') {
+          $approach_owner_index[$approach_id] = $idx;
+        }
       }
     }
-    foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $task) {
-      if (!is_array($task)) {
+    $objective_index_by_id = [];
+    foreach ($objective_rows as $idx => $objective) {
+      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+      if ($objective_id !== '' && !isset($objective_index_by_id[$objective_id])) {
+        $objective_index_by_id[$objective_id] = $idx;
+      }
+    }
+    $objective_findings = [];
+    $task_findings = [];
+    $global_findings = [];
+    foreach ($structure_findings as $finding) {
+      if (!is_array($finding)) {
         continue;
       }
+      if ((string) ($finding['code'] ?? '') === 'quest_metadata_default_used') {
+        continue;
+      }
+      $path = (string) ($finding['path'] ?? '');
+      if (preg_match('/^process_flow\.(?:objectives|objective_completion_criteria)\[(\d+)\]/', $path, $matches)) {
+        $objective_findings[(int) $matches[1]][] = $finding;
+        continue;
+      }
+      if (preg_match('/^process_flow\.tasks\[(\d+)\]/', $path, $matches)) {
+        $task_findings[(int) $matches[1]][] = $finding;
+        continue;
+      }
+      $ref = is_array($finding['object_ref'] ?? NULL) ? $finding['object_ref'] : [];
+      $ref_type = (string) ($ref['type'] ?? '');
+      $ref_id = trim((string) ($ref['id'] ?? ''));
+      if ($ref_type === 'objective' && isset($objective_index_by_id[$ref_id])) {
+        $objective_findings[$objective_index_by_id[$ref_id]][] = $finding;
+        continue;
+      }
+      if ($ref_type === 'task' && isset($task_index_by_id[$ref_id])) {
+        $task_findings[$task_index_by_id[$ref_id]][] = $finding;
+        continue;
+      }
+      if ($ref_type === 'approach' && isset($approach_owner_index[$ref_id])) {
+        $task_findings[$approach_owner_index[$ref_id]][] = $finding;
+        continue;
+      }
+      if ((string) ($finding['code'] ?? '') === 'structure_validator_failed') {
+        $global_findings[] = $finding;
+      }
+    }
+    $objective_statuses = [];
+    foreach ($objective_rows as $idx => $objective) {
+      $objective_id = (string) ($objective['objective_id'] ?? '');
+      $objective_type = strtolower(trim((string) ($objective['type'] ?? '')));
+      $checks = [];
+      $checks[] = $this->structureCanonicalCheck(
+        'canon:objective:' . $objective_id,
+        'objective',
+        $objective_id,
+        sprintf('Objective "%s" canonical contract valid', $objective_id),
+        array_merge($objective_findings[$idx] ?? [], $global_findings),
+        sprintf('Objective "%s" satisfies its canonical %s contract.', $objective_id, $objective_type !== '' ? $objective_type : 'objective'),
+      );
+      foreach ($this->objectiveCanonicalTargets($objective) as $target) {
+        $checks[] = $this->canonicalTargetCheck(
+          'canon:objective:' . $objective_id . ':' . $target['family'] . ':' . $target['id'],
+          'objective',
+          $objective_id,
+          $target['family'],
+          $target['id'],
+          'storyline_objective_target',
+        );
+      }
+      $percent = EditorDraftStatusProjection::checkPercent($checks);
+      $failed = $this->firstFailedCanonicalCheck($checks);
+      $status = [
+        'objective_id' => $objective_id,
+        'task_id' => (string) ($objective['task_id'] ?? ''),
+        'type' => $objective_type,
+        'completion_percent' => $percent,
+        'valid' => $failed === NULL,
+        'canonical_source' => $this->canonicalSourceForChecks($checks, 'storyline_derived'),
+        'validation_checks' => $checks,
+      ];
+      if ($failed !== NULL) {
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'storyline_objective_canonical_invalid',
+          'entity_type' => 'objective',
+          'entity_id' => $objective_id,
+          'completion_percent' => $percent,
+          'message' => (string) ($failed['detail'] ?? 'Objective canonical contract is invalid.'),
+        ];
+      }
+      $objective_statuses[] = $status;
+    }
+    $task_statuses = [];
+    foreach ($tasks as $idx => $task) {
       $task_id = (string) ($task['task_id'] ?? '');
       $playability = $task_id !== '' && is_array($task_playability[$task_id] ?? NULL)
         ? $task_playability[$task_id]
         : NULL;
       if ($playability !== NULL) {
-        $percent = max(0, min(100, (int) ($playability['completion_percent'] ?? 0)));
-        $valid = (bool) ($playability['playable'] ?? FALSE);
+        $base_percent = max(0, min(100, (int) ($playability['completion_percent'] ?? 0)));
+        $base_valid = (bool) ($playability['playable'] ?? FALSE);
       }
       else {
         $fields = ['task_id', 'status'];
-        $percent = (int) round(100 * count(array_filter(
+        $base_percent = (int) round(100 * count(array_filter(
           $fields,
           static fn(string $field): bool => trim((string) ($task[$field] ?? '')) !== '',
         )) / count($fields));
-        $valid = $percent === 100;
+        $base_valid = $base_percent === 100;
       }
-      $task_statuses[] = [
+      $checks = [];
+      $checks[] = $this->structureCanonicalCheck(
+        'canon:task:' . $task_id,
+        'task',
+        $task_id,
+        sprintf('Task "%s" canonical contract valid', $task_id),
+        array_merge($task_findings[$idx] ?? [], $global_findings),
+        sprintf('Task "%s" satisfies its canonical contract.', $task_id),
+      );
+      foreach ($this->taskCanonicalTargets($task, $process_flow) as $target) {
+        $checks[] = $this->canonicalTargetCheck(
+          'canon:task:' . $task_id . ':' . $target['family'] . ':' . $target['id'],
+          'task',
+          $task_id,
+          $target['family'],
+          $target['id'],
+          'storyline_task_target',
+        );
+      }
+      $canonical_percent = EditorDraftStatusProjection::checkPercent($checks);
+      $percent = (int) round($base_percent * $canonical_percent / 100);
+      $failed = $this->firstFailedCanonicalCheck($checks);
+      $status = [
         'task_id' => $task_id,
         'completion_percent' => $percent,
-        'valid' => $valid,
+        'valid' => $base_valid && $failed === NULL,
+        'canonical_source' => $this->canonicalSourceForChecks($checks, 'storyline_derived'),
+        'validation_checks' => $checks,
       ];
+      if ($failed !== NULL) {
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'storyline_task_canonical_invalid',
+          'entity_type' => 'task',
+          'entity_id' => $task_id,
+          'completion_percent' => $percent,
+          'message' => (string) ($failed['detail'] ?? 'Task canonical contract is invalid.'),
+        ];
+      }
+      $task_statuses[] = $status;
     }
     $group_percentages = [];
     foreach ($groups as $group => $percentages) {
@@ -4079,6 +4554,7 @@ class StorylineAuthoringDraftService {
       'actors' => $actors,
       'items' => $item_statuses ?? [],
       'institutions' => $institution_statuses ?? [],
+      'objectives' => $objective_statuses,
       'tasks' => $task_statuses,
       'findings' => $findings,
     ];

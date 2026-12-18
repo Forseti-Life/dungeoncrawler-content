@@ -31,6 +31,7 @@ use Drupal\dungeoncrawler_content\Service\QuestDestinationValidatorService;
 use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
 use Drupal\dungeoncrawler_content\Service\QuestStateService;
 use Drupal\dungeoncrawler_content\Service\QuestStateStore;
+use Drupal\dungeoncrawler_content\Service\QuestStructureValidatorService;
 use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
 use Drupal\dungeoncrawler_content\Service\QuestValidatorService;
 use Drupal\dungeoncrawler_content\Service\RoomChatService;
@@ -4614,6 +4615,299 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertFalse($status['valid']);
   }
 
+  public function testTaskObjectiveHierarchyPassesValidContract(): void {
+    [$service] = $this->fixture();
+    $hierarchy = $this->taskObjectiveHierarchy(
+      $service,
+      $this->activeTaskDefinitions(),
+      $this->taskObjectiveFlow(),
+      $this->taskObjectiveObjects(),
+    );
+
+    $objective = $hierarchy['objectives'][0];
+    $objective_checks = array_column($objective['validation_checks'], NULL, 'check_id');
+    $this->assertSame('objective-rock', $objective['objective_id']);
+    $this->assertSame('task-rock', $objective['task_id']);
+    $this->assertSame('collect', $objective['type']);
+    $this->assertSame(100, $objective['completion_percent']);
+    $this->assertTrue($objective['valid']);
+    $this->assertSame('library_backed', $objective['canonical_source']);
+    $this->assertSame('pass', $objective_checks['canon:objective:objective-rock']['state']);
+    $this->assertSame('pass', $objective_checks['canon:objective:objective-rock:item:item-rock']['state']);
+    $this->assertSame('1.0.0', $objective_checks['canon:objective:objective-rock:item:item-rock']['evidence']['canonical_version']);
+    $this->assertSame('active', $objective_checks['canon:objective:objective-rock:item:item-rock']['evidence']['lifecycle_status']);
+
+    $task = $hierarchy['tasks'][0];
+    $task_checks = array_column($task['validation_checks'], NULL, 'check_id');
+    $this->assertSame('task-rock', $task['task_id']);
+    $this->assertSame(100, $task['completion_percent']);
+    $this->assertTrue($task['valid']);
+    $this->assertSame('storyline_derived', $task['canonical_source']);
+    $this->assertSame('pass', $task_checks['canon:task:task-rock']['state']);
+
+    $canonical_findings = array_filter($hierarchy['findings'], static fn(array $finding): bool => in_array($finding['code'], ['storyline_objective_canonical_invalid', 'storyline_task_canonical_invalid'], TRUE));
+    $this->assertSame([], array_values($canonical_findings));
+  }
+
+  public function testObjectiveCanonicalCheckFailsUnknownObjectiveType(): void {
+    [$service] = $this->fixture();
+    $flow = $this->taskObjectiveFlow();
+    $flow['objectives'][0]['type'] = 'teleport';
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $flow, $this->taskObjectiveObjects());
+
+    $objective = $hierarchy['objectives'][0];
+    $checks = array_column($objective['validation_checks'], NULL, 'check_id');
+    $this->assertSame('fail', $checks['canon:objective:objective-rock']['state']);
+    $this->assertTrue($checks['canon:objective:objective-rock']['blocks_publish']);
+    $this->assertSame('objective_type_invalid', $checks['canon:objective:objective-rock']['finding_code']);
+    $this->assertSame(0, $objective['completion_percent']);
+    $this->assertFalse($objective['valid']);
+
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_objective_canonical_invalid'));
+    $this->assertCount(1, $findings);
+    $this->assertSame('objective', $findings[0]['entity_type']);
+    $this->assertSame('objective-rock', $findings[0]['entity_id']);
+  }
+
+  public function testObjectiveCanonicalCheckFailsMissingContractField(): void {
+    [$service] = $this->fixture();
+    $flow = $this->taskObjectiveFlow();
+    unset($flow['objectives'][0]['description']);
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $flow, $this->taskObjectiveObjects());
+
+    $objective = $hierarchy['objectives'][0];
+    $checks = array_column($objective['validation_checks'], NULL, 'check_id');
+    $this->assertSame('fail', $checks['canon:objective:objective-rock']['state']);
+    $this->assertSame('objective_contract_missing_field', $checks['canon:objective:objective-rock']['finding_code']);
+    $this->assertSame('pass', $checks['canon:objective:objective-rock:item:item-rock']['state']);
+    $this->assertSame(50, $objective['completion_percent']);
+    $this->assertFalse($objective['valid']);
+    $this->assertNotEmpty(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_objective_canonical_invalid'));
+  }
+
+  public function testObjectiveCanonicalCheckFailsOrphanedObjective(): void {
+    [$service] = $this->fixture();
+    $flow = $this->taskObjectiveFlow();
+    $flow['objectives'][0]['task_id'] = 'missing-task';
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $flow, $this->taskObjectiveObjects());
+
+    $objective = $hierarchy['objectives'][0];
+    $checks = array_column($objective['validation_checks'], NULL, 'check_id');
+    $this->assertSame('fail', $checks['canon:objective:objective-rock']['state']);
+    $this->assertSame('objective_orphan_task', $checks['canon:objective:objective-rock']['finding_code']);
+    $this->assertFalse($objective['valid']);
+    $this->assertNotEmpty(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_objective_canonical_invalid' && $finding['entity_id'] === 'objective-rock'));
+  }
+
+  public function testObjectiveTargetCheckWarnsWhenCanonicalDefinitionsUnavailable(): void {
+    [$service] = $this->fixture();
+    $hierarchy = $this->taskObjectiveHierarchy($service, NULL, $this->taskObjectiveFlow(), $this->taskObjectiveObjects());
+
+    $objective = $hierarchy['objectives'][0];
+    $checks = array_column($objective['validation_checks'], NULL, 'check_id');
+    $target = $checks['canon:objective:objective-rock:item:item-rock'];
+    $this->assertSame('pass', $checks['canon:objective:objective-rock']['state']);
+    $this->assertSame('warn', $target['state']);
+    $this->assertFalse($target['blocks_publish']);
+    $this->assertTrue($target['counts_toward_completion']);
+    $this->assertSame('canonical_definitions_unavailable', $target['evidence']['reason']);
+    $this->assertSame(50, $objective['completion_percent']);
+    $this->assertTrue($objective['valid']);
+    $this->assertSame('draft_local', $objective['canonical_source']);
+    $this->assertSame([], array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_objective_canonical_invalid')));
+  }
+
+  public function testObjectiveTargetCheckWarnsWhenItemDefinitionMissing(): void {
+    [$service] = $this->fixture();
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->willReturn(FALSE);
+    $definitions->method('currentVersion')->willReturn(NULL);
+    $definitions->method('definitionLifecycle')->willReturn(['status' => 'active']);
+    $hierarchy = $this->taskObjectiveHierarchy($service, $definitions, $this->taskObjectiveFlow(), $this->taskObjectiveObjects());
+
+    $objective = $hierarchy['objectives'][0];
+    $checks = array_column($objective['validation_checks'], NULL, 'check_id');
+    $target = $checks['canon:objective:objective-rock:item:item-rock'];
+    $this->assertSame('warn', $target['state']);
+    $this->assertFalse($target['blocks_publish']);
+    $this->assertSame('definition_missing', $target['evidence']['reason']);
+    $this->assertSame('draft_local', $objective['canonical_source']);
+    $this->assertSame(50, $objective['completion_percent']);
+    $this->assertTrue($objective['valid']);
+  }
+
+  public function testObjectiveTargetCheckFailsQuarantinedItem(): void {
+    [$service] = $this->fixture();
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->willReturn(TRUE);
+    $definitions->method('currentVersion')->willReturn('1.0.0');
+    $definitions->method('definitionLifecycle')->willReturn(['status' => 'active']);
+    $hierarchy = $this->taskObjectiveHierarchy($service, $definitions, $this->taskObjectiveFlow(), $this->taskObjectiveObjects());
+
+    $objective = $hierarchy['objectives'][0];
+    $checks = array_column($objective['validation_checks'], NULL, 'check_id');
+    $target = $checks['canon:objective:objective-rock:item:item-rock'];
+    $this->assertSame('fail', $target['state']);
+    $this->assertTrue($target['blocks_publish']);
+    $this->assertSame('definition_quarantined', $target['finding_code']);
+    $this->assertSame('library_backed', $objective['canonical_source']);
+    $this->assertFalse($objective['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_objective_canonical_invalid'));
+    $this->assertCount(1, $findings);
+    $this->assertStringContainsString('quarantined', $findings[0]['message']);
+  }
+
+  public function testObjectiveTargetCheckFailsRetiredItem(): void {
+    [$service] = $this->fixture();
+    $definitions = $this->activeTaskDefinitions('1.0.0', ['status' => 'retired']);
+    $hierarchy = $this->taskObjectiveHierarchy($service, $definitions, $this->taskObjectiveFlow(), $this->taskObjectiveObjects());
+
+    $objective = $hierarchy['objectives'][0];
+    $checks = array_column($objective['validation_checks'], NULL, 'check_id');
+    $target = $checks['canon:objective:objective-rock:item:item-rock'];
+    $this->assertSame('fail', $target['state']);
+    $this->assertTrue($target['blocks_publish']);
+    $this->assertSame('definition_retired', $target['finding_code']);
+    $this->assertFalse($objective['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_objective_canonical_invalid'));
+    $this->assertCount(1, $findings);
+    $this->assertStringContainsString('retired', $findings[0]['message']);
+  }
+
+  public function testTaskCanonicalCheckFailsApproachFinding(): void {
+    [$service] = $this->fixture();
+    $flow = $this->taskObjectiveFlow();
+    $flow['tasks'][0]['approaches'][0]['visibility'] = 'hidden';
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $flow, $this->taskObjectiveObjects());
+
+    $task = $hierarchy['tasks'][0];
+    $checks = array_column($task['validation_checks'], NULL, 'check_id');
+    $this->assertSame('fail', $checks['canon:task:task-rock']['state']);
+    $this->assertTrue($checks['canon:task:task-rock']['blocks_publish']);
+    $this->assertSame('approach_visibility_invalid', $checks['canon:task:task-rock']['finding_code']);
+    $this->assertSame(0, $task['completion_percent']);
+    $this->assertFalse($task['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_task_canonical_invalid'));
+    $this->assertCount(1, $findings);
+    $this->assertSame('task', $findings[0]['entity_type']);
+    $this->assertSame('task-rock', $findings[0]['entity_id']);
+  }
+
+  public function testTaskCanonicalChecksCoverMetadataTargets(): void {
+    [$service] = $this->fixture();
+    $flow = $this->taskObjectiveFlow();
+    $flow['tasks'][0]['quest_metadata'] = [
+      'quest_type' => 'module_story',
+      'level_min' => 1,
+      'level_max' => 5,
+      'estimated_duration_minutes' => 15,
+      'tags' => ['rocks'],
+      'rewards' => [
+        'xp' => 10,
+        'gold' => 5,
+        'items' => [['item_id' => 'item-reward', 'quantity' => 1]],
+      ],
+      'story_impact' => [
+        'world_state_changes' => [['actor_id' => 'actor-scout']],
+      ],
+      'prerequisites' => [
+        'level_min' => 1,
+        'level_max' => 5,
+        'items' => [['item_id' => 'item-prep', 'quantity' => 1]],
+      ],
+      'gm_notes' => '',
+    ];
+    $objects = [
+      'items' => [
+        'generation_specs' => [
+          ['item_id' => 'item-rock', 'quantity' => 10, 'purpose' => 'Quest item'],
+          ['item_id' => 'item-prep', 'quantity' => 1, 'purpose' => 'Prerequisite item'],
+          ['item_id' => 'item-reward', 'quantity' => 1, 'purpose' => 'Reward item'],
+        ],
+      ],
+      'actors' => [
+        'generation_specs' => [
+          ['actor_id' => 'actor-scout', 'contact_id' => 'contact-scout', 'role' => 'scout', 'display_name' => 'Scout'],
+        ],
+      ],
+    ];
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $flow, $objects);
+
+    $task = $hierarchy['tasks'][0];
+    $checks = array_column($task['validation_checks'], NULL, 'check_id');
+    foreach ([
+      'canon:task:task-rock',
+      'canon:task:task-rock:item:item-prep',
+      'canon:task:task-rock:item:item-reward',
+      'canon:task:task-rock:actor:actor-scout',
+    ] as $check_id) {
+      $this->assertArrayHasKey($check_id, $checks);
+      $this->assertSame('pass', $checks[$check_id]['state'], $check_id);
+    }
+    $this->assertSame('1.0.0', $checks['canon:task:task-rock:actor:actor-scout']['evidence']['canonical_version']);
+    $this->assertSame('library_backed', $task['canonical_source']);
+    $this->assertSame(100, $task['completion_percent']);
+    $this->assertTrue($task['valid']);
+    $this->assertSame([], array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_task_canonical_invalid')));
+  }
+
+  public function testTaskCanonicalCheckSkipsQuestMetadataDefaultWarning(): void {
+    [$service] = $this->fixture();
+    $flow = $this->taskObjectiveFlow();
+    unset($flow['tasks'][0]['quest_metadata']);
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $flow, $this->taskObjectiveObjects());
+
+    $task = $hierarchy['tasks'][0];
+    $checks = array_column($task['validation_checks'], NULL, 'check_id');
+    $this->assertSame('pass', $checks['canon:task:task-rock']['state']);
+    $this->assertSame('storyline_derived', $task['canonical_source']);
+    $this->assertSame(100, $task['completion_percent']);
+    $this->assertTrue($task['valid']);
+    $this->assertSame([], array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_task_canonical_invalid')));
+  }
+
+  public function testStructureValidatorFailureFailsTaskAndObjectiveCanonicalChecks(): void {
+    [$service] = $this->fixture();
+    $validator = $this->createMock(QuestStructureValidatorService::class);
+    $validator->method('validateDraft')->willThrowException(new \RuntimeException('validator exploded'));
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $this->taskObjectiveFlow(), $this->taskObjectiveObjects(), $validator);
+
+    $objective = $hierarchy['objectives'][0];
+    $objective_checks = array_column($objective['validation_checks'], NULL, 'check_id');
+    $this->assertSame('fail', $objective_checks['canon:objective:objective-rock']['state']);
+    $this->assertTrue($objective_checks['canon:objective:objective-rock']['blocks_publish']);
+    $this->assertSame('structure_validator_failed', $objective_checks['canon:objective:objective-rock']['finding_code']);
+    $this->assertFalse($objective['valid']);
+
+    $task = $hierarchy['tasks'][0];
+    $task_checks = array_column($task['validation_checks'], NULL, 'check_id');
+    $this->assertSame('fail', $task_checks['canon:task:task-rock']['state']);
+    $this->assertSame('structure_validator_failed', $task_checks['canon:task:task-rock']['finding_code']);
+    $this->assertSame(0, $task['completion_percent']);
+    $this->assertFalse($task['valid']);
+
+    $codes = array_column($hierarchy['findings'], 'code');
+    $this->assertContains('storyline_objective_canonical_invalid', $codes);
+    $this->assertContains('storyline_task_canonical_invalid', $codes);
+    $objective_findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_objective_canonical_invalid'));
+    $this->assertStringContainsString('validator exploded', $objective_findings[0]['message']);
+  }
+
+  public function testTaskObjectiveHierarchySupportsLegacyObjectiveCompletionCriteriaKey(): void {
+    [$service] = $this->fixture();
+    $flow = $this->taskObjectiveFlow();
+    $flow['objective_completion_criteria'] = $flow['objectives'];
+    unset($flow['objectives']);
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $flow, $this->taskObjectiveObjects());
+
+    $objective = $hierarchy['objectives'][0];
+    $checks = array_column($objective['validation_checks'], NULL, 'check_id');
+    $this->assertSame('objective-rock', $objective['objective_id']);
+    $this->assertSame('pass', $checks['canon:objective:objective-rock']['state']);
+    $this->assertSame('pass', $checks['canon:objective:objective-rock:item:item-rock']['state']);
+    $this->assertTrue($objective['valid']);
+  }
+
   private function actorHierarchy(
     StorylineAuthoringDraftService $service,
     ?ActorDefinitionMirror $mirror,
@@ -4645,6 +4939,110 @@ class StorylineDraftPatchTest extends UnitTestCase {
     return (new \ReflectionMethod($service, 'draftHierarchyStatus'))->invoke($service, [
       'draft_id' => 'draft-1',
       'payload' => ['objects' => ['institutions' => [$institution]]],
+    ]);
+  }
+
+  private function activeTaskDefinitions(?string $version = '1.0.0', array $lifecycle = ['status' => 'active']): CanonicalDefinitionService {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->willReturn(FALSE);
+    $definitions->method('currentVersion')->willReturn($version);
+    $definitions->method('definitionLifecycle')->willReturn($lifecycle);
+    return $definitions;
+  }
+
+  private function taskObjectiveFlow(): array {
+    return [
+      'chapters' => [
+        ['chapter_id' => 'chapter-one', 'title' => 'Chapter One', 'order' => 1],
+      ],
+      'scenes' => [
+        [
+          'scene_id' => 'scene-one',
+          'chapter_id' => 'chapter-one',
+          'order' => 1,
+          'title' => 'Scene One',
+          'summary' => 'Opening scene.',
+          'trigger' => ['type' => 'storyline_entry'],
+        ],
+      ],
+      'tasks' => [
+        [
+          'task_id' => 'task-rock',
+          'chapter_id' => 'chapter-one',
+          'scene_id' => 'scene-one',
+          'status' => 'available',
+          'goal_text' => 'Collect all 7 rocks.',
+          'approaches' => [
+            [
+              'approach_id' => 'approach-search',
+              'label' => 'Search',
+              'visibility' => 'known',
+              'outcome_label' => 'Found them.',
+              'objective_ids' => ['objective-rock'],
+            ],
+          ],
+          'quest_metadata' => [
+            'quest_type' => 'module_story',
+            'level_min' => 1,
+            'level_max' => 5,
+            'estimated_duration_minutes' => 15,
+            'tags' => ['rocks'],
+            'rewards' => ['xp' => 10, 'gold' => 5],
+            'story_impact' => ['world_state_changes' => []],
+            'prerequisites' => ['level_min' => 1, 'level_max' => 5],
+            'gm_notes' => '',
+          ],
+        ],
+      ],
+      'objectives' => [
+        [
+          'objective_id' => 'objective-rock',
+          'task_id' => 'task-rock',
+          'type' => 'collect',
+          'description' => 'Collect the rocks.',
+          'item' => 'item-rock',
+          'required' => 7,
+        ],
+      ],
+      'branch_choices' => [],
+      'conflicts' => [],
+    ];
+  }
+
+  private function taskObjectiveObjects(): array {
+    return [
+      'items' => [
+        'generation_specs' => [
+          ['item_id' => 'item-rock', 'quantity' => 10, 'purpose' => 'Quest item'],
+        ],
+      ],
+    ];
+  }
+
+  private function taskObjectiveHierarchy(
+    StorylineAuthoringDraftService $service,
+    ?CanonicalDefinitionService $definitions,
+    array $process_flow,
+    array $objects = [],
+    ?QuestStructureValidatorService $validator = NULL,
+  ): array {
+    foreach ([
+      'definitions' => $definitions,
+      'structureValidator' => $validator,
+      'questDependencies' => NULL,
+      'idIntegrity' => NULL,
+    ] as $name => $value) {
+      $property = new \ReflectionProperty(StorylineAuthoringDraftService::class, $name);
+      $property->setAccessible(TRUE);
+      $property->setValue($service, $value);
+    }
+    return (new \ReflectionMethod($service, 'draftHierarchyStatus'))->invoke($service, [
+      'draft_id' => 'draft-1',
+      'payload' => [
+        'schema_version' => 'journal-model-v1',
+        'process_flow' => $process_flow,
+        'objects' => $objects,
+      ],
     ]);
   }
 

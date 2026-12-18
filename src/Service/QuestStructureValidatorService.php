@@ -1540,7 +1540,13 @@ class QuestStructureValidatorService {
       return ['missing' => $missing, 'children' => []];
     }
 
-    $required = is_array($definition['required_fields'] ?? NULL) ? $definition['required_fields'] : [];
+    $required = [];
+    if (is_array($definition['object_contract']['required_fields'] ?? NULL)) {
+      $required = $definition['object_contract']['required_fields'];
+    }
+    elseif (is_array($definition['required_fields'] ?? NULL)) {
+      $required = $definition['required_fields'];
+    }
     foreach ($required as $field) {
       $value = $objective[$field] ?? NULL;
       if ($field === 'objective_id') {
