@@ -76,6 +76,8 @@ class StorylineAuthoringDraftService {
     'storyline_institution_flow_unlinked' => 'draft_operation',
     'storyline_actor_dependency_invalid' => 'draft_operation',
     'storyline_institution_dependency_invalid' => 'draft_operation',
+    'storyline_task_placement_invalid' => 'draft_operation',
+    'storyline_objective_placement_invalid' => 'draft_operation',
     'graph_dangling_reference' => 'draft_operation',
     'graph_parent_cycle' => 'draft_operation',
     'graph_self_stance' => 'draft_operation',
@@ -3701,6 +3703,899 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Explicit non-spatial marker for a task, scene, chapter, or objective row.
+   *
+   * Missing placement is never silently treated as non-spatial: only an
+   * explicit authored marker makes the row not applicable.
+   */
+  private function placementNonSpatialReason(array $row, string $kind): ?string {
+    if (($row['spatial'] ?? NULL) === FALSE) {
+      return sprintf('%s is explicitly marked non-spatial (spatial: false).', ucfirst($kind));
+    }
+    if (($row['non_spatial'] ?? NULL) === TRUE) {
+      return sprintf('%s is explicitly marked non-spatial (non_spatial: true).', ucfirst($kind));
+    }
+    if (($row['is_global'] ?? NULL) === TRUE) {
+      return sprintf('%s is explicitly marked global (is_global: true).', ucfirst($kind));
+    }
+    $scope = strtolower(trim((string) ($row['scope'] ?? '')));
+    if (in_array($scope, ['global', 'non_spatial', 'abstract'], TRUE)) {
+      return sprintf('%s is explicitly marked %s (scope: %s).', ucfirst($kind), $scope, $scope);
+    }
+    return NULL;
+  }
+
+  private function placementCount(mixed $value): ?int {
+    if (is_int($value)) {
+      return $value;
+    }
+    if (is_float($value) && floor($value) === $value) {
+      return (int) $value;
+    }
+    if (is_string($value) && preg_match('/^\d+$/', trim($value)) === 1) {
+      return (int) trim($value);
+    }
+    return NULL;
+  }
+
+  private function placementReferenceIsLocation(array $reference): bool {
+    if (trim((string) ($reference['asset_id'] ?? '')) === '') {
+      return FALSE;
+    }
+    return in_array(strtolower(trim((string) ($reference['asset_type'] ?? ''))), ['room', 'district'], TRUE);
+  }
+
+  /**
+   * Collect the authored scene, room, and target placement world once.
+   *
+   * Placement checks consume this snapshot instead of re-reading draft rows,
+   * so task and objective findings agree on the same authored bindings.
+   *
+   * @return array<string, mixed>
+   */
+  private function placementContext(array $payload, array $objects, array $process_flow, array $tasks, array $item_flow_items, array $institution_entries_by_id, array $dungeon_ids): array {
+    $chapters_source = [];
+    if (isset($payload['chapters']) && is_array($payload['chapters'])) {
+      $chapters_source = $payload['chapters'];
+    }
+    elseif (isset($process_flow['chapters']) && is_array($process_flow['chapters'])) {
+      $chapters_source = $process_flow['chapters'];
+    }
+    $chapters = [];
+    foreach ($chapters_source as $chapter) {
+      if (!is_array($chapter)) {
+        continue;
+      }
+      $chapter_id = trim((string) ($chapter['chapter_id'] ?? $chapter['id'] ?? ''));
+      if ($chapter_id === '' || isset($chapters[$chapter_id])) {
+        continue;
+      }
+      $chapter['chapter_id'] = $chapter_id;
+      $chapters[$chapter_id] = $chapter;
+    }
+    $flat_references = [];
+    foreach ([$payload['asset_references'] ?? NULL, $process_flow['asset_references'] ?? NULL] as $source) {
+      if (!is_array($source)) {
+        continue;
+      }
+      foreach ($source as $reference) {
+        if (is_array($reference)) {
+          $flat_references[] = $reference;
+        }
+      }
+    }
+    $scenes = [];
+    foreach ($this->sceneRowsFromFlow($process_flow) as $scene) {
+      $scene_id = trim((string) ($scene['scene_id'] ?? ''));
+      if ($scene_id === '' || isset($scenes[$scene_id])) {
+        continue;
+      }
+      $scene['scene_id'] = $scene_id;
+      $scene['chapter_id'] = trim((string) ($scene['chapter_id'] ?? ''));
+      $scene['room_ids'] = $this->normalizeCsvReferences($scene['room_ids'] ?? []);
+      $scene['asset_references'] = array_values(array_filter((array) ($scene['asset_references'] ?? []), 'is_array'));
+      $scenes[$scene_id] = $scene;
+    }
+    $room_specs = array_values(array_filter((array) ($objects['rooms']['generation_specs'] ?? []), 'is_array'));
+    $dungeon_specs = array_values(array_filter((array) ($objects['dungeons']['generation_specs'] ?? []), 'is_array'));
+    $known_dungeon_ids = $dungeon_ids;
+    foreach ($dungeon_specs as $dungeon) {
+      $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
+      if ($dungeon_id !== '') {
+        $known_dungeon_ids[$dungeon_id] = TRUE;
+      }
+    }
+    $rooms = [];
+    foreach ($room_specs as $room) {
+      $room_id = trim((string) ($room['room_id'] ?? $room['id'] ?? ''));
+      if ($room_id === '' || isset($rooms[$room_id])) {
+        continue;
+      }
+      $dungeon_id = trim((string) ($room['dungeon_id'] ?? ''));
+      $rooms[$room_id] = [
+        'room_id' => $room_id,
+        'dungeon_id' => $dungeon_id,
+        'chapter_id' => trim((string) ($room['chapter_id'] ?? '')),
+        'scene_id' => trim((string) ($room['scene_id'] ?? '')),
+        'reachable' => $dungeon_id === '' || isset($known_dungeon_ids[$dungeon_id]),
+      ];
+    }
+    $actors = [];
+    foreach (array_values(array_filter((array) ($objects['actors']['generation_specs'] ?? []), 'is_array')) as $actor) {
+      $actor_id = trim((string) ($actor['actor_id'] ?? $actor['contact_id'] ?? $actor['id'] ?? ''));
+      if ($actor_id !== '' && !isset($actors[$actor_id])) {
+        $actors[$actor_id] = $actor;
+      }
+    }
+    $item_specs = array_values(array_filter((array) ($objects['items']['generation_specs'] ?? []), 'is_array'));
+    if (!isset($objects['items']['generation_specs']) && is_array($objects['items'] ?? NULL) && !array_is_list($objects['items'])) {
+      foreach ($objects['items'] as $item_key => $spec) {
+        if (is_array($spec)) {
+          $item_specs[] = $spec + ['item_id' => (string) $item_key];
+        }
+      }
+    }
+    $items = [];
+    foreach ($item_specs as $spec) {
+      $item_id = trim((string) ($spec['item_id'] ?? $spec['id'] ?? ''));
+      if ($item_id === '') {
+        continue;
+      }
+      $supply = NULL;
+      foreach (['quantity', 'supply', 'available_quantity', 'count'] as $count_key) {
+        if (array_key_exists($count_key, $spec)) {
+          $supply = $this->placementCount($spec[$count_key]);
+          break;
+        }
+      }
+      if (!isset($items[$item_id])) {
+        $items[$item_id] = ['item_id' => $item_id, 'exists' => TRUE, 'supply' => $supply, 'spec' => $spec, 'flow' => NULL];
+        continue;
+      }
+      if ($supply !== NULL || $items[$item_id]['supply'] !== NULL) {
+        $items[$item_id]['supply'] = (int) ($items[$item_id]['supply'] ?? 0) + (int) ($supply ?? 0);
+      }
+    }
+    foreach ($item_flow_items as $item_id => $facts) {
+      if (!is_array($facts)) {
+        continue;
+      }
+      $item_id = (string) $item_id;
+      if (!isset($items[$item_id])) {
+        $items[$item_id] = ['item_id' => $item_id, 'exists' => FALSE, 'supply' => NULL, 'spec' => [], 'flow' => NULL];
+      }
+      $items[$item_id]['flow'] = $facts;
+    }
+    $modeled_reasons = [];
+    if ($room_specs !== []) {
+      $modeled_reasons[] = 'rooms are authored';
+    }
+    if ($dungeon_specs !== []) {
+      $modeled_reasons[] = 'dungeons are authored';
+    }
+    foreach ($scenes as $scene) {
+      if ($scene['room_ids'] !== []) {
+        $modeled_reasons[] = 'scene room bindings are authored';
+      }
+      foreach ($scene['asset_references'] as $reference) {
+        if ($this->placementReferenceIsLocation($reference)) {
+          $modeled_reasons[] = 'scene location references are authored';
+        }
+      }
+    }
+    foreach ($chapters as $chapter) {
+      foreach (array_filter((array) ($chapter['asset_references'] ?? []), 'is_array') as $reference) {
+        if ($this->placementReferenceIsLocation($reference)) {
+          $modeled_reasons[] = 'chapter location references are authored';
+        }
+      }
+    }
+    foreach ($flat_references as $reference) {
+      if ($this->placementReferenceIsLocation($reference)) {
+        $modeled_reasons[] = 'location references are authored';
+      }
+    }
+    $modeled = $modeled_reasons !== [];
+    $scene_has_location = [];
+    foreach ($scenes as $scene_id => $scene) {
+      $chapter = $chapters[$scene['chapter_id']] ?? [];
+      $chapter_references = array_merge(
+        array_values(array_filter((array) ($chapter['asset_references'] ?? []), 'is_array')),
+        array_values(array_filter(
+          $flat_references,
+          static fn(array $reference): bool => trim((string) ($reference['chapter_id'] ?? '')) === $scene['chapter_id']
+            && trim((string) ($reference['scene_id'] ?? '')) === '',
+        )),
+      );
+      $has_location = FALSE;
+      foreach ($chapter_references as $reference) {
+        if (strtolower(trim((string) ($reference['asset_type'] ?? ''))) === 'district'
+          && trim((string) ($reference['asset_id'] ?? '')) !== '') {
+          $has_location = TRUE;
+          break;
+        }
+      }
+      if (!$has_location) {
+        $scene_references = array_merge(
+          $scene['asset_references'],
+          array_values(array_filter(
+            $flat_references,
+            static fn(array $reference): bool => trim((string) ($reference['scene_id'] ?? '')) === $scene_id,
+          )),
+        );
+        foreach ($scene_references as $reference) {
+          if ($this->placementReferenceIsLocation($reference)) {
+            $has_location = TRUE;
+            break;
+          }
+        }
+      }
+      if (!$has_location && $scene['room_ids'] !== []) {
+        $has_location = TRUE;
+      }
+      if (!$has_location) {
+        foreach ($rooms as $room) {
+          if ($room['scene_id'] === $scene_id && $room['reachable']) {
+            $has_location = TRUE;
+            break;
+          }
+        }
+      }
+      $scene_has_location[$scene_id] = $has_location;
+    }
+    $chapter_ranks = [];
+    foreach ($chapters as $chapter_id => $chapter) {
+      if (array_key_exists('order', $chapter)) {
+        $order = $this->placementCount($chapter['order']);
+        if ($order !== NULL && $order > 0) {
+          $chapter_ranks[$chapter_id] = $order;
+        }
+      }
+    }
+    $position = 0;
+    $chapter_order = [];
+    foreach ($scenes as $scene) {
+      $chapter_id = $scene['chapter_id'];
+      if ($chapter_id !== '' && !isset($chapter_ranks[$chapter_id])) {
+        $chapter_ranks[$chapter_id] = max($chapter_ranks !== [] ? max($chapter_ranks) + 1 : 1, ++$position);
+      }
+    }
+    foreach ($tasks as $task) {
+      $chapter_id = trim((string) ($task['chapter_id'] ?? ''));
+      if ($chapter_id !== '' && !isset($chapter_ranks[$chapter_id])) {
+        $chapter_ranks[$chapter_id] = max($chapter_ranks !== [] ? max($chapter_ranks) + 1 : 1, ++$position);
+      }
+    }
+    $scene_entries_by_chapter = [];
+    foreach ($scenes as $scene) {
+      $scene_entries_by_chapter[$scene['chapter_id']][] = [
+        'scene_id' => $scene['scene_id'],
+        'order' => $scene['order'] ?? NULL,
+      ];
+    }
+    foreach (array_keys($scene_entries_by_chapter) as $chapter_order_key) {
+      $chapter_order[] = (string) $chapter_order_key;
+    }
+    $scene_ranks = [];
+    $processed_chapters = [];
+    foreach ($scene_entries_by_chapter as $chapter_id => $entries) {
+      $processed_chapters[] = (string) $chapter_id;
+      $seen_orders = [];
+      foreach ($entries as $entry) {
+        $order = $entry['order'] !== NULL && $entry['order'] !== '' ? $this->placementCount($entry['order']) : NULL;
+        if ($order === NULL || $order < 1 || isset($seen_orders[$order])) {
+          continue;
+        }
+        if (($seen_orders[$order] ?? NULL) !== $entry['scene_id']) {
+          $seen_orders[$order] = $entry['scene_id'];
+        }
+      }
+      ksort($seen_orders);
+      $position = 0;
+      $chapter_index = array_search((string) $chapter_id, $processed_chapters, TRUE);
+      foreach ($entries as $entry) {
+        $order = $entry['order'] !== NULL && $entry['order'] !== '' ? $this->placementCount($entry['order']) : NULL;
+        $order_valid = $order !== NULL && $order > 0 && ($seen_orders[$order] ?? NULL) === $entry['scene_id'];
+        $rank = $order_valid ? $order : (++$position);
+        if ($entry['scene_id'] === '') {
+          continue;
+        }
+        $scene_ranks[$entry['scene_id']] = [
+          'chapter_rank' => $chapter_ranks[$chapter_id] ?? (int) ($chapter_index === FALSE ? 1 : $chapter_index + 1),
+          'order_rank' => $rank,
+          'order_valid' => $order_valid,
+        ];
+      }
+    }
+    $scene_reachable = array_fill_keys(array_keys($scenes), TRUE);
+    if (count($scenes) > 1) {
+      $scene_reachable = array_fill_keys(array_keys($scenes), FALSE);
+      $rank_less = static function (array $left, array $right): bool {
+        if (($left['chapter_rank'] ?? 0) !== ($right['chapter_rank'] ?? 0)) {
+          return ($left['chapter_rank'] ?? 0) < ($right['chapter_rank'] ?? 0);
+        }
+        return ($left['order_rank'] ?? 0) < ($right['order_rank'] ?? 0);
+      };
+      $entry_scene = NULL;
+      $entry_rank = NULL;
+      foreach ($scenes as $scene_id => $scene) {
+        $rank = $scene_ranks[$scene_id] ?? ['chapter_rank' => PHP_INT_MAX, 'order_rank' => PHP_INT_MAX];
+        if ($entry_rank === NULL || $rank_less($rank, $entry_rank)) {
+          $entry_rank = $rank;
+          $entry_scene = $scene_id;
+        }
+      }
+      if ($entry_scene !== NULL) {
+        $scene_reachable[$entry_scene] = TRUE;
+        $by_chapter = [];
+        foreach ($scenes as $scene_id => $scene) {
+          $by_chapter[$scene['chapter_id']][$scene_id] = $scene_ranks[$scene_id] ?? ['chapter_rank' => 0, 'order_rank' => PHP_INT_MAX];
+        }
+        foreach ($by_chapter as $chapter_id => $entries) {
+          uasort($entries, static fn(array $left, array $right): int => $left['order_rank'] <=> $right['order_rank']);
+          $previous = NULL;
+          foreach (array_keys($entries) as $scene_id) {
+            if ($previous !== NULL && ($entries[$scene_id]['order_valid'] ?? TRUE)) {
+              $scene_reachable[$scene_id] = TRUE;
+            }
+            $previous = $scene_id;
+          }
+        }
+        $chapter_list = array_keys($by_chapter);
+        usort($chapter_list, static function (string $left, string $right) use ($by_chapter): int {
+          $left_rank = reset($by_chapter[$left]);
+          $right_rank = reset($by_chapter[$right]);
+          return ($left_rank['chapter_rank'] ?? 0) <=> ($right_rank['chapter_rank'] ?? 0) ?: strcmp($left, $right);
+        });
+        for ($i = 1, $chapter_count = count($chapter_list); $i < $chapter_count; $i++) {
+          foreach ($by_chapter[$chapter_list[$i]] as $scene_id => $rank) {
+            if ($rank['order_valid'] ?? TRUE) {
+              $scene_reachable[$scene_id] = TRUE;
+              break;
+            }
+          }
+        }
+        $task_by_id = [];
+        foreach ($tasks as $task) {
+          $task_id = trim((string) ($task['task_id'] ?? ''));
+          if ($task_id !== '' && !isset($task_by_id[$task_id])) {
+            $task_by_id[$task_id] = $task;
+          }
+        }
+        $changed = TRUE;
+        $guard = 0;
+        while ($changed && $guard++ < 50) {
+          $changed = FALSE;
+          foreach ($tasks as $task) {
+            $task_scene = trim((string) ($task['scene_id'] ?? ''));
+            if ($task_scene === '' || !isset($scene_reachable[$task_scene])) {
+              continue;
+            }
+            foreach ((array) ($task['unlocks_to'] ?? []) as $target_task_id) {
+              if (!is_string($target_task_id)) {
+                continue;
+              }
+              $target_task = $task_by_id[trim($target_task_id)] ?? NULL;
+              if (!is_array($target_task)) {
+                continue;
+              }
+              $target_scene = trim((string) ($target_task['scene_id'] ?? ''));
+              if ($target_scene !== '' && isset($scenes[$target_scene]) && !isset($scene_reachable[$target_scene])) {
+                $scene_reachable[$target_scene] = TRUE;
+                $changed = TRUE;
+              }
+            }
+          }
+        }
+      }
+    }
+    return [
+      'modeled' => $modeled,
+      'modeled_reasons' => array_values(array_unique($modeled_reasons)),
+      'chapters' => $chapters,
+      'explicit_chapters' => $chapters,
+      'scenes' => $scenes,
+      'scene_has_location' => $scene_has_location,
+      'scene_reachable' => $scene_reachable,
+      'rooms' => $rooms,
+      'dungeons' => array_fill_keys(array_keys($known_dungeon_ids), TRUE),
+      'dungeon_ids' => $known_dungeon_ids,
+      'actors' => $actors,
+      'items' => $items,
+      'institutions' => $institution_entries_by_id,
+    ];
+  }
+
+  private function placementCheck(string $entity_type, string $entity_id, array $facts): array {
+    $state = (string) ($facts['state'] ?? 'na');
+    if (!in_array($state, EditorDraftStatusProjection::CHECK_STATES, TRUE)) {
+      $state = 'na';
+    }
+    $facts[$entity_type . '_id'] = $entity_id;
+    $facts['state'] = $state;
+    $default_code = $entity_type === 'task' ? 'storyline_task_placement_invalid' : 'storyline_objective_placement_invalid';
+    $options = [
+      'object_type' => $entity_type,
+      'object_id' => $entity_id,
+      'source' => $entity_type . '_placement_facts',
+      'evidence' => $facts,
+    ];
+    if ($state === 'na') {
+      $options['counts_toward_completion'] = FALSE;
+      $options['resolution'] = NULL;
+      $detail = trim((string) ($facts['detail'] ?? ''));
+      if ($detail === '') {
+        $detail = sprintf('%s placement is not applicable.', ucfirst($entity_type));
+      }
+    }
+    elseif ($state === 'fail') {
+      $options['blocks_publish'] = TRUE;
+      $options['finding_code'] = (string) ($facts['finding_code'] ?? $default_code);
+      $options['route'] = 'draft_operation';
+      $options['resolution'] = in_array($facts['resolution'] ?? NULL, ['creative', 'automated', 'editorial'], TRUE)
+        ? $facts['resolution']
+        : 'automated';
+      $detail = trim((string) ($facts['detail'] ?? ''));
+      if ($detail === '') {
+        $detail = sprintf('%s placement does not resolve to an authored location.', ucfirst($entity_type));
+      }
+    }
+    elseif ($state === 'warn') {
+      $options['counts_toward_completion'] = FALSE;
+      $options['finding_code'] = (string) ($facts['finding_code'] ?? $default_code);
+      $options['route'] = 'draft_operation';
+      $options['resolution'] = 'creative';
+      $detail = trim((string) ($facts['detail'] ?? ''));
+      if ($detail === '') {
+        $detail = trim((string) ($facts['creative_prompt'] ?? ''));
+      }
+    }
+    else {
+      $options['resolution'] = NULL;
+      $detail = trim((string) ($facts['detail'] ?? ''));
+      if ($detail === '') {
+        $detail = sprintf('%s placement resolves to authored locations.', ucfirst($entity_type));
+      }
+    }
+    $options['detail'] = $detail;
+    return EditorDraftStatusProjection::check(
+      'placement:' . $entity_type . ':' . $entity_id,
+      'placement',
+      sprintf('%s "%s" placement resolves', ucfirst($entity_type), $entity_id),
+      $state,
+      $options,
+    );
+  }
+
+  /**
+   * Placement facts for one task against the authored spatial world.
+   */
+  private function taskPlacementFacts(array $task, array $context, bool $canonical_unavailable): array {
+    $task_id = trim((string) ($task['task_id'] ?? ''));
+    $scene_id = trim((string) ($task['scene_id'] ?? ''));
+    $chapter_id = trim((string) ($task['chapter_id'] ?? ''));
+    $facts = [
+      'task_id' => $task_id,
+      'scene_id' => $scene_id,
+      'chapter_id' => $chapter_id,
+      'modeled' => $context['modeled'],
+      'modeled_reasons' => $context['modeled_reasons'],
+      'finding_code' => 'storyline_task_placement_invalid',
+      'issues' => [],
+    ];
+    $marker = $this->placementNonSpatialReason($task, 'task');
+    if ($marker === NULL && isset($context['scenes'][$scene_id])) {
+      $marker = $this->placementNonSpatialReason($context['scenes'][$scene_id], 'scene');
+    }
+    if ($marker === NULL && isset($context['chapters'][$chapter_id])) {
+      $marker = $this->placementNonSpatialReason($context['chapters'][$chapter_id], 'chapter');
+    }
+    if ($marker !== NULL) {
+      $facts['state'] = 'na';
+      $facts['detail'] = $marker . ' Excluded from placement completion.';
+      $facts['resolution'] = NULL;
+      return $facts;
+    }
+    if ($canonical_unavailable) {
+      $facts['state'] = 'na';
+      $facts['detail'] = sprintf('Task "%s" placement waits for its canonical contract to resolve.', $task_id);
+      $facts['resolution'] = NULL;
+      return $facts;
+    }
+    if (!$context['modeled']) {
+      $prompt = sprintf(
+        "Task '%s' has no authored rooms, districts, or target placement in this storyline. Mark it non-spatial with \"spatial\": false, or author the scene's room and target placement.",
+        $task_id,
+      );
+      $facts['state'] = 'warn';
+      $facts['creative_prompt'] = $prompt;
+      $facts['detail'] = $prompt;
+      return $facts;
+    }
+    $issue = NULL;
+    if ($scene_id === '' || !isset($context['scenes'][$scene_id])) {
+      $issue = sprintf("Task '%s' references scene '%s', which is not an authored scene of this storyline.", $task_id, $scene_id);
+    }
+    elseif ($context['explicit_chapters'] !== [] && ($chapter_id === '' || !isset($context['explicit_chapters'][$chapter_id]))) {
+      $issue = sprintf("Task '%s' references chapter '%s', which is not an authored chapter of this storyline.", $task_id, $chapter_id);
+    }
+    elseif (!($context['scene_has_location'][$scene_id] ?? FALSE)) {
+      $issue = sprintf("Scene '%s' has no district or room location binding for task '%s'.", $scene_id, $task_id);
+    }
+    elseif (!($context['scene_reachable'][$scene_id] ?? FALSE)) {
+      $issue = sprintf("Scene '%s' for task '%s' has no progression path from the storyline entry.", $scene_id, $task_id);
+    }
+    if ($issue !== NULL) {
+      $facts['state'] = 'fail';
+      $facts['resolution'] = 'automated';
+      $facts['detail'] = $issue;
+      $facts['issues'][] = ['code' => 'storyline_task_placement_invalid', 'message' => $issue];
+      return $facts;
+    }
+    $facts['state'] = 'pass';
+    $facts['detail'] = sprintf("Task '%s' resolves to scene '%s' at an authored, reachable location.", $task_id, $scene_id);
+    $facts['resolution'] = NULL;
+    return $facts;
+  }
+
+  /**
+   * Placement facts for one objective, including its spatial targets.
+   */
+  private function objectivePlacementFacts(array $objective, array $context, array $objective_by_id, array $tasks_by_id, bool $canonical_unavailable, int $depth = 0, array $visited = []): array {
+    $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+    $objective_type = strtolower(trim((string) ($objective['type'] ?? '')));
+    $task_id = trim((string) ($objective['task_id'] ?? ''));
+    $task = is_array($tasks_by_id[$task_id] ?? NULL) ? $tasks_by_id[$task_id] : [];
+    $facts = [
+      'objective_id' => $objective_id,
+      'task_id' => $task_id,
+      'type' => $objective_type,
+      'modeled' => $context['modeled'],
+      'modeled_reasons' => $context['modeled_reasons'],
+      'finding_code' => 'storyline_objective_placement_invalid',
+      'issues' => [],
+      'targets' => [],
+    ];
+    if ($depth > 8) {
+      $facts['state'] = 'fail';
+      $facts['resolution'] = 'automated';
+      $facts['detail'] = sprintf("Objective '%s' nests composite children too deeply to resolve placement.", $objective_id);
+      $facts['issues'][] = ['code' => 'storyline_objective_placement_invalid', 'message' => $facts['detail']];
+      return $facts;
+    }
+    $marker = $this->placementNonSpatialReason($objective, 'objective');
+    if ($marker === NULL && $task !== []) {
+      $marker = $this->placementNonSpatialReason($task, 'task');
+    }
+    if ($marker === NULL && $task !== []) {
+      $task_scene = trim((string) ($task['scene_id'] ?? ''));
+      if (isset($context['scenes'][$task_scene])) {
+        $marker = $this->placementNonSpatialReason($context['scenes'][$task_scene], 'scene');
+      }
+      $task_chapter = trim((string) ($task['chapter_id'] ?? ''));
+      if ($marker === NULL && isset($context['chapters'][$task_chapter])) {
+        $marker = $this->placementNonSpatialReason($context['chapters'][$task_chapter], 'chapter');
+      }
+    }
+    if ($marker !== NULL) {
+      $facts['state'] = 'na';
+      $facts['detail'] = $marker . ' Excluded from placement completion.';
+      $facts['resolution'] = NULL;
+      return $facts;
+    }
+    if ($canonical_unavailable) {
+      $facts['state'] = 'na';
+      $facts['detail'] = sprintf('Objective "%s" placement waits for its canonical contract to resolve.', $objective_id);
+      $facts['resolution'] = NULL;
+      return $facts;
+    }
+    if (!$context['modeled']) {
+      $prompt = sprintf(
+        "Objective '%s' cannot resolve placement because this storyline authors no rooms, districts, or target placement. Mark its task non-spatial with \"spatial\": false, or author the scene and target placement.",
+        $objective_id,
+      );
+      $facts['state'] = 'warn';
+      $facts['creative_prompt'] = $prompt;
+      $facts['detail'] = $prompt;
+      return $facts;
+    }
+    if ($objective_id !== '' && isset($visited[$objective_id])) {
+      $facts['state'] = 'fail';
+      $facts['resolution'] = 'automated';
+      $facts['detail'] = sprintf("Objective '%s' is part of a composite placement cycle.", $objective_id);
+      $facts['issues'][] = ['code' => 'storyline_objective_placement_invalid', 'message' => $facts['detail']];
+      return $facts;
+    }
+    if ($objective_id !== '') {
+      $visited[$objective_id] = TRUE;
+    }
+    $canonical = $objective_type;
+    $required_fields = [];
+    if (isset($this->objectiveTypes) && $this->objectiveTypes !== NULL) {
+      try {
+        $definition = $this->objectiveTypes->getObjectiveTypeDefinition($objective_type);
+        if (is_array($definition)) {
+          $canonical = strtolower(trim((string) ($definition['type'] ?? $objective_type)));
+          $contract = is_array($definition['object_contract'] ?? NULL) ? $definition['object_contract'] : [];
+          $required_fields = is_array($contract['required_fields'] ?? NULL)
+            ? $contract['required_fields']
+            : (is_array($definition['required_fields'] ?? NULL) ? $definition['required_fields'] : []);
+        }
+      }
+      catch (\Throwable) {
+      }
+    }
+    $issues = [];
+    if ($task_id === '' || $task === []) {
+      $issues[] = sprintf("Objective '%s' has no authored task binding.", $objective_id);
+      $facts['state'] = 'fail';
+      $facts['resolution'] = 'automated';
+      $facts['detail'] = $issues[0];
+      $facts['issues'][] = ['code' => 'storyline_objective_placement_invalid', 'message' => $issues[0]];
+      return $facts;
+    }
+    $task_scene = trim((string) ($task['scene_id'] ?? ''));
+    $task_chapter = trim((string) ($task['chapter_id'] ?? ''));
+    if ($task_scene === '' || !isset($context['scenes'][$task_scene])) {
+      $issues[] = sprintf("Objective '%s' is owned by task '%s', whose scene '%s' is not authored.", $objective_id, $task_id, $task_scene);
+    }
+    elseif ($context['explicit_chapters'] !== [] && ($task_chapter === '' || !isset($context['explicit_chapters'][$task_chapter]))) {
+      $issues[] = sprintf("Objective '%s' is owned by task '%s', whose chapter '%s' is not authored.", $objective_id, $task_id, $task_chapter);
+    }
+    elseif (!($context['scene_has_location'][$task_scene] ?? FALSE)) {
+      $issues[] = sprintf("Objective '%s' is owned by task '%s', whose scene '%s' has no district or room location binding.", $objective_id, $task_id, $task_scene);
+    }
+    elseif (!($context['scene_reachable'][$task_scene] ?? FALSE)) {
+      $issues[] = sprintf("Objective '%s' is owned by task '%s', whose scene '%s' is unreachable from the storyline entry.", $objective_id, $task_id, $task_scene);
+    }
+    if ($issues !== []) {
+      $facts['state'] = 'fail';
+      $facts['resolution'] = 'automated';
+      $facts['detail'] = $issues[0];
+      foreach ($issues as $issue) {
+        $facts['issues'][] = ['code' => 'storyline_objective_placement_invalid', 'message' => $issue];
+      }
+      return $facts;
+    }
+    $evaluated = FALSE;
+    $children = $objective['children'] ?? NULL;
+    if ($canonical === 'composite' || $objective_type === 'composite' || is_array($children)) {
+      $evaluated = TRUE;
+      $child_rows = is_array($children) ? $children : [];
+      if ($child_rows === []) {
+        $issues[] = sprintf("Objective '%s' is composite but authors no child objectives.", $objective_id);
+      }
+      $child_count = 0;
+      foreach ($child_rows as $child) {
+        if (is_string($child)) {
+          $child_objective = $objective_by_id[trim($child)] ?? NULL;
+          $child_label = trim($child);
+          if (!is_array($child_objective)) {
+            $issues[] = sprintf("Objective '%s' references child objective '%s', which is not authored.", $objective_id, $child_label);
+            continue;
+          }
+        }
+        elseif (is_array($child)) {
+          $child_objective = $child;
+          $child_label = trim((string) ($child['objective_id'] ?? ('#' . $child_count)));
+          if (!array_key_exists('task_id', $child_objective)) {
+            $child_objective['task_id'] = $task_id;
+          }
+        }
+        else {
+          $issues[] = sprintf("Objective '%s' has a malformed composite child objective.", $objective_id);
+          continue;
+        }
+        $child_count++;
+        $child_facts = $this->objectivePlacementFacts($child_objective, $context, $objective_by_id, $tasks_by_id, FALSE, $depth + 1, $visited);
+        $facts['targets'][] = [
+          'family' => 'composite_child',
+          'id' => $child_label,
+          'state' => $child_facts['state'] ?? 'na',
+          'detail' => $child_facts['detail'] ?? '',
+        ];
+        if (($child_facts['state'] ?? '') === 'fail') {
+          $issues[] = sprintf("Composite child '%s' placement failed: %s", $child_label, (string) ($child_facts['detail'] ?? 'unresolved placement'));
+        }
+      }
+      if ($child_count === 0 && $issues === []) {
+        $issues[] = sprintf("Objective '%s' authors no evaluable composite children.", $objective_id);
+      }
+    }
+    $item_family = $canonical === 'collect'
+      || in_array($objective_type, ['collect', 'gather', 'acquire', 'retrieve', 'deliver', 'item'], TRUE)
+      || in_array('item', $required_fields, TRUE)
+      || trim((string) ($objective['item'] ?? '')) !== '';
+    if ($item_family) {
+      $evaluated = TRUE;
+      $item_id = trim((string) ($objective['item'] ?? ''));
+      if ($item_id === '') {
+        $issues[] = sprintf("Objective '%s' has no item target.", $objective_id);
+      }
+      else {
+        $item = $context['items'][$item_id] ?? NULL;
+        $required_count = $this->placementCount($objective['required'] ?? 1);
+        $required_count = $required_count === NULL || $required_count < 1 ? 1 : $required_count;
+        if (!is_array($item) || !($item['exists'] ?? FALSE)) {
+          $issues[] = sprintf("Objective '%s' targets item '%s', which is not instantiated in the storyline objects.", $objective_id, $item_id);
+          $facts['targets'][] = ['family' => 'item', 'id' => $item_id, 'placed' => FALSE, 'required_count' => $required_count, 'placed_count' => 0];
+        }
+        else {
+          $spatial = is_array($item['flow']['spatial'] ?? NULL) ? $item['flow']['spatial'] : [];
+          $authored = (bool) ($spatial['authored'] ?? FALSE);
+          $resolved = (bool) ($spatial['resolved'] ?? FALSE);
+          $placed_count = ($authored && $resolved) ? ($item['supply'] ?? 1) : 0;
+          $target_issue = NULL;
+          if (!$authored) {
+            $target_issue = sprintf("Item '%s' targeted by objective '%s' has no authored placement in a scene, room, or location.", $item_id, $objective_id);
+          }
+          elseif (!$resolved) {
+            $target_issue = sprintf("Item '%s' targeted by objective '%s' is not placed in a reachable room or location.", $item_id, $objective_id);
+          }
+          if ($target_issue === NULL && $placed_count < $required_count) {
+            $target_issue = sprintf(
+              "Objective '%s' requires %d of item '%s' but only %d are placed.",
+              $objective_id,
+              $required_count,
+              $item_id,
+              $placed_count,
+            );
+          }
+          if ($target_issue !== NULL) {
+            $issues[] = $target_issue;
+          }
+          $facts['targets'][] = [
+            'family' => 'item',
+            'id' => $item_id,
+            'authored' => $authored,
+            'resolved' => $resolved,
+            'placed' => $target_issue === NULL,
+            'required_count' => $required_count,
+            'placed_count' => $placed_count ?? 0,
+          ];
+        }
+      }
+    }
+    $actor_target = trim((string) ($objective['target'] ?? ''));
+    $actor_is_institution = $actor_target !== '' && isset($context['institutions'][$actor_target]);
+    $actor_family = !$actor_is_institution && (
+      ($actor_target !== '' && isset($context['actors'][$actor_target]))
+      || in_array($canonical, ['kill', 'interact', 'investigate'], TRUE)
+      || in_array($objective_type, ['kill', 'interact', 'investigate'], TRUE)
+    );
+    if ($actor_family) {
+      $evaluated = TRUE;
+      if ($actor_target === '') {
+        $issues[] = sprintf("Objective '%s' has no actor target.", $objective_id);
+        $facts['targets'][] = ['family' => 'actor', 'id' => '', 'placed' => FALSE];
+      }
+      elseif (!isset($context['actors'][$actor_target])) {
+        $issues[] = sprintf("Objective '%s' targets actor '%s', which is not instantiated in the storyline objects.", $objective_id, $actor_target);
+        $facts['targets'][] = ['family' => 'actor', 'id' => $actor_target, 'placed' => FALSE];
+      }
+      else {
+        $actor = $context['actors'][$actor_target];
+        $actor_location = trim((string) ($actor['location_id'] ?? ''));
+        $actor_scene = trim((string) ($actor['scene_id'] ?? ''));
+        $placed = FALSE;
+        $reason = '';
+        if ($actor_location !== '') {
+          if (isset($context['rooms'][$actor_location])) {
+            $placed = (bool) $context['rooms'][$actor_location]['reachable'];
+            $reason = $placed ? '' : sprintf("room '%s' is not reachable", $actor_location);
+          }
+          elseif (isset($context['dungeon_ids'][$actor_location])) {
+            $placed = TRUE;
+          }
+          else {
+            $reason = sprintf("location '%s' is not an authored room or district", $actor_location);
+          }
+        }
+        elseif ($actor_scene !== '') {
+          $placed = isset($context['scenes'][$actor_scene])
+            && ($context['scene_reachable'][$actor_scene] ?? FALSE)
+            && ($context['scene_has_location'][$actor_scene] ?? FALSE);
+          $reason = $placed ? '' : sprintf("scene '%s' is not a reachable, located scene", $actor_scene);
+        }
+        else {
+          $reason = 'no location or scene is authored';
+        }
+        if (!$placed) {
+          $issues[] = sprintf("Actor '%s' targeted by objective '%s' is not placed where the task can reach it (%s).", $actor_target, $objective_id, $reason);
+        }
+        $facts['targets'][] = [
+          'family' => 'actor',
+          'id' => $actor_target,
+          'location_id' => $actor_location,
+          'scene_id' => $actor_scene,
+          'placed' => $placed,
+        ];
+      }
+    }
+    $location_target = trim((string) ($objective['location'] ?? $objective['destination'] ?? $objective['location_id'] ?? ''));
+    $location_family = in_array($canonical, ['explore', 'escort'], TRUE)
+      || in_array($objective_type, ['explore', 'escort'], TRUE)
+      || $location_target !== '';
+    if ($location_family) {
+      $evaluated = TRUE;
+      if ($location_target === '') {
+        $issues[] = sprintf("Objective '%s' has no location target.", $objective_id);
+        $facts['targets'][] = ['family' => 'location', 'id' => '', 'placed' => FALSE];
+      }
+      else {
+        $placed = FALSE;
+        $reason = '';
+        if (isset($context['rooms'][$location_target])) {
+          $placed = (bool) $context['rooms'][$location_target]['reachable'];
+          $reason = $placed ? '' : sprintf("room '%s' is not reachable", $location_target);
+        }
+        elseif (isset($context['dungeon_ids'][$location_target])) {
+          $placed = TRUE;
+        }
+        elseif (isset($context['scenes'][$location_target])) {
+          $placed = ($context['scene_reachable'][$location_target] ?? FALSE)
+            && ($context['scene_has_location'][$location_target] ?? FALSE);
+          $reason = $placed ? '' : sprintf("scene '%s' is not a reachable, located scene", $location_target);
+        }
+        else {
+          $reason = 'no authored room, district, or scene matches';
+        }
+        if (!$placed) {
+          $issues[] = sprintf("Location '%s' targeted by objective '%s' is not placed where the task can reach it (%s).", $location_target, $objective_id, $reason);
+        }
+        $facts['targets'][] = ['family' => 'location', 'id' => $location_target, 'placed' => $placed];
+      }
+    }
+    foreach ($this->objectiveInstitutionReferences($objective, $context['institutions']) as $institution_id) {
+      $evaluated = TRUE;
+      $entry = $context['institutions'][$institution_id] ?? NULL;
+      $seat_id = is_array($entry) ? trim((string) ($entry['seat_id'] ?? '')) : '';
+      $placed = FALSE;
+      $reason = '';
+      if (!is_array($entry)) {
+        $reason = 'institution is not authored';
+      }
+      elseif ($seat_id === '') {
+        $reason = 'institution authors no seat placement';
+      }
+      else {
+        $placed = isset($context['rooms'][$seat_id]) && $context['rooms'][$seat_id]['reachable'];
+        if (!$placed && isset($context['dungeon_ids'][$seat_id])) {
+          $placed = TRUE;
+        }
+        if (!$placed) {
+          $reason = sprintf("seat '%s' is not a reachable room or district", $seat_id);
+        }
+      }
+      if (!$placed) {
+        $issues[] = sprintf("Institution '%s' targeted by objective '%s' has no placed seat (%s).", $institution_id, $objective_id, $reason);
+      }
+      $facts['targets'][] = [
+        'family' => 'institution',
+        'id' => $institution_id,
+        'seat_id' => $seat_id,
+        'placed' => $placed,
+      ];
+    }
+    if (!$evaluated) {
+      $issues[] = sprintf("Objective '%s' has no resolvable spatial target placement.", $objective_id);
+    }
+    if ($issues !== []) {
+      $facts['state'] = 'fail';
+      $facts['resolution'] = 'automated';
+      $facts['detail'] = $issues[0];
+      foreach ($issues as $issue) {
+        $facts['issues'][] = ['code' => 'storyline_objective_placement_invalid', 'message' => $issue];
+      }
+      return $facts;
+    }
+    $facts['state'] = 'pass';
+    $facts['resolution'] = NULL;
+    $facts['detail'] = sprintf("Objective '%s' targets are instantiated and placed where task '%s' can reach them.", $objective_id, $task_id);
+    return $facts;
+  }
+
+  /**
    * What ties one cast member to the rest of the cast in a storyline draft.
    *
    * Groups come from the actor's sheet (ancestry, class) and its authored
@@ -5417,6 +6312,8 @@ class StorylineAuthoringDraftService {
     $seen_institution_publication_findings = [];
     $seen_objective_publication_findings = [];
     $seen_task_publication_findings = [];
+    $seen_objective_placement_findings = [];
+    $seen_task_placement_findings = [];
     $draft_institution_ids = array_fill_keys(array_values(array_filter(array_map(
       static fn(array $row): string => trim((string) ($row['institution_id'] ?? '')),
       array_values(array_filter((array) ($objects['institutions'] ?? []), 'is_array')),
@@ -5970,6 +6867,24 @@ class StorylineAuthoringDraftService {
         $global_findings[] = $finding;
       }
     }
+    $objective_by_id = [];
+    foreach ($objective_rows as $objective_row) {
+      $row_id = trim((string) ($objective_row['objective_id'] ?? ''));
+      if ($row_id !== '' && !isset($objective_by_id[$row_id])) {
+        $objective_by_id[$row_id] = $objective_row;
+      }
+    }
+    $placement_context = $this->placementContext(
+      $payload,
+      $objects,
+      $process_flow,
+      $tasks,
+      $item_flow_items,
+      $institution_entries_by_id,
+      $dungeon_ids,
+    );
+    $task_placement = [];
+    $objective_placement = [];
     $objective_statuses = [];
     foreach ($objective_rows as $idx => $objective) {
       $objective_id = (string) ($objective['objective_id'] ?? '');
@@ -6003,6 +6918,19 @@ class StorylineAuthoringDraftService {
         $checks[] = $image_check;
       }
       $failed = $this->firstFailedCanonicalCheck($checks);
+      $placement_facts = $this->objectivePlacementFacts(
+        $objective,
+        $placement_context,
+        $objective_by_id,
+        $tasks_by_id,
+        $failed !== NULL || $global_findings !== [] || $this->definitions === NULL,
+      );
+      $placement_check = $this->placementCheck('objective', $objective_id, $placement_facts);
+      $checks[] = $placement_check;
+      $placement_failed = ($placement_check['state'] ?? '') === 'fail';
+      if (!isset($objective_placement[$objective_id])) {
+        $objective_placement[$objective_id] = $placement_facts;
+      }
       $publication_result = NULL;
       if ($objective_id !== '') {
         $publication_result = StorylinePublicationCheckProjection::objective(
@@ -6019,7 +6947,7 @@ class StorylineAuthoringDraftService {
         'task_id' => (string) ($objective['task_id'] ?? ''),
         'type' => $objective_type,
         'completion_percent' => $percent,
-        'valid' => $failed === NULL && !$publication_failed,
+        'valid' => $failed === NULL && !$publication_failed && !$placement_failed,
         'canonical_source' => $this->canonicalSourceForChecks($checks, 'storyline_derived'),
         'validation_checks' => $checks,
       ];
@@ -6043,6 +6971,33 @@ class StorylineAuthoringDraftService {
           'completion_percent' => $percent,
           'resolution' => 'automated',
           'message' => (string) ($publication_result['check']['detail'] ?? 'Published objective is no longer intact.'),
+        ];
+      }
+      if ($placement_failed && !isset($seen_objective_placement_findings[$objective_id])) {
+        $seen_objective_placement_findings[$objective_id] = TRUE;
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'storyline_objective_placement_invalid',
+          'entity_type' => 'objective',
+          'entity_id' => $objective_id,
+          'completion_percent' => $percent,
+          'resolution' => 'automated',
+          'message' => (string) ($placement_check['detail'] ?? 'Objective placement does not resolve.'),
+        ];
+      }
+      elseif (($placement_check['state'] ?? '') === 'warn' && !isset($seen_objective_placement_findings['warn:' . $objective_id])) {
+        $seen_objective_placement_findings['warn:' . $objective_id] = TRUE;
+        $prompt = (string) ($placement_facts['creative_prompt'] ?? $placement_check['detail'] ?? 'Objective placement needs authored locations.');
+        $creative_findings[] = [
+          'severity' => 'warning',
+          'code' => 'storyline_objective_placement_invalid',
+          'finding_code' => 'storyline_objective_placement_invalid',
+          'resolution' => 'creative',
+          'entity_type' => 'objective',
+          'entity_id' => $objective_id,
+          'message' => $prompt,
+          'prompt' => $prompt,
+          'blocks_publish' => FALSE,
         ];
       }
       $objective_statuses[] = $status;
@@ -6094,6 +7049,17 @@ class StorylineAuthoringDraftService {
         $checks[] = $image_check;
       }
       $failed = $this->firstFailedCanonicalCheck($checks);
+      $placement_facts = $this->taskPlacementFacts(
+        $task,
+        $placement_context,
+        $failed !== NULL || $global_findings !== [] || $this->definitions === NULL,
+      );
+      $placement_check = $this->placementCheck('task', $task_id, $placement_facts);
+      $checks[] = $placement_check;
+      $placement_failed = ($placement_check['state'] ?? '') === 'fail';
+      if (!isset($task_placement[$task_id])) {
+        $task_placement[$task_id] = $placement_facts;
+      }
       $publication_result = NULL;
       if ($task_id !== '') {
         $publication_result = StorylinePublicationCheckProjection::task(
@@ -6109,7 +7075,7 @@ class StorylineAuthoringDraftService {
       $status = [
         'task_id' => $task_id,
         'completion_percent' => $percent,
-        'valid' => $base_valid && $failed === NULL && !$publication_failed,
+        'valid' => $base_valid && $failed === NULL && !$publication_failed && !$placement_failed,
         'canonical_source' => $this->canonicalSourceForChecks($checks, 'storyline_derived'),
         'validation_checks' => $checks,
       ];
@@ -6135,6 +7101,33 @@ class StorylineAuthoringDraftService {
           'message' => (string) ($publication_result['check']['detail'] ?? 'Published task is no longer intact.'),
         ];
       }
+      if ($placement_failed && !isset($seen_task_placement_findings[$task_id])) {
+        $seen_task_placement_findings[$task_id] = TRUE;
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'storyline_task_placement_invalid',
+          'entity_type' => 'task',
+          'entity_id' => $task_id,
+          'completion_percent' => $percent,
+          'resolution' => 'automated',
+          'message' => (string) ($placement_check['detail'] ?? 'Task placement does not resolve.'),
+        ];
+      }
+      elseif (($placement_check['state'] ?? '') === 'warn' && !isset($seen_task_placement_findings['warn:' . $task_id])) {
+        $seen_task_placement_findings['warn:' . $task_id] = TRUE;
+        $prompt = (string) ($placement_facts['creative_prompt'] ?? $placement_check['detail'] ?? 'Task placement needs authored locations.');
+        $creative_findings[] = [
+          'severity' => 'warning',
+          'code' => 'storyline_task_placement_invalid',
+          'finding_code' => 'storyline_task_placement_invalid',
+          'resolution' => 'creative',
+          'entity_type' => 'task',
+          'entity_id' => $task_id,
+          'message' => $prompt,
+          'prompt' => $prompt,
+          'blocks_publish' => FALSE,
+        ];
+      }
       $task_statuses[] = $status;
     }
     $group_percentages = [];
@@ -6157,6 +7150,8 @@ class StorylineAuthoringDraftService {
       'institutions' => $institution_statuses ?? [],
       'actor_flow' => array_values($actor_flow_facts),
       'institution_flow' => array_values($institution_flow_facts),
+      'task_placement' => $task_placement,
+      'objective_placement' => $objective_placement,
       'creative_findings' => $creative_findings,
       'objectives' => $objective_statuses,
       'tasks' => $task_statuses,

@@ -5834,6 +5834,769 @@ class StorylineDraftPatchTest extends UnitTestCase {
     return [$mirror, $definitions, $characters];
   }
 
+  public function testPlacementPassesWhenTaskAndObjectiveTargetsResolve(): void {
+    $service = $this->placementFixture();
+    $hierarchy = $this->placementHierarchy($service, $this->placementFlow(), $this->placementWorld());
+    $task = $hierarchy['tasks']['task-rock'] ?? $hierarchy['tasks'][0] ?? NULL;
+    $objective = $hierarchy['objectives']['objective-rock'] ?? $hierarchy['objectives'][0] ?? NULL;
+    $this->assertNotNull($task);
+    $this->assertNotNull($objective);
+    $task_check = $this->placementCheckById($task['validation_checks'], 'placement:task:task-rock');
+    $objective_check = $this->placementCheckById($objective['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('pass', $task_check['state']);
+    $this->assertSame("Task 'task-rock' resolves to scene 'scene-one' at an authored, reachable location.", $task_check['detail']);
+    $this->assertSame('task_placement_facts', $task_check['source']);
+    $this->assertTrue($task_check['counts_toward_completion']);
+    $this->assertFalse($task_check['blocks_publish']);
+    $this->assertArrayNotHasKey('canonical_source', $task_check['evidence']);
+    $this->assertSame('pass', $objective_check['state']);
+    $this->assertSame("Objective 'objective-rock' targets are instantiated and placed where task 'task-rock' can reach them.", $objective_check['detail']);
+    $this->assertSame('objective_placement_facts', $objective_check['source']);
+    $this->assertTrue($objective_check['counts_toward_completion']);
+    $this->assertArrayNotHasKey('canonical_source', $objective_check['evidence']);
+    $this->assertSame('item', $objective_check['evidence']['targets'][0]['family']);
+    $this->assertSame('item-rock', $objective_check['evidence']['targets'][0]['id']);
+    $this->assertSame(7, $objective_check['evidence']['targets'][0]['required_count']);
+    $this->assertSame(7, $objective_check['evidence']['targets'][0]['placed_count']);
+    $this->assertTrue($objective_check['evidence']['targets'][0]['placed']);
+    $this->assertTrue($task['valid']);
+    $this->assertSame(100, $task['completion_percent']);
+    $this->assertTrue($objective['valid']);
+    $this->assertSame(100, $objective['completion_percent']);
+    $this->assertSame([], $hierarchy['findings']);
+    $this->assertSame('pass', $hierarchy['task_placement']['task-rock']['state']);
+    $this->assertSame('pass', $hierarchy['objective_placement']['objective-rock']['state']);
+  }
+
+  public function testPlacementWarnsWhenWorldAuthorsNoSpatialBindings(): void {
+    $service = $this->placementFixture();
+    $hierarchy = $this->placementHierarchy($service, $this->placementFlow(), $this->taskObjectiveObjects());
+    $task_check = $this->placementCheckById($hierarchy['tasks'][0]['validation_checks'], 'placement:task:task-rock');
+    $objective_check = $this->placementCheckById($hierarchy['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $task_prompt = "Task 'task-rock' has no authored rooms, districts, or target placement in this storyline. Mark it non-spatial with \"spatial\": false, or author the scene's room and target placement.";
+    $objective_prompt = "Objective 'objective-rock' cannot resolve placement because this storyline authors no rooms, districts, or target placement. Mark its task non-spatial with \"spatial\": false, or author the scene and target placement.";
+    $this->assertSame('warn', $task_check['state']);
+    $this->assertSame($task_prompt, $task_check['detail']);
+    $this->assertSame($task_prompt, $task_check['evidence']['creative_prompt']);
+    $this->assertTrue($task_check['applicable']);
+    $this->assertFalse($task_check['counts_toward_completion']);
+    $this->assertFalse($task_check['blocks_publish']);
+    $this->assertSame('creative', $task_check['resolution']);
+    $this->assertSame('draft_operation', $task_check['route']);
+    $this->assertSame('storyline_task_placement_invalid', $task_check['finding_code']);
+    $this->assertSame('warn', $objective_check['state']);
+    $this->assertSame($objective_prompt, $objective_check['detail']);
+    $this->assertSame($objective_prompt, $objective_check['evidence']['creative_prompt']);
+    $this->assertFalse($objective_check['counts_toward_completion']);
+    $this->assertSame('creative', $objective_check['resolution']);
+    $this->assertSame('storyline_objective_placement_invalid', $objective_check['finding_code']);
+    $this->assertTrue($hierarchy['tasks'][0]['valid']);
+    $this->assertSame(100, $hierarchy['tasks'][0]['completion_percent']);
+    $this->assertTrue($hierarchy['objectives'][0]['valid']);
+    $this->assertSame(100, $hierarchy['objectives'][0]['completion_percent']);
+    $this->assertSame([], $hierarchy['findings']);
+    $creative = [];
+    foreach ($hierarchy['creative_findings'] as $finding) {
+      $creative[($finding['entity_type'] ?? '') . ':' . ($finding['entity_id'] ?? '')] = $finding;
+    }
+    $this->assertSame('warning', $creative['task:task-rock']['severity']);
+    $this->assertSame('storyline_task_placement_invalid', $creative['task:task-rock']['finding_code']);
+    $this->assertSame('creative', $creative['task:task-rock']['resolution']);
+    $this->assertSame($task_prompt, $creative['task:task-rock']['prompt']);
+    $this->assertFalse($creative['task:task-rock']['blocks_publish']);
+    $this->assertSame('warning', $creative['objective:objective-rock']['severity']);
+    $this->assertSame('storyline_objective_placement_invalid', $creative['objective:objective-rock']['finding_code']);
+    $this->assertSame($objective_prompt, $creative['objective:objective-rock']['prompt']);
+  }
+
+  public function testPlacementWaitsForCanonicalContractWhenTaskReferencesUnknownScene(): void {
+    $service = $this->placementFixture();
+    $flow = $this->placementFlow(['scene_id' => 'missing-scene']);
+    $hierarchy = $this->placementHierarchy($service, $flow, $this->placementWorld());
+    $task_check = $this->placementCheckById($hierarchy['tasks'][0]['validation_checks'], 'placement:task:task-rock');
+    $objective_check = $this->placementCheckById($hierarchy['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('na', $task_check['state']);
+    $this->assertSame('Task "task-rock" placement waits for its canonical contract to resolve.', $task_check['detail']);
+    $this->assertFalse($task_check['applicable']);
+    $this->assertFalse($task_check['counts_toward_completion']);
+    $this->assertFalse($task_check['blocks_publish']);
+    $this->assertNull($task_check['finding_code']);
+    $this->assertArrayNotHasKey('canonical_source', $task_check['evidence']);
+    $this->assertFalse($hierarchy['tasks'][0]['valid']);
+    $this->assertSame(0, $hierarchy['tasks'][0]['completion_percent']);
+    $task_findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => ($finding['entity_type'] ?? '') === 'task'));
+    $this->assertCount(1, $task_findings);
+    $this->assertSame('storyline_task_canonical_invalid', $task_findings[0]['code']);
+    $this->assertSame('fail', $objective_check['state']);
+    $this->assertSame("Objective 'objective-rock' is owned by task 'task-rock', whose scene 'missing-scene' is not authored.", $objective_check['detail']);
+    $this->assertTrue($objective_check['blocks_publish']);
+    $this->assertTrue($objective_check['counts_toward_completion']);
+    $this->assertSame('automated', $objective_check['resolution']);
+    $this->assertSame('draft_operation', $objective_check['route']);
+    $this->assertSame('storyline_objective_placement_invalid', $objective_check['finding_code']);
+    $this->assertFalse($hierarchy['objectives'][0]['valid']);
+    $this->assertSame(67, $hierarchy['objectives'][0]['completion_percent']);
+    $objective_findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => ($finding['entity_type'] ?? '') === 'objective'));
+    $this->assertCount(1, $objective_findings);
+    $this->assertSame('error', $objective_findings[0]['severity']);
+    $this->assertSame('storyline_objective_placement_invalid', $objective_findings[0]['code']);
+    $this->assertSame('objective-rock', $objective_findings[0]['entity_id']);
+    $this->assertSame('automated', $objective_findings[0]['resolution']);
+    $this->assertSame(67, $objective_findings[0]['completion_percent']);
+    $this->assertSame($objective_check['detail'], $objective_findings[0]['message']);
+  }
+
+  public function testPlacementWaitsForCanonicalContractWhenTaskReferencesUnknownChapter(): void {
+    $service = $this->placementFixture();
+    $hierarchy = $this->placementHierarchy($service, $this->placementFlow(['chapter_id' => 'missing-chapter']), $this->placementWorld());
+    $task_check = $this->placementCheckById($hierarchy['tasks'][0]['validation_checks'], 'placement:task:task-rock');
+    $objective_check = $this->placementCheckById($hierarchy['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('na', $task_check['state']);
+    $this->assertSame('Task "task-rock" placement waits for its canonical contract to resolve.', $task_check['detail']);
+    $this->assertFalse($task_check['counts_toward_completion']);
+    $this->assertFalse($hierarchy['tasks'][0]['valid']);
+    $this->assertSame('fail', $objective_check['state']);
+    $this->assertSame("Objective 'objective-rock' is owned by task 'task-rock', whose chapter 'missing-chapter' is not authored.", $objective_check['detail']);
+  }
+
+  public function testTaskPlacementFactsRejectUnknownSceneAndChapterWithoutCanonicalGate(): void {
+    $service = $this->placementFixture();
+    $context = $this->placementContextFor($service, $this->placementFlow(), $this->placementWorld());
+    $missing_scene = (new \ReflectionMethod($service, 'taskPlacementFacts'))->invoke(
+      $service,
+      $this->placementFlow(['scene_id' => 'missing-scene'])['tasks'][0],
+      $context,
+      FALSE,
+    );
+    $this->assertSame('fail', $missing_scene['state']);
+    $this->assertSame("Task 'task-rock' references scene 'missing-scene', which is not an authored scene of this storyline.", $missing_scene['detail']);
+    $this->assertSame('automated', $missing_scene['resolution']);
+    $this->assertSame([['code' => 'storyline_task_placement_invalid', 'message' => $missing_scene['detail']]], $missing_scene['issues']);
+    $missing_chapter = (new \ReflectionMethod($service, 'taskPlacementFacts'))->invoke(
+      $service,
+      $this->placementFlow(['chapter_id' => 'missing-chapter'])['tasks'][0],
+      $context,
+      FALSE,
+    );
+    $this->assertSame('fail', $missing_chapter['state']);
+    $this->assertSame("Task 'task-rock' references chapter 'missing-chapter', which is not an authored chapter of this storyline.", $missing_chapter['detail']);
+    $missing_scene_id = (new \ReflectionMethod($service, 'taskPlacementFacts'))->invoke(
+      $service,
+      $this->placementFlow(['scene_id' => ''])['tasks'][0],
+      $context,
+      FALSE,
+    );
+    $this->assertSame('fail', $missing_scene_id['state']);
+    $this->assertSame("Task 'task-rock' references scene '', which is not an authored scene of this storyline.", $missing_scene_id['detail']);
+  }
+
+  public function testPlacementFailsWhenSceneHasNoLocationOrIsUnreachable(): void {
+    $service = $this->placementFixture();
+    $world = $this->placementWorld();
+    $world['rooms']['generation_specs'] = [
+      ['room_id' => 'room-other', 'scene_id' => 'scene-other', 'name' => 'Room Other'],
+    ];
+    $world['items']['generation_specs'][0]['room_id'] = 'room-other';
+    $world['items']['generation_specs'][0]['scene_id'] = 'scene-other';
+    $unlocated = $this->placementHierarchy($service, $this->placementFlow(), $world);
+    $task_check = $this->placementCheckById($unlocated['tasks'][0]['validation_checks'], 'placement:task:task-rock');
+    $objective_check = $this->placementCheckById($unlocated['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('fail', $task_check['state']);
+    $this->assertSame("Scene 'scene-one' has no district or room location binding for task 'task-rock'.", $task_check['detail']);
+    $this->assertSame('fail', $objective_check['state']);
+    $this->assertSame("Objective 'objective-rock' is owned by task 'task-rock', whose scene 'scene-one' has no district or room location binding.", $objective_check['detail']);
+
+    $two_scenes = $this->placementFlow(['scene_id' => 'scene-two']);
+    $two_scenes['scenes'][] = [
+      'scene_id' => 'scene-two',
+      'chapter_id' => 'chapter-one',
+      'order' => 1,
+      'title' => 'Scene Two',
+      'summary' => 'Second scene.',
+      'trigger' => ['type' => 'task_complete', 'task_id' => 'task-rock'],
+    ];
+    $world = $this->placementWorld();
+    $world['rooms']['generation_specs'][] = ['room_id' => 'room-two', 'scene_id' => 'scene-two', 'name' => 'Room Two'];
+    $world['items']['generation_specs'][0]['room_id'] = 'room-two';
+    $world['items']['generation_specs'][0]['scene_id'] = 'scene-two';
+    $unreachable = $this->placementHierarchy($service, $two_scenes, $world);
+    $task_check = $this->placementCheckById($unreachable['tasks'][0]['validation_checks'], 'placement:task:task-rock');
+    $objective_check = $this->placementCheckById($unreachable['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('fail', $task_check['state']);
+    $this->assertSame("Scene 'scene-two' for task 'task-rock' has no progression path from the storyline entry.", $task_check['detail']);
+    $this->assertSame('fail', $objective_check['state']);
+    $this->assertSame("Objective 'objective-rock' is owned by task 'task-rock', whose scene 'scene-two' is unreachable from the storyline entry.", $objective_check['detail']);
+  }
+
+  public function testPlacementTreatsSceneUnlockedByTaskAsReachable(): void {
+    $service = $this->placementFixture();
+    $flow = $this->placementFlow(['scene_id' => 'scene-one', 'unlocks_to' => ['task-two']]);
+    $flow['scenes'][0]['order'] = 1;
+    $flow['scenes'][] = [
+      'scene_id' => 'scene-two',
+      'chapter_id' => 'chapter-one',
+      'order' => 2,
+      'title' => 'Scene Two',
+      'summary' => 'Second scene.',
+      'trigger' => ['type' => 'task_complete', 'task_id' => 'task-rock'],
+    ];
+    $task_two = $flow['tasks'][0];
+    $task_two['task_id'] = 'task-two';
+    $task_two['scene_id'] = 'scene-two';
+    $task_two['unlocks_to'] = [];
+    $task_two['approaches'][0]['approach_id'] = 'approach-search-two';
+    $task_two['approaches'][0]['objective_ids'] = ['objective-two'];
+    $flow['tasks'][] = $task_two;
+    $flow['objectives'][] = [
+      'objective_id' => 'objective-two',
+      'task_id' => 'task-two',
+      'type' => 'collect',
+      'description' => 'Collect the rocks again.',
+      'item' => 'item-rock',
+      'required' => 7,
+    ];
+    $world = $this->placementWorld();
+    $world['rooms']['generation_specs'][] = ['room_id' => 'room-two', 'scene_id' => 'scene-two', 'name' => 'Room Two'];
+    $hierarchy = $this->placementHierarchy($service, $flow, $world);
+    $this->assertCount(2, $hierarchy['tasks']);
+    $this->assertCount(2, $hierarchy['objectives']);
+    $task_one_check = $this->placementCheckById($hierarchy['tasks'][0]['validation_checks'], 'placement:task:task-rock');
+    $task_two_check = $this->placementCheckById($hierarchy['tasks'][1]['validation_checks'], 'placement:task:task-two');
+    $objective_two_check = $this->placementCheckById($hierarchy['objectives'][1]['validation_checks'], 'placement:objective:objective-two');
+    $this->assertSame('pass', $task_one_check['state']);
+    $this->assertSame('pass', $task_two_check['state']);
+    $this->assertSame("Task 'task-two' resolves to scene 'scene-two' at an authored, reachable location.", $task_two_check['detail']);
+    $this->assertSame('pass', $objective_two_check['state']);
+    $placement_findings = array_filter($hierarchy['findings'], static fn(array $finding): bool => in_array($finding['code'] ?? '', ['storyline_task_placement_invalid', 'storyline_objective_placement_invalid'], TRUE));
+    $this->assertSame([], array_values($placement_findings));
+  }
+
+  public function testObjectivePlacementFailsForUnplacedItemTargets(): void {
+    $service = $this->placementFixture();
+
+    $unplaced = $this->placementHierarchy($service, $this->placementFlow(), [
+      'rooms' => ['generation_specs' => [['room_id' => 'room-one', 'scene_id' => 'scene-one', 'name' => 'Room One']], 'validation_criteria' => []],
+      'items' => ['generation_specs' => [['item_id' => 'item-rock', 'quantity' => 7, 'purpose' => 'Quest item']], 'validation_criteria' => []],
+    ]);
+    $this->assertSame('pass', $this->placementCheckById($unplaced['tasks'][0]['validation_checks'], 'placement:task:task-rock')['state']);
+    $check = $this->placementCheckById($unplaced['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('fail', $check['state']);
+    $this->assertSame("Item 'item-rock' targeted by objective 'objective-rock' has no authored placement in a scene, room, or location.", $check['detail']);
+    $this->assertSame(['family' => 'item', 'id' => 'item-rock', 'authored' => FALSE, 'resolved' => FALSE, 'placed' => FALSE, 'required_count' => 7, 'placed_count' => 0], $check['evidence']['targets'][0]);
+
+    $world = $this->placementWorld();
+    $world['rooms']['generation_specs'][] = ['room_id' => 'room-bad', 'scene_id' => 'scene-one', 'name' => 'Room Bad', 'dungeon_id' => 'missing-dungeon'];
+    $world['items']['generation_specs'][0]['room_id'] = 'room-bad';
+    $unresolved = $this->placementHierarchy($service, $this->placementFlow(), $world);
+    $check = $this->placementCheckById($unresolved['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('fail', $check['state']);
+    $this->assertSame("Item 'item-rock' targeted by objective 'objective-rock' is not placed in a reachable room or location.", $check['detail']);
+    $this->assertTrue($check['evidence']['targets'][0]['authored']);
+    $this->assertFalse($check['evidence']['targets'][0]['resolved']);
+    $this->assertFalse($check['evidence']['targets'][0]['placed']);
+    $this->assertSame(0, $check['evidence']['targets'][0]['placed_count']);
+
+    $short = $this->placementWorld();
+    $short['items']['generation_specs'][0]['quantity'] = 5;
+    $count = $this->placementHierarchy($service, $this->placementFlow(), $short);
+    $check = $this->placementCheckById($count['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('na', $check['state']);
+    $this->assertSame('Objective "objective-rock" placement waits for its canonical contract to resolve.', $check['detail']);
+    $this->assertFalse($count['objectives'][0]['valid']);
+    $objective_findings = array_values(array_filter($count['findings'], static fn(array $finding): bool => ($finding['entity_type'] ?? '') === 'objective'));
+    $this->assertSame('storyline_objective_canonical_invalid', $objective_findings[0]['code']);
+
+    $missing = $this->placementWorld();
+    $missing['items'] = ['generation_specs' => [], 'validation_criteria' => []];
+    $uninstantiated = $this->placementHierarchy($service, $this->placementFlow(), $missing);
+    $check = $this->placementCheckById($uninstantiated['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('na', $check['state']);
+    $this->assertSame('Objective "objective-rock" placement waits for its canonical contract to resolve.', $check['detail']);
+    $this->assertFalse($uninstantiated['objectives'][0]['valid']);
+    $uninstantiated_findings = array_values(array_filter($uninstantiated['findings'], static fn(array $finding): bool => ($finding['entity_type'] ?? '') === 'objective'));
+    $this->assertSame('storyline_objective_canonical_invalid', $uninstantiated_findings[0]['code']);
+  }
+
+  public function testObjectivePlacementFactsCoverUninstantiatedAndEmptyItemTargets(): void {
+    $service = $this->placementFixture();
+    $flow = $this->placementFlow();
+    $tasks_by_id = ['task-rock' => $flow['tasks'][0]];
+    $missing = $this->placementWorld();
+    $missing['items'] = ['generation_specs' => [], 'validation_criteria' => []];
+    $context = $this->placementContextFor($service, $flow, $missing);
+    $facts_method = new \ReflectionMethod($service, 'objectivePlacementFacts');
+    $facts = $facts_method->invoke(
+      $service,
+      $flow['objectives'][0],
+      $context,
+      ['objective-rock' => $flow['objectives'][0]],
+      $tasks_by_id,
+      FALSE,
+    );
+    $this->assertSame('fail', $facts['state']);
+    $this->assertSame("Objective 'objective-rock' targets item 'item-rock', which is not instantiated in the storyline objects.", $facts['detail']);
+    $this->assertSame([['family' => 'item', 'id' => 'item-rock', 'placed' => FALSE, 'required_count' => 7, 'placed_count' => 0]], $facts['targets']);
+
+    $short = $this->placementWorld();
+    $short['items']['generation_specs'][0]['quantity'] = 5;
+    $context = $this->placementContextFor(
+      $service,
+      $flow,
+      $short,
+      ['item-rock' => ['spatial' => ['authored' => TRUE, 'resolved' => TRUE]]],
+    );
+    $facts = $facts_method->invoke(
+      $service,
+      $flow['objectives'][0],
+      $context,
+      ['objective-rock' => $flow['objectives'][0]],
+      $tasks_by_id,
+      FALSE,
+    );
+    $this->assertSame('fail', $facts['state']);
+    $this->assertSame("Objective 'objective-rock' requires 7 of item 'item-rock' but only 5 are placed.", $facts['detail']);
+    $this->assertSame(5, $facts['targets'][0]['placed_count']);
+
+    $empty_objective = $flow['objectives'][0];
+    $empty_objective['item'] = '';
+    $context = $this->placementContextFor($service, $flow, $this->placementWorld());
+    $facts = $facts_method->invoke(
+      $service,
+      $empty_objective,
+      $context,
+      ['objective-rock' => $empty_objective],
+      $tasks_by_id,
+      FALSE,
+    );
+    $this->assertSame('fail', $facts['state']);
+    $this->assertSame("Objective 'objective-rock' has no item target.", $facts['detail']);
+  }
+
+
+  public function testObjectivePlacementPassesForPlacedActorLocationAndInstitutionTargets(): void {
+    $service = $this->placementFixture();
+
+    $actor_world = $this->placementWorld();
+    $actor_world['actors'] = [
+      'generation_specs' => [
+        ['actor_id' => 'actor-scout', 'location_id' => 'room-one'],
+      ],
+    ];
+    $actor_result = $this->placementHierarchy(
+      $service,
+      $this->placementFlow([], ['type' => 'kill', 'target' => 'actor-scout', 'item' => '']),
+      $actor_world,
+    );
+    $actor_check = $this->placementCheckById($actor_result['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('pass', $actor_check['state']);
+    $this->assertSame("Objective 'objective-rock' targets are instantiated and placed where task 'task-rock' can reach them.", $actor_check['detail']);
+    $this->assertTrue($actor_result['objectives'][0]['valid']);
+    $this->assertSame([['family' => 'actor', 'id' => 'actor-scout', 'location_id' => 'room-one', 'scene_id' => '', 'placed' => TRUE]], $actor_check['evidence']['targets']);
+
+    $room_world = $this->placementWorld();
+    $room_result = $this->placementHierarchy(
+      $service,
+      $this->placementFlow([], ['type' => 'explore', 'location' => 'room-one', 'item' => '']),
+      $room_world,
+    );
+    $room_check = $this->placementCheckById($room_result['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('pass', $room_check['state']);
+    $this->assertSame([['family' => 'location', 'id' => 'room-one', 'placed' => TRUE]], $room_check['evidence']['targets']);
+
+    $district_world = $this->placementWorld();
+    $district_world['dungeons'] = ['generation_specs' => [['dungeon_id' => 'district-one', 'name' => 'District One']]];
+    $district_result = $this->placementHierarchy(
+      $service,
+      $this->placementFlow([], ['type' => 'explore', 'location' => 'district-one', 'item' => '']),
+      $district_world,
+    );
+    $district_check = $this->placementCheckById($district_result['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('pass', $district_check['state']);
+
+    $institution_world = $this->placementWorld();
+    $institution_world['institutions'] = [
+      ['institution_id' => 'institution-hall', 'domain' => 'civic', 'name' => 'Hall', 'seat_id' => 'room-one'],
+    ];
+    $institution_world['actors'] = [
+      'generation_specs' => [
+        ['actor_id' => 'institution-hall', 'location_id' => 'room-one'],
+      ],
+    ];
+    $institution_result = $this->placementHierarchy(
+      $service,
+      $this->placementFlow([], ['type' => 'interact', 'target' => 'institution-hall', 'item' => '']),
+      $institution_world,
+    );
+    $institution_check = $this->placementCheckById($institution_result['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('pass', $institution_check['state']);
+    $this->assertSame([['family' => 'institution', 'id' => 'institution-hall', 'seat_id' => 'room-one', 'placed' => TRUE]], $institution_check['evidence']['targets']);
+    $this->assertTrue($institution_result['objectives'][0]['valid']);
+  }
+
+  public function testObjectivePlacementReportsActorPlacementFailures(): void {
+    $service = $this->placementFixture();
+    $flow = $this->placementFlow([], ['type' => 'kill', 'target' => 'actor-ghost', 'item' => '']);
+    $flow['scenes'][] = [
+      'scene_id' => 'scene-two',
+      'chapter_id' => 'chapter-one',
+      'order' => 2,
+      'title' => 'Scene Two',
+      'summary' => 'Second scene.',
+      'trigger' => ['type' => 'scene_complete'],
+    ];
+    $world = $this->placementWorld();
+    $world['rooms']['generation_specs'][] = ['room_id' => 'room-bad', 'scene_id' => 'scene-one', 'name' => 'Room Bad', 'dungeon_id' => 'missing-dungeon'];
+    $world['actors'] = [
+      'generation_specs' => [
+        ['actor_id' => 'actor-none'],
+        ['actor_id' => 'actor-bad-location', 'location_id' => 'room-ghost'],
+        ['actor_id' => 'actor-unreachable', 'location_id' => 'room-bad'],
+        ['actor_id' => 'actor-unlocated-scene', 'scene_id' => 'scene-two'],
+        ['actor_id' => 'actor-placed', 'location_id' => 'room-one'],
+        ['actor_id' => 'actor-district', 'location_id' => 'district-one'],
+      ],
+    ];
+    $world['dungeons'] = ['generation_specs' => [['dungeon_id' => 'district-one', 'name' => 'District One']]];
+
+    $objective = $flow['objectives'][0];
+    $facts = $this->objectivePlacementFactsFor($service, $objective, $flow, $world);
+    $this->assertSame('fail', $facts['state']);
+    $this->assertSame("Objective 'objective-rock' targets actor 'actor-ghost', which is not instantiated in the storyline objects.", $facts['detail']);
+    $this->assertSame([['family' => 'actor', 'id' => 'actor-ghost', 'placed' => FALSE]], $facts['targets']);
+
+    $cases = [
+      'actor-none' => "Actor 'actor-none' targeted by objective 'objective-rock' is not placed where the task can reach it (no location or scene is authored).",
+      'actor-bad-location' => "Actor 'actor-bad-location' targeted by objective 'objective-rock' is not placed where the task can reach it (location 'room-ghost' is not an authored room or district).",
+      'actor-unreachable' => "Actor 'actor-unreachable' targeted by objective 'objective-rock' is not placed where the task can reach it (room 'room-bad' is not reachable).",
+      'actor-unlocated-scene' => "Actor 'actor-unlocated-scene' targeted by objective 'objective-rock' is not placed where the task can reach it (scene 'scene-two' is not a reachable, located scene).",
+    ];
+    foreach ($cases as $actor_id => $message) {
+      $targeted = $flow['objectives'][0];
+      $targeted['target'] = $actor_id;
+      $facts = $this->objectivePlacementFactsFor($service, $targeted, $flow, $world);
+      $this->assertSame('fail', $facts['state'], $actor_id);
+      $this->assertSame($message, $facts['detail'], $actor_id);
+    }
+
+    foreach (['actor-placed' => 'room-one', 'actor-district' => 'district-one'] as $actor_id => $location_id) {
+      $targeted = $flow['objectives'][0];
+      $targeted['target'] = $actor_id;
+      $facts = $this->objectivePlacementFactsFor($service, $targeted, $flow, $world);
+      $this->assertSame('pass', $facts['state'], $actor_id);
+      $this->assertTrue($facts['targets'][0]['placed'], $actor_id);
+      $this->assertSame($location_id, $facts['targets'][0]['location_id'], $actor_id);
+    }
+  }
+
+  public function testObjectivePlacementReportsLocationPlacementFailures(): void {
+    $service = $this->placementFixture();
+    $flow = $this->placementFlow([], ['type' => 'explore', 'location' => 'district-ghost', 'item' => '']);
+    $flow['scenes'][] = [
+      'scene_id' => 'scene-two',
+      'chapter_id' => 'chapter-one',
+      'order' => 2,
+      'title' => 'Scene Two',
+      'summary' => 'Second scene.',
+      'trigger' => ['type' => 'scene_complete'],
+    ];
+    $world = $this->placementWorld();
+    $world['rooms']['generation_specs'][] = ['room_id' => 'room-bad', 'scene_id' => 'scene-one', 'name' => 'Room Bad', 'dungeon_id' => 'missing-dungeon'];
+    $world['dungeons'] = ['generation_specs' => [['dungeon_id' => 'district-one', 'name' => 'District One']]];
+
+    $cases = [
+      'district-ghost' => "Location 'district-ghost' targeted by objective 'objective-rock' is not placed where the task can reach it (no authored room, district, or scene matches).",
+      'room-bad' => "Location 'room-bad' targeted by objective 'objective-rock' is not placed where the task can reach it (room 'room-bad' is not reachable).",
+      'scene-two' => "Location 'scene-two' targeted by objective 'objective-rock' is not placed where the task can reach it (scene 'scene-two' is not a reachable, located scene).",
+    ];
+    foreach ($cases as $location_id => $message) {
+      $targeted = $flow['objectives'][0];
+      $targeted['location'] = $location_id;
+      $facts = $this->objectivePlacementFactsFor($service, $targeted, $flow, $world);
+      $this->assertSame('fail', $facts['state'], $location_id);
+      $this->assertSame($message, $facts['detail'], $location_id);
+      $this->assertSame([['family' => 'location', 'id' => $location_id, 'placed' => FALSE]], $facts['targets'], $location_id);
+    }
+
+    foreach (['room-one', 'district-one'] as $location_id) {
+      $targeted = $flow['objectives'][0];
+      $targeted['location'] = $location_id;
+      $facts = $this->objectivePlacementFactsFor($service, $targeted, $flow, $world);
+      $this->assertSame('pass', $facts['state'], $location_id);
+      $this->assertSame([['family' => 'location', 'id' => $location_id, 'placed' => TRUE]], $facts['targets'], $location_id);
+    }
+
+    $empty = $flow['objectives'][0];
+    $empty['location'] = '';
+    $facts = $this->objectivePlacementFactsFor($service, $empty, $flow, $world);
+    $this->assertSame('fail', $facts['state']);
+    $this->assertSame("Objective 'objective-rock' has no location target.", $facts['detail']);
+  }
+
+  public function testObjectivePlacementReportsInstitutionPlacementFailures(): void {
+    $service = $this->placementFixture();
+    $flow = $this->placementFlow([], ['type' => 'custom', 'item' => '', 'target' => '', 'target_institution_id' => 'institution-hall']);
+    $world = $this->placementWorld();
+    $world['rooms']['generation_specs'][] = ['room_id' => 'room-bad', 'scene_id' => 'scene-one', 'name' => 'Room Bad', 'dungeon_id' => 'missing-dungeon'];
+    $world['dungeons'] = ['generation_specs' => [['dungeon_id' => 'district-one', 'name' => 'District One']]];
+
+    $institutions = [
+      'institution-hall' => ['institution_id' => 'institution-hall', 'seat_id' => 'room-one'],
+      'institution-seatless' => ['institution_id' => 'institution-seatless', 'seat_id' => ''],
+      'institution-bad-seat' => ['institution_id' => 'institution-bad-seat', 'seat_id' => 'room-bad'],
+    ];
+    $cases = [
+      'institution-ghost' => "Institution 'institution-ghost' targeted by objective 'objective-rock' has no placed seat (institution is not authored).",
+      'institution-seatless' => "Institution 'institution-seatless' targeted by objective 'objective-rock' has no placed seat (institution authors no seat placement).",
+      'institution-bad-seat' => "Institution 'institution-bad-seat' targeted by objective 'objective-rock' has no placed seat (seat 'room-bad' is not a reachable room or district).",
+    ];
+    foreach ($cases as $institution_id => $message) {
+      $targeted = $flow['objectives'][0];
+      $targeted['target_institution_id'] = $institution_id;
+      $facts = $this->objectivePlacementFactsFor(
+        $service,
+        $targeted,
+        $flow,
+        $world,
+        [],
+        [],
+        $institutions,
+      );
+      $this->assertSame('fail', $facts['state'], $institution_id);
+      $this->assertSame($message, $facts['detail'], $institution_id);
+      $this->assertSame($institution_id, $facts['targets'][0]['id'], $institution_id);
+      $this->assertFalse($facts['targets'][0]['placed'], $institution_id);
+    }
+
+    $placed = $flow['objectives'][0];
+    $placed['target_institution_id'] = 'institution-hall';
+    $facts = $this->objectivePlacementFactsFor($service, $placed, $flow, $world, [], [], $institutions);
+    $this->assertSame('pass', $facts['state']);
+    $this->assertSame([['family' => 'institution', 'id' => 'institution-hall', 'seat_id' => 'room-one', 'placed' => TRUE]], $facts['targets']);
+
+    $district = $flow['objectives'][0];
+    $district['target_institution_id'] = 'institution-district';
+    $facts = $this->objectivePlacementFactsFor(
+      $service,
+      $district,
+      $flow,
+      $world,
+      [],
+      [],
+      ['institution-district' => ['institution_id' => 'institution-district', 'seat_id' => 'district-one']],
+    );
+    $this->assertSame('pass', $facts['state']);
+    $this->assertTrue($facts['targets'][0]['placed']);
+  }
+
+  public function testObjectivePlacementEvaluatesCompositeChildren(): void {
+    $service = $this->placementFixture();
+    $flow = $this->placementFlow();
+    $world = $this->placementWorld();
+    $item_flow = ['item-rock' => ['spatial' => ['authored' => TRUE, 'resolved' => TRUE]]];
+    $child = [
+      'objective_id' => 'objective-child-rock',
+      'task_id' => 'task-rock',
+      'type' => 'collect',
+      'description' => 'Collect a rock.',
+      'item' => 'item-rock',
+      'required' => 1,
+    ];
+    $root = [
+      'objective_id' => 'objective-root',
+      'task_id' => 'task-rock',
+      'type' => 'composite',
+      'description' => 'Complete the composite.',
+      'children' => ['objective-child-rock'],
+    ];
+    $objectives = [$root, $child];
+
+    $facts = $this->objectivePlacementFactsFor($service, $root, $flow, $world, $objectives, $item_flow);
+    $this->assertSame('pass', $facts['state']);
+    $this->assertSame("Objective 'objective-root' targets are instantiated and placed where task 'task-rock' can reach them.", $facts['detail']);
+    $this->assertSame('composite_child', $facts['targets'][0]['family']);
+    $this->assertSame('objective-child-rock', $facts['targets'][0]['id']);
+    $this->assertSame('pass', $facts['targets'][0]['state']);
+
+    $empty = $root;
+    $empty['children'] = [];
+    $facts = $this->objectivePlacementFactsFor($service, $empty, $flow, $world, [$empty], $item_flow);
+    $this->assertSame('fail', $facts['state']);
+    $this->assertSame("Objective 'objective-root' is composite but authors no child objectives.", $facts['detail']);
+
+    $unknown = $root;
+    $unknown['children'] = ['objective-missing'];
+    $facts = $this->objectivePlacementFactsFor($service, $unknown, $flow, $world, [$unknown], $item_flow);
+    $this->assertSame('fail', $facts['state']);
+    $this->assertSame("Objective 'objective-root' references child objective 'objective-missing', which is not authored.", $facts['detail']);
+
+    $malformed = $root;
+    $malformed['children'] = [42];
+    $facts = $this->objectivePlacementFactsFor($service, $malformed, $flow, $world, [$malformed], $item_flow);
+    $this->assertSame('fail', $facts['state']);
+    $this->assertSame("Objective 'objective-root' has a malformed composite child objective.", $facts['detail']);
+
+    $cycle = $root;
+    $cycle['children'] = ['objective-root'];
+    $facts = $this->objectivePlacementFactsFor($service, $cycle, $flow, $world, [$cycle], $item_flow);
+    $this->assertSame('fail', $facts['state']);
+    $this->assertStringContainsString("Objective 'objective-root' is part of a composite placement cycle.", $facts['detail']);
+
+    $inline = $root;
+    $inline['children'] = [[
+      'type' => 'explore',
+      'description' => 'Go nowhere.',
+      'location' => 'district-ghost',
+    ]];
+    $facts = $this->objectivePlacementFactsFor($service, $inline, $flow, $world, [$inline], $item_flow);
+    $this->assertSame('fail', $facts['state']);
+    $this->assertStringContainsString("Composite child '#0' placement failed:", $facts['detail']);
+    $this->assertStringContainsString('no authored room, district, or scene matches', $facts['detail']);
+    $this->assertSame('fail', $facts['targets'][0]['state']);
+  }
+
+  public function testPlacementTreatsExplicitNonSpatialMarkersAsNotApplicable(): void {
+    $service = $this->placementFixture();
+    $task_markers = [
+      [['spatial' => FALSE], 'Task is explicitly marked non-spatial (spatial: false). Excluded from placement completion.'],
+      [['non_spatial' => TRUE], 'Task is explicitly marked non-spatial (non_spatial: true). Excluded from placement completion.'],
+      [['is_global' => TRUE], 'Task is explicitly marked global (is_global: true). Excluded from placement completion.'],
+      [['scope' => 'global'], 'Task is explicitly marked global (scope: global). Excluded from placement completion.'],
+      [['scope' => 'abstract'], 'Task is explicitly marked abstract (scope: abstract). Excluded from placement completion.'],
+    ];
+    foreach ($task_markers as [$marker, $detail]) {
+      $result = $this->placementHierarchy($service, $this->placementFlow($marker), $this->placementWorld());
+      $task_check = $this->placementCheckById($result['tasks'][0]['validation_checks'], 'placement:task:task-rock');
+      $this->assertSame('na', $task_check['state'], json_encode($marker));
+      $this->assertSame($detail, $task_check['detail'], json_encode($marker));
+      $this->assertFalse($task_check['applicable'], json_encode($marker));
+      $this->assertFalse($task_check['counts_toward_completion'], json_encode($marker));
+      $this->assertSame(100, $result['tasks'][0]['completion_percent'], json_encode($marker));
+      $this->assertTrue($result['tasks'][0]['valid'], json_encode($marker));
+      $objective_check = $this->placementCheckById($result['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+      $this->assertSame('na', $objective_check['state'], json_encode($marker));
+      $this->assertStringContainsString('Excluded from placement completion.', $objective_check['detail'], json_encode($marker));
+      $this->assertSame(100, $result['objectives'][0]['completion_percent'], json_encode($marker));
+      $this->assertTrue($result['objectives'][0]['valid'], json_encode($marker));
+      $placement_findings = array_values(array_filter($result['findings'], static fn(array $finding): bool => str_contains((string) ($finding['code'] ?? ''), '_placement_')));
+      $this->assertSame([], $placement_findings, json_encode($marker));
+      $creative_placement = array_values(array_filter($result['creative_findings'], static fn(array $finding): bool => str_contains((string) ($finding['code'] ?? ''), '_placement_')));
+      $this->assertSame([], $creative_placement, json_encode($marker));
+    }
+
+    $objective_marked = $this->placementHierarchy($service, $this->placementFlow([], ['spatial' => FALSE]), $this->placementWorld());
+    $objective_check = $this->placementCheckById($objective_marked['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('na', $objective_check['state']);
+    $this->assertSame('Objective is explicitly marked non-spatial (spatial: false). Excluded from placement completion.', $objective_check['detail']);
+
+    $scene_flow = $this->placementFlow();
+    $scene_flow['scenes'][0]['spatial'] = FALSE;
+    $scene_marked = $this->placementHierarchy($service, $scene_flow, $this->placementWorld());
+    $task_check = $this->placementCheckById($scene_marked['tasks'][0]['validation_checks'], 'placement:task:task-rock');
+    $this->assertSame('na', $task_check['state']);
+    $this->assertSame('Scene is explicitly marked non-spatial (spatial: false). Excluded from placement completion.', $task_check['detail']);
+    $objective_check = $this->placementCheckById($scene_marked['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('na', $objective_check['state']);
+    $this->assertSame('Scene is explicitly marked non-spatial (spatial: false). Excluded from placement completion.', $objective_check['detail']);
+
+    $chapter_flow = $this->placementFlow();
+    $chapter_flow['chapters'][0]['spatial'] = FALSE;
+    $chapter_marked = $this->placementHierarchy($service, $chapter_flow, $this->placementWorld());
+    $task_check = $this->placementCheckById($chapter_marked['tasks'][0]['validation_checks'], 'placement:task:task-rock');
+    $this->assertSame('na', $task_check['state']);
+    $this->assertSame('Chapter is explicitly marked non-spatial (spatial: false). Excluded from placement completion.', $task_check['detail']);
+    $objective_check = $this->placementCheckById($chapter_marked['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('na', $objective_check['state']);
+    $this->assertSame('Chapter is explicitly marked non-spatial (spatial: false). Excluded from placement completion.', $objective_check['detail']);
+  }
+
+  public function testPlacementWaitsForCanonicalContractAndReportsCanonicalFailureOnce(): void {
+    $service = $this->placementFixture();
+    $flow = $this->placementFlow();
+    $world = $this->placementWorld();
+
+    $unavailable = $this->taskObjectiveHierarchy($service, NULL, $flow, $world + [
+      'dungeons' => ['generation_specs' => []],
+      'rooms' => ['generation_specs' => [], 'validation_criteria' => []],
+      'items' => ['generation_specs' => [], 'validation_criteria' => []],
+    ]);
+    $task_check = $this->placementCheckById($unavailable['tasks'][0]['validation_checks'], 'placement:task:task-rock');
+    $this->assertSame('na', $task_check['state']);
+    $this->assertSame('Task "task-rock" placement waits for its canonical contract to resolve.', $task_check['detail']);
+    $objective_check = $this->placementCheckById($unavailable['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('na', $objective_check['state']);
+    $this->assertSame('Objective "objective-rock" placement waits for its canonical contract to resolve.', $objective_check['detail']);
+
+    $invalid = $this->placementHierarchy($service, $this->placementFlow([], ['description' => '']), $world);
+    $objective_check = $this->placementCheckById($invalid['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
+    $this->assertSame('na', $objective_check['state']);
+    $this->assertSame('Objective "objective-rock" placement waits for its canonical contract to resolve.', $objective_check['detail']);
+    $this->assertFalse($invalid['objectives'][0]['valid']);
+    $canonical_findings = array_values(array_filter($invalid['findings'], static fn(array $finding): bool => ($finding['code'] ?? '') === 'storyline_objective_canonical_invalid'));
+    $this->assertCount(1, $canonical_findings);
+
+    $duplicate_flow = $this->placementFlow();
+    $duplicate_flow['objectives'][] = $duplicate_flow['objectives'][0];
+    $duplicate = $this->placementHierarchy($service, $duplicate_flow, $world);
+    $placement_findings = array_values(array_filter($duplicate['findings'], static fn(array $finding): bool => ($finding['code'] ?? '') === 'storyline_objective_placement_invalid'));
+    $this->assertCount(0, $placement_findings);
+  }
+
+  private function objectivePlacementFactsFor(
+    StorylineAuthoringDraftService $service,
+    array $objective,
+    array $process_flow,
+    array $objects,
+    array $objective_by_id = [],
+    array $item_flow_items = [],
+    array $institution_entries_by_id = [],
+    array $dungeon_ids = [],
+    bool $canonical_unavailable = FALSE,
+    int $depth = 0,
+    array $visited = [],
+  ): array {
+    $context = $this->placementContextFor(
+      $service,
+      $process_flow,
+      $objects,
+      $item_flow_items,
+      $institution_entries_by_id,
+      $dungeon_ids,
+    );
+    $tasks_by_id = [];
+    foreach ((array) ($process_flow['tasks'] ?? []) as $task) {
+      if (!is_array($task)) {
+        continue;
+      }
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      if ($task_id !== '' && !isset($tasks_by_id[$task_id])) {
+        $tasks_by_id[$task_id] = $task;
+      }
+    }
+    $objective_map = [];
+    foreach ($objective_by_id as $row) {
+      if (is_array($row)) {
+        $row_id = trim((string) ($row['objective_id'] ?? ''));
+        if ($row_id !== '' && !isset($objective_map[$row_id])) {
+          $objective_map[$row_id] = $row;
+        }
+      }
+    }
+    $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+    if ($objective_id !== '' && !isset($objective_map[$objective_id])) {
+      $objective_map[$objective_id] = $objective;
+    }
+    return (new \ReflectionMethod($service, 'objectivePlacementFacts'))->invoke(
+      $service,
+      $objective,
+      $context,
+      $objective_map,
+      $tasks_by_id,
+      $canonical_unavailable,
+      $depth,
+      $visited,
+    );
+  }
+
   private function actorHierarchy(
     StorylineAuthoringDraftService $service,
     ?ActorDefinitionMirror $mirror,
@@ -5945,6 +6708,103 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ];
   }
 
+  private function placementFixture(): StorylineAuthoringDraftService {
+    [$service] = $this->fixture(NULL, NULL, ['dungeonHierarchyStatus', 'roomHierarchyStatus']);
+    $service->method('dungeonHierarchyStatus')->willReturnCallback(static fn(string $id): array => [
+      'dungeon_id' => $id,
+      'name' => 'District ' . $id,
+      'valid' => TRUE,
+      'completion_percent' => 100,
+      'findings' => [],
+    ]);
+    $service->method('roomHierarchyStatus')->willReturnCallback(static fn(string $id): array => [
+      'room_id' => $id,
+      'name' => 'Room ' . $id,
+      'valid' => TRUE,
+      'completion_percent' => 100,
+      'findings' => [],
+    ]);
+    return $service;
+  }
+
+  private function placementHierarchy(
+    StorylineAuthoringDraftService $service,
+    array $process_flow,
+    array $objects = [],
+    ?CanonicalDefinitionService $definitions = NULL,
+  ): array {
+    return $this->taskObjectiveHierarchy(
+      $service,
+      $definitions ?? $this->activeTaskDefinitions(),
+      $process_flow,
+      $objects + [
+        'dungeons' => ['generation_specs' => []],
+        'rooms' => ['generation_specs' => [], 'validation_criteria' => []],
+        'items' => ['generation_specs' => [], 'validation_criteria' => []],
+      ],
+    );
+  }
+
+  private function placementContextFor(
+    StorylineAuthoringDraftService $service,
+    array $process_flow,
+    array $objects,
+    array $item_flow_items = [],
+    array $institution_entries_by_id = [],
+    array $dungeon_ids = [],
+  ): array {
+    $payload = [
+      'schema_version' => 'journal-model-v1',
+      'process_flow' => $process_flow,
+      'objects' => $objects,
+    ];
+    return (new \ReflectionMethod($service, 'placementContext'))->invoke(
+      $service,
+      $payload,
+      $objects,
+      $process_flow,
+      array_values(array_filter((array) ($process_flow['tasks'] ?? []), 'is_array')),
+      $item_flow_items,
+      $institution_entries_by_id,
+      $dungeon_ids,
+    );
+  }
+
+  private function placementCheckById(array $checks, string $check_id): array {
+    foreach ($checks as $check) {
+      if (($check['check_id'] ?? '') === $check_id) {
+        return $check;
+      }
+    }
+    $this->fail('Missing check ' . $check_id);
+  }
+
+  private function placementFlow(array $task_overrides = [], ?array $objective_overrides = NULL): array {
+    $flow = $this->taskObjectiveFlow();
+    $flow['tasks'][0] = $task_overrides + $flow['tasks'][0];
+    if ($objective_overrides !== NULL) {
+      $flow['objectives'][0] = $objective_overrides + $flow['objectives'][0];
+    }
+    return $flow;
+  }
+
+  private function placementWorld(): array {
+    return [
+      'rooms' => [
+        'generation_specs' => [
+          ['room_id' => 'room-one', 'scene_id' => 'scene-one', 'name' => 'Room One'],
+        ],
+        'validation_criteria' => [],
+      ],
+      'items' => [
+        'generation_specs' => [
+          ['item_id' => 'item-rock', 'quantity' => 7, 'purpose' => 'Quest item', 'scene_id' => 'scene-one', 'room_id' => 'room-one'],
+        ],
+        'validation_criteria' => [],
+      ],
+    ];
+  }
+
   private function taskObjectiveHierarchy(
     StorylineAuthoringDraftService $service,
     ?CanonicalDefinitionService $definitions,
@@ -6021,10 +6881,10 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ]);
   }
 
-  private function fixture(?callable $edit_draft = NULL, ?array $dependency_graphs = NULL): array {
+  private function fixture(?callable $edit_draft = NULL, ?array $dependency_graphs = NULL, array $extra_mocked_methods = []): array {
     $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
       ->disableOriginalConstructor()
-      ->onlyMethods(['getDraft', 'dependencyGraphsForSubject'])
+      ->onlyMethods(array_merge(['getDraft', 'dependencyGraphsForSubject'], $extra_mocked_methods))
       ->getMock();
     $service->method('dependencyGraphsForSubject')->willReturnCallback(
       static function (string $kind, string $id) use ($dependency_graphs): array {
