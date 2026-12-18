@@ -830,6 +830,417 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertCount(1, $findings);
   }
 
+  public function testActorDependencyPassesResolvedReferences(): void {
+    $graphs = [
+      'actor:actor-first' => [
+        'draft_id' => 'draft-1',
+        'graph' => [
+          'edges' => [
+            [
+              'from_type' => 'actor',
+              'from_id' => 'actor-first',
+              'to_type' => 'institution',
+              'to_id' => 'institution_organization_village-watch',
+              'relation' => 'affiliation',
+              'path' => 'objects.actors.generation_specs.actor-first.affiliations',
+              'resolved' => TRUE,
+            ],
+            [
+              'from_type' => 'actor',
+              'from_id' => 'actor-second',
+              'to_type' => 'actor',
+              'to_id' => 'actor-first',
+              'relation' => 'relationship',
+              'path' => 'objects.actors.relationships.actor-second',
+              'resolved' => TRUE,
+            ],
+          ],
+          'findings' => [],
+        ],
+      ],
+    ];
+    [$service] = $this->fixture(NULL, $graphs);
+    [$mirror, $definitions, $characters] = $this->canonicalActorMocks();
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, $characters, [
+      'actor_id' => 'actor-first',
+      'contact_id' => 'contact-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+      'character_id' => 42,
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('pass', $status['dependency']['state']);
+    $this->assertSame(2, $status['dependency']['counts']['references_checked']);
+    $this->assertSame(0, $status['dependency']['counts']['unresolved']);
+    $this->assertSame('pass', $checks['dependency:actor:actor-first']['state']);
+    $this->assertFalse($checks['dependency:actor:actor-first']['blocks_publish']);
+    $this->assertSame('draft_operation', $checks['dependency:actor:actor-first']['route']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['valid']);
+    $this->assertSame([], $hierarchy['findings']);
+  }
+
+  public function testActorDependencyFailsDanglingReference(): void {
+    $graphs = [
+      'actor:actor-first' => [
+        'draft_id' => 'draft-1',
+        'graph' => [
+          'edges' => [[
+            'from_type' => 'actor',
+            'from_id' => 'actor-first',
+            'to_type' => 'room',
+            'to_id' => 'missing-room',
+            'relation' => 'location',
+            'path' => 'objects.actors.generation_specs.actor-first.location_id',
+            'resolved' => FALSE,
+          ]],
+          'findings' => [[
+            'object_type' => 'actor',
+            'object_id' => 'actor-first',
+            'code' => 'graph_dangling_reference',
+            'path' => 'objects.actors.generation_specs.actor-first.location_id',
+            'relation' => 'location',
+            'target_id' => 'missing-room',
+          ]],
+        ],
+      ],
+    ];
+    [$service] = $this->fixture(NULL, $graphs);
+    [$mirror, $definitions, $characters] = $this->canonicalActorMocks();
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, $characters, [
+      'actor_id' => 'actor-first',
+      'contact_id' => 'contact-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+      'character_id' => 42,
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame(1, $status['dependency']['counts']['unresolved']);
+    $this->assertSame('fail', $checks['dependency:actor:actor-first']['state']);
+    $this->assertTrue($checks['dependency:actor:actor-first']['blocks_publish']);
+    $this->assertSame('graph_dangling_reference', $checks['dependency:actor:actor-first']['finding_code']);
+    $this->assertSame(0, $status['completion_percent']);
+    $this->assertFalse($status['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_type'] === 'actor' && $finding['entity_id'] === 'actor-first'));
+    $this->assertCount(1, $findings);
+    $this->assertSame('storyline_actor_dependency_invalid', $findings[0]['code']);
+    $this->assertStringContainsString('graph_dangling_reference', $findings[0]['message']);
+    $this->assertStringContainsString('missing-room', $findings[0]['message']);
+  }
+
+  public function testActorDependencyProjectsPlacementFinding(): void {
+    [$service] = $this->fixture();
+    $statement = new class {
+
+      public function fetchCol(): array {
+        return [];
+      }
+
+    };
+    $select = $this->createMock(\Drupal\Core\Database\Query\SelectInterface::class);
+    $select->method('fields')->willReturnSelf();
+    $select->method('condition')->willReturnSelf();
+    $select->method('execute')->willReturn($statement);
+    $database = $this->createMock(\Drupal\Core\Database\Connection::class);
+    $database->method('select')->willReturn($select);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'database'))->setValue($service, $database);
+    [$mirror, $definitions, $characters] = $this->canonicalActorMocks();
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, $characters, [
+      'actor_id' => 'actor-first',
+      'contact_id' => 'contact-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+      'character_id' => 42,
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame('actor_placement_missing', $checks['dependency:actor:actor-first']['finding_code']);
+    $this->assertSame(0, $status['completion_percent']);
+    $this->assertFalse($status['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_type'] === 'actor' && $finding['entity_id'] === 'actor-first'));
+    $this->assertCount(1, $findings);
+    $this->assertSame('actor_placement_missing', $findings[0]['code']);
+  }
+
+  public function testInstitutionDependencyPassesResolvedReferences(): void {
+    $id = 'institution_organization_village-watch';
+    $graphs = [
+      'institution:' . $id => [
+        'draft_id' => 'draft-1',
+        'graph' => [
+          'edges' => [[
+            'from_type' => 'institution',
+            'from_id' => $id,
+            'to_type' => 'institution',
+            'to_id' => 'institution_organization_northmark',
+            'relation' => 'parent_institution',
+            'path' => 'objects.institutions.' . $id . '.parent_institution_id',
+            'resolved' => TRUE,
+          ]],
+          'findings' => [],
+        ],
+      ],
+    ];
+    [$service] = $this->fixture(NULL, $graphs);
+    $hierarchy = $this->institutionHierarchy($service, NULL, [
+      'institution_id' => $id,
+      'domain' => 'organization',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('pass', $status['dependency']['state']);
+    $this->assertSame(1, $status['dependency']['counts']['references_checked']);
+    $this->assertSame('pass', $checks['dependency:institution:' . $id]['state']);
+    $this->assertFalse($checks['dependency:institution:' . $id]['blocks_publish']);
+    $this->assertSame('draft_operation', $checks['dependency:institution:' . $id]['route']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['valid']);
+    $this->assertSame([], $hierarchy['findings']);
+  }
+
+  public function testInstitutionDependencyFailsUnknownLeaderFromRuleOwner(): void {
+    $id = 'institution_organization_village-watch';
+    [$service] = $this->fixture();
+    $hierarchy = $this->institutionHierarchy($service, NULL, [
+      'institution_id' => $id,
+      'domain' => 'organization',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+      'leader_actor_id' => 'missing-leader',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame('institution_leader_unknown', $checks['dependency:institution:' . $id]['finding_code']);
+    $this->assertTrue($checks['dependency:institution:' . $id]['blocks_publish']);
+    $this->assertSame(EditorDraftStatusProjection::checkPercent($status['validation_checks']), $status['completion_percent']);
+    $this->assertLessThan(100, $status['completion_percent']);
+    $this->assertFalse($status['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_type'] === 'institution' && $finding['entity_id'] === $id));
+    $this->assertCount(1, $findings);
+    $this->assertSame('institution_leader_unknown', $findings[0]['code']);
+    $this->assertStringContainsString('missing-leader', $findings[0]['message']);
+  }
+
+  public function testInstitutionDependencyRelaysParentCycleMembership(): void {
+    $id = 'institution_organization_village-watch';
+    $graphs = [
+      'institution:' . $id => [
+        'draft_id' => 'draft-1',
+        'graph' => [
+          'edges' => [
+            [
+              'from_type' => 'institution',
+              'from_id' => $id,
+              'to_type' => 'institution',
+              'to_id' => 'institution_organization_northmark',
+              'relation' => 'parent_institution',
+              'path' => 'objects.institutions.' . $id . '.parent_institution_id',
+              'resolved' => TRUE,
+            ],
+            [
+              'from_type' => 'institution',
+              'from_id' => 'institution_organization_northmark',
+              'to_type' => 'institution',
+              'to_id' => $id,
+              'relation' => 'parent_institution',
+              'path' => 'objects.institutions.institution_organization_northmark.parent_institution_id',
+              'resolved' => TRUE,
+            ],
+          ],
+          'findings' => [],
+          'cycles' => [[
+            ['type' => 'institution', 'institution_id' => 'institution_organization_northmark'],
+            ['type' => 'institution', 'institution_id' => $id],
+          ]],
+        ],
+      ],
+    ];
+    [$service] = $this->fixture(NULL, $graphs);
+    $hierarchy = $this->institutionHierarchy($service, NULL, [
+      'institution_id' => $id,
+      'domain' => 'organization',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame('graph_parent_cycle', $checks['dependency:institution:' . $id]['finding_code']);
+    $this->assertFalse($status['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_id'] === $id));
+    $this->assertCount(1, $findings);
+    $this->assertSame('graph_parent_cycle', $findings[0]['code']);
+    $this->assertStringContainsString('cycle', $findings[0]['message']);
+  }
+
+  public function testInstitutionDependencyFailsUnresolvedIncomingMembership(): void {
+    $id = 'institution_organization_village-watch';
+    $graphs = [
+      'institution:' . $id => [
+        'draft_id' => 'draft-1',
+        'graph' => [
+          'edges' => [[
+            'from_type' => 'actor',
+            'from_id' => 'missing-member',
+            'to_type' => 'institution',
+            'to_id' => $id,
+            'relation' => 'affiliation',
+            'path' => 'objects.actors.generation_specs.missing-member.affiliations',
+            'resolved' => FALSE,
+          ]],
+          'findings' => [],
+        ],
+      ],
+    ];
+    [$service] = $this->fixture(NULL, $graphs);
+    $hierarchy = $this->institutionHierarchy($service, NULL, [
+      'institution_id' => $id,
+      'domain' => 'organization',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame(1, $status['dependency']['counts']['unresolved']);
+    $this->assertSame('fail', $checks['dependency:institution:' . $id]['state']);
+    $this->assertTrue($checks['dependency:institution:' . $id]['blocks_publish']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_id'] === $id));
+    $this->assertCount(1, $findings);
+    $this->assertSame('storyline_institution_dependency_invalid', $findings[0]['code']);
+  }
+
+  public function testInstitutionDependencyFailsInvalidDomainNestingAndUnsupportedDomain(): void {
+    $child_id = 'institution_state_northmark';
+    $parent_id = 'institution_organization_village-watch';
+    $graphs = [
+      'institution:' . $parent_id => [
+        'draft_id' => 'draft-1',
+        'graph' => [
+          'edges' => [[
+            'from_type' => 'institution',
+            'from_id' => $child_id,
+            'to_type' => 'institution',
+            'to_id' => $parent_id,
+            'relation' => 'parent_institution',
+            'path' => 'objects.institutions.' . $child_id . '.parent_institution_id',
+            'resolved' => TRUE,
+          ]],
+          'findings' => [],
+        ],
+      ],
+    ];
+    [$service] = $this->fixture(NULL, $graphs);
+    $unsupported_id = 'institution_guild_thieves-guild';
+    $hierarchy = (new \ReflectionMethod($service, 'draftHierarchyStatus'))->invoke($service, [
+      'draft_id' => 'draft-1',
+      'payload' => ['objects' => ['institutions' => [
+        [
+          'institution_id' => $child_id,
+          'domain' => 'state',
+          'name' => 'Northmark',
+          'description' => 'A realm.',
+          'parent_institution_id' => $parent_id,
+        ],
+        [
+          'institution_id' => $parent_id,
+          'domain' => 'organization',
+          'name' => 'Village Watch',
+          'description' => 'Keeps the village roads safe.',
+        ],
+        [
+          'institution_id' => $unsupported_id,
+          'domain' => 'guild',
+          'name' => 'Thieves Guild',
+          'description' => 'An unsupported domain.',
+        ],
+      ]]],
+    ]);
+    $by_id = array_column($hierarchy['institutions'], NULL, 'institution_id');
+    $child_checks = array_column($by_id[$child_id]['validation_checks'], NULL, 'check_id');
+    $parent_checks = array_column($by_id[$parent_id]['validation_checks'], NULL, 'check_id');
+    $unsupported_checks = array_column($by_id[$unsupported_id]['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $by_id[$child_id]['dependency']['state']);
+    $this->assertSame('storyline_draft_institution_parent_type', $child_checks['dependency:institution:' . $child_id]['finding_code']);
+    $this->assertSame('pass', $by_id[$parent_id]['dependency']['state']);
+    $this->assertSame('pass', $parent_checks['dependency:institution:' . $parent_id]['state']);
+    $this->assertSame('fail', $by_id[$unsupported_id]['dependency']['state']);
+    $this->assertSame('storyline_draft_institution_domain_unsupported', $unsupported_checks['dependency:institution:' . $unsupported_id]['finding_code']);
+    $codes = array_column(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_type'] === 'institution'), 'code');
+    $this->assertContains('storyline_draft_institution_parent_type', $codes);
+    $this->assertContains('storyline_draft_institution_domain_unsupported', $codes);
+  }
+
+  public function testInstitutionDependencyFailsSelfStance(): void {
+    $id = 'institution_organization_village-watch';
+    $graphs = [
+      'institution:' . $id => [
+        'draft_id' => 'draft-1',
+        'graph' => [
+          'edges' => [
+            [
+              'from_type' => 'institution',
+              'from_id' => $id,
+              'to_type' => 'institution',
+              'to_id' => 'institution_organization_northmark',
+              'relation' => 'parent_institution',
+              'path' => 'objects.institutions.' . $id . '.parent_institution_id',
+              'resolved' => TRUE,
+            ],
+            [
+              'from_type' => 'institution',
+              'from_id' => $id,
+              'to_type' => 'institution',
+              'to_id' => $id,
+              'relation' => 'stance',
+              'path' => 'objects.institutions.' . $id . '.stances.self.toward_institution_id',
+              'resolved' => TRUE,
+            ],
+          ],
+          'findings' => [[
+            'object_type' => 'institution',
+            'object_id' => $id,
+            'code' => 'graph_self_stance',
+            'path' => 'objects.institutions.' . $id . '.stances.self.toward_institution_id',
+            'relation' => 'stance',
+            'target_id' => $id,
+          ]],
+        ],
+      ],
+    ];
+    [$service] = $this->fixture(NULL, $graphs);
+    $hierarchy = $this->institutionHierarchy($service, NULL, [
+      'institution_id' => $id,
+      'domain' => 'organization',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame('graph_self_stance', $checks['dependency:institution:' . $id]['finding_code']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_id'] === $id));
+    $this->assertCount(1, $findings);
+    $this->assertSame('graph_self_stance', $findings[0]['code']);
+    $this->assertStringContainsString('cannot hold a stance toward itself', $findings[0]['message']);
+  }
+
   public function testSimpleTaskObjectiveBecomesOneKnownCompletionApproach(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'buildQuestlineFromTaskRows');
     $service = (new \ReflectionClass(StorylineAuthoringDraftService::class))->newInstanceWithoutConstructor();
@@ -5128,6 +5539,48 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertTrue($objective['valid']);
   }
 
+  private function canonicalActorMocks(): array {
+    $hash = str_repeat('a', 64);
+    $snapshot = ['actor' => ['actor_id' => 'actor-first', 'version' => '1.0.0']];
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->with('actor', 'actor-first')->willReturn(FALSE);
+    $definitions->method('currentVersion')->with('actor', 'actor-first')->willReturn('1.0.0');
+    $definitions->method('definitionLifecycle')->with('actor', 'actor-first')->willReturn([
+      'family' => 'actor',
+      'definition_id' => 'actor-first',
+      'definition_version' => '1.0.0',
+      'status' => 'active',
+    ]);
+    $definitions->method('describeStorylineActorDefinition')->with('actor-first')->willReturn([
+      'snapshot' => $snapshot,
+      'snapshot_hash' => $hash,
+    ]);
+    $definitions->method('describeRecordedStorylineActorDefinition')->with('actor-first', $hash)->willReturn([
+      'snapshot' => $snapshot,
+      'snapshot_hash' => $hash,
+    ]);
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->method('libraryRow')->with('actor-first')->willReturn([
+      'id' => 42,
+      'version' => 3,
+      'character_data' => '{}',
+    ]);
+    $mirror->method('definitionRecords')->with('actor-first')->willReturn([[
+      'actor_id' => 'actor-first',
+      'version' => '1.0.0',
+    ]]);
+    $characters = $this->createMock(CharacterCreationGmService::class);
+    $characters->method('lastValidationStatus')->with(42)->willReturn([
+      'valid' => TRUE,
+      'completion_percent' => 100,
+      'error_count' => 0,
+      'warning_count' => 0,
+      'validated_at' => 1700000000,
+      'validation_revision' => 5,
+    ]);
+    return [$mirror, $definitions, $characters];
+  }
+
   private function actorHierarchy(
     StorylineAuthoringDraftService $service,
     ?ActorDefinitionMirror $mirror,
@@ -5266,11 +5719,19 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ]);
   }
 
-  private function fixture(?callable $edit_draft = NULL): array {
+  private function fixture(?callable $edit_draft = NULL, ?array $dependency_graphs = NULL): array {
     $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
       ->disableOriginalConstructor()
-      ->onlyMethods(['getDraft'])
+      ->onlyMethods(['getDraft', 'dependencyGraphsForSubject'])
       ->getMock();
+    $service->method('dependencyGraphsForSubject')->willReturnCallback(
+      static function (string $kind, string $id) use ($dependency_graphs): array {
+        if ($dependency_graphs === NULL) {
+          return [];
+        }
+        return (array) ($dependency_graphs[$kind . ':' . $id] ?? $dependency_graphs[$id] ?? []);
+      },
+    );
     foreach ([
       'draftValidator',
       'questTemplates',

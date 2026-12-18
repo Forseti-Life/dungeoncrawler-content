@@ -2,6 +2,7 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Service\EditorGm\DependencyCheckProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
 use Drupal\Component\Datetime\TimeInterface;
@@ -67,6 +68,13 @@ class StorylineAuthoringDraftService {
     'actor_placement_missing' => 'draft_operation',
     'actor_placement_unknown' => 'draft_operation',
     'storyline_item_flow_invalid' => 'draft_operation',
+    'storyline_actor_dependency_invalid' => 'draft_operation',
+    'storyline_institution_dependency_invalid' => 'draft_operation',
+    'graph_dangling_reference' => 'draft_operation',
+    'graph_parent_cycle' => 'draft_operation',
+    'graph_self_stance' => 'draft_operation',
+    'storyline_draft_institution_domain_unsupported' => 'draft_operation',
+    'storyline_draft_institution_parent_type' => 'draft_operation',
     'item_placement_missing' => 'draft_operation',
     'item_placement_unknown' => 'draft_operation',
     'room_scene_unknown' => 'draft_operation',
@@ -4330,6 +4338,8 @@ class StorylineAuthoringDraftService {
       }
     }
     $actors = [];
+    $actor_placement_by_id = [];
+    $actor_placement_loaded = FALSE;
     foreach (array_filter((array) ($objects['actors']['generation_specs'] ?? []), 'is_array') as $spec) {
       $status = $this->actorHierarchyStatus($spec);
       $actor_id = trim((string) ($spec['actor_id'] ?? ''));
@@ -4345,6 +4355,73 @@ class StorylineAuthoringDraftService {
         $status['valid'] = FALSE;
         $status['code'] = 'storyline_actor_canonical_invalid';
         $status['message'] = (string) ($canonical_check['detail'] ?? 'Actor canonical definition is invalid.');
+      }
+      if ($actor_id !== '') {
+        if (!$actor_placement_loaded) {
+          $actor_placement_loaded = TRUE;
+          if (isset($this->database)) {
+            foreach ($this->actorPlacementFindings($draft) as $placement_finding) {
+              $actor_placement_by_id[(string) ($placement_finding['actor_id'] ?? '')][] = $placement_finding;
+            }
+          }
+        }
+        $actor_context = [];
+        foreach ($actor_placement_by_id[$actor_id] ?? [] as $placement_finding) {
+          $location_id = trim((string) ($placement_finding['location_id'] ?? ''));
+          $actor_context[] = [
+            'object_type' => 'actor',
+            'object_id' => $actor_id,
+            'code' => (string) ($placement_finding['code'] ?? 'actor_placement_unknown'),
+            'path' => 'objects.actors.generation_specs.' . $actor_id . '.location_id',
+            'relation' => 'location',
+            'target_id' => $location_id === '' ? NULL : $location_id,
+            'severity' => 'error',
+            'detail' => (string) ($placement_finding['message'] ?? ''),
+          ];
+        }
+        $actor_dependency = DependencyCheckProjection::evaluate(
+          'actor',
+          $actor_id,
+          $this->dependencyGraphsForSubject('actor', $actor_id),
+          $actor_context,
+          [
+            'route' => 'draft_operation',
+            'na_detail' => 'No actor dependency references authored.',
+          ],
+        );
+        $dependency_check = $actor_dependency['check'];
+        $status['validation_checks'][] = $dependency_check;
+        $status['dependency'] = [
+          'state' => $actor_dependency['state'],
+          'counts' => $actor_dependency['counts'],
+        ];
+        if ($actor_dependency['state'] === 'fail') {
+          $dependency_percent = EditorDraftStatusProjection::checkPercent([$dependency_check]);
+          $status['completion_percent'] = (int) round((int) $status['completion_percent'] * $dependency_percent / 100);
+          if (($status['valid'] ?? FALSE) === TRUE) {
+            $placement_finding = $actor_placement_by_id[$actor_id][0] ?? NULL;
+            $status['valid'] = FALSE;
+            if (is_array($placement_finding)) {
+              $status['code'] = (string) ($placement_finding['code'] ?? 'storyline_actor_dependency_invalid');
+              $status['message'] = (string) ($placement_finding['message'] ?? 'Actor placement is invalid.');
+            }
+            else {
+              $dependency_findings = is_array($dependency_check['evidence']['findings'] ?? NULL) ? $dependency_check['evidence']['findings'] : [];
+              $first_dependency_finding = is_array($dependency_findings[0] ?? NULL) ? $dependency_findings[0] : [];
+              $actor_name = trim((string) ($spec['display_name'] ?? '')) ?: $actor_id;
+              $status['code'] = 'storyline_actor_dependency_invalid';
+              $status['message'] = !empty($first_dependency_finding['path'])
+                ? sprintf(
+                  'Actor "%s" has a dependency error in the storyline dependency graph: %s at %s%s.',
+                  $actor_name,
+                  (string) ($first_dependency_finding['code'] ?? 'dependency_invalid'),
+                  (string) $first_dependency_finding['path'],
+                  !empty($first_dependency_finding['target_id']) ? ' -> ' . (string) $first_dependency_finding['target_id'] : '',
+                )
+                : (string) ($dependency_check['detail'] ?? 'Actor dependencies do not resolve.');
+            }
+          }
+        }
       }
       $actors[] = $status;
       $groups['actors'][] = (int) $status['completion_percent'];
@@ -4367,10 +4444,92 @@ class StorylineAuthoringDraftService {
       $placement_by_item[(string) ($placement_finding['item_id'] ?? '')][] = $placement_finding;
     }
     $seen_item_flow_findings = [];
+    $seen_institution_dependency_findings = [];
     $draft_institution_ids = array_fill_keys(array_values(array_filter(array_map(
       static fn(array $row): string => trim((string) ($row['institution_id'] ?? '')),
       array_values(array_filter((array) ($objects['institutions'] ?? []), 'is_array')),
     ))), TRUE);
+    $institution_entries_by_id = [];
+    foreach (array_filter((array) ($objects['institutions'] ?? []), 'is_array') as $institution_row) {
+      $row_id = trim((string) ($institution_row['institution_id'] ?? ''));
+      if ($row_id !== '' && !isset($institution_entries_by_id[$row_id])) {
+        $institution_entries_by_id[$row_id] = $institution_row;
+      }
+    }
+    $institution_context_by_id = [];
+    $normalizer = new InstitutionNormalizationService();
+    foreach (self::institutionFindings($payload) as $institution_finding) {
+      $finding_institution_id = trim((string) ($institution_finding['institution_id'] ?? ''));
+      if ($finding_institution_id === '') {
+        continue;
+      }
+      $finding_entry = $institution_entries_by_id[$finding_institution_id] ?? [];
+      $finding_code = (string) ($institution_finding['code'] ?? '');
+      $is_leader = str_starts_with($finding_code, 'institution_leader_');
+      $is_seat = $finding_code === 'institution_seat_unknown';
+      $target_id = $is_leader
+        ? trim((string) ($finding_entry['leader_actor_id'] ?? ''))
+        : ($is_seat ? trim((string) ($finding_entry['seat_id'] ?? '')) : '');
+      $institution_context_by_id[$finding_institution_id][] = [
+        'object_type' => 'institution',
+        'object_id' => $finding_institution_id,
+        'code' => $finding_code,
+        'path' => $is_leader
+          ? 'objects.institutions.' . $finding_institution_id . '.leader_actor_id'
+          : ($is_seat ? 'objects.institutions.' . $finding_institution_id . '.seat_id' : ''),
+        'relation' => $is_leader ? 'leader' : ($is_seat ? 'seat' : ''),
+        'target_id' => $target_id === '' ? NULL : $target_id,
+        'severity' => 'error',
+        'detail' => (string) ($institution_finding['message'] ?? ''),
+      ];
+    }
+    foreach ($institution_entries_by_id as $finding_institution_id => $finding_entry) {
+      $finding_name = trim((string) ($finding_entry['name'] ?? '')) ?: $finding_institution_id;
+      $finding_domain = trim((string) ($finding_entry['domain'] ?? ''));
+      if (!isset(InstitutionNormalizationService::AUTHORABLE_DOMAINS[$finding_domain])
+        || $normalizer->normalizeDomain($finding_domain) !== $finding_domain) {
+        $institution_context_by_id[$finding_institution_id][] = [
+          'object_type' => 'institution',
+          'object_id' => $finding_institution_id,
+          'code' => 'storyline_draft_institution_domain_unsupported',
+          'path' => 'objects.institutions.' . $finding_institution_id . '.domain',
+          'relation' => '',
+          'target_id' => NULL,
+          'severity' => 'error',
+          'detail' => sprintf("Institution '%s' uses unsupported domain '%s'.", $finding_name, $finding_domain),
+        ];
+        continue;
+      }
+      $parent_id = trim((string) ($finding_entry['parent_institution_id'] ?? ''));
+      if ($parent_id === '' || !isset($institution_entries_by_id[$parent_id])) {
+        continue;
+      }
+      $parent_domain = trim((string) ($institution_entries_by_id[$parent_id]['domain'] ?? ''));
+      if (!isset(InstitutionNormalizationService::AUTHORABLE_DOMAINS[$parent_domain])
+        || $normalizer->normalizeDomain($parent_domain) !== $parent_domain) {
+        continue;
+      }
+      if (!InstitutionNormalizationService::nestingAllowed($finding_domain, $parent_domain)) {
+        $parent_name = trim((string) ($institution_entries_by_id[$parent_id]['name'] ?? '')) ?: $parent_id;
+        $institution_context_by_id[$finding_institution_id][] = [
+          'object_type' => 'institution',
+          'object_id' => $finding_institution_id,
+          'code' => 'storyline_draft_institution_parent_type',
+          'path' => 'objects.institutions.' . $finding_institution_id . '.parent_institution_id',
+          'relation' => 'parent_institution',
+          'target_id' => $parent_id,
+          'severity' => 'error',
+          'detail' => sprintf(
+            'A %s institution cannot sit inside a %s institution ("%s" inside "%s"). It may sit inside: %s.',
+            $finding_domain,
+            $parent_domain,
+            $finding_name,
+            $parent_name,
+            implode(', ', InstitutionNormalizationService::PARENT_DOMAINS[$finding_domain]),
+          ),
+        ];
+      }
+    }
     foreach (['items' => (array) ($objects['items']['generation_specs'] ?? []),
       'institutions' => (array) ($objects['institutions'] ?? [])] as $type => $entries) {
       foreach (array_filter($entries, 'is_array') as $entry) {
@@ -4484,6 +4643,64 @@ class StorylineAuthoringDraftService {
           $institution_validation = [$identifier_check];
           $canonical_check = $this->institutionCanonicalCheck($entry, $draft_institution_ids);
           $institution_validation[] = $canonical_check;
+          $institution_dependency = NULL;
+          $institution_dependency_context = [];
+          if ($institution_id !== '') {
+            $institution_graphs = $this->dependencyGraphsForSubject('institution', $institution_id);
+            $institution_dependency_context = $institution_context_by_id[$institution_id] ?? [];
+            $relay_cycles = [];
+            foreach ($institution_graphs as $graph_entry) {
+              $graph = is_array($graph_entry['graph'] ?? NULL) ? $graph_entry['graph'] : $graph_entry;
+              foreach ((array) ($graph['cycles'] ?? []) as $cycle) {
+                if (!is_array($cycle)) {
+                  continue;
+                }
+                $cycle_ids = [];
+                foreach ($cycle as $cycle_node) {
+                  if (!is_array($cycle_node) || (($cycle_node['type'] ?? '') !== 'institution')) {
+                    continue;
+                  }
+                  $cycle_id = trim((string) ($cycle_node['institution_id'] ?? ''));
+                  if ($cycle_id !== '') {
+                    $cycle_ids[] = $cycle_id;
+                  }
+                }
+                if (count($cycle_ids) < 2 || $cycle_ids[0] === $institution_id) {
+                  continue;
+                }
+                $position = array_search($institution_id, $cycle_ids, TRUE);
+                if ($position === FALSE) {
+                  continue;
+                }
+                $relay_key = implode('|', $cycle_ids);
+                if (isset($relay_cycles[$relay_key])) {
+                  continue;
+                }
+                $relay_cycles[$relay_key] = TRUE;
+                $institution_dependency_context[] = [
+                  'object_type' => 'institution',
+                  'object_id' => $institution_id,
+                  'code' => 'graph_parent_cycle',
+                  'path' => 'objects.institutions.' . $institution_id . '.parent_institution_id',
+                  'relation' => 'parent_institution',
+                  'target_id' => $cycle_ids[($position + 1) % count($cycle_ids)],
+                  'severity' => 'error',
+                  'detail' => 'Institution parent hierarchy contains a cycle.',
+                ];
+              }
+            }
+            $institution_dependency = DependencyCheckProjection::evaluate(
+              'institution',
+              $institution_id,
+              $institution_graphs,
+              $institution_dependency_context,
+              [
+                'route' => 'draft_operation',
+                'na_detail' => 'No institutional dependencies authored.',
+              ],
+            );
+            $institution_validation[] = $institution_dependency['check'];
+          }
           if ($canonical_check['state'] === 'fail') {
             $findings[] = [
               'severity' => 'error',
@@ -4496,13 +4713,110 @@ class StorylineAuthoringDraftService {
           $percent = EditorDraftStatusProjection::checkPercent($institution_validation);
           $complete = $percent === 100;
           $groups[$type][count($groups[$type]) - 1] = $percent;
-          $institution_statuses[] = [
+          $institution_status = [
             'institution_id' => $institution_id,
             'completion_percent' => $percent,
             'valid' => $complete,
             'canonical_source' => $canonical_check['evidence']['canonical_source'] ?? NULL,
             'validation_checks' => $institution_validation,
           ];
+          if ($institution_dependency !== NULL) {
+            $institution_status['dependency'] = [
+              'state' => $institution_dependency['state'],
+              'counts' => $institution_dependency['counts'],
+            ];
+          }
+          $institution_statuses[] = $institution_status;
+          if ($institution_dependency !== NULL
+            && $institution_dependency['state'] === 'fail'
+            && !isset($seen_institution_dependency_findings[$institution_id])) {
+            $seen_institution_dependency_findings[$institution_id] = TRUE;
+            $context_by_key = [];
+            $context_by_reference = [];
+            foreach ($institution_dependency_context as $context_finding) {
+              $context_key = implode('|', [
+                (string) ($context_finding['code'] ?? ''),
+                (string) ($context_finding['path'] ?? ''),
+                (string) ($context_finding['relation'] ?? ''),
+                (string) ($context_finding['target_id'] ?? ''),
+              ]);
+              $context_by_key[$context_key] = $context_finding;
+              $reference_key = implode('|', [
+                (string) ($context_finding['path'] ?? ''),
+                (string) ($context_finding['relation'] ?? ''),
+                (string) ($context_finding['target_id'] ?? ''),
+              ]);
+              if ($reference_key !== '||') {
+                $context_by_reference[$reference_key] = $context_finding;
+              }
+            }
+            $dependency_evidence = is_array($institution_dependency['check']['evidence']['findings'] ?? NULL)
+              ? $institution_dependency['check']['evidence']['findings']
+              : [];
+            $fallback_finding = NULL;
+            $selected_finding = NULL;
+            foreach ($dependency_evidence as $candidate) {
+              if (!is_array($candidate)) {
+                continue;
+              }
+              $candidate_key = implode('|', [
+                (string) ($candidate['code'] ?? ''),
+                (string) ($candidate['path'] ?? ''),
+                (string) ($candidate['relation'] ?? ''),
+                (string) ($candidate['target_id'] ?? ''),
+              ]);
+              $candidate_reference = implode('|', [
+                (string) ($candidate['path'] ?? ''),
+                (string) ($candidate['relation'] ?? ''),
+                (string) ($candidate['target_id'] ?? ''),
+              ]);
+              $matched_context = $context_by_key[$candidate_key]
+                ?? (($candidate_reference !== '||' ? ($context_by_reference[$candidate_reference] ?? NULL) : NULL));
+              if (is_array($matched_context)) {
+                $selected_finding = $matched_context;
+                break;
+              }
+              if ($fallback_finding === NULL) {
+                $fallback_finding = $candidate;
+              }
+            }
+            $dependency_finding = $selected_finding ?? $fallback_finding;
+            $dependency_code = is_array($dependency_finding) && !empty($dependency_finding['code'])
+              ? (string) $dependency_finding['code']
+              : 'storyline_institution_dependency_invalid';
+            $dependency_message = is_array($selected_finding) ? trim((string) ($selected_finding['detail'] ?? '')) : '';
+            if ($dependency_message === '') {
+              $institution_name = trim((string) ($entry['name'] ?? '')) ?: $institution_id;
+              if ($dependency_code === 'graph_parent_cycle') {
+                $dependency_message = sprintf(
+                  'Institution "%s" participates in a parent hierarchy cycle in the storyline dependency graph.',
+                  $institution_name,
+                );
+              }
+              elseif ($dependency_code === 'graph_self_stance') {
+                $dependency_message = sprintf('Institution "%s" cannot hold a stance toward itself.', $institution_name);
+              }
+              elseif (is_array($dependency_finding) && !empty($dependency_finding['path'])) {
+                $dependency_message = sprintf(
+                  'Institution "%s" has a dependency error in the storyline dependency graph: %s at %s%s.',
+                  $institution_name,
+                  $dependency_code,
+                  (string) $dependency_finding['path'],
+                  !empty($dependency_finding['target_id']) ? ' -> ' . (string) $dependency_finding['target_id'] : '',
+                );
+              }
+              else {
+                $dependency_message = (string) ($institution_dependency['check']['detail'] ?? 'Institution dependencies do not resolve.');
+              }
+            }
+            $findings[] = [
+              'severity' => 'error',
+              'code' => $dependency_code,
+              'entity_type' => 'institution',
+              'entity_id' => $institution_id,
+              'message' => $dependency_message,
+            ];
+          }
         }
       }
     }
