@@ -101,7 +101,7 @@ async function main() {
                   ] },
                   rooms: { generation_specs: [{ dungeon_id: 'lantern-watch', room_id: 'watch-ground', narrative: 'Arrival' }] },
                   items: { generation_specs: [
-                    { item_id: 'lantern-key' }, { item_id: 'trail-charm' }, { item_id: 'lantern-key' },
+                    { item_id: 'lantern-key' }, { item_id: 'trail-charm', quantity: '3', room_id: 'watch-ground' }, { item_id: 'lantern-key' },
                   ] },
                 },
                 process_flow: { journal_entries: [{ scene_id: 'arrival', title: 'Arrival' }] },
@@ -135,6 +135,7 @@ async function main() {
           const sites = submitted.payload.objects.dungeons.generation_specs;
           assert.ok(sites.some(site => site.dungeon_id === 'lantern-watch' && site.chapter_id === 'north' && site.purpose === 'watch' && site.entrance_room === 'watch-ground'));
           assert.ok(submitted.payload.objects.rooms.generation_specs.some(room => room.room_id === 'watch-ground' && room.narrative === 'Arrival'));
+          assert.ok(submitted.payload.objects.items.generation_specs.some(item => item.item_id === 'trail-charm' && item.quantity === 3 && item.room_id === 'watch-ground'));
           return route.fulfill({ json: { data: { draft_id: 'fixture', revision: 4, status: 'editing', is_owner: true, payload: submitted.payload } } });
         }
         if (pathname.startsWith('/site/')) {
@@ -277,6 +278,13 @@ async function main() {
       await districts.page.locator('[data-step-tab="6"]').click();
       const worldStep = districts.page.locator('[data-step-panel="6"]');
       assert.equal(await worldStep.getByRole('link', { name: 'World Editor' }).getAttribute('href'), '/world-editor');
+      await districts.page.locator('[data-step-tab="7"]').click();
+      const itemRowValues = await districts.page.locator('[data-collection="item_entries"] .gm-storyline-wizard__row').evaluateAll(rows => rows.map(row => ({
+        item_id: row.querySelector('[data-col-field="item_id"]').value,
+        quantity: row.querySelector('[data-col-field="quantity"]').value,
+        room_id: row.querySelector('[data-col-field="room_id"]').value,
+      })));
+      assert.ok(itemRowValues.some(row => row.item_id === 'trail-charm' && row.quantity === '3' && row.room_id === 'watch-ground'));
       await districts.page.locator('[data-gm-draft-save]').click();
       await districts.page.locator('[data-gm-draft-status]').filter({ hasText: 'Saved draft fixture' }).waitFor();
     } finally { await districts.close(); }

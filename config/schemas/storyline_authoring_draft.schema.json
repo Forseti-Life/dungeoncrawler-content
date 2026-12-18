@@ -1864,6 +1864,21 @@
         },
         "reward": {
           "type": "string"
+        },
+        "quantity": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          ]
+        },
+        "room_id": {
+          "type": "string"
         }
       }
     },

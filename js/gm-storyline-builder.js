@@ -1152,7 +1152,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           actor_entries: ['contact_id', 'actor_id', 'role', 'display_name', 'motivation', 'dialogue', 'knowledge', 'attitude', 'alignment', 'availability', 'chapter_id', 'scene_id', 'location_id'],
           dungeon_entries: ['dungeon_id', 'chapter_id', 'purpose', 'entrance_room'],
           room_entries: ['dungeon_id', 'chapter_id', 'scene_id', 'room_id', 'narrative'],
-          item_entries: ['item_id', 'purpose', 'acquisition', 'chapter_id', 'scene_id', 'quest_id', 'actor_id', 'prerequisite_ids', 'reward'],
+          item_entries: ['item_id', 'purpose', 'acquisition', 'chapter_id', 'scene_id', 'quest_id', 'actor_id', 'prerequisite_ids', 'reward', 'quantity', 'room_id'],
         };
 
         const collectionIdentityFields = {
@@ -3247,7 +3247,24 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             scene_id: room.scene_id || primarySceneId,
             dungeon_id: room.dungeon_id || primaryDungeonId,
           }));
-          const itemDraftRows = listFromCollection('item_entries', collections.item_entries);
+          const itemEntries = entriesFromCollection('item_entries', collections.item_entries);
+          const itemDraftRows = itemEntries.map(({ row, item }) => {
+            const source = rowSource.get(row) || {};
+            const merged = withEdits(source, item);
+            const quantity = String(merged.quantity ?? '').trim();
+            if (quantity === '') {
+              delete merged.quantity;
+            } else if (/^[1-9]\d*$/.test(quantity)) {
+              merged.quantity = Number(quantity);
+            }
+            const room_id = String(merged.room_id ?? '').trim();
+            if (room_id === '') {
+              delete merged.room_id;
+            } else {
+              merged.room_id = room_id;
+            }
+            return merged;
+          });
           const itemIdFor = createIdentifierAllocator(itemDraftRows.map((item) => item.item_id));
           const items = itemDraftRows.map((item, index) => ({
             ...item,

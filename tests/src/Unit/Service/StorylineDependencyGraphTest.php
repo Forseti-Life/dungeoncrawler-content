@@ -249,6 +249,19 @@ class StorylineDependencyGraphTest extends UnitTestCase {
     $this->assertSame(['draft-2'], array_column($service->dependencyGraphsForSubject('district', 'dist-2'), 'draft_id'));
   }
 
+  public function testServiceDraftScopeExcludesOtherStorylines(): void {
+    $first = $this->draft();
+    $second = $this->draft(['storyline_id' => 'story-2']);
+    $second['process_flow']['scenes'][0]['character_ids'] = ['actor-1'];
+    $database = $this->draftDatabase(['draft-1' => $first, 'draft-2' => $second]);
+    $service = $this->buildDraftService($database);
+
+    $all = array_column($service->dependencyGraphsForSubject('actor', 'actor-1'), 'draft_id');
+    sort($all);
+    $this->assertSame(['draft-1', 'draft-2'], $all);
+    $this->assertSame(['draft-2'], array_column($service->dependencyGraphsForSubject('actor', 'actor-1', 'draft-2'), 'draft_id'));
+  }
+
   public function testServiceMatchesFindingsThatTargetSubject(): void {
     $draft = $this->draft();
     $draft['objects']['actors']['generation_specs'][0]['affiliations'][] = ['institution_id' => 'inst-missing', 'standing' => 'member'];

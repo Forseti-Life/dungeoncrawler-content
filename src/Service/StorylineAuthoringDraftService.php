@@ -2725,13 +2725,19 @@ class StorylineAuthoringDraftService {
    * @return array<int, array{draft_id: string, graph: array}>
    *   Current storyline dependency graphs that reference the subject.
    */
-  public function dependencyGraphsForSubject(string $kind, string $id): array {
+  public function dependencyGraphsForSubject(string $kind, string $id, ?string $draft_id = NULL): array {
     if (!in_array($kind, ['actor', 'institution', 'room', 'district'], TRUE) || trim($id) === '') {
+      throw new \InvalidArgumentException('dependency_graph_subject_invalid:' . $kind . ':' . $id);
+    }
+    if ($draft_id !== NULL && trim($draft_id) === '') {
       throw new \InvalidArgumentException('dependency_graph_subject_invalid:' . $kind . ':' . $id);
     }
     $resolver = new StorylineDependencyResolver(new StorylinePublicationStorage($this->database));
     $graphs = [];
     foreach ($this->currentStorylineVersions(TRUE) as ['row' => $row, 'payload' => $payload]) {
+      if ($draft_id !== NULL && (string) $row['draft_id'] !== $draft_id) {
+        continue;
+      }
       $graph = $resolver->dependencyGraph($payload);
       if (!$this->graphReferencesSubject($graph, $kind, $id)) {
         continue;
@@ -5274,7 +5280,16 @@ class StorylineAuthoringDraftService {
           ['canonical_source' => 'library_backed', 'error' => 'storyline_actor_definition_source_invalid:' . $actor_id],
         );
       }
-      $recorded = $this->definitions->describeRecordedStorylineActorDefinition($actor_id, $snapshot_hash);
+      try {
+        $recorded = $this->definitions->describeRecordedStorylineActorDefinition($actor_id, $snapshot_hash);
+      }
+      catch (\Throwable $exception) {
+        if (!str_contains($exception->getMessage(), 'history_missing')) {
+          throw $exception;
+        }
+        $this->definitions->recordCurrentStorylineActorDefinition($actor_id, $snapshot_hash);
+        $recorded = $this->definitions->describeRecordedStorylineActorDefinition($actor_id, $snapshot_hash);
+      }
       if ((string) ($recorded['snapshot_hash'] ?? '') !== $snapshot_hash
         || ($recorded['snapshot'] ?? NULL) !== ($candidate['snapshot'] ?? NULL)) {
         return $fail(
@@ -6029,6 +6044,7 @@ class StorylineAuthoringDraftService {
    */
   private function draftHierarchyStatus(array $draft, array $pending_item_ids = []): array {
     $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $draft_id = trim((string) ($draft['draft_id'] ?? ''));
     $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
     $findings = [];
     $groups = [];
@@ -6181,7 +6197,7 @@ class StorylineAuthoringDraftService {
         $actor_dependency = DependencyCheckProjection::evaluate(
           'actor',
           $actor_id,
-          $this->dependencyGraphsForSubject('actor', $actor_id),
+          $this->dependencyGraphsForSubject('actor', $actor_id, $draft_id === '' ? NULL : $draft_id),
           $actor_context,
           [
             'route' => 'draft_operation',
@@ -6542,7 +6558,7 @@ class StorylineAuthoringDraftService {
           $institution_dependency = NULL;
           $institution_dependency_context = [];
           if ($institution_id !== '') {
-            $institution_graphs = $this->dependencyGraphsForSubject('institution', $institution_id);
+            $institution_graphs = $this->dependencyGraphsForSubject('institution', $institution_id, $draft_id === '' ? NULL : $draft_id);
             $institution_dependency_context = $institution_context_by_id[$institution_id] ?? [];
             $relay_cycles = [];
             foreach ($institution_graphs as $graph_entry) {
@@ -10194,13 +10210,15 @@ class StorylineAuthoringDraftService {
           'notes' => trim((string) ($item['acquisition'] ?? '')),
           'chapter_id' => trim((string) ($item['chapter_id'] ?? '')),
           'scene_id' => trim((string) ($item['scene_id'] ?? '')),
-          'link_data' => [
+          'link_data' => array_filter([
             'quest_id' => $this->scopedQuestReference($quest_id_map, (string) ($item['quest_id'] ?? '')),
             'actor_id' => trim((string) ($item['actor_id'] ?? '')),
             'prerequisite_ids' => $this->normalizeCsvReferences($item['prerequisite_ids'] ?? []),
             'reward' => trim((string) ($item['reward'] ?? '')),
             'purpose' => $purpose,
-          ],
+            'quantity' => $this->placementCount($item['quantity'] ?? NULL),
+            'room_id' => trim((string) ($item['room_id'] ?? '')) !== '' ? trim((string) ($item['room_id'] ?? '')) : NULL,
+          ], static fn($value): bool => $value !== NULL),
           'source_scope' => 'asset_reference',
         ];
       }
@@ -11041,6 +11059,14 @@ class StorylineAuthoringDraftService {
         'prerequisite_ids' => implode(', ', array_values(array_filter((array) ($reference['link_data']['prerequisite_ids'] ?? []), 'is_string'))),
         'reward' => (string) ($reference['link_data']['reward'] ?? ''),
       ];
+      $quantity = $this->placementCount($reference['link_data']['quantity'] ?? NULL);
+      if ($quantity !== NULL && $quantity > 0) {
+        $items[array_key_last($items)]['quantity'] = $quantity;
+      }
+      $room_id = trim((string) ($reference['link_data']['room_id'] ?? ''));
+      if ($room_id !== '') {
+        $items[array_key_last($items)]['room_id'] = $room_id;
+      }
     }
 
     $metadata = is_array($template_data['metadata'] ?? NULL) ? $template_data['metadata'] : [];
@@ -12109,6 +12135,20 @@ class StorylineAuthoringDraftService {
       $reference['link_data']['prerequisite_ids'] = $this->normalizeCsvReferences($row['prerequisite_ids'] ?? []);
       $reference['link_data']['reward'] = trim((string) ($row['reward'] ?? ''));
       $reference['link_data']['purpose'] = $purpose;
+      $quantity = $this->placementCount($row['quantity'] ?? NULL);
+      if ($quantity !== NULL && $quantity > 0) {
+        $reference['link_data']['quantity'] = $quantity;
+      }
+      else {
+        unset($reference['link_data']['quantity']);
+      }
+      $room_id = trim((string) ($row['room_id'] ?? ''));
+      if ($room_id !== '') {
+        $reference['link_data']['room_id'] = $room_id;
+      }
+      else {
+        unset($reference['link_data']['room_id']);
+      }
       $asset_refs[] = $reference;
     }
     $template['asset_references'] = $asset_refs;

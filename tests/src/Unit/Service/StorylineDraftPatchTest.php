@@ -1640,6 +1640,119 @@ class StorylineDraftPatchTest extends UnitTestCase {
   }
 
   /**
+   * Item quantity and room fields survive canonical template round trips.
+   */
+  public function testItemQuantityAndRoomRoundTripThroughCanonicalTemplate(): void {
+    [$service, $draft] = $this->fixture(static function (array $draft): array {
+      $draft['payload']['objects']['items']['generation_specs'] = [
+        ['item_id' => 'item-rock', 'purpose' => 'Quest item', 'quantity' => 7, 'room_id' => 'hall'],
+        ['item_id' => 'item-charm', 'purpose' => 'Trinket', 'quantity' => '2', 'room_id' => ''],
+      ];
+      return $draft;
+    });
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('resolveAuthoredRoomDungeonBindings')->willReturn(['rooms' => []]);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))->setValue($service, $manager);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'actorMirror'))->setValue($service, $this->createMock(ActorDefinitionMirror::class));
+    $build = new \ReflectionMethod($service, 'buildTemplateDefinitionFromDraftPayload');
+    $definition = $build->invoke($service, $draft['payload']);
+    $refs = array_values(array_filter(
+      (array) ($definition['asset_references'] ?? []),
+      static fn(array $reference): bool => ($reference['asset_type'] ?? '') === 'item',
+    ));
+    $this->assertCount(2, $refs);
+    $this->assertSame(7, $refs[0]['link_data']['quantity']);
+    $this->assertSame('hall', $refs[0]['link_data']['room_id']);
+    $this->assertSame(2, $refs[1]['link_data']['quantity']);
+    $this->assertArrayNotHasKey('room_id', $refs[1]['link_data']);
+
+    $hydrate = new \ReflectionMethod($service, 'hydrateDraftRowsFromCanonicalTemplate');
+    $reopened = $hydrate->invoke($service, $draft['payload'], $definition);
+    $items = $reopened['objects']['items']['generation_specs'];
+    $this->assertSame(7, $items[0]['quantity']);
+    $this->assertSame('hall', $items[0]['room_id']);
+    $this->assertSame(2, $items[1]['quantity']);
+    $this->assertArrayNotHasKey('room_id', $items[1]);
+  }
+
+  /**
+   * Canonical item edits keep quantity and room bindings in link_data.
+   */
+  public function testCanonicalItemEditsSetAndClearQuantityAndRoom(): void {
+    [$service] = $this->fixture();
+    $method = new \ReflectionMethod($service, 'applyCanonicalTemplateObjectEdits');
+    $row = ['item_id' => 'item-rock', 'purpose' => 'Quest item', 'quantity' => 5, 'room_id' => 'hall'];
+    $payload = ['objects' => ['items' => ['generation_specs' => [$row]]]];
+    $template = ['asset_references' => [[
+      'asset_type' => 'item',
+      'asset_id' => 'item-rock',
+      'link_data' => ['quantity' => 9, 'room_id' => 'old-room'],
+    ]]];
+    $result = $method->invoke($service, $payload, $template);
+    $reference = $result['asset_references'][0];
+    $this->assertSame(5, $reference['link_data']['quantity']);
+    $this->assertSame('hall', $reference['link_data']['room_id']);
+
+    $payload['objects']['items']['generation_specs'][0] = ['item_id' => 'item-rock', 'purpose' => 'Quest item'];
+    $result = $method->invoke($service, $payload, $result);
+    $reference = $result['asset_references'][0];
+    $this->assertArrayNotHasKey('quantity', $reference['link_data']);
+    $this->assertArrayNotHasKey('room_id', $reference['link_data']);
+  }
+
+  /**
+   * The draft schema accepts quantity and room bindings for item rows.
+   */
+  public function testItemSchemaAcceptsQuantityAndRoomId(): void {
+    $schema = json_decode(file_get_contents(__DIR__ . '/../../../../config/schemas/storyline_authoring_draft.schema.json'), TRUE);
+    $validator = new \Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator();
+    $base = ['item_id' => 'item-rock', 'purpose' => 'Quest item'];
+    $payload = static fn(array $items): array => [
+      'schema_version' => 'journal-model-v1',
+      'storyline_id' => 'storyline-one',
+      'title' => 'Title',
+      'description' => 'Description',
+      'premise' => 'Premise',
+      'process_flow' => [
+        'tasks' => [],
+        'objectives' => [],
+        'conflicts' => [],
+        'narrative_architecture' => [
+          'beats' => [
+            'inciting_incident' => ['disruption' => 'Disruption', 'stakes' => 'Stakes'],
+            'threshold_of_no_return' => ['crossing' => 'Crossing', 'point_of_no_return' => 'Point'],
+            'progressive_complications' => ['road_of_trials' => 'Trials', 'midpoint_shift' => 'Shift'],
+            'crisis' => ['dark_night' => 'Night', 'psychological_pivot' => 'Pivot'],
+            'climax' => ['central_confrontation' => 'Confrontation', 'premise_resolution' => 'Resolution'],
+            'denouement' => ['new_equilibrium' => 'Equilibrium', 'internal_shift' => 'Shift'],
+          ],
+          'adventure_requirements' => [
+            'physical_quest' => 'Quest',
+            'antagonistic_force' => 'Force',
+            'mentor_guide' => 'Guide',
+            'boon_macguffin' => 'Boon',
+          ],
+        ],
+      ],
+      'objects' => [
+        'actors' => ['generation_specs' => [], 'validation_criteria' => []],
+        'dungeons' => ['generation_specs' => []],
+        'rooms' => ['generation_specs' => [], 'validation_criteria' => []],
+        'items' => ['generation_specs' => $items, 'validation_criteria' => []],
+      ],
+      'orchestration' => ['generation' => [], 'validation' => []],
+    ];
+
+    $this->assertSame([], $validator->validate($schema, $payload([$base + ['quantity' => 7, 'room_id' => 'hall']])));
+    $this->assertSame([], $validator->validate($schema, $payload([$base + ['quantity' => '12']])));
+    foreach ([0, -1, 1.5, '0', '-2', 'two'] as $invalid) {
+      $this->assertNotEmpty($validator->validate($schema, $payload([$base + ['quantity' => $invalid]])), 'Rejected quantity ' . json_encode($invalid));
+    }
+    $this->assertNotEmpty($validator->validate($schema, $payload([$base + ['room_id' => 7]])));
+    $this->assertNotEmpty($validator->validate($schema, $payload([$base + ['unexpected' => 'value']])));
+  }
+
+  /**
    * Empty maps are omitted and unsupported structured values are rejected.
    */
   public function testStorylineActorAttributeValueShapes(): void {
@@ -5432,6 +5545,55 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('fail', $checks['canon:actor:actor-first']['state']);
     $this->assertStringContainsString('version', $checks['canon:actor:actor-first']['detail']);
     $this->assertFalse($status['valid']);
+  }
+
+  /**
+   * Missing recorded actor definition history is recorded and re-read automatically.
+   */
+  public function testActorCanonicalCheckRecordsMissingDefinitionHistory(): void {
+    [$service] = $this->fixture();
+    $hash = str_repeat('a', 64);
+    $snapshot = ['actor' => ['actor_id' => 'actor-first']];
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->willReturn(FALSE);
+    $definitions->method('currentVersion')->with('actor', 'actor-first')->willReturn('1.0.0');
+    $definitions->method('definitionLifecycle')->with('actor', 'actor-first')->willReturn([
+      'status' => 'active',
+      'definition_version' => '1.0.0',
+    ]);
+    $definitions->method('describeStorylineActorDefinition')->with('actor-first')->willReturn([
+      'snapshot' => $snapshot,
+      'snapshot_hash' => $hash,
+    ]);
+    $reads = 0;
+    $definitions->method('describeRecordedStorylineActorDefinition')->with('actor-first', $hash)
+      ->willReturnCallback(function () use (&$reads, $snapshot, $hash): array {
+        if ($reads++ === 0) {
+          throw new \RuntimeException('storyline_actor_definition_history_missing:actor-first:' . $hash);
+        }
+        return ['snapshot' => $snapshot, 'snapshot_hash' => $hash];
+      });
+    $definitions->expects($this->once())
+      ->method('recordCurrentStorylineActorDefinition')
+      ->with('actor-first', $hash)
+      ->willReturn(['snapshot' => $snapshot, 'snapshot_hash' => $hash]);
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->method('libraryRow')->with('actor-first')->willReturn(['id' => 42, 'version' => 1]);
+    $mirror->method('definitionRecords')->with('actor-first')->willReturn([[
+      'actor_id' => 'actor-first',
+      'version' => '1.0.0',
+    ]]);
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, NULL, [
+      'actor_id' => 'actor-first',
+      'contact_id' => 'contact-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+    ]);
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame(2, $reads);
+    $this->assertSame('pass', $checks['canon:actor:actor-first']['state']);
   }
 
   /**

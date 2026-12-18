@@ -1598,6 +1598,8 @@ HTML;
               <input type="text" class="form-text" placeholder="Actor ID" data-col-field="actor_id">
               <input type="text" class="form-text" placeholder="Prerequisite item IDs" data-col-field="prerequisite_ids">
               <input type="text" class="form-text" placeholder="Reward use" data-col-field="reward">
+              <input type="number" min="1" step="1" class="form-number" placeholder="Quantity" aria-label="Item quantity" data-col-field="quantity">
+              <input type="text" class="form-text" placeholder="Room ID" aria-label="Item room ID" data-col-field="room_id">
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>
