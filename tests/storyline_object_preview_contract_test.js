@@ -60,7 +60,7 @@ assert(
 );
 assert(
   /function loadObjectImagePreview\(key\)/.test(builder)
-    && builder.includes('loadObjectImagePreview(`item:${objectId}`)')
+    && builder.includes('loadObjectImagePreview(key)')
     && builder.includes('objectImagePreviewPromises'),
   'object previews share one cached image loader across compact rows and editor item badges',
 );
