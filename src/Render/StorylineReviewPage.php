@@ -6,6 +6,7 @@ namespace Drupal\dungeoncrawler_content\Render;
 
 use Drupal\Core\Render\Markup;
 use Drupal\Core\Url;
+use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 
 /**
  * Puts a page about one storyline draft inside the shared editor page.
@@ -44,7 +45,7 @@ final class StorylineReviewPage {
       'gm_markup' => $gm_markup,
       'status_markup' => $status_markup,
       'scene_pages' => array_values(array_map(
-        static fn(array $scene): string => trim((string) ($scene['title'] ?? '')) ?: (string) ($scene['scene_id'] ?? ''),
+        static fn(array $scene): string => trim((string) ($scene['title'] ?? '')) ?: StorylineManagerService::humanizeIdentifier((string) ($scene['scene_id'] ?? '')),
         array_filter((array) $scene_rows, 'is_array'),
       )),
       'builder_url' => Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], $query)->toString(),

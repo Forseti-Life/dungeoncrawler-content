@@ -23,9 +23,9 @@ class QuestGoalBridgeParityTest extends UnitTestCase {
     return (new \ReflectionClass(StorylineAuthoringDraftService::class))->newInstanceWithoutConstructor();
   }
 
-  private function bridge(array $tasks, array $branch_choices = [], array $objectives = []): array {
+  private function bridge(array $tasks, array $branch_choices = [], array $objectives = [], string $storyline_id = 'parity-story'): array {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'buildQuestlineFromTaskRows');
-    return $method->invoke($this->service(), 'parity-story', $tasks, $branch_choices, $objectives);
+    return $method->invoke($this->service(), $storyline_id, $tasks, $branch_choices, $objectives);
   }
 
   private function findings(array $payload): array {
@@ -39,6 +39,37 @@ class QuestGoalBridgeParityTest extends UnitTestCase {
       ['objective_id' => 'o2'],
       ['objective_id' => 'o3'],
     ]]];
+  }
+
+  public function testQuestNodesCarryHumanReadableNamesInsteadOfMachineIds(): void {
+    $storyline_id = '12345678-1234-1234-1234-1234567890ab';
+    $tasks = [
+      ['task_id' => 'named', 'name' => 'Pick up rock', 'chapter_id' => 'c', 'scene_id' => 's', 'goal' => ['text' => 'Ignored goal']],
+      ['task_id' => 'goal', 'chapter_id' => 'c', 'scene_id' => 's', 'goal' => ['text' => 'Find the lantern']],
+      [
+        'task_id' => 'approach',
+        'chapter_id' => 'c',
+        'scene_id' => 's',
+        'approaches' => [['approach_id' => 'talk', 'label' => 'Negotiate with the guard']],
+      ],
+      ['task_id' => 'rock-1', 'chapter_id' => 'c', 'scene_id' => 's'],
+    ];
+
+    $questline = $this->bridge($tasks, [], [], $storyline_id);
+    $nodes = array_column($questline['quest_nodes'], NULL, 'quest_id');
+
+    $expected = [
+      'named' => 'Pick up rock',
+      'goal' => 'Find the lantern',
+      'approach' => 'Negotiate with the guard',
+      'rock-1' => 'Rock 1',
+    ];
+    foreach ($expected as $raw_task_id => $name) {
+      $quest_id = StorylineQuestRecordBuilder::scopedQuestId($storyline_id, $raw_task_id);
+      $this->assertArrayHasKey($quest_id, $nodes);
+      $this->assertSame($name, $nodes[$quest_id]['name']);
+      $this->assertNotSame($quest_id, $nodes[$quest_id]['name']);
+    }
   }
 
   public function testLinkedApproachAndDecisionChoiceProjectAsOneChoice(): void {

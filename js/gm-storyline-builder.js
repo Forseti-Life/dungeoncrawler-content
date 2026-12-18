@@ -287,6 +287,35 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
     return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : '';
   }
 
+  function humanizeOutlineId(value, fallback = '') {
+    const raw = String(value || '').trim();
+    if (!raw) return fallback;
+    const machinePrefixes = new Set(['storyline', 'draft', 'quest', 'task', 'objective', 'approach', 'way', 'choice', 'decision', 'scene', 'chapter', 'room', 'item']);
+    const tokens = raw
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ' ')
+      .split(/[-_\s]+/)
+      .filter(Boolean);
+    const isMachineSuffix = (token) => /^[0-9a-f]{4,}$/i.test(token)
+      && (/[a-f]/i.test(token) || token.length >= 6);
+    if (tokens.length && isMachineSuffix(tokens[tokens.length - 1])) {
+      tokens.pop();
+    }
+    while (tokens.length > 1 && machinePrefixes.has(tokens[0].toLowerCase()) && !/^\d+$/.test(tokens[1])) {
+      tokens.shift();
+    }
+    const clean = tokens.join(' ');
+    if (!clean) return fallback;
+    return clean.charAt(0).toUpperCase() + clean.slice(1);
+  }
+
+  function humanizeOutlineLabel(value, fallback = '') {
+    const humanized = humanizeOutlineId(value, '');
+    if (!humanized || /^\d+$/.test(humanized) || /^(?=.*\d)[0-9a-f]{6,}$/i.test(humanized)) {
+      return fallback;
+    }
+    return humanized;
+  }
+
   function validationCheckIsImage(check) {
     const type = String(check?.check_type || check?.type || '').toLowerCase();
     const checkId = String(check?.check_id || check?.id || '');
@@ -1760,9 +1789,13 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           item_entries: { label: 'Item', name: ['item_id'], category: 'purpose' },
         };
 
-        function collectionHeadlineValue(row, fields, separator = ' · ') {
+        function collectionHeadlineValue(row, fields, separator = ' · ', humanizeIds = true) {
           const values = fields
-            .map((field) => row.querySelector(`[data-col-field="${field}"]`)?.value.trim() || '')
+            .map((field) => {
+              const raw = row.querySelector(`[data-col-field="${field}"]`)?.value.trim() || '';
+              if (!raw) return '';
+              return humanizeIds && field.endsWith('_id') ? humanizeOutlineLabel(raw, '') : raw;
+            })
             .filter(Boolean);
           return values.length > 1 && separator === ' · '
             ? values[0]
@@ -1795,18 +1828,19 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           }
           const siblings = Array.from(row.parentElement?.children || []);
           const fallback = `${contract.label} ${Math.max(1, siblings.indexOf(row) + 1)}`;
+          const rawId = collectionHeadlineValue(row, contract.name, contract.separator, false);
           const id = collectionHeadlineValue(row, contract.name, contract.separator);
           const kind = collection === 'dungeon_entries'
             ? 'dungeon'
             : (collection === 'room_entries' ? 'room' : '');
-          const name = kind && Object.hasOwn(objectLabels[kind] || {}, id)
-            ? String(objectLabels[kind][id] || '').trim()
+          const name = kind && Object.hasOwn(objectLabels[kind] || {}, rawId)
+            ? String(objectLabels[kind][rawId] || '').trim()
             : id;
           const bindingContext = collection === 'room_entries'
             ? [
               collectionCategoryValue(row, 'chapter_id'),
               collectionCategoryValue(row, 'scene_id'),
-            ].filter(Boolean).join(' · ')
+            ].filter(Boolean).map((value) => humanizeOutlineLabel(value, '')).filter(Boolean).join(' · ')
             : '';
           const category = collectionCategoryValue(row, contract.category);
           headline.querySelector('.gm-storyline-wizard__row-category').textContent = category
@@ -5873,11 +5907,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         const openSceneAnnotations = new Set();
 
         const managerChapterLabel = (chapterRow, index) => rowValue(chapterRow, 'title')
-          || rowValue(chapterRow, 'chapter_id')
-          || `Chapter ${index + 1}`;
+          || humanizeOutlineLabel(rowValue(chapterRow, 'chapter_id'), `Chapter ${index + 1}`);
         const managerSceneLabel = (sceneRow, index) => rowValue(sceneRow, 'title')
-          || rowValue(sceneRow, 'scene_id')
-          || `Scene ${index + 1}`;
+          || humanizeOutlineLabel(rowValue(sceneRow, 'scene_id'), `Scene ${index + 1}`);
         const chapterRowsOf = () => outlineRows('chapters');
         const sceneRowsOf = () => outlineRows('scenes');
         const managerButton = (text, action, attrs = {}, className = 'btn btn-secondary btn-sm') => {
@@ -6181,7 +6213,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           );
           card.append(header);
 
-          const sceneTextInput = (key, label, focusKey, placeholder = '') => {
+          const sceneTextInput = (key, label, focusKey, placeholder = '', help = '') => {
             const field = outlineEl('label', 'gm-storyline-wizard__card-field');
             field.append(outlineEl('span', '', label));
             const input = document.createElement('input');
@@ -6193,6 +6225,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             input.setAttribute('data-scene-index', String(sceneIndex));
             input.setAttribute('data-manager-focus', focusKey);
             field.append(input);
+            if (help) field.append(outlineEl('small', 'gm-storyline-wizard__outline-meta', help));
             return field;
           };
 
@@ -6235,6 +6268,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               if (otherId && otherId !== sceneId) {
                 const option = document.createElement('option');
                 option.value = otherId;
+                option.label = humanizeOutlineLabel(otherId, otherId);
                 datalist.append(option);
               }
             });
@@ -6260,8 +6294,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             sceneTextInput('central_conflict', 'Central conflict', `scene:${sceneIndex}:central_conflict`),
             sceneTextInput('dramatic_function', 'Dramatic function', `scene:${sceneIndex}:dramatic_function`),
             sceneTextInput('themes', 'Themes (comma separated)', `scene:${sceneIndex}:themes`),
-            sceneTextInput('character_ids', 'Actor IDs (comma separated)', `scene:${sceneIndex}:character_ids`),
-            sceneTextInput('foreshadows_scene_id', 'Foreshadows scene ID', `scene:${sceneIndex}:foreshadows_scene_id`),
+            sceneTextInput('character_ids', 'Actors in this scene (comma-separated actor IDs)', `scene:${sceneIndex}:character_ids`, 'actor-id-1, actor-id-2', 'Saved as actor IDs so the scene stays linked to each actor.'),
+            sceneTextInput('foreshadows_scene_id', 'Foreshadows scene (scene ID)', `scene:${sceneIndex}:foreshadows_scene_id`, 'scene-id', 'Optional: ID of the scene this one foreshadows.'),
           );
           annotations.append(annotationFields);
           card.append(annotations);
@@ -6275,7 +6309,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               const taskId = rowValue(taskRow, 'task_id');
               const goal = rowValue(taskRow, 'goal_text');
               const link = outlineButton(
-                `${taskId || '(unnamed task)'}${goal ? ` — ${goal}` : ''}`,
+                goal || humanizeOutlineLabel(taskId, '(unnamed task)'),
                 () => openQuestCard(taskId),
                 'btn btn-secondary btn-sm',
               );
@@ -6526,6 +6560,49 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           });
           const effectCount = (choiceId) => ['branch_actor_effect_entries', 'branch_environment_effect_entries', 'branch_storyline_effect_entries']
             .reduce((total, collection) => total + outlineRows(collection).filter((row) => choiceId !== '' && rowValue(row, 'choice_id') === choiceId).length, 0);
+          const chapterRows = outlineRows('chapters');
+          const sceneRows = outlineRows('scenes');
+          const rowMatching = (rows, key, value) => (value ? rows.find((row) => rowValue(row, key) === value) : null);
+          const questLabelFor = (questRow) => {
+            const taskId = rowValue(questRow, 'task_id');
+            const goal = rowValue(questRow, 'goal_text');
+            if (goal) return goal;
+            const approach = approachRows.find((row) => rowValue(row, 'task_id') === taskId && (rowValue(row, 'label') || rowValue(row, 'outcome_label')));
+            if (approach) return rowValue(approach, 'label') || rowValue(approach, 'outcome_label');
+            if (!taskId) return '(new quest: give it an ID)';
+            return humanizeOutlineId(taskId, 'Quest');
+          };
+          const taskLabelFor = (taskId) => {
+            if (!taskId) return '';
+            const row = rowMatching(questRows, 'task_id', taskId);
+            return row ? questLabelFor(row) : humanizeOutlineId(taskId, 'Quest');
+          };
+          const choiceLabelFor = (choiceRow) => rowValue(choiceRow, 'label')
+            || humanizeOutlineId(rowValue(choiceRow, 'choice_id'), 'Unnamed choice');
+          const choiceLabelForId = (choiceId) => {
+            const row = rowMatching(choiceRows, 'choice_id', choiceId);
+            return row ? choiceLabelFor(row) : humanizeOutlineId(choiceId, 'Unknown choice');
+          };
+          const approachLabelForId = (approachId) => {
+            const row = rowMatching(approachRows, 'approach_id', approachId);
+            const label = row ? (rowValue(row, 'label') || rowValue(row, 'outcome_label')) : '';
+            return label || humanizeOutlineId(approachId, 'Unknown way');
+          };
+          const objectiveLabelFor = (objectiveRow) => rowValue(objectiveRow, 'description')
+            || humanizeOutlineId(rowValue(objectiveRow, 'objective_id'), 'Unnamed objective');
+          const objectiveLabelForId = (objectiveId) => {
+            const row = rowMatching(objectiveRows, 'objective_id', objectiveId);
+            return row ? objectiveLabelFor(row) : humanizeOutlineId(objectiveId, 'Unknown objective');
+          };
+          const sceneLabelFor = (sceneRow) => rowValue(sceneRow, 'title')
+            || humanizeOutlineId(rowValue(sceneRow, 'scene_id'), 'Unnamed scene');
+          const sceneLabelForId = (sceneId) => {
+            const row = rowMatching(sceneRows, 'scene_id', sceneId);
+            return row ? sceneLabelFor(row) : humanizeOutlineId(sceneId, 'Unknown scene');
+          };
+          const chapterLabelFor = (chapterRow, fallbackIndex) => rowValue(chapterRow, 'title')
+            || humanizeOutlineId(rowValue(chapterRow, 'chapter_id'))
+            || `Chapter ${fallbackIndex + 1}`;
           questOutlineEl.replaceChildren();
 
           questRows.forEach((questRow, questIndex) => {
@@ -6552,11 +6629,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             if (questId) {
               const questPreview = document.createElement('span');
               questPreview.className = 'gm-storyline-wizard__compact-object-preview gm-storyline-wizard__outline-object-preview';
-              mountObjectPreview(questPreview, 'task', questId, objectValidationRow('task', questId), questId);
+              mountObjectPreview(questPreview, 'task', questId, objectValidationRow('task', questId), questLabelFor(questRow));
               questHeaderNodes.push(questPreview);
             }
             questHeaderNodes.push(
-              outlineEl('strong', '', questId || '(new quest: give it an ID)'),
+              outlineEl('strong', '', questLabelFor(questRow)),
               validation,
               outlineButton('Open quest editor', () => showRow(questRow)),
               outlineButton('Unlink', () => {
@@ -6577,7 +6654,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               objectiveList.className = 'gm-storyline-wizard__outline-objectives';
               attachedObjectives.forEach((objectiveRow) => {
                 const objectiveId = rowValue(objectiveRow, 'objective_id');
-                const objectiveLabel = rowValue(objectiveRow, 'description') || objectiveId || '(unnamed objective)';
+                const objectiveLabel = objectiveLabelFor(objectiveRow);
                 const line = document.createElement('div');
                 line.className = 'gm-storyline-wizard__outline-objective';
                 line.dataset.objectiveCard = objectiveId;
@@ -6617,8 +6694,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             if (!questId) {
               questFields.append(boundField('Quest ID', questRow, 'task_id', `q${questIndex}:task_id`, { placeholder: 'clear-the-mill' }));
             }
-            const chapterRowsForScene = outlineRows('chapters');
-            const sceneRowsForScene = outlineRows('scenes');
+            const chapterRowsForScene = chapterRows;
+            const sceneRowsForScene = sceneRows;
             const sceneField = outlineEl('label', 'gm-storyline-wizard__card-field gm-storyline-wizard__card-field--wide');
             sceneField.append(outlineEl('span', '', 'Scene (grouped by chapter)'));
             const sceneSelect = document.createElement('select');
@@ -6626,9 +6703,6 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             sceneSelect.setAttribute('data-task-scene-select', '');
             sceneSelect.dataset.outlineFocus = `q${questIndex}:scene_id`;
             sceneSelect.append(new Option('No scene', ''));
-            const chapterLabelFor = (chapterRow, fallbackIndex) => rowValue(chapterRow, 'title')
-              || rowValue(chapterRow, 'chapter_id')
-              || `Chapter ${fallbackIndex + 1}`;
             chapterRowsForScene.forEach((chapterRow, chapterIdx) => {
               const chapterId = rowValue(chapterRow, 'chapter_id');
               const group = document.createElement('optgroup');
@@ -6636,7 +6710,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               sceneRowsForScene.forEach((sceneRow) => {
                 if (rowValue(sceneRow, 'chapter_id') !== chapterId) return;
                 const value = rowValue(sceneRow, 'scene_id');
-                const label = rowValue(sceneRow, 'title') || value || '(unnamed scene)';
+                const label = sceneLabelFor(sceneRow);
                 group.append(new Option(label, value));
               });
               if (group.children.length) sceneSelect.append(group);
@@ -6648,13 +6722,13 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               group.label = 'Unassigned scenes';
               ungroupedScenes.forEach((sceneRow) => {
                 const value = rowValue(sceneRow, 'scene_id');
-                group.append(new Option(rowValue(sceneRow, 'title') || value || '(unnamed scene)', value));
+                group.append(new Option(sceneLabelFor(sceneRow), value));
               });
               sceneSelect.append(group);
             }
             const currentSceneId = rowValue(questRow, 'scene_id');
             if (currentSceneId && !sceneRowsForScene.some((row) => rowValue(row, 'scene_id') === currentSceneId)) {
-              sceneSelect.append(new Option(`${currentSceneId} (missing scene)`, currentSceneId));
+              sceneSelect.append(new Option(`${sceneLabelForId(currentSceneId)} (missing scene)`, currentSceneId));
             }
             sceneSelect.value = currentSceneId;
             sceneSelect.addEventListener('change', () => {
@@ -6769,9 +6843,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               const anytime = choiceRows.filter((row) => rowValue(row, 'source_task_id') === '' && choiceTarget(row) === questId);
               const flow = outlineEl('div', 'gm-storyline-wizard__card-fields');
               flow.append(outlineEl('p', 'gm-storyline-wizard__outline-meta', [
-                questIndex === 0 ? 'Starts the story.' : (before.length ? `Comes after: ${before.join(', ')}.` : (anytime.length ? '' : 'Nothing leads here.')),
-                anytime.length ? `Opened at any time by: ${anytime.map((row) => rowValue(row, 'label') || rowValue(row, 'choice_id')).join(', ')}.` : '',
-                next.ids.length ? `Leads to: ${next.ids.join(', ')} (${next.how}).` : (next.how === 'by its choices' ? 'Its choices end the storyline.' : 'Leads nowhere further: finishing it ends the story.'),
+                questIndex === 0 ? 'Starts the story.' : (before.length ? `Comes after: ${before.map(taskLabelFor).join(', ')}.` : (anytime.length ? '' : 'Nothing leads here.')),
+                anytime.length ? `Opened at any time by: ${anytime.map(choiceLabelFor).join(', ')}.` : '',
+                next.ids.length ? `Leads to: ${next.ids.map(taskLabelFor).join(', ')} (${next.how}).` : (next.how === 'by its choices' ? 'Its choices end the storyline.' : 'Leads nowhere further: finishing it ends the story.'),
               ].filter(Boolean).join(' ')));
               if (!ownChoices.length && !own.length) {
                 flow.append(boundField('Leads to', questRow, 'unlocks_to', `q${questIndex}:unlocks_to`, {
@@ -6792,7 +6866,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               return !approachId || !ways.some((wayRow) => rowValue(wayRow, 'approach_id') === approachId);
             });
             const leadsToChoices = [
-              ...questIds.filter((id) => id !== questId).map((id) => [id, `Leads to ${id}`]),
+              ...questIds.filter((id) => id !== questId).map((id) => [id, `Leads to ${taskLabelFor(id)}`]),
               ['', 'Ends the storyline'],
             ];
             const problems = [];
@@ -6804,14 +6878,14 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
 
             ways.forEach((wayRow) => {
               const wayId = rowValue(wayRow, 'approach_id');
-              const name = rowValue(wayRow, 'label') || wayId || 'A way';
+              const name = rowValue(wayRow, 'label') || humanizeOutlineId(wayId) || 'A way';
               const linkedChoiceId = rowValue(wayRow, 'decision_choice_id');
               if (linkedChoiceId) {
                 const linkedChoice = choiceRows.find((row) => rowValue(row, 'choice_id') === linkedChoiceId);
                 if (!linkedChoice) {
-                  problems.push(`“${name}” links to decision choice “${linkedChoiceId}”, which does not exist.`);
+                  problems.push(`“${name}” links to decision choice “${choiceLabelForId(linkedChoiceId)}”, which does not exist.`);
                 } else if (rowValue(linkedChoice, 'approach_id') !== wayId) {
-                  problems.push(`“${name}” links to decision choice “${linkedChoiceId}”, but that choice does not point back at this way.`);
+                  problems.push(`“${name}” links to decision choice “${choiceLabelForId(linkedChoiceId)}”, but that choice does not point back at this way.`);
                 }
               }
               if (!rowValue(wayRow, 'label')) problems.push('A way has no text for players.');
@@ -6827,7 +6901,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               if (!rowValue(wayRow, 'outcome_label')) problems.push(`“${name}” has no outcome text for players.`);
               splitIds(rowValue(wayRow, 'objective_ids')).forEach((objectiveId) => {
                 if (!questObjectiveSet.has(objectiveId)) {
-                  problems.push(`“${name}” names objective “${objectiveId}”, which is not an objective of this quest.`);
+                  problems.push(`“${name}” names objective “${objectiveLabelForId(objectiveId)}”, which is not an objective of this quest.`);
                 }
               });
             });
@@ -6836,9 +6910,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               if (!approachId) return;
               const linkedWay = ways.find((row) => rowValue(row, 'approach_id') === approachId);
               if (!linkedWay) {
-                problems.push(`A decision choice points at way “${approachId}”, which this quest does not have.`);
+                problems.push(`A decision choice points at way “${approachLabelForId(approachId)}”, which this quest does not have.`);
               } else if (rowValue(linkedWay, 'decision_choice_id') !== rowValue(choiceRow, 'choice_id')) {
-                problems.push(`A decision choice points at way “${approachId}”, but that way does not point back at the choice.`);
+                problems.push(`A decision choice points at way “${approachLabelForId(approachId)}”, but that way does not point back at the choice.`);
               }
             });
             if (goalText && !ways.length) {
@@ -6857,9 +6931,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               questObjectiveIds.forEach((objectiveId) => {
                 const count = objectiveClaimCount.get(objectiveId) || 0;
                 if (count === 0) {
-                  problems.push(`Objective “${objectiveId}” is not named by any way of this quest.`);
+                  problems.push(`Objective “${objectiveLabelForId(objectiveId)}” is not named by any way of this quest.`);
                 } else if (count > 1) {
-                  problems.push(`Objective “${objectiveId}” is named by more than one way; each objective belongs to one way.`);
+                  problems.push(`Objective “${objectiveLabelForId(objectiveId)}” is named by more than one way; each objective belongs to one way.`);
                 }
               });
             }
@@ -6948,8 +7022,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               orphanApproaches.forEach((wayRow) => {
                 const line = outlineEl('div', 'gm-storyline-wizard__card-actions');
                 line.append(
-                  outlineEl('strong', '', rowValue(wayRow, 'label') || rowValue(wayRow, 'approach_id') || '(unnamed way)'),
-                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `quest ${rowValue(wayRow, 'task_id') || '?'}`),
+                  outlineEl('strong', '', rowValue(wayRow, 'label') || humanizeOutlineId(rowValue(wayRow, 'approach_id'), 'Unnamed way')),
+                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `quest ${taskLabelFor(rowValue(wayRow, 'task_id')) || '?'}`),
                   outlineButton('All fields', () => showRow(wayRow)),
                   outlineButton('Delete', () => {
                     const linkedChoiceId = rowValue(wayRow, 'decision_choice_id');
@@ -6976,7 +7050,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               orphanObjectives.forEach((objectiveRow) => {
                 const line = outlineEl('div', 'gm-storyline-wizard__card-actions');
                 const orphanId = rowValue(objectiveRow, 'objective_id');
-                const orphanLabel = rowValue(objectiveRow, 'description') || orphanId || '(unnamed objective)';
+                const orphanLabel = objectiveLabelFor(objectiveRow);
                 const orphanPreview = document.createElement('span');
                 orphanPreview.className = 'gm-storyline-wizard__compact-object-preview gm-storyline-wizard__outline-object-preview';
                 mountObjectPreview(orphanPreview, 'objective', orphanId, objectValidationRow('objective', orphanId), orphanLabel);
@@ -6995,7 +7069,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
                 line.append(
                   orphanPreview,
                   outlineEl('strong', '', orphanLabel),
-                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `objective ${orphanId || '?'}; quest ${rowValue(objectiveRow, 'task_id') || '?'}`),
+                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `objective ${objectiveLabelForId(orphanId) || '?'}; quest ${taskLabelFor(rowValue(objectiveRow, 'task_id')) || '?'}`),
                   orphanScore,
                   outlineButton('All fields', () => showRow(objectiveRow)),
                   outlineButton('Delete', () => {
@@ -7037,8 +7111,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               decisions.forEach((choiceRow) => {
                 const line = outlineEl('div', 'gm-storyline-wizard__card-actions');
                 line.append(
-                  outlineEl('strong', '', rowValue(choiceRow, 'label') || rowValue(choiceRow, 'choice_id') || '(unnamed choice)'),
-                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `decision ${rowValue(choiceRow, 'decision_id') || '?'}; ${rowValue(choiceRow, 'terminal') === 'true' ? 'ends the storyline' : `leads to ${choiceTarget(choiceRow) || '?'}`}`),
+                  outlineEl('strong', '', choiceLabelFor(choiceRow)),
+                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `decision ${humanizeOutlineId(rowValue(choiceRow, 'decision_id')) || '?'}; ${rowValue(choiceRow, 'terminal') === 'true' ? 'ends the storyline' : `leads to ${taskLabelFor(choiceTarget(choiceRow)) || '?'}`}`),
                   outlineButton('All fields', () => showRow(choiceRow)),
                 );
                 if (goalText) {

@@ -68,7 +68,7 @@ class GmStorylineBuilderController extends ControllerBase {
         continue;
       }
       $entry = [
-        'name' => trim((string) ($actor['display_name'] ?? '')) ?: $actor_id,
+        'name' => trim((string) ($actor['display_name'] ?? '')) ?: StorylineManagerService::humanizeIdentifier($actor_id),
         'role' => str_replace('_', ' ', trim((string) ($actor['role'] ?? ''))),
         'url' => Url::fromRoute('dungeoncrawler_content.actor_view', ['actor_id' => $actor_id], ['query' => ['draft_id' => $draft_id]])->toString(),
       ];
@@ -81,10 +81,10 @@ class GmStorylineBuilderController extends ControllerBase {
     $built_rooms = array_column($this->roomEditor->listRooms(), 'name', 'room_id');
     $room_entry = static fn(string $room_id): array => isset($built_rooms[$room_id])
       ? [
-        'name' => trim((string) $built_rooms[$room_id]) ?: $room_id,
+        'name' => trim((string) $built_rooms[$room_id]) ?: StorylineManagerService::humanizeIdentifier($room_id),
         'url' => Url::fromRoute('dungeoncrawler_content.room_editor_edit', ['room_id' => $room_id])->toString(),
       ]
-      : ['name' => $room_id, 'url' => ''];
+      : ['name' => StorylineManagerService::humanizeIdentifier($room_id), 'url' => ''];
     $task_goals = [];
     foreach ($rows($flow['tasks'] ?? []) as $task) {
       $goal = is_array($task['goal'] ?? NULL) ? $task['goal'] : [];
@@ -138,6 +138,7 @@ class GmStorylineBuilderController extends ControllerBase {
         $task_id = (string) ($task['task_id'] ?? '');
         $tasks[] = [
           'task_id' => $task_id,
+          'name' => trim((string) ($task['name'] ?? $task['title'] ?? '')) ?: StorylineManagerService::humanizeIdentifier($task_id),
           'goal' => trim((string) ($task['goal']['text'] ?? '')),
           'gm_notes' => trim((string) ($task['gm_notes'] ?? '')),
           'objectives' => $objectives_by_task[$task_id] ?? [],
@@ -158,7 +159,7 @@ class GmStorylineBuilderController extends ControllerBase {
         'central_conflict' => trim((string) ($scene['central_conflict'] ?? '')),
         'dramatic_function' => trim((string) ($scene['dramatic_function'] ?? '')),
         'themes' => $list($scene['themes'] ?? ''),
-        'characters' => array_map(static fn(string $id): array => $actors[$id] ?? ['name' => $id, 'role' => '', 'url' => ''], $list($scene['character_ids'] ?? '')),
+        'characters' => array_map(static fn(string $id): array => $actors[$id] ?? ['name' => StorylineManagerService::humanizeIdentifier($id), 'role' => '', 'url' => ''], $list($scene['character_ids'] ?? '')),
         'rooms' => array_map($room_entry, array_values(array_unique(array_merge($list($scene['room_ids'] ?? ''), array_filter($rooms))))),
         'tasks' => $tasks,
       ];
@@ -226,7 +227,7 @@ class GmStorylineBuilderController extends ControllerBase {
             <article class="scene-review__task">
               <p class="scene-review__task-number">Task {{ loop.index }}</p>
               {% if task.goal %}<p class="scene-review__goal">{{ task.goal }}</p>
-              {% else %}<p class="scene-review__goal scene-review__goal--missing">No goal written <code>{{ task.task_id }}</code></p>{% endif %}
+              {% else %}<p class="scene-review__goal scene-review__goal--missing">No goal written for {{ task.name }}</p>{% endif %}
               {% if task.gm_notes %}<p class="scene-review__notes"><span>GM notes</span> {{ task.gm_notes }}</p>{% endif %}
               {% if task.objectives %}<p class="scene-review__label">Objectives</p>
                 <ul class="scene-review__objectives">{% for objective in task.objectives %}<li>{{ objective }}</li>{% endfor %}</ul>{% endif %}
@@ -288,7 +289,7 @@ TWIG,
     foreach ($cast as $actor) {
       $actor_id = trim((string) ($actor['actor_id'] ?? ''));
       $actors[$actor_id] = [
-        'name' => trim((string) ($actor['display_name'] ?? '')) ?: $actor_id,
+        'name' => trim((string) ($actor['display_name'] ?? '')) ?: StorylineManagerService::humanizeIdentifier($actor_id),
         'role' => str_replace('_', ' ', trim((string) ($actor['role'] ?? ''))),
         'url' => Url::fromRoute('dungeoncrawler_content.actor_view', ['actor_id' => $actor_id], ['query' => ['draft_id' => $draft_id]])->toString(),
       ];

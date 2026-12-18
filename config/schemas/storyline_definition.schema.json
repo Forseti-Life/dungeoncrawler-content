@@ -246,6 +246,7 @@
             "additionalProperties": false,
             "properties": {
               "quest_id": {"type": "string"},
+              "name": {"type": "string", "description": "Author-facing display name for the quest. Flow graphs and review views prefer this over quest_id."},
               "chapter_id": {"type": "string"},
               "scene_id": {"type": "string"},
               "status": {"type": "string"},

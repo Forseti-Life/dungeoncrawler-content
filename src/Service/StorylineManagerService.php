@@ -1161,11 +1161,21 @@ class StorylineManagerService {
         continue;
       }
       $contact_ids[$actor_id] = TRUE;
+      $display_name = trim((string) ($contact['display_name'] ?? ''));
       $nodes[] = [
         'id' => 'actor:' . $actor_id,
         'type' => 'actor',
-        'label' => trim((string) ($contact['display_name'] ?? $actor_id)) ?: $actor_id,
+        'label' => $display_name !== '' ? $display_name : self::humanizeIdentifier($actor_id),
       ];
+    }
+
+    $quest_labels = [];
+    foreach (array_values(array_filter((array) ($storyline_data['questline']['quest_nodes'] ?? []), 'is_array')) as $quest) {
+      $quest_id = trim((string) ($quest['quest_id'] ?? ''));
+      if ($quest_id === '') {
+        continue;
+      }
+      $quest_labels[$quest_id] = $this->questNodeLabel($quest, $quest_id);
     }
 
     $chapters = array_values(array_filter((array) ($storyline_data['chapters'] ?? []), 'is_array'));
@@ -1186,10 +1196,11 @@ class StorylineManagerService {
       }
       $chapter_orders[$chapter_order] = $chapter_id;
       $chapter_node = 'chapter:' . $chapter_id;
+      $chapter_name = trim((string) ($chapter['name'] ?? ''));
       $nodes[] = [
         'id' => $chapter_node,
         'type' => 'chapter',
-        'label' => trim((string) ($chapter['name'] ?? $chapter_id)) ?: $chapter_id,
+        'label' => $chapter_name !== '' ? $chapter_name : self::humanizeIdentifier($chapter_id),
         'order' => $chapter_order,
       ];
 
@@ -1221,10 +1232,12 @@ class StorylineManagerService {
         $scene_ids[$scene_id] = TRUE;
         $scene_positions[$scene_id] = $position++;
         $scene_node = 'scene:' . $scene_id;
+        $scene_name = trim((string) ($scene['name'] ?? ''));
+        $scene_label = $scene_name !== '' ? $scene_name : self::humanizeIdentifier($scene_id);
         $nodes[] = [
           'id' => $scene_node,
           'type' => 'scene',
-          'label' => trim((string) ($scene['name'] ?? $scene_id)) ?: $scene_id,
+          'label' => $scene_label,
           'chapter_id' => $chapter_id,
           'order' => $scene_order,
         ];
@@ -1233,7 +1246,7 @@ class StorylineManagerService {
           'scene_id' => $scene_id,
           'chapter_order' => $chapter_order,
           'scene_order' => $scene_order,
-          'title' => trim((string) ($scene['name'] ?? $scene_id)) ?: $scene_id,
+          'title' => $scene_label,
         ];
         $edges[] = [
           'source' => $chapter_node,
@@ -1254,7 +1267,7 @@ class StorylineManagerService {
             continue;
           }
           $quest_node = 'quest:' . $quest_id;
-          $nodes[$quest_node] = ['id' => $quest_node, 'type' => 'quest', 'label' => $quest_id];
+          $nodes[$quest_node] = ['id' => $quest_node, 'type' => 'quest', 'label' => $quest_labels[$quest_id] ?? self::humanizeIdentifier($quest_id)];
           $edges[] = ['source' => $scene_node, 'target' => $quest_node, 'type' => 'advances'];
         }
       }
@@ -1272,7 +1285,7 @@ class StorylineManagerService {
       $nodes[$quest_node] = [
         'id' => $quest_node,
         'type' => 'quest',
-        'label' => trim((string) ($quest['name'] ?? $quest_id)) ?: $quest_id,
+        'label' => $quest_labels[$quest_id] ?? $this->questNodeLabel($quest, $quest_id),
       ];
       $scene_id = trim((string) ($quest['scene_id'] ?? ''));
       if (isset($scene_ids[$scene_id])) {
@@ -1282,6 +1295,7 @@ class StorylineManagerService {
         }
       }
     }
+    $decision_labels = [];
     $choice_owners = array_values(array_filter((array) ($storyline_data['questline']['quest_nodes'] ?? []), 'is_array'));
     $storyline_wide_choices = array_values(array_filter((array) ($storyline_data['questline']['storyline_choices'] ?? []), 'is_array'));
     if ($storyline_wide_choices !== []) {
@@ -1306,19 +1320,31 @@ class StorylineManagerService {
         $nodes[] = [
           'id' => $decision_node,
           'type' => 'decision',
-          'label' => $storyline_wide ? 'From any task' : $decision_id,
+          'label' => $storyline_wide ? 'From any task' : '',
           'source_quest_id' => $source_quest_id,
           'storyline_wide' => $storyline_wide,
         ];
+        $choice_label = trim((string) ($choice['label'] ?? ''));
+        if ($choice_label === '') {
+          $choice_label = self::humanizeIdentifier($choice_id);
+        }
         $nodes[] = [
           'id' => $choice_node,
           'type' => 'choice',
-          'label' => trim((string) ($choice['label'] ?? $choice_id)) ?: $choice_id,
+          'label' => $choice_label,
           'trigger' => $choice['trigger'] ?? [],
           'effects' => $choice['effects'] ?? [],
           // Set when the choice is a way of achieving its quest's goal.
           'approach' => is_array($choice['approach'] ?? NULL) ? $choice['approach'] : NULL,
         ];
+        if (!isset($decision_labels[$decision_node])) {
+          $decision_labels[$decision_node] = [
+            'storyline_wide' => $storyline_wide,
+            'decision_id' => $decision_id,
+            'choices' => [],
+          ];
+        }
+        $decision_labels[$decision_node]['choices'][] = $choice_label;
         if (!$storyline_wide) {
           $edges[] = ['source' => 'quest:' . $source_quest_id, 'target' => $decision_node, 'type' => 'presents_decision'];
         }
@@ -1351,7 +1377,11 @@ class StorylineManagerService {
         }
         foreach (array_values(array_filter((array) ($choice['effects']['environment'] ?? []), 'is_array')) as $effect) {
           $target = 'environment:' . trim((string) ($effect['target_type'] ?? '')) . ':' . trim((string) ($effect['target_id'] ?? ''));
-          $nodes[] = ['id' => $target, 'type' => 'environment', 'label' => trim((string) ($effect['target_id'] ?? ''))];
+          $environment_label = trim((string) ($effect['effect'] ?? ''));
+          if ($environment_label === '') {
+            $environment_label = self::humanizeIdentifier((string) ($effect['target_id'] ?? ''));
+          }
+          $nodes[] = ['id' => $target, 'type' => 'environment', 'label' => $environment_label];
           $edges[] = [
             'source' => $choice_node,
             'target' => $target,
@@ -1361,7 +1391,11 @@ class StorylineManagerService {
         }
         foreach (array_values(array_filter((array) ($choice['effects']['storyline'] ?? []), 'is_array')) as $effect) {
           $target = 'storyline_effect:' . trim((string) ($effect['target_type'] ?? '')) . ':' . trim((string) ($effect['target_id'] ?? ''));
-          $nodes[] = ['id' => $target, 'type' => 'storyline_implication', 'label' => trim((string) ($effect['effect'] ?? ''))];
+          $storyline_label = trim((string) ($effect['effect'] ?? ''));
+          if ($storyline_label === '') {
+            $storyline_label = self::humanizeIdentifier((string) ($effect['target_id'] ?? ''));
+          }
+          $nodes[] = ['id' => $target, 'type' => 'storyline_implication', 'label' => $storyline_label];
           $edges[] = [
             'source' => $choice_node,
             'target' => $target,
@@ -1372,6 +1406,14 @@ class StorylineManagerService {
         }
       }
     }
+    foreach ($nodes as &$node) {
+      if (($node['type'] ?? '') !== 'decision') {
+        continue;
+      }
+      $decision_meta = $decision_labels[$node['id']] ?? NULL;
+      $node['label'] = $this->decisionNodeLabel($decision_meta);
+    }
+    unset($node);
 
     $annotations = is_array($storyline_data['metadata']['storyline_analysis']['scene_annotations'] ?? NULL)
       ? $storyline_data['metadata']['storyline_analysis']['scene_annotations']
@@ -1664,10 +1706,11 @@ class StorylineManagerService {
           $conflict_id
         );
       }
+      $conflict_title = trim((string) ($conflict['title'] ?? ''));
       $nodes[] = [
         'id' => $conflict_node,
         'type' => 'conflict',
-        'label' => trim((string) ($conflict['title'] ?? $conflict_id)) ?: $conflict_id,
+        'label' => $conflict_title !== '' ? $conflict_title : self::humanizeIdentifier($conflict_id),
         'status' => $status,
       ];
       if (isset($scene_ids[$introduced_scene_id])) {
@@ -1711,6 +1754,91 @@ class StorylineManagerService {
         'graph_edge_count' => count($edges),
       ],
     ];
+  }
+
+  /**
+   * Turns a machine identifier into a readable fallback label.
+   *
+   * Machine IDs stay on node ids; only display labels use this fallback when
+   * an author-facing name is absent.
+   */
+  public static function humanizeIdentifier(string $identifier): string {
+    $value = trim($identifier);
+    if ($value === '') {
+      return 'Untitled';
+    }
+    $uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+    $value = preg_replace('/^(?:(?:storyline|draft)[-_])+/i', '', $value) ?? $value;
+    $value = preg_replace('/^(?:task|quest|scene|chapter|approach|decision|choice|objective|actor|item|institution|room|district|conflict|environment|storyline[-_]effect)[\-_]+(?=' . $uuid . '|[0-9a-f]{8,}(?:$|[\-_]))/i', '', $value) ?? $value;
+    $value = preg_replace('/^' . $uuid . '(?:$|[\-_]+)/i', '', $value) ?? $value;
+    $value = preg_replace('/[\-_]' . $uuid . '$/i', '', $value) ?? $value;
+    $value = preg_replace('/[\-_][0-9a-f]{6,}$/i', '', $value) ?? $value;
+    $value = trim((string) preg_replace('/[-_\s]+/', ' ', $value));
+    if ($value === '' || preg_match('/^[0-9a-f-]{8,}$/i', $value)) {
+      return 'Untitled';
+    }
+    $value = mb_strtolower($value);
+    return mb_strtoupper(mb_substr($value, 0, 1)) . mb_substr($value, 1);
+  }
+
+  /**
+   * Reads the human name of a quest node, falling back to its goal or choices.
+   */
+  protected function questNodeLabel(array $quest, string $quest_id): string {
+    $name = trim((string) ($quest['name'] ?? ''));
+    if ($name !== '' && $name !== $quest_id) {
+      return $this->truncateDisplayLabel($name);
+    }
+    $goal = is_array($quest['goal'] ?? NULL) ? $quest['goal'] : [];
+    $goal_text = trim((string) ($goal['goal_text'] ?? $quest['goal_text'] ?? ''));
+    if ($goal_text !== '') {
+      return $this->truncateDisplayLabel($goal_text);
+    }
+    foreach (array_values(array_filter((array) ($quest['choices'] ?? []), 'is_array')) as $choice) {
+      $label = trim((string) ($choice['label'] ?? ''));
+      if ($label !== '') {
+        return $this->truncateDisplayLabel($label);
+      }
+    }
+    return $this->truncateDisplayLabel(self::humanizeIdentifier($quest_id));
+  }
+
+  /**
+   * Builds a decision label from the choices it offers, never its machine ID.
+   */
+  protected function decisionNodeLabel(?array $meta): string {
+    if (!is_array($meta)) {
+      return 'Choose next step';
+    }
+    if (($meta['storyline_wide'] ?? FALSE) === TRUE) {
+      return 'From any task';
+    }
+    $choices = [];
+    foreach (array_values(array_filter((array) ($meta['choices'] ?? []), 'is_string')) as $choice_label) {
+      $choice_label = trim($choice_label);
+      if ($choice_label !== '') {
+        $choices[$choice_label] = TRUE;
+      }
+    }
+    $choices = array_keys($choices);
+    if ($choices === []) {
+      return 'Choose next step';
+    }
+    if (count($choices) === 1) {
+      return $this->truncateDisplayLabel('Choice: ' . $choices[0]);
+    }
+    return $this->truncateDisplayLabel('Choose: ' . implode(' / ', $choices));
+  }
+
+  /**
+   * Caps a display label so flow nodes stay readable.
+   */
+  protected function truncateDisplayLabel(string $label, int $limit = 80): string {
+    $label = trim($label);
+    if (mb_strlen($label) <= $limit) {
+      return $label;
+    }
+    return rtrim(mb_substr($label, 0, $limit - 3)) . '...';
   }
 
   /**

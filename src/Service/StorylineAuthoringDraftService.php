@@ -11439,6 +11439,7 @@ class StorylineAuthoringDraftService {
       $raw_task_ids[] = $raw_task_id;
       $nodes[] = [
         'quest_id' => $quest_id,
+        'name' => $this->questDisplayName($task, (string) $quest_id),
         'chapter_id' => trim((string) ($task['chapter_id'] ?? '')),
         'scene_id' => trim((string) ($task['scene_id'] ?? '')),
         'status' => trim((string) ($task['status'] ?? 'available')) ?: 'available',
@@ -11688,6 +11689,30 @@ class StorylineAuthoringDraftService {
     }
 
     return array_values(array_unique($targets));
+  }
+
+  /**
+   * Human-readable quest name used by flow graphs and review views.
+   */
+  private function questDisplayName(array $task, string $quest_id): string {
+    $name = trim((string) ($task['name'] ?? $task['title'] ?? ''));
+    if ($name !== '' && $name !== $quest_id) {
+      return $name;
+    }
+    $goal = $this->normalizeTaskGoal($task);
+    if ($goal !== NULL && trim($goal['goal_text']) !== '') {
+      return trim($goal['goal_text']);
+    }
+    foreach (array_values(array_filter((array) ($task['approaches'] ?? []), 'is_array')) as $approach) {
+      $label = trim((string) ($approach['label'] ?? ''));
+      if ($label === '') {
+        $label = trim((string) ($approach['outcome_label'] ?? ''));
+      }
+      if ($label !== '') {
+        return $label;
+      }
+    }
+    return StorylineManagerService::humanizeIdentifier($quest_id);
   }
 
   /**

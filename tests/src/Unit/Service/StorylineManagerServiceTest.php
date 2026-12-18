@@ -4107,6 +4107,68 @@ class StorylineManagerServiceTest extends UnitTestCase {
   }
 
   /**
+   * @covers ::analyzeStorylineNarrative
+   */
+  public function testAnalyzeStorylineNarrativeUsesHumanLabelsWhenNamesAreMissing(): void {
+    $service = $this->buildService();
+    $storyline = $this->buildNarrativeAnalysisFixture();
+    unset($storyline['contacts'][0]['display_name'], $storyline['contacts'][1]['display_name']);
+    unset($storyline['chapters'][0]['name'], $storyline['chapters'][0]['scenes'][0]['name'], $storyline['chapters'][0]['scenes'][1]['name']);
+    unset($storyline['metadata']['storyline_analysis']['conflicts'][0]['title']);
+    $storyline['metadata']['storyline_analysis']['conflicts'][0]['conflict_id'] = 'conflict-loyalty';
+    $storyline['questline']['quest_nodes'] = [
+      [
+        'quest_id' => 'quest-one',
+        'scene_id' => 'scene-one',
+        'goal' => ['goal_text' => 'Find the lantern'],
+        'choices' => [[
+          'decision_id' => 'original-search-route',
+          'choice_id' => 'follow-river',
+          'label' => '',
+          'terminal' => FALSE,
+          'target_quest_id' => 'quest-two',
+        ]],
+      ],
+      [
+        'quest_id' => 'quest-two',
+        'scene_id' => 'scene-two',
+        'choices' => [],
+      ],
+    ];
+
+    $analysis = $service->analyzeStorylineNarrative($storyline);
+    $nodes = array_column($analysis['graph']['nodes'], 'label', 'id');
+
+    $this->assertSame('Guide', $nodes['actor:guide']);
+    $this->assertSame('Rival', $nodes['actor:rival']);
+    $this->assertSame('Chapter one', $nodes['chapter:chapter-one']);
+    $this->assertSame('Scene one', $nodes['scene:scene-one']);
+    $this->assertSame('Scene two', $nodes['scene:scene-two']);
+    $this->assertSame('Find the lantern', $nodes['quest:quest-one']);
+    $this->assertSame('Quest two', $nodes['quest:quest-two']);
+    $this->assertSame('Choice: Follow river', $nodes['decision:quest-one:original-search-route']);
+    $this->assertSame('Follow river', $nodes['choice:quest-one:original-search-route:follow-river']);
+    $this->assertSame('Conflict loyalty', $nodes['conflict:conflict-loyalty']);
+    foreach (array_keys($nodes) as $node_id) {
+      $label = (string) $nodes[$node_id];
+      $machine_id = str_contains($node_id, ':') ? substr($node_id, strpos($node_id, ':') + 1) : $node_id;
+      $this->assertNotSame($machine_id, $label, "Graph node {$node_id} leaks its machine identifier.");
+    }
+  }
+
+  /**
+   * @covers ::humanizeIdentifier
+   */
+  public function testHumanizeIdentifierStripsMachinePrefixesAndHashes(): void {
+    $this->assertSame('Untitled', StorylineManagerService::humanizeIdentifier(''));
+    $this->assertSame('Untitled', StorylineManagerService::humanizeIdentifier('12345678-1234-1234-1234-1234567890ab'));
+    $this->assertSame('Pick up rock', StorylineManagerService::humanizeIdentifier('task-12345678-1234-1234-1234-1234567890ab-pick-up-rock-a1b2c3d4'));
+    $this->assertSame('Chapter one', StorylineManagerService::humanizeIdentifier('chapter-one'));
+    $this->assertSame('Conflict loyalty', StorylineManagerService::humanizeIdentifier('conflict-loyalty'));
+    $this->assertSame('Rock 1', StorylineManagerService::humanizeIdentifier('storyline_12345678-1234-1234-1234-1234567890ab-rock-1-a1b2c3d4'));
+  }
+
+  /**
    * @covers \Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::branchAuthoringContract
    */
   public function testBranchAuthoringContractPublishesEnumValuesFromManagerConstants(): void {
