@@ -7,7 +7,12 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\Update;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
+use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Drupal\dungeoncrawler_content\Service\ObjectImageTargetResolver;
+use Drupal\dungeoncrawler_content\Service\ObjectImageValidationService;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
+use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use PHPUnit\Framework\TestCase;
@@ -268,6 +273,41 @@ class RoomEditorStatusTest extends TestCase {
       $this->createMock(AccountProxyInterface::class),
       $this->createMock(UuidInterface::class),
       $this->createMock(CanonicalDefinitionService::class),
+    );
+  }
+
+  private function serviceWithStorylines(StorylineAuthoringDraftService $storylines): RoomEditorService {
+    return new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $this->createMock(CanonicalDefinitionService::class),
+      $storylines,
+    );
+  }
+
+  private function serviceWithFlow(StorylineAuthoringDraftService $storylines, DungeonEditorService $dungeons): RoomEditorService {
+    return new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $this->createMock(CanonicalDefinitionService::class),
+      $storylines,
+      $dungeons,
+    );
+  }
+
+  private function serviceWithImage(GeneratedImageRepository $repository): RoomEditorService {
+    $validation = new ObjectImageValidationService(
+      $repository,
+      new ObjectImageTargetResolver($this->createMock(Connection::class)),
+    );
+    return new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $this->createMock(CanonicalDefinitionService::class),
+      imageValidation: $validation,
     );
   }
 
@@ -1114,6 +1154,465 @@ class RoomEditorStatusTest extends TestCase {
       ['family' => 'actor', 'definition_id' => 'blight-wolf', 'name' => 'blight-wolf', 'category' => '', 'description' => '', 'count' => 1, 'error_count' => 1, 'warning_count' => 0, 'valid' => FALSE],
       ['family' => 'item', 'definition_id' => 'iron-brazier', 'name' => 'iron-brazier', 'category' => '', 'description' => '', 'count' => 2, 'error_count' => 2, 'warning_count' => 0, 'valid' => FALSE],
     ], $status['contents']);
+  }
+
+  public function testLinkedRoomDependencyPassAppearsInChecklistAndContentsStage(): void {
+    $graphs = [[
+      'draft_id' => 'story-1',
+      'graph' => [
+        'nodes' => [['type' => 'room', 'id' => 'status_room', 'key' => 'room:status_room']],
+        'edges' => [[
+          'from_type' => 'room',
+          'from_id' => 'status_room',
+          'relation' => 'dungeon',
+          'to_type' => 'district',
+          'to_id' => 'district-1',
+          'path' => 'objects.rooms.generation_specs.status_room.dungeon_id',
+          'resolved' => TRUE,
+        ]],
+        'findings' => [],
+      ],
+    ]];
+    $storylines = $this->createMock(StorylineAuthoringDraftService::class);
+    $storylines->expects($this->once())->method('dependencyGraphsForSubject')
+      ->with('room', 'status_room')
+      ->willReturn($graphs);
+    $storylines->method('readStoryBriefs')->with('room', 'status_room')
+      ->willReturn(['storylines' => []]);
+    $service = $this->serviceWithStorylines($storylines);
+    $draft = $this->draft([
+      'name' => 'Guard Post',
+      'description' => 'An empty guard post chamber with clear floor space, an outward-facing entrance, and no furnishings.',
+    ]);
+
+    $status = $service->summarizeDraftState($draft, ['profile' => 'editing'] + $service->validateAggregate($draft['room']));
+
+    $this->assertSame('pass', $status['dependency']['state']);
+    $this->assertSame([
+      'references_checked' => 1,
+      'unresolved' => 0,
+      'findings' => 0,
+    ], $status['dependency']['counts']);
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $this->assertArrayHasKey('dependency:room:status_room', $checks);
+    $dependency = $checks['dependency:room:status_room'];
+    $this->assertSame('dependency', $dependency['check_type']);
+    $this->assertSame('pass', $dependency['state']);
+    $this->assertSame('1 reference(s) resolve.', $dependency['detail']);
+    $this->assertTrue($dependency['applicable']);
+    $this->assertTrue($dependency['counts_toward_completion']);
+    $this->assertFalse($dependency['blocks_publish']);
+    $this->assertSame('dependency_graph', $dependency['source']);
+    $checklist = array_column($status['checklist'], NULL, 'id');
+    $this->assertSame('validation', $checklist['dependency:room:status_room']['group']);
+    $this->assertSame('pass', $checklist['dependency:room:status_room']['state']);
+    $this->assertTrue($checklist['dependency:room:status_room']['complete']);
+    $contents = $status['stages'][3];
+    $this->assertSame('Contents', $contents['label']);
+    $this->assertSame(1, $contents['total_checks']);
+    $this->assertSame(1, $contents['complete_checks']);
+    $this->assertSame(100, $contents['completion_percent']);
+    $this->assertTrue($contents['complete']);
+    $this->assertSame([], $contents['incomplete_checks']);
+    $this->assertSame(5, $status['current_stage']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['canonical_valid']);
+  }
+
+  public function testLinkedRoomDependencyFailBlocksPublicationAndCapsCompletion(): void {
+    $graphs = [[
+      'draft_id' => 'story-1',
+      'graph' => [
+        'nodes' => [['type' => 'room', 'id' => 'status_room', 'key' => 'room:status_room']],
+        'edges' => [[
+          'from_type' => 'room',
+          'from_id' => 'status_room',
+          'relation' => 'dungeon',
+          'to_type' => 'district',
+          'to_id' => 'district-missing',
+          'path' => 'objects.rooms.generation_specs.status_room.dungeon_id',
+          'resolved' => FALSE,
+        ]],
+        'findings' => [[
+          'object_type' => 'room',
+          'object_id' => 'status_room',
+          'code' => 'dependency_target_missing',
+          'relation' => 'dungeon',
+          'path' => 'objects.rooms.generation_specs.status_room.dungeon_id',
+          'target_id' => 'district-missing',
+          'detail' => 'Referenced district does not exist.',
+        ]],
+      ],
+    ]];
+    $storylines = $this->createMock(StorylineAuthoringDraftService::class);
+    $storylines->expects($this->once())->method('dependencyGraphsForSubject')
+      ->with('room', 'status_room')
+      ->willReturn($graphs);
+    $storylines->method('readStoryBriefs')->with('room', 'status_room')
+      ->willReturn(['storylines' => []]);
+    $service = $this->serviceWithStorylines($storylines);
+    $draft = $this->draft(['name' => 'Guard Post']);
+
+    $status = $service->summarizeDraftState($draft, ['profile' => 'editing'] + $service->validateAggregate($draft['room']));
+
+    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame(1, $status['dependency']['counts']['unresolved']);
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $dependency = $checks['dependency:room:status_room'];
+    $this->assertSame('fail', $dependency['state']);
+    $this->assertTrue($dependency['blocks_publish']);
+    $this->assertSame('dependency_target_missing', $dependency['finding_code']);
+    $this->assertSame('1 issue(s) across 1 reference(s): dependency_target_missing.', $dependency['detail']);
+    $this->assertSame('definition_editor', $dependency['route']);
+    $contents = $status['stages'][3];
+    $this->assertSame(1, $contents['total_checks']);
+    $this->assertSame(0, $contents['complete_checks']);
+    $this->assertSame(0, $contents['completion_percent']);
+    $this->assertFalse($contents['complete']);
+    $this->assertSame([[
+      'id' => 'dependency:room:status_room',
+      'label' => 'Dependency links resolve',
+      'detail' => '1 issue(s) across 1 reference(s): dependency_target_missing.',
+    ]], $contents['incomplete_checks']);
+    $this->assertSame(4, $status['current_stage']);
+    $this->assertFalse($status['canonical_valid']);
+    $this->assertLessThan(100, $status['completion_percent']);
+  }
+
+  public function testStandaloneRoomDependencyIsNotApplicableAndUncounted(): void {
+    $storylines = $this->createMock(StorylineAuthoringDraftService::class);
+    $storylines->expects($this->once())->method('dependencyGraphsForSubject')
+      ->with('room', 'status_room')
+      ->willReturn([]);
+    $storylines->method('readStoryBriefs')->with('room', 'status_room')
+      ->willReturn(['storylines' => []]);
+    $service = $this->serviceWithStorylines($storylines);
+    $draft = $this->draft([
+      'name' => 'Guard Post',
+      'description' => 'An empty guard post chamber with clear floor space, an outward-facing entrance, and no furnishings.',
+    ]);
+    $validation = ['profile' => 'editing'] + $service->validateAggregate($draft['room']);
+    $baseline = $this->service()->summarizeDraftState($draft, $validation);
+
+    $status = $service->summarizeDraftState($draft, $validation);
+
+    $this->assertSame('na', $status['dependency']['state']);
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $dependency = $checks['dependency:room:status_room'];
+    $this->assertSame('na', $dependency['state']);
+    $this->assertSame('No storyline links this room yet.', $dependency['detail']);
+    $this->assertFalse($dependency['applicable']);
+    $this->assertFalse($dependency['counts_toward_completion']);
+    $this->assertFalse($dependency['blocks_publish']);
+    $flow = $checks['flow:room:status_room'];
+    $this->assertSame('na', $flow['state']);
+    $this->assertSame('No storyline process flow uses this room yet.', $flow['detail']);
+    $this->assertFalse($flow['applicable']);
+    $this->assertFalse($flow['counts_toward_completion']);
+    $this->assertFalse($flow['blocks_publish']);
+    $this->assertSame('na', $status['flow']['state']);
+    $this->assertSame($baseline['completion_percent'], $status['completion_percent']);
+    $this->assertSame($baseline['total_checks'], $status['total_checks']);
+    $this->assertSame($baseline['deferred_checks'] + 2, $status['deferred_checks']);
+    $contents = $status['stages'][3];
+    $this->assertSame(0, $contents['total_checks']);
+    $this->assertSame(0, $contents['complete_checks']);
+    $this->assertSame(100, $contents['completion_percent']);
+    $this->assertTrue($contents['complete']);
+    $this->assertSame([], $contents['incomplete_checks']);
+    $this->assertSame(5, $status['current_stage']);
+  }
+
+  public function testRoomFlowPassesWhenBoundSceneAndPlacementResolve(): void {
+    $storylines = $this->flowStorylines();
+    $dungeons = $this->flowDungeons([$this->flowFact()]);
+    $service = $this->serviceWithFlow($storylines, $dungeons);
+    $draft = $this->draft([
+      'name' => 'Guard Post',
+      'description' => 'An empty guard post chamber with clear floor space, an outward-facing entrance, and no furnishings.',
+    ]);
+
+    $status = $service->summarizeDraftState($draft, ['profile' => 'editing'] + $service->validateAggregate($draft['room']));
+
+    $this->assertSame('pass', $status['flow']['state']);
+    $this->assertSame(1, $status['flow']['counts']['required_rooms']);
+    $this->assertSame(1, $status['flow']['counts']['placements']);
+    $this->assertSame(1, $status['flow']['counts']['scenes']);
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow = $checks['flow:room:status_room'];
+    $this->assertSame('flow', $flow['check_type']);
+    $this->assertSame('pass', $flow['state']);
+    $this->assertSame('1 flow requirement(s) resolve.', $flow['detail']);
+    $this->assertSame('room_flow_facts', $flow['source']);
+    $this->assertTrue($flow['applicable']);
+    $this->assertTrue($flow['counts_toward_completion']);
+    $this->assertFalse($flow['blocks_publish']);
+    $this->assertNull($flow['finding_code']);
+    $this->assertNull($flow['route']);
+    $this->assertNull($flow['resolution']);
+    $contents = $status['stages'][3];
+    $this->assertSame([], $contents['incomplete_checks']);
+    $this->assertSame(2, $contents['total_checks']);
+    $this->assertSame(2, $contents['complete_checks']);
+    $this->assertTrue($status['canonical_valid']);
+  }
+
+  public function testRoomFlowFailsForUnreachablePlacement(): void {
+    $storylines = $this->flowStorylines();
+    $dungeons = $this->flowDungeons([$this->flowFact(['unreachable_placement_ids' => ['p1']])]);
+    $service = $this->serviceWithFlow($storylines, $dungeons);
+    $draft = $this->draft(['name' => 'Guard Post']);
+
+    $status = $service->summarizeDraftState($draft, ['profile' => 'editing'] + $service->validateAggregate($draft['room']));
+
+    $this->assertSame('fail', $status['flow']['state']);
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow = $checks['flow:room:status_room'];
+    $this->assertSame('fail', $flow['state']);
+    $this->assertTrue($flow['blocks_publish']);
+    $this->assertSame('placement_unreachable', $flow['finding_code']);
+    $this->assertSame('draft_command', $flow['route']);
+    $this->assertSame('automated', $flow['resolution']);
+    $this->assertSame('1 process-flow issue(s): the room placement is unreachable from the level entrance.', $flow['detail']);
+    $this->assertFalse($status['canonical_valid']);
+    $this->assertLessThan(100, $status['completion_percent']);
+  }
+
+  public function testRoomFlowFailsForUnresolvedSceneReference(): void {
+    $storylines = $this->flowStorylines(FALSE);
+    $dungeons = $this->flowDungeons([$this->flowFact()]);
+    $service = $this->serviceWithFlow($storylines, $dungeons);
+    $draft = $this->draft(['name' => 'Guard Post']);
+
+    $status = $service->summarizeDraftState($draft, ['profile' => 'editing'] + $service->validateAggregate($draft['room']));
+
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow = $checks['flow:room:status_room'];
+    $this->assertSame('fail', $flow['state']);
+    $this->assertSame('room_scene_unknown', $flow['finding_code']);
+    $this->assertSame('draft_command', $flow['route']);
+    $this->assertSame('automated', $flow['resolution']);
+    $this->assertSame(1, $status['flow']['counts']['unresolved_references']);
+  }
+
+  public function testRoomFlowFailsWhenDistrictSourceUnavailable(): void {
+    $storylines = $this->flowStorylines();
+    $dungeons = $this->flowDungeons([[
+      'kind' => 'published',
+      'dungeon_id' => 'dist-1',
+      'draft_id' => NULL,
+      'version_id' => 'ver-1',
+      'name' => 'Crypt',
+      'revision' => 0,
+      'available' => FALSE,
+      'available_reason' => 'dungeon_aggregate_invalid',
+      'placements' => [],
+      'room_placement_ids' => [],
+      'entrance_count' => 0,
+      'entrance_room_ids' => [],
+      'entrance_placement_ids' => [],
+      'unreachable_placement_ids' => [],
+      'dangling_exit_placement_ids' => [],
+      'unresolved_version_placement_ids' => [],
+      'finding_codes' => [],
+      'findings' => [],
+    ]]);
+    $service = $this->serviceWithFlow($storylines, $dungeons);
+    $draft = $this->draft(['name' => 'Guard Post']);
+
+    $status = $service->summarizeDraftState($draft, ['profile' => 'editing'] + $service->validateAggregate($draft['room']));
+
+    $this->assertSame(1, $status['flow']['counts']['unavailable_sources']);
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow = $checks['flow:room:status_room'];
+    $this->assertSame('fail', $flow['state']);
+    $this->assertTrue($flow['blocks_publish']);
+    $this->assertSame('graph_dangling_reference', $flow['finding_code']);
+    $this->assertSame('draft_command', $flow['route']);
+    $this->assertSame(
+      '1 process-flow issue(s): 1 district flow source(s) are unavailable.',
+      $flow['detail']
+    );
+    $this->assertSame(
+      ['published district "Crypt" (dungeon_aggregate_invalid)'],
+      $flow['evidence']['unavailable']
+    );
+  }
+
+  public function testRoomFlowWithoutSceneBindingAsksCreativeQuestion(): void {
+    $storylines = $this->flowStorylines(TRUE, []);
+    $dungeons = $this->flowDungeons([$this->flowFact()]);
+    $service = $this->serviceWithFlow($storylines, $dungeons);
+    $draft = $this->draft([
+      'name' => 'Guard Post',
+      'description' => 'An empty guard post chamber with clear floor space, an outward-facing entrance, and no furnishings.',
+    ]);
+
+    $status = $service->summarizeDraftState($draft, ['profile' => 'editing'] + $service->validateAggregate($draft['room']));
+
+    $this->assertSame('warn', $status['flow']['state']);
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow = $checks['flow:room:status_room'];
+    $this->assertSame('warn', $flow['state']);
+    $this->assertFalse($flow['blocks_publish']);
+    $this->assertSame('scene_location_missing', $flow['finding_code']);
+    $this->assertSame('creative', $flow['resolution']);
+    $this->assertSame('The storyline uses this room but no scene binds it yet.', $flow['detail']);
+    $this->assertTrue($status['canonical_valid']);
+    $contents = $status['stages'][3];
+    $this->assertSame(1, $contents['total_checks']);
+    $this->assertSame(0, $contents['complete_checks']);
+    $this->assertSame(['flow:room:status_room'], array_column($contents['incomplete_checks'], 'id'));
+    $this->assertLessThan(100, $status['completion_percent']);
+  }
+
+  private function flowStorylines(bool $scene_resolved = TRUE, ?array $edges = NULL): StorylineAuthoringDraftService {
+    if ($edges === NULL) {
+      $edges = [[
+        'from_type' => 'room',
+        'from_id' => 'status_room',
+        'to_type' => 'scene',
+        'to_id' => 'scene-1',
+        'relation' => 'scene',
+        'path' => 'objects.rooms.generation_specs.status_room.scene_id',
+        'resolved' => $scene_resolved,
+      ]];
+    }
+    $storylines = $this->createMock(StorylineAuthoringDraftService::class);
+    $storylines->expects($this->once())->method('readStoryBriefs')
+      ->with('room', 'status_room')
+      ->willReturn(['storylines' => [[
+        'draft_id' => 'story-1',
+        'title' => 'Crypt story',
+        'status' => 'active',
+        'rooms' => [['room_id' => 'status_room', 'dungeon_id' => 'dist-1']],
+      ]]]);
+    $storylines->expects($this->once())->method('dependencyGraphsForSubject')
+      ->with('room', 'status_room')
+      ->willReturn([[
+        'draft_id' => 'story-1',
+        'graph' => ['nodes' => [], 'edges' => $edges, 'findings' => []],
+      ]]);
+    return $storylines;
+  }
+
+  private function flowDungeons(array $facts): DungeonEditorService {
+    $dungeons = $this->createMock(DungeonEditorService::class);
+    $dungeons->method('roomUsage')->with('status_room')
+      ->willReturn(['published_dungeons' => [], 'active_dungeon_drafts' => []]);
+    $dungeons->method('roomFlowFacts')->with('status_room')->willReturn($facts);
+    return $dungeons;
+  }
+
+  private function flowFact(array $overrides = []): array {
+    return $overrides + [
+      'kind' => 'published',
+      'dungeon_id' => 'dist-1',
+      'draft_id' => NULL,
+      'version_id' => 'ver-1',
+      'name' => 'Crypt',
+      'revision' => 0,
+      'available' => TRUE,
+      'available_reason' => NULL,
+      'placements' => [['placement_id' => 'p1', 'room_id' => 'status_room', 'version_id' => 'rv-1', 'is_level_entrance' => TRUE]],
+      'room_placement_ids' => ['p1'],
+      'entrance_count' => 1,
+      'entrance_room_ids' => ['status_room'],
+      'entrance_placement_ids' => ['p1'],
+      'unreachable_placement_ids' => [],
+      'dangling_exit_placement_ids' => [],
+      'unresolved_version_placement_ids' => [],
+      'finding_codes' => [],
+      'findings' => [],
+    ];
+  }
+
+  public function testRoomImageMissingWarnsWithoutBlockingPublish(): void {
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $repository->method('loadImagesForObject')->willReturn([]);
+    $service = $this->serviceWithImage($repository);
+    $draft = $this->draft([
+      'name' => 'Guard Post',
+      'description' => 'An empty guard post chamber with clear floor space, an outward-facing entrance, and no furnishings.',
+    ]);
+    $validation = ['profile' => 'editing'] + $service->validateAggregate($draft['room']);
+    $baseline = $this->service()->summarizeDraftState($draft, $validation);
+    $status = $service->summarizeDraftState($draft, $validation);
+
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $image = $checks['image:room:status_room'];
+    $this->assertSame('warn', $image['state']);
+    $this->assertSame('image', $image['check_type']);
+    $this->assertTrue($image['counts_toward_completion']);
+    $this->assertFalse($image['blocks_publish']);
+    $this->assertSame('creative', $image['resolution']);
+    $this->assertSame('image_editor', $image['route']);
+    $this->assertSame('generated_image_missing', $image['finding_code']);
+    $this->assertSame(['state' => 'warn', 'reason' => 'generated_image_missing'], $status['image']);
+    $this->assertSame($baseline['total_checks'] + 1, $status['total_checks']);
+    $this->assertLessThan($baseline['completion_percent'], $status['completion_percent']);
+    $this->assertTrue($status['canonical_valid']);
+  }
+
+  public function testRoomImageLinkedPassesCompletionCheck(): void {
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $repository->method('loadImagesForObject')->willReturn([['file_uri' => 'public://room.png']]);
+    $repository->method('resolveClientUrl')->willReturn('/sites/default/files/room.png');
+    $service = $this->serviceWithImage($repository);
+    $draft = $this->draft([
+      'name' => 'Guard Post',
+      'description' => 'An empty guard post chamber with clear floor space, an outward-facing entrance, and no furnishings.',
+    ]);
+    $validation = ['profile' => 'editing'] + $service->validateAggregate($draft['room']);
+    $baseline = $this->service()->summarizeDraftState($draft, $validation);
+    $status = $service->summarizeDraftState($draft, $validation);
+
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $image = $checks['image:room:status_room'];
+    $this->assertSame('pass', $image['state']);
+    $this->assertSame('image', $image['check_type']);
+    $this->assertFalse($image['blocks_publish']);
+    $this->assertSame(['state' => 'pass', 'reason' => ''], $status['image']);
+    $this->assertSame($baseline['total_checks'] + 1, $status['total_checks']);
+    $this->assertSame($baseline['completed_checks'] + 1, $status['completed_checks']);
+    $this->assertSame($baseline['completion_percent'], $status['completion_percent']);
+  }
+
+  public function testRoomStatusWithoutRelationsOrStorylinesOmitsDependencyCheck(): void {
+    $storylines = $this->createMock(StorylineAuthoringDraftService::class);
+    $storylines->expects($this->never())->method('dependencyGraphsForSubject');
+    $storylines->expects($this->never())->method('readStoryBriefs');
+    $service = $this->serviceWithStorylines($storylines);
+    $draft = $this->draft(['name' => 'Guard Post']);
+    $validation = ['profile' => 'editing'] + $service->validateAggregate($draft['room']);
+    $baseline = $this->service()->summarizeDraftState($draft, $validation, FALSE);
+
+    $without_relations = $service->summarizeDraftState($draft, $validation, FALSE);
+    $this->assertSame($baseline, $without_relations);
+    $this->assertArrayNotHasKey('dependency', $without_relations);
+    $this->assertArrayNotHasKey('flow', $without_relations);
+    $this->assertNotContains(
+      'dependency:room:status_room',
+      array_column($without_relations['validation_checks'], 'check_id'),
+    );
+    $this->assertNotContains(
+      'flow:room:status_room',
+      array_column($without_relations['validation_checks'], 'check_id'),
+    );
+
+    $draft_without_storylines = $this->draft(['description' => '']);
+    $without_storylines = $this->service()->summarizeDraftState(
+      $draft_without_storylines,
+      ['profile' => 'editing'] + $this->service()->validateAggregate($draft_without_storylines['room']),
+    );
+    $this->assertArrayNotHasKey('dependency', $without_storylines);
+    $this->assertArrayNotHasKey('flow', $without_storylines);
+    $this->assertNotContains(
+      'flow:room:status_room',
+      array_column($without_storylines['validation_checks'], 'check_id'),
+    );
+    $this->assertSame([0, 100, 100, 100, 0], array_column($without_storylines['stages'], 'completion_percent'));
+    $this->assertSame(75, $without_storylines['completion_percent']);
   }
 
 }

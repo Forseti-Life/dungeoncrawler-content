@@ -552,6 +552,10 @@
         "title"
       ],
       "properties": {
+        "spatial": {
+          "type": "boolean",
+          "description": "Set false when this chapter is intentional global/abstract authoring and has no spatial location binding."
+        },
         "chapter_id": {
           "type": "string",
           "minLength": 1
@@ -585,6 +589,10 @@
         "summary"
       ],
       "properties": {
+        "spatial": {
+          "type": "boolean",
+          "description": "Set false when this scene is intentional global/abstract authoring and has no spatial location binding."
+        },
         "chapter_id": {
           "type": "string",
           "minLength": 1
@@ -924,6 +932,10 @@
         "scene_id"
       ],
       "properties": {
+        "spatial": {
+          "type": "boolean",
+          "description": "Set false when this task is intentional global/abstract authoring and has no spatial location binding."
+        },
         "task_id": {
           "type": "string"
         },

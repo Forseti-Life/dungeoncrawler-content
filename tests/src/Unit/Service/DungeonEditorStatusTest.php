@@ -14,6 +14,7 @@ use Drupal\Core\Cache\CacheBackendInterface;
 use Drupal\dungeoncrawler_content\Controller\DungeonEditorController;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
+use Drupal\dungeoncrawler_content\Service\DungeonAggregateException;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
@@ -1769,6 +1770,325 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame('graph_dangling_reference', $row['finding_code']);
     $this->assertSame('draft_command', $row['route']);
     $this->assertStringContainsString('1 flow reference(s) do not resolve', $row['detail']);
+  }
+
+
+  private function flowService(
+    ?\Closure $usage = NULL,
+    ?\Closure $published = NULL,
+    ?\Closure $draft = NULL,
+    ?\Closure $validate = NULL,
+    bool $storylines = TRUE,
+  ): DungeonEditorService {
+    $storyline_service = $storylines ? $this->createMock(StorylineAuthoringDraftService::class) : NULL;
+    return new class(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      new Php(),
+      new DefinitionSchemaValidator(),
+      $this->createMock(CanonicalDefinitionService::class),
+      dirname(__DIR__, 4) . '/config/schemas',
+      $storyline_service,
+      $usage,
+      $published,
+      $draft,
+      $validate,
+    ) extends DungeonEditorService {
+
+      public array $flowSeamCalls = ['usage' => 0, 'published' => 0, 'draft' => 0];
+
+      public function __construct(
+        Connection $database,
+        AccountProxyInterface $current_user,
+        UuidInterface $uuid,
+        DefinitionSchemaValidator $validator,
+        CanonicalDefinitionService $definitions,
+        string $schema_directory,
+        ?StorylineAuthoringDraftService $storylines,
+        private readonly ?\Closure $flow_usage,
+        private readonly ?\Closure $flow_published,
+        private readonly ?\Closure $flow_draft,
+        private readonly ?\Closure $flow_validate,
+      ) {
+        parent::__construct($database, $current_user, $uuid, $validator, $definitions, $schema_directory, NULL, $storylines);
+      }
+
+      protected function roomFlowUsage(string $room_id): array {
+        $this->flowSeamCalls['usage']++;
+        return ($this->flow_usage)($room_id);
+      }
+
+      protected function roomFlowPublishedDungeon(string $dungeon_id, string $version_id): array {
+        $this->flowSeamCalls['published']++;
+        return ($this->flow_published)($dungeon_id, $version_id);
+      }
+
+      protected function roomFlowDraft(string $draft_id): array {
+        $this->flowSeamCalls['draft']++;
+        return ($this->flow_draft)($draft_id);
+      }
+
+      public function validateAggregate(array $draft, string $profile = 'editing', string $purpose = 'validation'): array {
+        if ($this->flow_validate !== NULL) {
+          return ($this->flow_validate)($draft, $profile, $purpose);
+        }
+        return [
+          'profile' => $profile,
+          'is_valid' => TRUE,
+          'findings' => [],
+          'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+        ];
+      }
+
+    };
+  }
+
+  public function testRoomFlowFactsRejectsInvalidRoomIdAndStandaloneService(): void {
+    $standalone = $this->flowService(storylines: FALSE);
+    $this->assertSame([], $standalone->roomFlowFacts('crypt'));
+
+    try {
+      $standalone->roomFlowFacts('Crypt Room');
+      $this->fail('Expected room_id_invalid.');
+    }
+    catch (\InvalidArgumentException $e) {
+      $this->assertSame('room_id_invalid', $e->getMessage());
+    }
+  }
+
+  public function testRoomFlowFactsReportsPublishedAndDraftPlacementsAndCaches(): void {
+    $published_dungeon = [
+      'room_placements' => [
+        $this->placement(1, self::VERSION, 0, TRUE),
+        ['placement_id' => self::uuid(2), 'room_id' => 'other', 'version_id' => self::VERSION, 'is_level_entrance' => FALSE],
+      ],
+    ];
+    $draft_dungeon = [
+      'room_placements' => [
+        $this->placement(3, self::VERSION, 0, FALSE),
+        ['placement_id' => self::uuid(4), 'room_id' => 'other', 'version_id' => self::VERSION, 'is_level_entrance' => FALSE],
+      ],
+    ];
+    $service = $this->flowService(
+      usage: static fn(string $room_id): array => [
+        'published_dungeons' => [[
+          'dungeon_id' => 'district-1',
+          'name' => 'Barrow',
+          'published_version_id' => 'version-1',
+        ]],
+        'active_dungeon_drafts' => [[
+          'draft_id' => 'draft-1',
+          'dungeon_id' => 'district-1',
+          'name' => 'Barrow draft',
+        ]],
+      ],
+      published: static fn(string $dungeon_id, string $version_id): array => [$published_dungeon],
+      draft: static fn(string $draft_id): array => [
+        'draft_id' => 'draft-1',
+        'revision' => 7,
+        'dungeon' => $draft_dungeon,
+      ],
+    );
+
+    $facts = $service->roomFlowFacts('crypt');
+    $again = $service->roomFlowFacts('crypt');
+
+    $this->assertSame($facts, $again);
+    $this->assertCount(2, $facts);
+    $this->assertSame(['usage' => 1, 'published' => 1, 'draft' => 1], $service->flowSeamCalls);
+    $this->assertSame([
+      'kind' => 'published',
+      'dungeon_id' => 'district-1',
+      'draft_id' => NULL,
+      'version_id' => 'version-1',
+      'name' => 'Barrow',
+      'revision' => 0,
+      'available' => TRUE,
+      'available_reason' => NULL,
+      'placements' => [[
+        'placement_id' => self::uuid(1),
+        'room_id' => 'crypt',
+        'version_id' => self::VERSION,
+        'is_level_entrance' => TRUE,
+      ]],
+      'room_placement_ids' => [self::uuid(1)],
+      'entrance_count' => 1,
+      'entrance_room_ids' => ['crypt'],
+      'entrance_placement_ids' => [self::uuid(1)],
+      'unreachable_placement_ids' => [],
+      'dangling_exit_placement_ids' => [],
+      'unresolved_version_placement_ids' => [],
+      'finding_codes' => [],
+      'findings' => [],
+    ], $facts[0]);
+    $this->assertSame('draft', $facts[1]['kind']);
+    $this->assertSame('draft-1', $facts[1]['draft_id']);
+    $this->assertNull($facts[1]['version_id']);
+    $this->assertSame(7, $facts[1]['revision']);
+    $this->assertSame([self::uuid(3)], $facts[1]['room_placement_ids']);
+    $this->assertSame(0, $facts[1]['entrance_count']);
+    $this->assertSame([], $facts[1]['entrance_room_ids']);
+  }
+
+  public function testRoomFlowFactsAttributesFindingsOnlyToThisRoom(): void {
+    $published_dungeon = [
+      'room_placements' => [
+        $this->placement(1, self::VERSION, 0, TRUE),
+        ['placement_id' => self::uuid(2), 'room_id' => 'other', 'version_id' => self::VERSION, 'is_level_entrance' => FALSE],
+      ],
+    ];
+    $findings = [
+      ['code' => 'placement_unreachable', 'subjects' => [['placement_id' => self::uuid(1)], ['placement_id' => self::uuid(2)]]],
+      ['code' => 'placement_version_unresolved', 'subjects' => [['placement_id' => self::uuid(1)]]],
+      ['code' => 'exit_port_dangling', 'subjects' => [['placement_id' => self::uuid(1)], ['placement_id' => self::uuid(2)]]],
+      ['code' => 'exit_port_dangling', 'subjects' => []],
+      ['code' => 'placement_overlap', 'subjects' => [['placement_id' => self::uuid(2)]]],
+    ];
+    $service = $this->flowService(
+      usage: static fn(string $room_id): array => [
+        'published_dungeons' => [[
+          'dungeon_id' => 'district-1',
+          'name' => 'Barrow',
+          'published_version_id' => 'version-1',
+        ]],
+        'active_dungeon_drafts' => [],
+      ],
+      published: static fn(string $dungeon_id, string $version_id): array => [$published_dungeon],
+      draft: static fn(string $draft_id): array => [],
+      validate: static fn(array $draft, string $profile, string $purpose): array => [
+        'profile' => $profile,
+        'is_valid' => FALSE,
+        'findings' => $findings,
+        'counts' => ['error' => count($findings), 'warning' => 0, 'info' => 0],
+      ],
+    );
+
+    $facts = $service->roomFlowFacts('crypt');
+
+    $this->assertCount(1, $facts);
+    $this->assertTrue($facts[0]['available']);
+    $this->assertSame([self::uuid(1)], $facts[0]['unreachable_placement_ids']);
+    $this->assertSame([self::uuid(1)], $facts[0]['unresolved_version_placement_ids']);
+    $this->assertSame([self::uuid(1), '*'], $facts[0]['dangling_exit_placement_ids']);
+    $this->assertSame([
+      'placement_unreachable',
+      'placement_version_unresolved',
+      'exit_port_dangling',
+      'placement_overlap',
+    ], $facts[0]['finding_codes']);
+    $this->assertSame($findings, $facts[0]['findings']);
+  }
+
+  public function testRoomFlowFactsReportsUnavailablePublishedDraftAndUsageSources(): void {
+    $service = $this->flowService(
+      usage: static fn(string $room_id): array => [
+        'published_dungeons' => [[
+          'dungeon_id' => 'district-1',
+          'name' => 'Barrow',
+          'published_version_id' => 'version-missing',
+        ]],
+        'active_dungeon_drafts' => [[
+          'draft_id' => 'draft-missing',
+          'dungeon_id' => 'district-1',
+          'name' => 'Barrow draft',
+        ]],
+      ],
+      published: static function (string $dungeon_id, string $version_id): array {
+        throw new \RuntimeException('published_payload_missing');
+      },
+      draft: static function (string $draft_id): array {
+        throw new \DomainException('draft_decode_failed');
+      },
+    );
+
+    $facts = $service->roomFlowFacts('crypt');
+
+    $this->assertCount(2, $facts);
+    $this->assertSame([
+      'kind' => 'published',
+      'dungeon_id' => 'district-1',
+      'draft_id' => NULL,
+      'version_id' => 'version-missing',
+      'name' => 'Barrow',
+      'revision' => 0,
+      'available' => FALSE,
+      'available_reason' => 'published_payload_missing',
+      'placements' => [],
+      'room_placement_ids' => [],
+      'entrance_count' => 0,
+      'entrance_room_ids' => [],
+      'entrance_placement_ids' => [],
+      'unreachable_placement_ids' => [],
+      'dangling_exit_placement_ids' => [],
+      'unresolved_version_placement_ids' => [],
+      'finding_codes' => [],
+      'findings' => [],
+    ], $facts[0]);
+    $this->assertSame('draft', $facts[1]['kind']);
+    $this->assertSame('draft-missing', $facts[1]['draft_id']);
+    $this->assertNull($facts[1]['version_id']);
+    $this->assertFalse($facts[1]['available']);
+    $this->assertSame('draft_decode_failed', $facts[1]['available_reason']);
+
+    $usage_error = $this->flowService(
+      usage: static function (string $room_id): array {
+        throw new \JsonException('usage_unqueryable');
+      },
+    );
+    $usage_facts = $usage_error->roomFlowFacts('crypt');
+    $this->assertCount(1, $usage_facts);
+    $this->assertSame('usage', $usage_facts[0]['kind']);
+    $this->assertNull($usage_facts[0]['dungeon_id']);
+    $this->assertFalse($usage_facts[0]['available']);
+    $this->assertSame('usage_unqueryable', $usage_facts[0]['available_reason']);
+  }
+
+  public function testRoomFlowFactsReportsAggregateInvalidSource(): void {
+    $published_dungeon = [
+      'room_placements' => [$this->placement(1, self::VERSION, 0, TRUE)],
+    ];
+    $service = $this->flowService(
+      usage: static fn(string $room_id): array => [
+        'published_dungeons' => [[
+          'dungeon_id' => 'district-1',
+          'name' => 'Barrow',
+          'published_version_id' => 'version-1',
+        ]],
+        'active_dungeon_drafts' => [],
+      ],
+      published: static fn(string $dungeon_id, string $version_id): array => [$published_dungeon],
+      draft: static fn(string $draft_id): array => [],
+      validate: static function (array $draft, string $profile, string $purpose): array {
+        throw new DungeonAggregateException([
+          ['code' => 'placement_unreachable', 'subjects' => [['placement_id' => self::uuid(1)]]],
+        ]);
+      },
+    );
+
+    $facts = $service->roomFlowFacts('crypt');
+
+    $this->assertCount(1, $facts);
+    $this->assertFalse($facts[0]['available']);
+    $this->assertSame('dungeon_aggregate_invalid', $facts[0]['available_reason']);
+    $this->assertSame([self::uuid(1)], $facts[0]['unreachable_placement_ids']);
+    $this->assertSame(['placement_unreachable'], $facts[0]['finding_codes']);
+  }
+
+  public function testRoomFlowFactsGuardsAgainstReentrantCalculation(): void {
+    $inner = NULL;
+    $service = NULL;
+    $service = $this->flowService(
+      usage: function (string $room_id) use (&$service, &$inner): array {
+        $inner = $service->roomFlowFacts('crypt');
+        return ['published_dungeons' => [], 'active_dungeon_drafts' => []];
+      },
+    );
+
+    $facts = $service->roomFlowFacts('crypt');
+
+    $this->assertSame([], $facts);
+    $this->assertSame([], $inner);
+    $this->assertSame(['usage' => 1, 'published' => 0, 'draft' => 0], $service->flowSeamCalls);
   }
 
   public function testStoredSnapshotWithRetiredStageLayoutIsReplaced(): void {

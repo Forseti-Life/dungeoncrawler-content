@@ -146,6 +146,7 @@ class DungeonEditorService {
     'story_room_not_placed' => 'draft_command',
     'story_entrance_differs' => 'draft_command',
     'story_entrance_not_placed' => 'draft_command',
+    'graph_dangling_reference' => 'draft_command',
   ];
 
   /**
@@ -198,6 +199,7 @@ class DungeonEditorService {
     'district_level_transition_endpoint_missing' => 3,
     'story_entrance_differs' => 3,
     'story_entrance_not_placed' => 3,
+    'graph_dangling_reference' => 3,
     // 4 Contents and encounters.
     'site_contents_empty' => 4,
     // 5 Published.
@@ -215,6 +217,20 @@ class DungeonEditorService {
    * @var array<string, array|null>
    */
   private array $roomVersionCache = [];
+
+  /**
+   * Per-request cache of room process-flow facts by room_id.
+   *
+   * @var array<string, array>
+   */
+  private array $roomFlowFactsCache = [];
+
+  /**
+   * Re-entrancy guard for room process-flow fact collection.
+   *
+   * @var array<string, bool>
+   */
+  private array $roomFlowFactsInFlight = [];
 
   /** @var callable|null */
   private $loadProgressCallback = NULL;
@@ -709,6 +725,290 @@ class DungeonEditorService {
       ];
     }
     return $matches;
+  }
+
+  /**
+   * Process-flow facts for one room across the dungeons that place it.
+   *
+   * Consumes the canonical dungeon validator instead of reimplementing
+   * entrance, reachability, or exit connectivity. Each fact reports one
+   * published dungeon version or active draft that places the room. Broken
+   * or unavailable sources are reported as explicit facts, never skipped.
+   *
+   * @return array<int,array<string,mixed>>
+   */
+  public function roomFlowFacts(string $room_id): array {
+    if (!preg_match(self::ID_PATTERN, $room_id)) {
+      throw new \InvalidArgumentException('room_id_invalid');
+    }
+    if ($this->storylines === NULL) {
+      return [];
+    }
+    if (isset($this->roomFlowFactsCache[$room_id])) {
+      return $this->roomFlowFactsCache[$room_id];
+    }
+    if (!empty($this->roomFlowFactsInFlight[$room_id])) {
+      return [];
+    }
+    $this->roomFlowFactsInFlight[$room_id] = TRUE;
+    try {
+      try {
+        $usage = $this->roomFlowUsage($room_id);
+      }
+      catch (\JsonException|\RuntimeException|\DomainException|\InvalidArgumentException $e) {
+        return $this->roomFlowFactsCache[$room_id] = [
+          $this->roomFlowUnavailableFact('usage', NULL, NULL, '', $e->getMessage()),
+        ];
+      }
+      $facts = [];
+      foreach ($usage['published_dungeons'] ?? [] as $entry) {
+        if (!is_array($entry)) {
+          continue;
+        }
+        $dungeon_id = (string) ($entry['dungeon_id'] ?? '');
+        $version_id = (string) ($entry['published_version_id'] ?? '');
+        $name = (string) ($entry['name'] ?? '');
+        try {
+          [$dungeon] = $this->roomFlowPublishedDungeon($dungeon_id, $version_id);
+        }
+        catch (\JsonException|\RuntimeException|\DomainException|\InvalidArgumentException $e) {
+          $facts[] = $this->roomFlowUnavailableFact('published', $dungeon_id, $version_id, $name, $e->getMessage());
+          continue;
+        }
+        $stub = [
+          'draft_id' => $version_id,
+          'revision' => 0,
+          'status' => 'published',
+          'published_version_id' => $version_id,
+          'dungeon' => $dungeon,
+        ];
+        $facts[] = $this->roomFlowFactFromDungeon('published', $dungeon_id, $version_id, $name, 0, $room_id, $stub, $dungeon);
+      }
+      foreach ($usage['active_dungeon_drafts'] ?? [] as $entry) {
+        if (!is_array($entry)) {
+          continue;
+        }
+        $draft_id = (string) ($entry['draft_id'] ?? '');
+        $dungeon_id = (string) ($entry['dungeon_id'] ?? '');
+        $name = (string) ($entry['name'] ?? '');
+        try {
+          $draft = $this->roomFlowDraft($draft_id);
+        }
+        catch (\JsonException|\RuntimeException|\DomainException|\InvalidArgumentException $e) {
+          $facts[] = $this->roomFlowUnavailableFact('draft', $dungeon_id, $draft_id, $name, $e->getMessage());
+          continue;
+        }
+        $dungeon = is_array($draft['dungeon'] ?? NULL) ? $draft['dungeon'] : [];
+        $facts[] = $this->roomFlowFactFromDungeon('draft', $dungeon_id, $draft_id, $name, (int) ($draft['revision'] ?? 0), $room_id, $draft, $dungeon);
+      }
+      return $this->roomFlowFactsCache[$room_id] = $facts;
+    }
+    finally {
+      unset($this->roomFlowFactsInFlight[$room_id]);
+    }
+  }
+
+  /**
+   * Builds one room process-flow fact from a canonical dungeon aggregate.
+   */
+  private function roomFlowFactFromDungeon(
+    string $kind,
+    string $dungeon_id,
+    string $source_id,
+    string $name,
+    int $revision,
+    string $room_id,
+    array $draft_stub,
+    array $dungeon,
+  ): array {
+    $available = TRUE;
+    $available_reason = NULL;
+    $findings = [];
+    try {
+      $validation = $this->validateAggregate($draft_stub, 'editing', 'command');
+      $findings = (array) ($validation['findings'] ?? []);
+    }
+    catch (DungeonAggregateException $e) {
+      $available = FALSE;
+      $available_reason = 'dungeon_aggregate_invalid';
+      $findings = $e->getFindings();
+    }
+    catch (\JsonException|\RuntimeException|\InvalidArgumentException $e) {
+      $available = FALSE;
+      $available_reason = $e->getMessage();
+    }
+
+    $placements = [];
+    $room_placement_ids = [];
+    $all_placement_ids = [];
+    $entrance_room_ids = [];
+    $entrance_placement_ids = [];
+    foreach ($dungeon['room_placements'] ?? [] as $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $placement_id = (string) ($placement['placement_id'] ?? '');
+      $placement_room_id = (string) ($placement['room_id'] ?? '');
+      if ($placement_id !== '') {
+        $all_placement_ids[$placement_id] = TRUE;
+      }
+      if (!empty($placement['is_level_entrance'])) {
+        if ($placement_id !== '') {
+          $entrance_placement_ids[] = $placement_id;
+        }
+        if ($placement_room_id !== '') {
+          $entrance_room_ids[] = $placement_room_id;
+        }
+      }
+      if ($placement_room_id !== $room_id || $placement_id === '') {
+        continue;
+      }
+      $room_placement_ids[] = $placement_id;
+      $placements[] = [
+        'placement_id' => $placement_id,
+        'room_id' => $placement_room_id,
+        'version_id' => (string) ($placement['version_id'] ?? ''),
+        'is_level_entrance' => !empty($placement['is_level_entrance']),
+      ];
+    }
+    $room_placement_ids = array_values(array_unique($room_placement_ids));
+    $entrance_room_ids = array_values(array_unique($entrance_room_ids));
+    $entrance_placement_ids = array_values(array_unique($entrance_placement_ids));
+    $room_placement_set = array_fill_keys($room_placement_ids, TRUE);
+
+    $unreachable = [];
+    $dangling = [];
+    $unresolved = [];
+    $finding_codes = [];
+    foreach ($findings as $finding) {
+      if (!is_array($finding)) {
+        continue;
+      }
+      $code = (string) ($finding['code'] ?? '');
+      if ($code === '') {
+        continue;
+      }
+      $finding_codes[$code] = TRUE;
+      $placement_ids = $this->roomFlowFindingPlacementIds($finding);
+      if ($code === 'placement_unreachable' || $code === 'placement_version_unresolved') {
+        foreach ($placement_ids as $placement_id) {
+          if (isset($room_placement_set[$placement_id])) {
+            if ($code === 'placement_unreachable') {
+              $unreachable[$placement_id] = TRUE;
+            }
+            else {
+              $unresolved[$placement_id] = TRUE;
+            }
+          }
+        }
+        continue;
+      }
+      if ($code === 'exit_port_dangling') {
+        if ($placement_ids === []) {
+          $dangling['*'] = TRUE;
+          continue;
+        }
+        foreach ($placement_ids as $placement_id) {
+          if (isset($room_placement_set[$placement_id])) {
+            $dangling[$placement_id] = TRUE;
+          }
+          elseif (!isset($all_placement_ids[$placement_id])) {
+            $dangling['*'] = TRUE;
+          }
+        }
+      }
+    }
+
+    return [
+      'kind' => $kind,
+      'dungeon_id' => $dungeon_id,
+      'draft_id' => $kind === 'draft' ? $source_id : NULL,
+      'version_id' => $kind === 'published' ? $source_id : NULL,
+      'name' => $name,
+      'revision' => $revision,
+      'available' => $available,
+      'available_reason' => $available_reason,
+      'placements' => $placements,
+      'room_placement_ids' => $room_placement_ids,
+      'entrance_count' => count($entrance_placement_ids),
+      'entrance_room_ids' => $entrance_room_ids,
+      'entrance_placement_ids' => $entrance_placement_ids,
+      'unreachable_placement_ids' => array_keys($unreachable),
+      'dangling_exit_placement_ids' => array_keys($dangling),
+      'unresolved_version_placement_ids' => array_keys($unresolved),
+      'finding_codes' => array_keys($finding_codes),
+      'findings' => array_values($findings),
+    ];
+  }
+
+  /**
+   * Explicit fact for an unavailable process-flow source.
+   */
+  private function roomFlowUnavailableFact(
+    string $kind,
+    ?string $dungeon_id,
+    ?string $source_id,
+    string $name,
+    string $reason,
+  ): array {
+    return [
+      'kind' => $kind,
+      'dungeon_id' => $dungeon_id,
+      'draft_id' => $kind === 'draft' ? $source_id : NULL,
+      'version_id' => $kind === 'published' ? $source_id : NULL,
+      'name' => $name,
+      'revision' => 0,
+      'available' => FALSE,
+      'available_reason' => $reason,
+      'placements' => [],
+      'room_placement_ids' => [],
+      'entrance_count' => 0,
+      'entrance_room_ids' => [],
+      'entrance_placement_ids' => [],
+      'unreachable_placement_ids' => [],
+      'dangling_exit_placement_ids' => [],
+      'unresolved_version_placement_ids' => [],
+      'finding_codes' => [],
+      'findings' => [],
+    ];
+  }
+
+  /**
+   * Placement ids named by one dungeon validation finding.
+   *
+   * @return array<int,string>
+   */
+  private function roomFlowFindingPlacementIds(array $finding): array {
+    $ids = [];
+    foreach ((array) ($finding['subjects'] ?? []) as $subject) {
+      if (is_array($subject) && is_string($subject['placement_id'] ?? NULL) && $subject['placement_id'] !== '') {
+        $ids[$subject['placement_id']] = TRUE;
+      }
+    }
+    return array_keys($ids);
+  }
+
+  /**
+   * Test seam over roomUsage() for room process-flow discovery.
+   */
+  protected function roomFlowUsage(string $room_id): array {
+    return $this->roomUsage($room_id);
+  }
+
+  /**
+   * Test seam over the verified published dungeon payload reader.
+   *
+   * @return array{0: array, 1: string}
+   */
+  protected function roomFlowPublishedDungeon(string $dungeon_id, string $version_id): array {
+    return $this->loadPublishedDungeonPayload($dungeon_id, $version_id);
+  }
+
+  /**
+   * Test seam over draft loading and decoding.
+   */
+  protected function roomFlowDraft(string $draft_id): array {
+    return $this->decodeDraft($this->loadDraftRow($draft_id));
   }
 
   /**
@@ -2829,9 +3129,10 @@ class DungeonEditorService {
       ? match ($finding_code) {
         'story_entrance_not_placed' => self::FINDING_ROUTES['story_entrance_not_placed'],
         'story_room_not_placed' => self::FINDING_ROUTES['story_room_not_placed'],
-        'graph_dangling_reference' => self::FINDING_ROUTES['story_room_not_placed'],
+        'graph_dangling_reference' => self::FINDING_ROUTES['graph_dangling_reference'],
         'placement_unreachable' => self::FINDING_ROUTES['placement_unreachable'],
         'exit_port_dangling' => self::FINDING_ROUTES['exit_port_dangling'],
+        default => NULL,
       }
       : NULL;
     $evidence = $counts + [
@@ -4808,7 +5109,7 @@ class DungeonEditorService {
       'status' => 'published',
       'published_version_id' => $version_id,
       'room' => $room,
-    ], $validation);
+    ], $validation, FALSE);
   }
 
   /**

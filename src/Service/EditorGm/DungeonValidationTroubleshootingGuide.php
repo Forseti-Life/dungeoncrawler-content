@@ -51,6 +51,7 @@ final class DungeonValidationTroubleshootingGuide {
     'story_room_not_placed' => 'delegate_room_editor_task',
     'story_entrance_differs' => 'plan_dungeon_commands',
     'story_entrance_not_placed' => 'plan_dungeon_commands',
+    'graph_dangling_reference' => 'plan_dungeon_commands',
   ];
 
   public static function packet(DungeonEditorGmToolContext $context, ?string $finding_code = NULL): array {

@@ -9,6 +9,7 @@ use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
 use Drupal\dungeoncrawler_content\Geometry\DistrictInfillPlanner;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Geometry\RoomPortEdgePolicy;
+use Drupal\dungeoncrawler_content\Service\EditorGm\DependencyCheckProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
@@ -132,6 +133,19 @@ class RoomEditorService {
     'room_background_invalid' => 'draft_command',
     'room_ceiling_height_invalid' => 'draft_command',
     'street_has_no_doors' => 'draft_command',
+    'graph_dangling_reference' => 'draft_command',
+    'graph_inverse_mismatch' => 'draft_command',
+    'graph_duplicate_edge' => 'draft_command',
+    'story_room_not_placed' => 'draft_command',
+    'story_entrance_not_placed' => 'draft_command',
+    'story_entrance_differs' => 'draft_command',
+    'placement_unreachable' => 'draft_command',
+    'exit_port_dangling' => 'draft_command',
+    'dungeon_entrance_missing' => 'draft_command',
+    'dungeon_entrance_ambiguous' => 'draft_command',
+    'placement_version_unresolved' => 'draft_command',
+    'room_scene_unknown' => 'draft_command',
+    'scene_location_missing' => 'draft_command',
     // Raised by the GM tools around a draft, not by aggregate validation.
     'room_draft_required' => 'draft_command',
     'room_id_required' => 'draft_command',
@@ -203,6 +217,19 @@ class RoomEditorService {
       'instance_id_invalid',
       'instance_id_duplicate',
       'room_has_no_placements',
+      'graph_dangling_reference',
+      'graph_inverse_mismatch',
+      'graph_duplicate_edge',
+      'story_room_not_placed',
+      'story_entrance_not_placed',
+      'story_entrance_differs',
+      'placement_unreachable',
+      'exit_port_dangling',
+      'dungeon_entrance_missing',
+      'dungeon_entrance_ambiguous',
+      'placement_version_unresolved',
+      'room_scene_unknown',
+      'scene_location_missing',
     ],
     5 => [
     ],
@@ -899,6 +926,351 @@ class RoomEditorService {
   }
 
   /**
+   * Projects storyline process-flow facts and district topology into one check.
+   *
+   * @param string $room_id
+   *   The room id.
+   * @param array<int, array<string, mixed>> $storylines
+   *   Story briefs whose generation specs bind this room.
+   * @param array<int, array<string, mixed>> $dependency_graphs
+   *   Dependency graph entries that include this room.
+   * @param array<int, array<string, mixed>> $flow_facts
+   *   District flow facts produced by DungeonEditorService::roomFlowFacts().
+   */
+  private function roomFlowStatus(string $room_id, array $storylines, array $dependency_graphs, array $flow_facts): array {
+    $briefs = array_values(array_filter($storylines, 'is_array'));
+    $flow_relations = ['scene', 'chapter', 'scene_room', 'location', 'target_room'];
+    $brief_dungeons = [];
+    foreach ($briefs as $brief) {
+      foreach ((array) ($brief['rooms'] ?? []) as $brief_room) {
+        if (!is_array($brief_room) || (string) ($brief_room['room_id'] ?? '') !== $room_id) {
+          continue;
+        }
+        $dungeon_id = trim((string) ($brief_room['dungeon_id'] ?? ''));
+        if ($dungeon_id !== '') {
+          $brief_dungeons[$dungeon_id] = TRUE;
+        }
+      }
+    }
+
+    $edges = [];
+    $duplicate_edge = FALSE;
+    foreach ($dependency_graphs as $entry) {
+      if (!is_array($entry)) {
+        continue;
+      }
+      $graph = is_array($entry['graph'] ?? NULL) ? $entry['graph'] : $entry;
+      foreach ((array) ($graph['edges'] ?? []) as $edge) {
+        if (is_array($edge)) {
+          $edges[] = $edge;
+        }
+      }
+      foreach ((array) ($graph['findings'] ?? []) as $finding) {
+        if (!is_array($finding)) {
+          continue;
+        }
+        if ((string) ($finding['object_type'] ?? '') === 'room'
+          && (string) ($finding['object_id'] ?? '') === $room_id
+          && in_array((string) ($finding['relation'] ?? ''), $flow_relations, TRUE)
+          && (string) ($finding['code'] ?? '') === 'graph_duplicate_edge') {
+          $duplicate_edge = TRUE;
+        }
+      }
+    }
+
+    $scenes = [];
+    $tasks = [];
+    $objectives = [];
+    $room_chapters = [];
+    $scene_chapters = [];
+    $unresolved = [];
+    $scene_reference_unresolved = FALSE;
+    $participates = $briefs !== [];
+    $add_unresolved = static function (array $edge, string $source) use (&$unresolved): void {
+      $from_type = (string) ($edge['from_type'] ?? $source);
+      $from_id = (string) ($edge['from_id'] ?? '');
+      $relation = (string) ($edge['relation'] ?? '');
+      $to_type = (string) ($edge['to_type'] ?? '');
+      $to_id = (string) ($edge['to_id'] ?? '');
+      $key = implode('|', [$from_type, $from_id, $relation, $to_type, $to_id]);
+      $unresolved[$key] = [
+        'from_type' => $from_type,
+        'from_id' => $from_id,
+        'relation' => $relation,
+        'to_type' => $to_type,
+        'to_id' => $to_id,
+      ];
+    };
+
+    foreach ($edges as $edge) {
+      $from_type = (string) ($edge['from_type'] ?? '');
+      $from_id = (string) ($edge['from_id'] ?? '');
+      $to_type = (string) ($edge['to_type'] ?? '');
+      $to_id = (string) ($edge['to_id'] ?? '');
+      $relation = (string) ($edge['relation'] ?? '');
+      $resolved = ($edge['resolved'] ?? FALSE) === TRUE;
+      $is_room_edge = $from_type === 'room' && $from_id === $room_id && in_array($relation, $flow_relations, TRUE);
+      $is_inbound_room = $to_type === 'room' && $to_id === $room_id
+        && in_array($from_type, ['scene', 'task', 'objective', 'actor'], TRUE)
+        && in_array($relation, $flow_relations, TRUE);
+      if (!$is_room_edge && !$is_inbound_room) {
+        continue;
+      }
+      $participates = TRUE;
+      if ($is_room_edge && $relation === 'scene') {
+        $scenes[$to_id] = TRUE;
+        if (!$resolved) {
+          $scene_reference_unresolved = TRUE;
+          $add_unresolved($edge, 'room');
+        }
+        continue;
+      }
+      if ($is_room_edge && $relation === 'chapter') {
+        if ($resolved) {
+          $room_chapters[$to_id] = TRUE;
+        }
+        else {
+          $add_unresolved($edge, 'room');
+        }
+        continue;
+      }
+      if ($is_inbound_room) {
+        if ($from_type === 'scene') {
+          if ($from_id !== '') {
+            $scenes[$from_id] = TRUE;
+          }
+          if (!$resolved) {
+            $scene_reference_unresolved = TRUE;
+            $add_unresolved($edge, 'scene');
+          }
+        }
+        elseif ($from_type === 'task') {
+          $tasks[$from_id] = TRUE;
+          if (!$resolved) {
+            $add_unresolved($edge, 'task');
+          }
+        }
+        elseif ($from_type === 'objective') {
+          $objectives[$from_id] = TRUE;
+          if (!$resolved) {
+            $add_unresolved($edge, 'objective');
+          }
+        }
+        elseif (!$resolved) {
+          $add_unresolved($edge, 'actor');
+        }
+      }
+    }
+
+    $chapter_mismatch = FALSE;
+    foreach ($edges as $edge) {
+      $from_type = (string) ($edge['from_type'] ?? '');
+      $from_id = (string) ($edge['from_id'] ?? '');
+      if ($from_type !== 'scene' || !isset($scenes[$from_id]) || (string) ($edge['relation'] ?? '') !== 'chapter') {
+        continue;
+      }
+      $to_id = (string) ($edge['to_id'] ?? '');
+      if (($edge['resolved'] ?? FALSE) !== TRUE) {
+        $add_unresolved($edge, 'scene');
+        continue;
+      }
+      $scene_chapters[$from_id][$to_id] = TRUE;
+      if ($room_chapters !== [] && !isset($room_chapters[$to_id])) {
+        $chapter_mismatch = TRUE;
+      }
+    }
+
+    $counts = [
+      'required_rooms' => 1,
+      'missing_rooms' => 0,
+      'unreachable_rooms' => 0,
+      'missing_entrances' => 0,
+      'ambiguous_entrances' => 0,
+      'dangling_exits' => 0,
+      'unresolved_versions' => 0,
+      'unavailable_sources' => 0,
+      'unresolved_references' => 0,
+      'scenes' => count($scenes),
+      'tasks' => count($tasks),
+      'objectives' => count($objectives),
+      'placements' => 0,
+    ];
+    $dungeons = [];
+    $unavailable = [];
+    $has_code = static fn(array $codes, string $code): bool => isset($codes[$code]) || in_array($code, $codes, TRUE);
+
+    if ($participates) {
+      foreach ($flow_facts as $fact) {
+        if (!is_array($fact)) {
+          continue;
+        }
+        $kind = (string) ($fact['kind'] ?? '');
+        $dungeon_id = (string) ($fact['dungeon_id'] ?? '');
+        $fact_id = $kind === 'published'
+          ? (string) ($fact['version_id'] ?? '')
+          : (string) ($fact['draft_id'] ?? '');
+        $source_key = $dungeon_id !== '' ? $dungeon_id : $fact_id;
+        if ($source_key !== '') {
+          $dungeons[$source_key] = TRUE;
+        }
+        if (($fact['available'] ?? FALSE) !== TRUE) {
+          $counts['unavailable_sources']++;
+          $reason = trim((string) ($fact['available_reason'] ?? ''));
+          $label = match ($kind) {
+            'published' => 'published district',
+            'draft' => 'active district draft',
+            default => 'district usage',
+          };
+          $name = trim((string) ($fact['name'] ?? ''));
+          $unavailable[] = $label . ($name !== '' ? ' "' . $name . '"' : '') . ($reason !== '' ? ' (' . $reason . ')' : '');
+          continue;
+        }
+        $placement_ids = [];
+        foreach ((array) ($fact['room_placement_ids'] ?? []) as $placement_id) {
+          if (is_string($placement_id) && $placement_id !== '') {
+            $placement_ids[] = $placement_id;
+          }
+        }
+        $placement_ids = array_values(array_unique($placement_ids));
+        if ($placement_ids === []) {
+          $counts['missing_rooms'] = 1;
+          continue;
+        }
+        $counts['placements'] += count($placement_ids);
+        $unreachable = array_values(array_intersect((array) ($fact['unreachable_placement_ids'] ?? []), $placement_ids));
+        if ($unreachable !== []) {
+          $counts['unreachable_rooms'] = 1;
+        }
+        if (array_intersect((array) ($fact['unresolved_version_placement_ids'] ?? []), $placement_ids) !== []) {
+          $counts['unresolved_versions'] = 1;
+        }
+        $dangling = (array) ($fact['dangling_exit_placement_ids'] ?? []);
+        if (in_array('*', $dangling, TRUE) || array_intersect($dangling, $placement_ids) !== []) {
+          $counts['dangling_exits'] = 1;
+        }
+        $codes = (array) ($fact['finding_codes'] ?? []);
+        $entrance_count = (int) ($fact['entrance_count'] ?? 0);
+        if ($entrance_count === 0 || $has_code($codes, 'dungeon_entrance_missing')) {
+          $counts['missing_entrances'] = 1;
+        }
+        if ($entrance_count > 1 || $has_code($codes, 'dungeon_entrance_ambiguous')) {
+          $counts['ambiguous_entrances'] = 1;
+        }
+      }
+      if ($brief_dungeons !== []) {
+        $covered = array_intersect_key($brief_dungeons, $dungeons);
+        if (count($covered) < count($brief_dungeons)) {
+          $counts['missing_rooms'] = 1;
+        }
+      }
+      elseif ($dungeons === [] && $flow_facts === []) {
+        $counts['missing_rooms'] = 1;
+      }
+    }
+    $counts['unresolved_references'] = count($unresolved);
+    $evidence = $counts + [
+      'required_room_ids' => [$room_id],
+      'dungeons' => array_keys($dungeons),
+      'scenes' => array_keys($scenes),
+      'tasks' => array_keys($tasks),
+      'objectives' => array_keys($objectives),
+      'unresolved' => array_keys($unresolved),
+      'unavailable' => $unavailable,
+    ];
+
+    $state = 'na';
+    $finding_code = NULL;
+    $resolution = NULL;
+    $detail = 'No storyline process flow uses this room yet.';
+    if ($participates) {
+      $reasons = [];
+      if ($counts['missing_entrances'] > 0) {
+        $reasons[] = 'the district has no level entrance';
+      }
+      if ($counts['ambiguous_entrances'] > 0) {
+        $reasons[] = 'the district has more than one level entrance';
+      }
+      if ($counts['missing_rooms'] > 0) {
+        $reasons[] = 'the room is not placed in a district used by the storyline';
+      }
+      if ($unresolved !== []) {
+        $reasons[] = sprintf('%d unresolved flow reference(s)', count($unresolved));
+      }
+      if ($chapter_mismatch) {
+        $reasons[] = 'the room chapter does not match its scene chapter';
+      }
+      if ($duplicate_edge) {
+        $reasons[] = 'a flow reference is duplicated';
+      }
+      if ($counts['unreachable_rooms'] > 0) {
+        $reasons[] = 'the room placement is unreachable from the level entrance';
+      }
+      if ($counts['dangling_exits'] > 0) {
+        $reasons[] = 'a room exit is not linked';
+      }
+      if ($counts['unresolved_versions'] > 0) {
+        $reasons[] = 'a room placement version does not resolve';
+      }
+      if ($counts['unavailable_sources'] > 0) {
+        $reasons[] = sprintf('%d district flow source(s) are unavailable', $counts['unavailable_sources']);
+      }
+      if ($reasons !== []) {
+        $state = 'fail';
+        $finding_code = match (TRUE) {
+          $counts['missing_entrances'] > 0 => 'dungeon_entrance_missing',
+          $counts['ambiguous_entrances'] > 0 => 'dungeon_entrance_ambiguous',
+          $counts['missing_rooms'] > 0 => 'story_room_not_placed',
+          $scene_reference_unresolved => 'room_scene_unknown',
+          $unresolved !== [] => 'graph_dangling_reference',
+          $chapter_mismatch => 'graph_inverse_mismatch',
+          $duplicate_edge => 'graph_duplicate_edge',
+          $counts['unreachable_rooms'] > 0 => 'placement_unreachable',
+          $counts['dangling_exits'] > 0 => 'exit_port_dangling',
+          $counts['unresolved_versions'] > 0 => 'placement_version_unresolved',
+          $counts['unavailable_sources'] > 0 => 'graph_dangling_reference',
+          default => 'story_room_not_placed',
+        };
+        $resolution = 'automated';
+        $detail = sprintf('%d process-flow issue(s): %s.', count($reasons), implode('; ', $reasons));
+      }
+      elseif ($scenes === []) {
+        $state = 'warn';
+        $finding_code = 'scene_location_missing';
+        $resolution = 'creative';
+        $detail = 'The storyline uses this room but no scene binds it yet.';
+      }
+      else {
+        $state = 'pass';
+        $detail = sprintf('%d flow requirement(s) resolve.', $counts['required_rooms']);
+      }
+    }
+
+    $check = EditorDraftStatusProjection::check(
+      'flow:room:' . $room_id,
+      'flow',
+      'Storyline process flow resolves',
+      $state,
+      [
+        'object_type' => 'room',
+        'object_id' => $room_id,
+        'detail' => $detail,
+        'blocks_publish' => $state === 'fail',
+        'counts_toward_completion' => $state !== 'na',
+        'source' => 'room_flow_facts',
+        'evidence' => $evidence,
+        'finding_code' => $finding_code,
+        'route' => $finding_code !== NULL ? (self::FINDING_ROUTES[$finding_code] ?? NULL) : NULL,
+        'resolution' => $resolution,
+      ],
+    );
+    return [
+      'state' => $state,
+      'counts' => $counts,
+      'check' => $check,
+    ];
+  }
+
+  /**
    * Builds one status projection shared by the GM and the Room Editor UI.
    *
    * Every value comes from the saved draft and the given validation result.
@@ -929,6 +1301,91 @@ class RoomEditorService {
     ];
     $item = static fn(string $id, string $label, bool $complete, string $detail = '', string $group = 'minimum_content'): array
       => compact('id', 'label', 'complete', 'group', 'detail');
+    $room_id = $text('room_id');
+    $dependency = NULL;
+    $flow = NULL;
+    $briefs = [];
+    $usage = NULL;
+    if ($include_relations && $this->dungeons !== NULL && $room_id !== '') {
+      $usage = $this->dungeons->roomUsage($room_id);
+    }
+    if ($include_relations && $this->storylines !== NULL && $room_id !== '') {
+      $briefs = $this->storylines->readStoryBriefs('room', $room_id)['storylines'];
+      $graphs = $this->storylines->dependencyGraphsForSubject('room', $room_id);
+      $flow_facts = $this->dungeons !== NULL ? $this->dungeons->roomFlowFacts($room_id) : [];
+      $flow = $this->roomFlowStatus($room_id, $briefs, $graphs, $flow_facts);
+      $context_findings = [];
+      foreach ((array) ($validation['findings'] ?? []) as $finding) {
+        if (!is_array($finding)) {
+          continue;
+        }
+        $severity = (string) ($finding['severity'] ?? 'error');
+        $code = (string) ($finding['code'] ?? '');
+        $path = (string) ($finding['path'] ?? '');
+        if ($severity !== 'error'
+          || !in_array($code, ['definition_not_found', 'definition_snapshot_unavailable', 'definition_snapshot_invalid'], TRUE)
+          || !str_starts_with($path, '/placements/')) {
+          continue;
+        }
+        $mapped = [
+          'object_type' => 'room',
+          'object_id' => $room_id,
+          'code' => $code,
+          'path' => $path,
+          'severity' => 'error',
+          'detail' => (string) ($finding['message'] ?? ''),
+        ];
+        $target_id = $finding['target_id'] ?? $finding['context']['definition_id'] ?? NULL;
+        if (is_string($target_id) && $target_id !== '') {
+          $mapped['target_id'] = $target_id;
+        }
+        $context_findings[] = $mapped;
+      }
+      $dependency = DependencyCheckProjection::evaluate(
+        'room',
+        $room_id,
+        $graphs,
+        $context_findings,
+        [
+          'na_detail' => 'No storyline links this room yet.',
+          'route' => self::FINDING_ROUTES['definition_not_found'],
+        ],
+      );
+    }
+    $image = NULL;
+    $image_result = NULL;
+    if ($this->imageValidation !== NULL && $room_id !== '') {
+      $image_state = $this->imageValidation->state('room', $room_id);
+      $state = (string) ($image_state['state'] ?? 'fail');
+      $reason = (string) ($image_state['reason'] ?? '');
+      $image = EditorDraftStatusProjection::check(
+        'image:room:' . $room_id,
+        'image',
+        'Room image linked',
+        $state,
+        [
+          'object_type' => 'room',
+          'object_id' => $room_id,
+          'detail' => match ($state) {
+            'pass' => 'Room image resolves.',
+            'warn' => 'No room image yet.',
+            'na' => 'Room image check is not applicable.',
+            default => 'Room image target is missing.',
+          },
+          'blocks_publish' => $state === 'fail',
+          'source' => 'object_image_validation',
+          'evidence' => $image_state,
+          'finding_code' => match ($state) {
+            'warn' => 'generated_image_missing',
+            'fail' => 'canonical_target_missing',
+            default => NULL,
+          },
+          'route' => 'image_editor',
+          'resolution' => 'creative',
+        ],
+      );
+      $image_result = ['state' => $state, 'reason' => $reason];
+    }
     $checklist = [
       $item('identity_name', 'Room name', $is['name']),
       $item('identity_description', 'Room description', $is['description']),
@@ -937,11 +1394,79 @@ class RoomEditorService {
       $item('ports_default_entry', 'Exactly one default entrance', $is['default_entry'], (string) $default_entries),
       $item('canonical_validation', 'Validation passes', $is['valid'], sprintf('%d errors, %d warnings', $validation['counts']['error'], $validation['counts']['warning']), 'validation'),
     ];
+    if ($image !== NULL) {
+      $checklist[] = [
+        'id' => $image['check_id'],
+        'label' => $image['label'],
+        'state' => $image['state'],
+        'group' => 'validation',
+        'detail' => $image['detail'],
+        'check_type' => $image['check_type'],
+        'source' => $image['source'],
+        'evidence' => $image['evidence'],
+        'finding_code' => $image['finding_code'],
+        'route' => $image['route'],
+        'resolution' => $image['resolution'],
+        'blocks_publish' => $image['blocks_publish'],
+      ];
+    }
+    if ($flow !== NULL) {
+      $flow_check = $flow['check'];
+      $checklist[] = [
+        'id' => $flow_check['check_id'],
+        'label' => $flow_check['label'],
+        'state' => $flow_check['state'],
+        'group' => 'validation',
+        'detail' => $flow_check['detail'],
+        'check_type' => $flow_check['check_type'],
+        'source' => $flow_check['source'],
+        'evidence' => $flow_check['evidence'],
+        'finding_code' => $flow_check['finding_code'],
+        'route' => $flow_check['route'],
+        'resolution' => $flow_check['resolution'],
+        'blocks_publish' => $flow_check['blocks_publish'],
+      ];
+    }
+    if ($dependency !== NULL) {
+      $dependency_check = $dependency['check'];
+      $checklist[] = [
+        'id' => $dependency_check['check_id'],
+        'label' => $dependency_check['label'],
+        'state' => $dependency_check['state'],
+        'group' => 'validation',
+        'detail' => $dependency_check['detail'],
+        'check_type' => $dependency_check['check_type'],
+        'source' => $dependency_check['source'],
+        'evidence' => $dependency_check['evidence'],
+        'finding_code' => $dependency_check['finding_code'],
+        'route' => $dependency_check['route'],
+        'resolution' => $dependency_check['resolution'],
+        'blocks_publish' => $dependency_check['blocks_publish'],
+      ];
+    }
+    $contents_checks = [];
+    foreach ([$flow, $dependency] as $relation) {
+      if ($relation !== NULL) {
+        $contents_checks[] = $relation['check'];
+      }
+    }
+    $contents_stage = [
+      'label' => 'Contents',
+      'checks' => $contents_checks,
+      'metrics' => ['placements' => $counts['placements']],
+    ];
+    if ($contents_checks !== []) {
+      $contents_stage['check_ids'] = array_column($contents_checks, 'check_id');
+    }
     $result = EditorDraftStatusProjection::project('room-draft-status-v1', $draft, $validation, $checklist, [
       1 => [
         'label' => 'Identity',
-        'checks' => [$is['name'], $is['description']],
-        'check_ids' => ['identity_name', 'identity_description'],
+        'checks' => $image === NULL
+          ? [$is['name'], $is['description']]
+          : [$is['name'], $is['description'], $image],
+        'check_ids' => $image === NULL
+          ? ['identity_name', 'identity_description']
+          : ['identity_name', 'identity_description', $image['check_id']],
         'metrics' => ['room_type' => $text('room_type'), 'size_category' => $text('size_category')],
       ],
       2 => [
@@ -956,22 +1481,44 @@ class RoomEditorService {
         'check_ids' => ['ports_entry', 'ports_default_entry'],
         'metrics' => ['entry_ports' => $counts['entry_ports'], 'default_entry_ports' => $default_entries, 'exit_ports' => $counts['exit_ports']],
       ],
-      4 => [
-        'label' => 'Contents',
-        'checks' => [],
-        'metrics' => ['placements' => $counts['placements']],
-      ],
+      4 => $contents_stage,
       5 => [
         'label' => 'Published',
         'checks' => [$draft['status'] === 'published'],
         'metrics' => ['published_version_id' => $draft['published_version_id']],
       ],
     ], $counts) + $review;
+    if ($flow !== NULL) {
+      $result['flow'] = [
+        'state' => $flow['state'],
+        'counts' => $flow['counts'],
+      ];
+      if ($flow['state'] === 'fail') {
+        $result['canonical_valid'] = FALSE;
+        $result['completion_percent'] = min((int) $result['completion_percent'], 99);
+      }
+    }
+    if ($dependency !== NULL) {
+      $result['dependency'] = [
+        'state' => $dependency['state'],
+        'counts' => $dependency['counts'],
+      ];
+      if ($dependency['state'] === 'fail') {
+        $result['canonical_valid'] = FALSE;
+        $result['completion_percent'] = min((int) $result['completion_percent'], 99);
+      }
+    }
+    if ($image_result !== NULL) {
+      $result['image'] = $image_result;
+      if ($image_result['state'] === 'fail') {
+        $result['canonical_valid'] = FALSE;
+        $result['completion_percent'] = min((int) $result['completion_percent'], 99);
+      }
+    }
     $result['findings'] = array_values((array) ($validation['findings'] ?? []));
     $result['reviewable_warnings'] = EditorWarningReview::isEditable('room', $draft)
       ? ($this->warningReview?->warnings('room', (string) $draft['draft_id'], $validation) ?? [])
       : [];
-    $room_id = $text('room_id');
     if (!$include_relations) {
       $result['name'] = $text('name');
       $result['next_steps'] = [];
@@ -981,13 +1528,12 @@ class RoomEditorService {
 
     $result['storylines'] = $this->storylines === NULL || $room_id === '' ? [] : array_map(
       static fn(array $story): array => array_intersect_key($story, array_flip(['draft_id', 'title', 'status'])),
-      $this->storylines->readStoryBriefs('room', $room_id)['storylines'],
+      $briefs,
     );
     // What the editor page names and links to.
     $result['name'] = $text('name');
     $result['dungeons'] = [];
-    if ($this->dungeons !== NULL && $room_id !== '') {
-      $usage = $this->dungeons->roomUsage($room_id);
+    if ($usage !== NULL) {
       foreach (array_merge($usage['published_dungeons'], $usage['active_dungeon_drafts']) as $dungeon) {
         $result['dungeons'][(string) $dungeon['dungeon_id']] = ['dungeon_id' => (string) $dungeon['dungeon_id'], 'name' => (string) $dungeon['name']];
       }
