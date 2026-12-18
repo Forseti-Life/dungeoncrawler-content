@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 
 const script = fs.readFileSync(path.resolve(__dirname, '../js/gm-storyline-builder.js'), 'utf8');
+const controller = fs.readFileSync(path.resolve(__dirname, '../src/Controller/GmStorylineBuilderController.php'), 'utf8');
 const libraries = fs.readFileSync(path.resolve(__dirname, '../dungeoncrawler_content.libraries.yml'), 'utf8');
 const modelContract = fs.readFileSync(path.resolve(__dirname, 'storyline_quest_model_contract_test.js'), 'utf8');
 
@@ -257,9 +258,22 @@ assert(
 );
 
 assert(
-  /gm-storyline-builder:\s*\n\s+version:\s+20261218-quest-human-labels-1\b/.test(libraries)
-    && /20261218-quest-human-labels-1\\b/.test(modelContract),
+  /gm-storyline-builder:\s*\n\s+version:\s+20261218-auto-validation-step-1\b/.test(libraries)
+    && /20261218-auto-validation-step-1\\b/.test(modelContract),
   'builder library version and contract literal are bumped together for Q14',
+);
+
+const step8Start = controller.indexOf('data-step-panel="8"');
+const step8End = controller.indexOf('</section>', step8Start);
+const step8Panel = step8Start !== -1 && step8End !== -1 ? controller.slice(step8Start, step8End) : '';
+assert(
+  step8Panel.includes('Step 8 · Automatic Validation')
+    && step8Panel.includes('<input type="hidden" data-field="generation_orchestration">')
+    && step8Panel.includes('<input type="hidden" data-field="validation_orchestration">')
+    && !/<textarea[^>]*data-field="(generation|validation)_orchestration"/.test(step8Panel)
+    && step8Panel.includes('data-step-next="9"')
+    && !controller.includes('Composition & Validation'),
+  'builder Step 8 presents automatic validation without orchestration inputs',
 );
 
 process.exitCode = failed ? 1 : 0;

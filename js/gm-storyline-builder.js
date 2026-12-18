@@ -1381,7 +1381,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           5: 'Districts & Room Placements',
           6: 'World Placement',
           7: 'Items Framework',
-          8: 'Composition & Validation',
+          8: 'Automatic Validation',
           9: 'Review Storyline',
         };
 

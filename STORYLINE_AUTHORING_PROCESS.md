@@ -609,6 +609,8 @@ uncreated or unplaced item.
 
 ### Operations
 
+These operations run automatically; the author does not configure or order them.
+
 1. assemble the exact canonical preview without publishing;
 2. validate schema and data contracts;
 3. validate canonical actor, dungeon, room, and item references;

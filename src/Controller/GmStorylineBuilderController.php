@@ -671,7 +671,7 @@ TWIG,
             <button type="button" class="character-setup-page__tab" id="storyline-step-7" data-step-tab="7" title="Connect canonical items to scenes, quests, actors, acquisition requirements, prerequisites, and rewards."><span class="character-setup-page__tab-number">7</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Items Framework</span><span class="character-setup-page__tab-description">Generate/validate rewards and dependencies.</span></span></button>
             <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="7" aria-labelledby="storyline-step-7" hidden></ul>
           </div>
-          <button type="button" class="character-setup-page__tab" data-step-tab="8" title="Generate the canonical definition, run structural and narrative validation, and inspect conflicts or continuity findings."><span class="character-setup-page__tab-number">8</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Composition & Validation</span><span class="character-setup-page__tab-description">Assemble canonical storyline contract.</span></span></button>
+          <button type="button" class="character-setup-page__tab" data-step-tab="8" title="Review the automatically generated canonical definition and any remaining validation findings."><span class="character-setup-page__tab-number">8</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Automatic Validation</span><span class="character-setup-page__tab-description">No input needed. Review any remaining findings.</span></span></button>
           <button type="button" class="character-setup-page__tab" data-step-tab="9" title="Review story progression, choices, and validation before publishing."><span class="character-setup-page__tab-number">9</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Review Storyline</span><span class="character-setup-page__tab-description">Visual story review and publication.</span></span></button>
         </div>';
 
@@ -1608,12 +1608,16 @@ HTML;
         </section>
 
         <section class="gm-storyline-wizard__step" data-step-panel="8" hidden>
-          <h3>Step 8 · Composition and Validation Orchestration</h3>
-          <p>Assemble sections into one canonical contract and define generation/validation run order.</p>
-          <div class="gm-storyline-wizard__tools"><strong>Canonical composition:</strong> assemble one canonical storyline object and run every contract stage without changing campaign state.</div>
-          <label>Generation orchestration steps (one per line)<textarea class="form-textarea" rows="5" data-field="generation_orchestration" placeholder="1. Save canonical template\n2. Validate contract stages\n3. Generate campaign storyline runtime"></textarea></label>
-          <label>Validation orchestration steps (one per line: stage | expected pass condition)<textarea class="form-textarea" rows="6" data-field="validation_orchestration" placeholder="entity_linkage | all actors/rooms/items are linked to at least one objective path"></textarea></label>
-          <div class="gm-storyline-wizard__actions"><button type="button" class="btn btn-secondary" data-step-back="7">Back</button></div>
+          <h3>Step 8 · Automatic Validation</h3>
+          <p>Nothing to fill in here. The builder assembles one canonical storyline and runs every validation stage automatically without changing campaign state.</p>
+          <div class="gm-storyline-wizard__tools"><strong>Runs automatically:</strong> save the canonical contract, validate its stages, and generate the campaign storyline runtime. Review any findings listed below.</div>
+          <p>Resolve blocking errors for your creative choices in the earlier steps, then continue to Review Storyline to revalidate and publish.</p>
+          <input type="hidden" data-field="generation_orchestration">
+          <input type="hidden" data-field="validation_orchestration">
+          <div class="gm-storyline-wizard__actions">
+            <button type="button" class="btn btn-secondary" data-step-back="7">Back</button>
+            <button type="button" class="btn btn-primary" data-step-next="9">Continue to review</button>
+          </div>
         </section>
 
         <section class="gm-storyline-wizard__step" data-step-panel="6" hidden>
