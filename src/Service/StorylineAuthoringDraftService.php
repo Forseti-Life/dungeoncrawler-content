@@ -68,6 +68,10 @@ class StorylineAuthoringDraftService {
     'actor_placement_missing' => 'draft_operation',
     'actor_placement_unknown' => 'draft_operation',
     'storyline_item_flow_invalid' => 'draft_operation',
+    'storyline_actor_flow_invalid' => 'draft_operation',
+    'storyline_actor_role_unset' => 'draft_operation',
+    'storyline_institution_flow_invalid' => 'draft_operation',
+    'storyline_institution_flow_unlinked' => 'draft_operation',
     'storyline_actor_dependency_invalid' => 'draft_operation',
     'storyline_institution_dependency_invalid' => 'draft_operation',
     'graph_dangling_reference' => 'draft_operation',
@@ -3164,6 +3168,537 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Flow facts for a cast member: every flow reference resolves and the actor
+   * occurs somewhere in the authored flow.
+   */
+  private function actorFlowFacts(array $payload): array {
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
+    $cast = [];
+    foreach (array_filter((array) ($objects['actors']['generation_specs'] ?? []), 'is_array') as $spec) {
+      $id = trim((string) ($spec['actor_id'] ?? $spec['id'] ?? ''));
+      if ($id !== '') {
+        $cast[$id] = $spec;
+      }
+    }
+    $places = array_fill_keys(array_filter(array_merge(
+      array_column(array_filter((array) ($objects['rooms']['generation_specs'] ?? []), 'is_array'), 'room_id'),
+      array_column(array_filter((array) ($objects['dungeons']['generation_specs'] ?? []), 'is_array'), 'dungeon_id'),
+    ), static fn($value): bool => is_string($value) && trim($value) !== ''), TRUE);
+    $chapters = array_fill_keys(array_filter(array_map(static fn($row): string => is_array($row) ? trim((string) ($row['chapter_id'] ?? $row['id'] ?? '')) : '', array_filter((array) ($flow['chapters'] ?? []), 'is_array')), static fn(string $value): bool => $value !== ''), TRUE);
+    $scenes = array_fill_keys(array_filter(array_map(static fn($row): string => is_array($row) ? trim((string) ($row['scene_id'] ?? '')) : '', array_filter($this->sceneRowsFromFlow($flow), 'is_array')), static fn(string $value): bool => $value !== ''), TRUE);
+    $institution_ids = array_fill_keys(array_filter(array_map(static fn($row): string => is_array($row) ? trim((string) ($row['institution_id'] ?? '')) : '', array_filter((array) ($objects['institutions'] ?? []), 'is_array')), static fn(string $value): bool => $value !== ''), TRUE);
+    $scene_refs = [];
+    $relationship_refs = [];
+    foreach (array_filter($this->sceneRowsFromFlow($flow), 'is_array') as $scene) {
+      $scene_id = trim((string) ($scene['scene_id'] ?? ''));
+      foreach ($this->flowIdList($scene['character_ids'] ?? []) as $actor_id) {
+        $scene_refs[$actor_id][] = ['kind' => 'scene_character', 'scene_id' => $scene_id];
+      }
+      foreach (array_filter((array) ($scene['relationship_changes'] ?? []), 'is_array') as $change) {
+        foreach (['source_actor_id', 'target_actor_id'] as $key) {
+          $actor_id = trim((string) ($change[$key] ?? ''));
+          if ($actor_id !== '') {
+            $relationship_refs[$actor_id][] = ['kind' => 'relationship_change', 'scene_id' => $scene_id];
+          }
+        }
+      }
+    }
+    $conflict_refs = [];
+    foreach (array_filter((array) ($flow['conflicts'] ?? []), 'is_array') as $conflict) {
+      $conflict_id = trim((string) ($conflict['conflict_id'] ?? ''));
+      foreach ($this->flowIdList($conflict['actor_ids'] ?? []) as $actor_id) {
+        $conflict_refs[$actor_id][] = ['kind' => 'conflict', 'conflict_id' => $conflict_id];
+      }
+    }
+    $objective_rows = is_array($flow['objectives'] ?? NULL) && $flow['objectives'] !== []
+      ? $flow['objectives']
+      : ($flow['objective_completion_criteria'] ?? []);
+    $objective_refs = [];
+    foreach (array_filter((array) $objective_rows, 'is_array') as $objective) {
+      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+      $ids = [];
+      $typed = trim((string) ($objective['target_actor_id'] ?? ''));
+      if ($typed !== '') {
+        $ids[] = $typed;
+      }
+      foreach ([$objective['target'] ?? NULL, $objective['target_id'] ?? NULL] as $target) {
+        if (is_string($target) && isset($cast[trim($target)])) {
+          $ids[] = trim($target);
+        }
+      }
+      foreach (array_unique($ids) as $actor_id) {
+        $objective_refs[$actor_id][] = ['kind' => 'objective_target', 'objective_id' => $objective_id];
+      }
+    }
+    $choice_refs = [];
+    $branch_effect_refs = [];
+    foreach (array_filter((array) ($flow['branch_choices'] ?? []), 'is_array') as $choice) {
+      $choice_id = trim((string) ($choice['choice_id'] ?? $choice['decision_id'] ?? ''));
+      $trigger = is_array($choice['trigger'] ?? NULL) ? $choice['trigger'] : [];
+      $when = is_array($trigger['when'] ?? NULL) ? $trigger['when'] : [];
+      if (trim((string) ($when['subject_type'] ?? '')) === 'actor') {
+        $actor_id = trim((string) ($when['subject_id'] ?? ''));
+        if ($actor_id !== '') {
+          $choice_refs[$actor_id][] = ['kind' => 'branch_condition', 'choice_id' => $choice_id];
+        }
+      }
+      $effects = is_array($choice['effects'] ?? NULL) ? $choice['effects'] : [];
+      foreach (array_filter((array) ($effects['actors'] ?? []), 'is_array') as $effect) {
+        $actor_id = trim((string) ($effect['actor_id'] ?? ''));
+        if ($actor_id !== '') {
+          $branch_effect_refs[$actor_id][] = ['kind' => 'branch_effect', 'choice_id' => $choice_id];
+        }
+      }
+      foreach (array_filter((array) ($effects['storyline'] ?? []), 'is_array') as $effect) {
+        foreach (['source_actor_id', 'target_id'] as $key) {
+          if ($key === 'target_id' && trim((string) ($effect['target_type'] ?? '')) !== 'actor') {
+            continue;
+          }
+          $actor_id = trim((string) ($effect[$key] ?? ''));
+          if ($actor_id !== '') {
+            $branch_effect_refs[$actor_id][] = ['kind' => 'branch_effect', 'choice_id' => $choice_id];
+          }
+        }
+      }
+    }
+    $relationship_cast_refs = [];
+    foreach (array_filter((array) ($objects['actors']['relationships'] ?? []), 'is_array') as $relationship) {
+      foreach (['source_actor_id', 'target_actor_id'] as $key) {
+        $actor_id = trim((string) ($relationship[$key] ?? ''));
+        if ($actor_id !== '') {
+          $relationship_cast_refs[$actor_id][] = ['kind' => 'cast_relationship', 'with' => $key === 'source_actor_id' ? trim((string) ($relationship['target_actor_id'] ?? '')) : trim((string) ($relationship['source_actor_id'] ?? ''))];
+        }
+      }
+    }
+    $facts = [];
+    foreach ($cast as $actor_id => $spec) {
+      $name = trim((string) ($spec['display_name'] ?? '')) ?: $actor_id;
+      $references = [];
+      $occurrences = [];
+      $issues = [];
+      $active = FALSE;
+      $path_prefix = 'objects.actors.generation_specs.' . $actor_id . '.';
+      foreach (['location_id' => 'location', 'scene_id' => 'scene', 'chapter_id' => 'chapter'] as $field => $kind) {
+        $value = trim((string) ($spec[$field] ?? ''));
+        if ($value === '') {
+          continue;
+        }
+        $active = TRUE;
+        $resolved = match ($kind) {
+          'location' => isset($places[$value]),
+          'scene' => isset($scenes[$value]),
+          default => isset($chapters[$value]),
+        };
+        $references[] = ['kind' => $kind, 'path' => $path_prefix . $field, 'target_id' => $value, 'resolved' => $resolved];
+        if ($resolved) {
+          $occurrences[] = ['kind' => $kind, 'target_id' => $value];
+        }
+        else {
+          $code = $kind === 'location' ? 'actor_placement_unknown' : 'storyline_actor_flow_invalid';
+          $message = match ($kind) {
+            'location' => sprintf("Actor '%s' is placed at '%s', which is not a district or placed room of this storyline.", $name, $value),
+            'scene' => sprintf("Actor '%s' is bound to scene '%s', which is not an authored scene of this storyline.", $name, $value),
+            default => sprintf("Actor '%s' is bound to chapter '%s', which is not an authored chapter of this storyline.", $name, $value),
+          };
+          $issues[] = ['code' => $code, 'path' => $path_prefix . $field, 'target_id' => $value, 'message' => $message, 'resolution' => 'automated'];
+        }
+      }
+      $affiliations = array_values(array_filter((array) ($spec['affiliations'] ?? []), 'is_array'));
+      if ($affiliations !== []) {
+        $active = TRUE;
+        foreach ($affiliations as $affiliation) {
+          $institution_id = trim((string) ($affiliation['institution_id'] ?? ''));
+          if ($institution_id !== '' && !isset($institution_ids[$institution_id])) {
+            $issues[] = [
+              'code' => 'storyline_actor_flow_invalid',
+              'path' => $path_prefix . 'affiliations',
+              'target_id' => $institution_id,
+              'message' => sprintf("Actor '%s' is affiliated with '%s', which is not an institution of this storyline.", $name, $institution_id),
+              'resolution' => 'automated',
+            ];
+          }
+        }
+      }
+      foreach ([
+        'scene_character' => $scene_refs[$actor_id] ?? [],
+        'relationship_change' => $relationship_refs[$actor_id] ?? [],
+        'conflict' => $conflict_refs[$actor_id] ?? [],
+        'objective_target' => $objective_refs[$actor_id] ?? [],
+        'branch_condition' => $choice_refs[$actor_id] ?? [],
+        'branch_effect' => $branch_effect_refs[$actor_id] ?? [],
+      ] as $kind => $rows) {
+        foreach ($rows as $row) {
+          $active = TRUE;
+          $occurrences[] = $row;
+        }
+      }
+      if (($relationship_cast_refs[$actor_id] ?? []) !== []) {
+        $active = TRUE;
+      }
+      $prompt = NULL;
+      if ($issues !== []) {
+        $state = 'fail';
+        $resolution = 'automated';
+        $detail = (string) ($issues[0]['message'] ?? '');
+      }
+      elseif ($occurrences !== []) {
+        $state = 'pass';
+        $resolution = NULL;
+        $detail = sprintf("Actor '%s' occurs in the authored flow.", $name);
+      }
+      elseif ($active) {
+        $state = 'warn';
+        $resolution = 'creative';
+        $prompt = "What is this actor's role in the story?";
+        $detail = $prompt;
+      }
+      else {
+        $state = 'na';
+        $resolution = NULL;
+        $detail = sprintf("Actor '%s' has no authored flow references and is background cast for this storyline.", $name);
+      }
+      $facts[(string) $actor_id] = [
+        'actor_id' => (string) $actor_id,
+        'display_name' => $name,
+        'state' => $state,
+        'resolution' => $resolution,
+        'detail' => $detail,
+        'issues' => $issues,
+        'references' => $references,
+        'occurrences' => $occurrences,
+        'active' => $active,
+        'creative_prompt' => $prompt,
+        'finding_code' => $prompt !== NULL ? 'storyline_actor_role_unset' : 'storyline_actor_flow_invalid',
+      ];
+    }
+    return ['actors' => $facts];
+  }
+
+  /**
+   * Flow facts for an institution: every flow reference resolves and the
+   * referenced members, leader or site can occur in the authored flow.
+   */
+  private function institutionFlowFacts(array $payload): array {
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
+    $actor_facts = $this->actorFlowFacts($payload)['actors'] ?? [];
+    $cast = [];
+    foreach (array_filter((array) ($objects['actors']['generation_specs'] ?? []), 'is_array') as $spec) {
+      $id = trim((string) ($spec['actor_id'] ?? $spec['id'] ?? ''));
+      if ($id !== '') {
+        $cast[$id] = $spec;
+      }
+    }
+    $places = array_fill_keys(array_filter(array_merge(
+      array_column(array_filter((array) ($objects['rooms']['generation_specs'] ?? []), 'is_array'), 'room_id'),
+      array_column(array_filter((array) ($objects['dungeons']['generation_specs'] ?? []), 'is_array'), 'dungeon_id'),
+    ), static fn($value): bool => is_string($value) && trim($value) !== ''), TRUE);
+    $institutions = [];
+    foreach (array_filter((array) ($objects['institutions'] ?? []), 'is_array') as $institution) {
+      $id = trim((string) ($institution['institution_id'] ?? ''));
+      if ($id !== '') {
+        $institutions[$id] = $institution;
+      }
+    }
+    $actor_occurs = static function (string $actor_id) use ($actor_facts, $cast): bool {
+      if (!isset($cast[$actor_id])) {
+        return FALSE;
+      }
+      return ($actor_facts[$actor_id]['occurrences'] ?? []) !== [];
+    };
+    $members_by_institution = [];
+    foreach ($cast as $actor_id => $spec) {
+      foreach (array_filter((array) ($spec['affiliations'] ?? []), 'is_array') as $affiliation) {
+        $institution_id = trim((string) ($affiliation['institution_id'] ?? ''));
+        if ($institution_id !== '') {
+          $members_by_institution[$institution_id][$actor_id] = $affiliation;
+        }
+      }
+    }
+    $participation = [];
+    $add_participation = static function (string $institution_id, array $row) use (&$participation): void {
+      if ($institution_id !== '') {
+        $participation[$institution_id][] = $row;
+      }
+    };
+    foreach (array_filter((array) ($flow['branch_choices'] ?? []), 'is_array') as $choice) {
+      $choice_id = trim((string) ($choice['choice_id'] ?? $choice['decision_id'] ?? ''));
+      $trigger = is_array($choice['trigger'] ?? NULL) ? $choice['trigger'] : [];
+      $when = is_array($trigger['when'] ?? NULL) ? $trigger['when'] : [];
+      if (trim((string) ($when['subject_type'] ?? '')) === 'institution') {
+        $institution_id = trim((string) ($when['subject_id'] ?? ''));
+        if ($institution_id !== '') {
+          $add_participation($institution_id, ['kind' => 'branch_condition', 'choice_id' => $choice_id, 'condition' => trim((string) ($trigger['condition'] ?? ''))]);
+        }
+      }
+      if (trim((string) ($trigger['source_id'] ?? '')) !== '' && isset($institutions[trim((string) $trigger['source_id'])])) {
+        $add_participation(trim((string) $trigger['source_id']), ['kind' => 'branch_condition_source', 'choice_id' => $choice_id]);
+      }
+      $effects = is_array($choice['effects'] ?? NULL) ? $choice['effects'] : [];
+      foreach (array_filter((array) ($effects['storyline'] ?? []), 'is_array') as $effect) {
+        if (trim((string) ($effect['target_type'] ?? '')) === 'institution') {
+          $add_participation(trim((string) ($effect['target_id'] ?? '')), ['kind' => 'branch_effect', 'choice_id' => $choice_id]);
+        }
+      }
+      foreach (['approach', 'rewards'] as $container) {
+        $reward_rows = $container === 'approach'
+          ? (array) ($choice['approach']['rewards']['reputation'] ?? [])
+          : (array) ($choice['rewards']['reputation'] ?? []);
+        foreach (array_filter($reward_rows, 'is_array') as $reward) {
+          $institution_id = trim((string) ($reward['institution'] ?? ''));
+          if ($institution_id !== '') {
+            $add_participation($institution_id, ['kind' => 'choice_reputation', 'choice_id' => $choice_id]);
+          }
+        }
+      }
+    }
+    $collect_reputation = static function (array $rows, string $kind, string $source) use ($add_participation): void {
+      foreach (array_filter($rows, 'is_array') as $row) {
+        $institution_id = trim((string) ($row['institution'] ?? $row['institution_id'] ?? ''));
+        if ($institution_id !== '') {
+          $add_participation($institution_id, ['kind' => $kind, 'source' => $source]);
+        }
+      }
+    };
+    $collect_story_impact = static function ($impact, string $source) use ($add_participation): void {
+      if (!is_array($impact)) {
+        return;
+      }
+      foreach (['world_state_changes', 'faction_standing_changes', 'reputation_changes'] as $key) {
+        foreach (array_filter((array) ($impact[$key] ?? []), 'is_array') as $row) {
+          $institution_id = '';
+          foreach (['institution_id', 'institution', 'institution_ref', 'target_institution', 'target_institution_id'] as $field) {
+            $candidate = trim((string) ($row[$field] ?? ''));
+            if ($candidate !== '') {
+              $institution_id = $candidate;
+              break;
+            }
+          }
+          if ($institution_id === '' && trim((string) ($row['target_type'] ?? '')) === 'institution') {
+            $institution_id = trim((string) ($row['target_id'] ?? ''));
+          }
+          if ($institution_id !== '') {
+            $add_participation($institution_id, ['kind' => 'story_impact', 'source' => $source]);
+          }
+        }
+      }
+    };
+    foreach (array_filter((array) ($flow['tasks'] ?? []), 'is_array') as $task) {
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      $metadata = is_array($task['quest_metadata'] ?? NULL) ? $task['quest_metadata'] : [];
+      $collect_reputation((array) ($metadata['rewards']['reputation'] ?? []), 'task_reward_reputation', $task_id);
+      $collect_reputation((array) ($metadata['prerequisites']['reputation'] ?? []), 'task_prerequisite_reputation', $task_id);
+      $collect_story_impact($metadata['story_impact'] ?? [], $task_id);
+      foreach (array_filter((array) ($task['approaches'] ?? []), 'is_array') as $approach) {
+        $approach_id = trim((string) ($approach['approach_id'] ?? ''));
+        $collect_reputation((array) ($approach['rewards']['reputation'] ?? []), 'approach_reward_reputation', $task_id . ':' . $approach_id);
+      }
+    }
+    $objective_rows = is_array($flow['objectives'] ?? NULL) && $flow['objectives'] !== []
+      ? $flow['objectives']
+      : ($flow['objective_completion_criteria'] ?? []);
+    foreach (array_filter((array) $objective_rows, 'is_array') as $objective) {
+      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+      $ids = [];
+      $typed = trim((string) ($objective['target_institution_id'] ?? ''));
+      if ($typed !== '') {
+        $ids[] = $typed;
+      }
+      foreach ([$objective['target'] ?? NULL, $objective['target_id'] ?? NULL] as $target) {
+        if (is_string($target) && isset($institutions[trim($target)])) {
+          $ids[] = trim($target);
+        }
+      }
+      foreach (array_unique($ids) as $institution_id) {
+        $add_participation($institution_id, ['kind' => 'objective_target', 'objective_id' => $objective_id]);
+      }
+    }
+    $facts = [];
+    foreach ($institutions as $institution_id => $institution) {
+      $name = trim((string) ($institution['name'] ?? '')) ?: $institution_id;
+      $purpose = trim((string) ($institution['purpose'] ?? ''));
+      $leader = trim((string) ($institution['leader_actor_id'] ?? ''));
+      $seat = trim((string) ($institution['seat_id'] ?? ''));
+      $members = $members_by_institution[$institution_id] ?? [];
+      $stances = array_values(array_filter((array) ($institution['stances'] ?? []), 'is_array'));
+      $parent = trim((string) ($institution['parent_institution_id'] ?? ''));
+      $refs = array_values(array_filter((array) ($participation[$institution_id] ?? []), 'is_array'));
+      $conditions = array_values(array_filter($refs, static fn(array $row): bool => in_array($row['kind'] ?? '', ['branch_condition', 'branch_condition_source'], TRUE)));
+      $occurs = $actor_occurs($leader);
+      $placed_members = [];
+      foreach ($members as $actor_id => $_affiliation) {
+        if ($actor_occurs((string) $actor_id)) {
+          $placed_members[] = (string) $actor_id;
+        }
+      }
+      $issues = [];
+      if ($refs !== []) {
+        if ($leader !== '') {
+          if (!isset($cast[$leader])) {
+            $issues[] = ['code' => 'institution_leader_unknown', 'path' => 'objects.institutions.' . $institution_id . '.leader_actor_id', 'target_id' => $leader, 'message' => sprintf("Institution '%s' is led by '%s', who is not in this storyline's cast. Name a cast member or clear the leader.", $name, $leader), 'resolution' => 'automated'];
+          }
+          else {
+            $standing = $members[$leader] ?? NULL;
+            if (!is_array($standing) || !self::belongs($standing)) {
+              $issues[] = ['code' => 'institution_leader_not_member', 'path' => 'objects.institutions.' . $institution_id . '.leader_actor_id', 'target_id' => $leader, 'message' => sprintf("Institution '%s' is led by '%s', who does not belong to it. Give that cast member an affiliation to it with standing leader.", $name, trim((string) ($cast[$leader]['display_name'] ?? '')) ?: $leader), 'resolution' => 'automated'];
+            }
+            elseif (($actor_facts[$leader]['occurrences'] ?? []) === []) {
+              $issues[] = ['code' => 'storyline_institution_flow_invalid', 'path' => 'objects.institutions.' . $institution_id . '.leader_actor_id', 'target_id' => $leader, 'message' => sprintf("Institution '%s' is referenced in the authored flow, but its leader '%s' cannot occur in the flow.", $name, trim((string) ($cast[$leader]['display_name'] ?? '')) ?: $leader), 'resolution' => 'automated'];
+              $occurs = FALSE;
+            }
+          }
+        }
+        if ($seat !== '' && !isset($places[$seat])) {
+          $issues[] = ['code' => 'institution_seat_unknown', 'path' => 'objects.institutions.' . $institution_id . '.seat_id', 'target_id' => $seat, 'message' => sprintf("Institution '%s' is based at '%s', which is not a district or placed room of this storyline. Set its seat to one that is, or clear it.", $name, $seat), 'resolution' => 'automated'];
+        }
+        if ($members !== [] && $placed_members === [] && !$occurs) {
+          $issues[] = ['code' => 'storyline_institution_flow_invalid', 'path' => 'objects.institutions.' . $institution_id, 'target_id' => $institution_id, 'message' => sprintf("Institution '%s' is referenced in the authored flow, but none of its members can occur in the flow.", $name), 'resolution' => 'automated'];
+        }
+        if ($conditions !== [] && $members === [] && $leader === '') {
+          $issues[] = ['code' => 'storyline_institution_flow_invalid', 'path' => 'objects.institutions.' . $institution_id, 'target_id' => $institution_id, 'message' => sprintf("Institution '%s' is named by a flow condition, but it has no cast members who can occur in the authored flow.", $name), 'resolution' => 'automated'];
+        }
+      }
+      $active = $purpose !== '' || $leader !== '' || $seat !== '' || $members !== [] || $stances !== [] || $parent !== '';
+      $occurrences = $refs;
+      if ($refs !== []) {
+        if ($leader !== '' && ($actor_facts[$leader]['occurrences'] ?? []) !== []) {
+          $occurrences[] = ['kind' => 'leader', 'actor_id' => $leader];
+        }
+        foreach ($placed_members as $member_id) {
+          $occurrences[] = ['kind' => 'member', 'actor_id' => $member_id];
+        }
+        if ($seat !== '' && isset($places[$seat])) {
+          $occurrences[] = ['kind' => 'seat', 'target_id' => $seat];
+        }
+      }
+      $prompt = NULL;
+      if ($issues !== []) {
+        $state = 'fail';
+        $resolution = 'automated';
+        $detail = (string) ($issues[0]['message'] ?? '');
+      }
+      elseif ($refs !== []) {
+        $state = 'pass';
+        $resolution = NULL;
+        $detail = sprintf("Institution '%s' resolves to authored flow references and its members or site can occur in the storyline.", $name);
+      }
+      elseif ($active) {
+        $state = 'warn';
+        $resolution = 'creative';
+        $prompt = "How does this institution affect the story?";
+        $detail = $prompt;
+      }
+      else {
+        $state = 'na';
+        $resolution = NULL;
+        $detail = sprintf("Institution '%s' has no authored flow references and is background worldbuilding for this storyline.", $name);
+      }
+      $facts[$institution_id] = [
+        'institution_id' => $institution_id,
+        'display_name' => $name,
+        'state' => $state,
+        'resolution' => $resolution,
+        'detail' => $detail,
+        'issues' => $issues,
+        'references' => $refs,
+        'occurrences' => $occurrences,
+        'active' => $active,
+        'creative_prompt' => $prompt,
+        'finding_code' => $prompt !== NULL ? 'storyline_institution_flow_unlinked' : 'storyline_institution_flow_invalid',
+      ];
+    }
+    return ['institutions' => $facts];
+  }
+
+  private function flowIdList(mixed $value): array {
+    $items = is_array($value) ? $value : [$value];
+    $ids = [];
+    foreach ($items as $item) {
+      if (is_string($item) && trim($item) !== '') {
+        $ids[] = trim($item);
+      }
+    }
+    return array_values(array_unique($ids));
+  }
+
+  private function actorFlowCheck(string $actor_id, array $facts): array {
+    return $this->entityFlowCheck('actor', $actor_id, $facts, 'Actor flow resolves', 'storyline_actor_flow_invalid', sprintf("Actor '%s' cannot occur in the authored flow.", $actor_id), "Actor '%s' occurs in the authored flow.");
+  }
+
+  private function institutionFlowCheck(string $institution_id, array $facts): array {
+    return $this->entityFlowCheck('institution', $institution_id, $facts, 'Institution flow resolves', 'storyline_institution_flow_invalid', sprintf("Institution '%s' does not resolve through the authored flow.", $institution_id), "Institution '%s' resolves through the authored flow.");
+  }
+
+  private function entityFlowCheck(string $object_type, string $object_id, array $facts, string $label, string $default_code, string $default_fail, string $default_pass): array {
+    $state = (string) ($facts['state'] ?? 'na');
+    if (!in_array($state, EditorDraftStatusProjection::CHECK_STATES, TRUE)) {
+      $state = 'na';
+    }
+    $facts[$object_type . '_id'] = $object_id;
+    $facts['state'] = $state;
+    $options = [
+      'object_type' => $object_type,
+      'object_id' => $object_id,
+      'source' => $object_type . '_flow_facts',
+      'evidence' => $facts,
+    ];
+    if ($state === 'na') {
+      $options['counts_toward_completion'] = FALSE;
+      $detail = trim((string) ($facts['detail'] ?? ''));
+      if ($detail === '') {
+        $detail = sprintf('%s has no authored flow references and is not applicable.', ucfirst($object_type));
+      }
+      $options['resolution'] = NULL;
+      if (($facts['finding_code'] ?? '') !== '') {
+        $options['finding_code'] = (string) $facts['finding_code'];
+        $options['route'] = 'draft_operation';
+      }
+    }
+    elseif ($state === 'fail') {
+      $issues = array_values(array_filter((array) ($facts['issues'] ?? []), 'is_array'));
+      $options['blocks_publish'] = TRUE;
+      $options['finding_code'] = (string) ($issues[0]['code'] ?? $default_code);
+      $options['route'] = 'draft_operation';
+      $options['resolution'] = in_array($facts['resolution'] ?? NULL, ['creative', 'automated', 'editorial'], TRUE)
+        ? $facts['resolution']
+        : 'automated';
+      $detail = trim((string) ($facts['detail'] ?? ''));
+      if ($detail === '' && $issues !== []) {
+        $detail = (string) ($issues[0]['message'] ?? $default_fail);
+      }
+      if ($detail === '') {
+        $detail = $default_fail;
+      }
+    }
+    elseif ($state === 'warn') {
+      $options['counts_toward_completion'] = FALSE;
+      $options['finding_code'] = (string) ($facts['finding_code'] ?? $default_code);
+      $options['route'] = 'draft_operation';
+      $options['resolution'] = 'creative';
+      $detail = trim((string) ($facts['detail'] ?? ''));
+      if ($detail === '') {
+        $detail = trim((string) ($facts['creative_prompt'] ?? ''));
+      }
+    }
+    else {
+      $detail = trim((string) ($facts['detail'] ?? ''));
+      if ($detail === '') {
+        $detail = sprintf($default_pass, $object_id);
+      }
+      $options['resolution'] = NULL;
+    }
+    $options['detail'] = $detail;
+    return EditorDraftStatusProjection::check(
+      'flow:' . $object_type . ':' . $object_id,
+      'flow',
+      $label,
+      $state,
+      $options,
+    );
+  }
+
+  /**
    * What ties one cast member to the rest of the cast in a storyline draft.
    *
    * Groups come from the actor's sheet (ancestry, class) and its authored
@@ -4338,6 +4873,8 @@ class StorylineAuthoringDraftService {
       }
     }
     $actors = [];
+    $creative_findings = [];
+    $actor_flow_facts = $this->actorFlowFacts($payload)['actors'] ?? [];
     $actor_placement_by_id = [];
     $actor_placement_loaded = FALSE;
     foreach (array_filter((array) ($objects['actors']['generation_specs'] ?? []), 'is_array') as $spec) {
@@ -4422,6 +4959,45 @@ class StorylineAuthoringDraftService {
             }
           }
         }
+        $flow_facts = is_array($actor_flow_facts[$actor_id] ?? NULL) ? $actor_flow_facts[$actor_id] : [
+          'actor_id' => $actor_id,
+          'state' => 'na',
+          'resolution' => NULL,
+          'detail' => 'Actor has no authored flow references and is treated as background cast.',
+          'issues' => [],
+          'references' => [],
+          'occurrences' => [],
+          'active' => FALSE,
+          'creative_prompt' => NULL,
+          'finding_code' => 'storyline_actor_flow_invalid',
+        ];
+        $flow_check = $this->actorFlowCheck($actor_id, $flow_facts);
+        $status['validation_checks'][] = $flow_check;
+        $status['actor_flow'] = $flow_facts;
+        if (($flow_check['state'] ?? '') === 'fail') {
+          $flow_percent = EditorDraftStatusProjection::checkPercent([$flow_check]);
+          $status['completion_percent'] = (int) round((int) $status['completion_percent'] * $flow_percent / 100);
+          if (($status['valid'] ?? FALSE) === TRUE) {
+            $issues = array_values(array_filter((array) ($flow_facts['issues'] ?? []), 'is_array'));
+            $status['valid'] = FALSE;
+            $status['code'] = (string) ($issues[0]['code'] ?? 'storyline_actor_flow_invalid');
+            $status['message'] = (string) ($issues[0]['message'] ?? ($flow_check['detail'] ?? 'Actor cannot occur in the authored flow.'));
+          }
+        }
+        if (($flow_facts['state'] ?? '') === 'warn' && trim((string) ($flow_facts['creative_prompt'] ?? '')) !== '') {
+          $prompt = trim((string) $flow_facts['creative_prompt']);
+          $creative_findings[] = [
+            'severity' => 'warning',
+            'code' => (string) ($flow_facts['finding_code'] ?? 'storyline_actor_role_unset'),
+            'finding_code' => (string) ($flow_facts['finding_code'] ?? 'storyline_actor_role_unset'),
+            'resolution' => 'creative',
+            'entity_type' => 'actor',
+            'entity_id' => $actor_id,
+            'message' => $prompt,
+            'prompt' => $prompt,
+            'blocks_publish' => FALSE,
+          ];
+        }
       }
       $actors[] = $status;
       $groups['actors'][] = (int) $status['completion_percent'];
@@ -4457,6 +5033,7 @@ class StorylineAuthoringDraftService {
       }
     }
     $institution_context_by_id = [];
+    $institution_flow_facts = $this->institutionFlowFacts($payload)['institutions'] ?? [];
     $normalizer = new InstitutionNormalizationService();
     foreach (self::institutionFindings($payload) as $institution_finding) {
       $finding_institution_id = trim((string) ($institution_finding['institution_id'] ?? ''));
@@ -4544,6 +5121,7 @@ class StorylineAuthoringDraftService {
         $item_validation = [];
         $flow_facts = [];
         $flow_failed = FALSE;
+        $institution_flow_failed = FALSE;
         if ($type === 'items') {
           $item_id = trim((string) ($entry['item_id'] ?? ''));
           $quest_id = trim((string) ($entry['quest_id'] ?? ''));
@@ -4701,6 +5279,37 @@ class StorylineAuthoringDraftService {
             );
             $institution_validation[] = $institution_dependency['check'];
           }
+          $flow_facts = is_array($institution_flow_facts[$institution_id] ?? NULL)
+            ? $institution_flow_facts[$institution_id]
+            : [
+              'institution_id' => $institution_id,
+              'state' => 'na',
+              'resolution' => NULL,
+              'detail' => 'Institution has no authored flow references and is treated as background worldbuilding.',
+              'issues' => [],
+              'references' => [],
+              'occurrences' => [],
+              'active' => FALSE,
+              'creative_prompt' => NULL,
+              'finding_code' => 'storyline_institution_flow_invalid',
+            ];
+          $flow_check = $this->institutionFlowCheck($institution_id, $flow_facts);
+          $institution_validation[] = $flow_check;
+          $institution_flow_failed = ($flow_check['state'] ?? '') === 'fail';
+          if (($flow_facts['state'] ?? '') === 'warn' && trim((string) ($flow_facts['creative_prompt'] ?? '')) !== '') {
+            $prompt = trim((string) $flow_facts['creative_prompt']);
+            $creative_findings[] = [
+              'severity' => 'warning',
+              'code' => (string) ($flow_facts['finding_code'] ?? 'storyline_institution_flow_unlinked'),
+              'finding_code' => (string) ($flow_facts['finding_code'] ?? 'storyline_institution_flow_unlinked'),
+              'resolution' => 'creative',
+              'entity_type' => 'institution',
+              'entity_id' => $institution_id,
+              'message' => $prompt,
+              'prompt' => $prompt,
+              'blocks_publish' => FALSE,
+            ];
+          }
           if ($canonical_check['state'] === 'fail') {
             $findings[] = [
               'severity' => 'error',
@@ -4719,6 +5328,7 @@ class StorylineAuthoringDraftService {
             'valid' => $complete,
             'canonical_source' => $canonical_check['evidence']['canonical_source'] ?? NULL,
             'validation_checks' => $institution_validation,
+            'institution_flow' => $flow_facts,
           ];
           if ($institution_dependency !== NULL) {
             $institution_status['dependency'] = [
@@ -4815,6 +5425,20 @@ class StorylineAuthoringDraftService {
               'entity_type' => 'institution',
               'entity_id' => $institution_id,
               'message' => $dependency_message,
+            ];
+          }
+          if ($institution_flow_failed
+            && !isset($seen_institution_dependency_findings[$institution_id])
+            && ($canonical_check['state'] ?? '') !== 'fail') {
+            $seen_institution_dependency_findings[$institution_id] = TRUE;
+            $issues = array_values(array_filter((array) ($flow_facts['issues'] ?? []), 'is_array'));
+            $findings[] = [
+              'severity' => 'error',
+              'code' => (string) ($issues[0]['code'] ?? ($flow_facts['finding_code'] ?? 'storyline_institution_flow_invalid')),
+              'entity_type' => 'institution',
+              'entity_id' => $institution_id,
+              'resolution' => $flow_facts['resolution'] ?? 'automated',
+              'message' => (string) ($issues[0]['message'] ?? ($flow_check['detail'] ?? 'Institution cannot occur in the authored flow.')),
             ];
           }
         }
@@ -5017,6 +5641,9 @@ class StorylineAuthoringDraftService {
       'actors' => $actors,
       'items' => $item_statuses ?? [],
       'institutions' => $institution_statuses ?? [],
+      'actor_flow' => array_values($actor_flow_facts),
+      'institution_flow' => array_values($institution_flow_facts),
+      'creative_findings' => $creative_findings,
       'objectives' => $objective_statuses,
       'tasks' => $task_statuses,
       'findings' => $findings,

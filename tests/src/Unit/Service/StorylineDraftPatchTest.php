@@ -1241,6 +1241,259 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertStringContainsString('cannot hold a stance toward itself', $findings[0]['message']);
   }
 
+  public function testActorFlowPassesPlacedCastInAuthoredScene(): void {
+    $payload = $this->entityFlowPayload(
+      [[
+        'contact_id' => 'contact-first',
+        'actor_id' => 'actor-first',
+        'role' => 'scout',
+        'display_name' => 'Scout',
+        'character_id' => 42,
+      ]],
+      [],
+      [
+        'chapters' => [['chapter_id' => 'chapter-one']],
+        'scenes' => [[
+          'scene_id' => 'scene-one',
+          'chapter_id' => 'chapter-one',
+          'storyline_entry' => TRUE,
+          'character_ids' => ['actor-first'],
+        ]],
+      ],
+    );
+    $hierarchy = $this->entityFlowHierarchy($payload, $this->canonicalActorMocks());
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow_check = $checks['flow:actor:actor-first'];
+
+    $this->assertSame('pass', $flow_check['state']);
+    $this->assertNull($flow_check['resolution']);
+    $this->assertFalse($flow_check['blocks_publish']);
+    $this->assertSame('pass', $status['actor_flow']['state']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['valid']);
+    $this->assertSame([], $hierarchy['findings']);
+    $this->assertSame([], $hierarchy['creative_findings']);
+  }
+
+  public function testActorFlowFailsDanglingSceneReference(): void {
+    $payload = $this->entityFlowPayload([[
+      'contact_id' => 'contact-first',
+      'actor_id' => 'actor-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+      'character_id' => 42,
+      'scene_id' => 'scene-missing',
+    ]]);
+    $hierarchy = $this->entityFlowHierarchy($payload, $this->canonicalActorMocks());
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow_check = $checks['flow:actor:actor-first'];
+
+    $this->assertSame('fail', $flow_check['state']);
+    $this->assertTrue($flow_check['blocks_publish']);
+    $this->assertSame('draft_operation', $flow_check['route']);
+    $this->assertSame('automated', $flow_check['resolution']);
+    $this->assertSame('storyline_actor_flow_invalid', $flow_check['finding_code']);
+    $this->assertSame(0, $status['completion_percent']);
+    $this->assertFalse($status['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_type'] === 'actor' && $finding['entity_id'] === 'actor-first'));
+    $this->assertCount(1, $findings);
+    $this->assertSame('storyline_actor_flow_invalid', $findings[0]['code']);
+    $this->assertStringContainsString('scene-missing', $findings[0]['message']);
+    $this->assertFalse($hierarchy['valid']);
+    $routes = (new \ReflectionClassConstant(StorylineAuthoringDraftService::class, 'FINDING_FIX_ROUTES'))->getValue();
+    $this->assertSame('draft_operation', $routes['storyline_actor_flow_invalid']);
+  }
+
+  public function testActorFlowTreatsBackgroundActorAsNotApplicable(): void {
+    $payload = $this->entityFlowPayload([[
+      'contact_id' => 'contact-first',
+      'actor_id' => 'actor-first',
+      'role' => 'scout',
+      'display_name' => 'Scout',
+      'character_id' => 42,
+    ]]);
+    $hierarchy = $this->entityFlowHierarchy($payload, $this->canonicalActorMocks());
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow_check = $checks['flow:actor:actor-first'];
+
+    $this->assertSame('na', $flow_check['state']);
+    $this->assertFalse($flow_check['applicable']);
+    $this->assertFalse($flow_check['counts_toward_completion']);
+    $this->assertStringContainsString('background cast', (string) $flow_check['detail']);
+    $this->assertSame('na', $status['actor_flow']['state']);
+    $this->assertTrue($status['valid']);
+    $this->assertSame([], $hierarchy['findings']);
+  }
+
+  public function testActorFlowActiveUnlinkedActorYieldsCreativeFindingOnly(): void {
+    $payload = $this->entityFlowPayload(
+      [[
+        'contact_id' => 'contact-first',
+        'actor_id' => 'actor-first',
+        'role' => 'scout',
+        'display_name' => 'Scout',
+        'character_id' => 42,
+        'affiliations' => [['institution_id' => 'institution_organization_watch', 'standing' => 'member']],
+      ]],
+      [[
+        'institution_id' => 'institution_organization_watch',
+        'domain' => 'organization',
+        'name' => 'Watch',
+        'description' => 'Keeps the watch.',
+      ]],
+    );
+    $hierarchy = $this->entityFlowHierarchy($payload, $this->canonicalActorMocks());
+    $status = $hierarchy['actors'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow_check = $checks['flow:actor:actor-first'];
+
+    $this->assertSame('warn', $flow_check['state']);
+    $this->assertFalse($flow_check['counts_toward_completion']);
+    $this->assertSame('creative', $flow_check['resolution']);
+    $this->assertSame('storyline_actor_role_unset', $flow_check['finding_code']);
+    $this->assertTrue($status['valid']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertSame([], $hierarchy['findings']);
+    $creative = array_values(array_filter($hierarchy['creative_findings'], static fn(array $finding): bool => $finding['entity_type'] === 'actor' && $finding['entity_id'] === 'actor-first'));
+    $this->assertCount(1, $creative);
+    $this->assertSame('storyline_actor_role_unset', $creative[0]['finding_code']);
+    $this->assertSame('creative', $creative[0]['resolution']);
+    $this->assertSame("What is this actor's role in the story?", $creative[0]['prompt']);
+    $this->assertFalse($creative[0]['blocks_publish']);
+  }
+
+  public function testInstitutionFlowPassesReferencedActiveInstitution(): void {
+    $payload = $this->entityFlowPayload(
+      [[
+        'contact_id' => 'contact-first',
+        'actor_id' => 'actor-first',
+        'role' => 'leader',
+        'display_name' => 'Leader',
+        'character_id' => 42,
+        'affiliations' => [['institution_id' => 'institution_organization_watch', 'standing' => 'leader']],
+      ]],
+      [[
+        'institution_id' => 'institution_organization_watch',
+        'domain' => 'organization',
+        'name' => 'Watch',
+        'description' => 'Keeps the watch.',
+        'leader_actor_id' => 'actor-first',
+      ]],
+      [
+        'chapters' => [['chapter_id' => 'chapter-one']],
+        'scenes' => [[
+          'scene_id' => 'scene-one',
+          'chapter_id' => 'chapter-one',
+          'storyline_entry' => TRUE,
+          'character_ids' => ['actor-first'],
+        ]],
+        'branch_choices' => [[
+          'choice_id' => 'choice-one',
+          'trigger' => ['when' => ['subject_type' => 'institution', 'subject_id' => 'institution_organization_watch']],
+          'effects' => [],
+        ]],
+      ],
+    );
+    $hierarchy = $this->entityFlowHierarchy($payload, $this->canonicalActorMocks());
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow_check = $checks['flow:institution:institution_organization_watch'];
+
+    $this->assertSame('pass', $flow_check['state']);
+    $this->assertNull($flow_check['resolution']);
+    $this->assertSame('pass', $status['institution_flow']['state']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['valid']);
+    $this->assertSame([], $hierarchy['findings']);
+  }
+
+  public function testInstitutionFlowFailsConditionWithoutCast(): void {
+    $payload = $this->entityFlowPayload(
+      [],
+      [[
+        'institution_id' => 'institution_organization_watch',
+        'domain' => 'organization',
+        'name' => 'Watch',
+        'description' => 'Keeps the watch.',
+      ]],
+      ['branch_choices' => [[
+        'choice_id' => 'choice-one',
+        'trigger' => ['when' => ['subject_type' => 'institution', 'subject_id' => 'institution_organization_watch']],
+        'effects' => [],
+      ]]],
+    );
+    $hierarchy = $this->entityFlowHierarchy($payload);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow_check = $checks['flow:institution:institution_organization_watch'];
+
+    $this->assertSame('fail', $flow_check['state']);
+    $this->assertTrue($flow_check['blocks_publish']);
+    $this->assertSame('storyline_institution_flow_invalid', $flow_check['finding_code']);
+    $this->assertSame(67, $status['completion_percent']);
+    $this->assertFalse($status['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_type'] === 'institution' && $finding['entity_id'] === 'institution_organization_watch'));
+    $this->assertCount(1, $findings);
+    $this->assertSame('storyline_institution_flow_invalid', $findings[0]['code']);
+    $this->assertSame('automated', $findings[0]['resolution']);
+    $this->assertStringContainsString('no cast members', $findings[0]['message']);
+    $this->assertFalse($hierarchy['valid']);
+    $routes = (new \ReflectionClassConstant(StorylineAuthoringDraftService::class, 'FINDING_FIX_ROUTES'))->getValue();
+    $this->assertSame('draft_operation', $routes['storyline_institution_flow_invalid']);
+  }
+
+  public function testInstitutionFlowTreatsBackgroundInstitutionAsNotApplicable(): void {
+    $payload = $this->entityFlowPayload([], [[
+      'institution_id' => 'institution_organization_watch',
+      'domain' => 'organization',
+      'name' => 'Watch',
+      'description' => 'Keeps the watch.',
+    ]]);
+    $hierarchy = $this->entityFlowHierarchy($payload);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow_check = $checks['flow:institution:institution_organization_watch'];
+
+    $this->assertSame('na', $flow_check['state']);
+    $this->assertFalse($flow_check['applicable']);
+    $this->assertFalse($flow_check['counts_toward_completion']);
+    $this->assertStringContainsString('background worldbuilding', (string) $flow_check['detail']);
+    $this->assertSame('na', $status['institution_flow']['state']);
+    $this->assertTrue($status['valid']);
+    $this->assertSame([], $hierarchy['findings']);
+  }
+
+  public function testInstitutionFlowActiveUnlinkedInstitutionYieldsCreativeFindingOnly(): void {
+    $payload = $this->entityFlowPayload([], [[
+      'institution_id' => 'institution_organization_watch',
+      'domain' => 'organization',
+      'name' => 'Watch',
+      'description' => 'Keeps the watch.',
+      'purpose' => 'Protect the roads.',
+    ]]);
+    $hierarchy = $this->entityFlowHierarchy($payload);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+    $flow_check = $checks['flow:institution:institution_organization_watch'];
+
+    $this->assertSame('warn', $flow_check['state']);
+    $this->assertFalse($flow_check['counts_toward_completion']);
+    $this->assertSame('creative', $flow_check['resolution']);
+    $this->assertSame('storyline_institution_flow_unlinked', $flow_check['finding_code']);
+    $this->assertTrue($status['valid']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertSame([], $hierarchy['findings']);
+    $creative = array_values(array_filter($hierarchy['creative_findings'], static fn(array $finding): bool => $finding['entity_type'] === 'institution' && $finding['entity_id'] === 'institution_organization_watch'));
+    $this->assertCount(1, $creative);
+    $this->assertSame('storyline_institution_flow_unlinked', $creative[0]['finding_code']);
+    $this->assertSame('creative', $creative[0]['resolution']);
+    $this->assertSame('How does this institution affect the story?', $creative[0]['prompt']);
+    $this->assertFalse($creative[0]['blocks_publish']);
+  }
+
   public function testSimpleTaskObjectiveBecomesOneKnownCompletionApproach(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'buildQuestlineFromTaskRows');
     $service = (new \ReflectionClass(StorylineAuthoringDraftService::class))->newInstanceWithoutConstructor();
@@ -5716,6 +5969,55 @@ class StorylineDraftPatchTest extends UnitTestCase {
         'process_flow' => $process_flow,
         'objects' => $objects,
       ],
+    ]);
+  }
+
+  private function entityFlowPayload(array $actors = [], array $institutions = [], array $flow = []): array {
+    return [
+      'schema_version' => 'journal-model-v1',
+      'storyline_id' => 'original-story',
+      'title' => 'Flow fixture',
+      'description' => 'An authored flow fixture.',
+      'process_flow' => $flow + [
+        'chapters' => [],
+        'scenes' => [],
+        'tasks' => [],
+        'objectives' => [],
+        'conflicts' => [],
+        'branch_choices' => [],
+      ],
+      'objects' => [
+        'actors' => [
+          'generation_specs' => $actors,
+          'validation_criteria' => [],
+          'relationships' => [],
+        ],
+        'institutions' => $institutions,
+        'dungeons' => ['generation_specs' => []],
+        'rooms' => ['generation_specs' => [], 'validation_criteria' => []],
+        'items' => ['generation_specs' => [], 'validation_criteria' => []],
+      ],
+      'orchestration' => ['generation' => [], 'validation' => []],
+    ];
+  }
+
+  private function entityFlowHierarchy(array $payload, ?array $canonical = NULL): array {
+    [$service] = $this->fixture();
+    if ($canonical !== NULL) {
+      [$mirror, $definitions, $characters] = $canonical;
+      foreach (['actorMirror' => $mirror, 'definitions' => $definitions, 'characters' => $characters] as $name => $value) {
+        $property = new \ReflectionProperty(StorylineAuthoringDraftService::class, $name);
+        $property->setAccessible(TRUE);
+        $property->setValue($service, $value);
+      }
+    }
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'draftHierarchyStatus');
+    $method->setAccessible(TRUE);
+    return $method->invoke($service, [
+      'draft_id' => 'draft-1',
+      'revision' => 12,
+      'status' => 'editing',
+      'payload' => $payload,
     ]);
   }
 
