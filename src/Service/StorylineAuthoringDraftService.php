@@ -3585,7 +3585,6 @@ class StorylineAuthoringDraftService {
           'source' => 'actor_canonical_definition',
           'evidence' => $evidence,
           'resolution' => 'automated',
-          'counts_toward_completion' => FALSE,
         ],
       );
     };
@@ -3856,13 +3855,11 @@ class StorylineAuthoringDraftService {
       $actor_id = trim((string) ($spec['actor_id'] ?? ''));
       $canonical_check = $this->actorCanonicalCheck($spec);
       $sheet_percent = max(0, min(100, (int) ($status['completion_percent'] ?? 0)));
-      $canonical_percent = match ((string) ($canonical_check['state'] ?? '')) {
-        'pass' => 100,
-        'warn' => 50,
-        default => 0,
-      };
-      $status['validation_checks'] = [$canonical_check];
+      $existing_checks = is_array($status['validation_checks'] ?? NULL) ? array_values($status['validation_checks']) : [];
+      $status['validation_checks'] = [...$existing_checks, $canonical_check];
       $status['canonical_source'] = $canonical_check['evidence']['canonical_source'] ?? NULL;
+      // Canonical checks gate sheet completion: pass yields full credit, warn/fail zero.
+      $canonical_percent = EditorDraftStatusProjection::checkPercent([$canonical_check]);
       $status['completion_percent'] = (int) round($sheet_percent * $canonical_percent / 100);
       if (($canonical_check['state'] ?? '') === 'fail') {
         $status['valid'] = FALSE;

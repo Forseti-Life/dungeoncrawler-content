@@ -22,6 +22,7 @@ use Drupal\dungeoncrawler_content\Service\CampaignLifecycleService;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
+use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
@@ -4435,11 +4436,21 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $mirror->method('libraryRow')->with('grubba')->willReturn(NULL);
     $definitions = $this->createMock(CanonicalDefinitionService::class);
     $definitions->method('isQuarantined')->with('actor', 'grubba')->willReturn(FALSE);
-    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, NULL, [
+    $characters = $this->createMock(CharacterCreationGmService::class);
+    $characters->method('lastValidationStatus')->with(42)->willReturn([
+      'valid' => TRUE,
+      'completion_percent' => 100,
+      'error_count' => 0,
+      'warning_count' => 0,
+      'validated_at' => 1700000000,
+      'validation_revision' => 5,
+    ]);
+    $hierarchy = $this->actorHierarchy($service, $mirror, $definitions, $characters, [
       'actor_id' => 'grubba',
       'contact_id' => 'contact-grubba',
       'role' => 'innkeeper',
       'display_name' => 'Grubba',
+      'character_id' => 42,
     ]);
     $status = $hierarchy['actors'][0];
     $checks = array_column($status['validation_checks'], NULL, 'check_id');
@@ -4447,7 +4458,11 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('warn', $checks['canon:actor:grubba']['state']);
     $this->assertSame('draft_local', $status['canonical_source']);
     $this->assertFalse($checks['canon:actor:grubba']['blocks_publish']);
-    $this->assertFalse($checks['canon:actor:grubba']['counts_toward_completion']);
+    $this->assertTrue($checks['canon:actor:grubba']['counts_toward_completion']);
+    $this->assertSame(0, EditorDraftStatusProjection::checkPercent($status['validation_checks']));
+    $this->assertSame(0, $status['completion_percent']);
+    $this->assertSame(0, $hierarchy['group_completion_percent']['actors']);
+    $this->assertSame(0, $hierarchy['completion_percent']);
     $this->assertNotContains('storyline_actor_canonical_invalid', array_column($hierarchy['findings'], 'code'));
   }
 
