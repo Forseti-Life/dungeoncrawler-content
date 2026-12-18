@@ -7,8 +7,13 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\ImageGenerationIntegrationService;
+use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Service\ObjectImageService;
+use Drupal\dungeoncrawler_content\Service\ObjectImageTargetResolver;
 use Drupal\dungeoncrawler_content\Service\ObjectImageValidationService;
+use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\SelectInterface;
+use Drupal\Core\Database\StatementInterface;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -41,7 +46,7 @@ class ObjectImageServiceTest extends UnitTestCase {
       )
       ->willReturn(['stored' => TRUE, 'image_id' => 10, 'version_number' => 1, 'url' => '/tools.png']);
     $repository->method('loadImagesForObject')->willReturn([]);
-    $service = new ObjectImageService($images, $repository, $definitions);
+    $service = new ObjectImageService($images, $repository, $definitions, targets: $this->resolver());
 
     $result = $service->generate('item', 'healers_tools', '', 1);
 
@@ -67,6 +72,7 @@ class ObjectImageServiceTest extends UnitTestCase {
       $this->createMock(ImageGenerationIntegrationService::class),
       $repository,
       $definitions,
+      targets: $this->resolver(),
     );
 
     $this->assertSame([2, 1], array_column($service->versions('obstacle', 'column'), 'version_number'));
@@ -96,7 +102,7 @@ class ObjectImageServiceTest extends UnitTestCase {
       'url' => '/darts.png',
     ]);
     $repository->method('loadImagesForObject')->willReturn([]);
-    $service = new ObjectImageService($images, $repository, $definitions);
+    $service = new ObjectImageService($images, $repository, $definitions, targets: $this->resolver());
 
     $result = $service->generate('trap', 'darts', '', 1);
 
@@ -128,6 +134,7 @@ class ObjectImageServiceTest extends UnitTestCase {
       $this->createMock(ImageGenerationIntegrationService::class),
       $repository,
       $this->createMock(CanonicalDefinitionService::class),
+      targets: $this->resolver(),
     );
 
     $result = $service->promote('room', 'storm-dais', 'old-image-uuid');
@@ -142,7 +149,10 @@ class ObjectImageServiceTest extends UnitTestCase {
       ->method('loadImagesForObject')
       ->with('dc_dungeon_sprites', 'item_healers_tools', NULL, 'sprite', 'original')
       ->willReturn([]);
-    $validation = new ObjectImageValidationService($repository);
+    $validation = $this->validationService($repository, [
+      'item_id' => 'healers_tools',
+      'name' => 'Healer\'s Tools',
+    ]);
 
     $warnings = $validation->warnings('item', 'healers_tools', [
       'item_id' => 'healers_tools',
@@ -160,7 +170,9 @@ class ObjectImageServiceTest extends UnitTestCase {
       ->method('loadImagesForObject')
       ->with('dungeoncrawler_content_storyline_authoring_drafts', 'draft-1', NULL, 'cover', 'original')
       ->willReturn([]);
-    $validation = new ObjectImageValidationService($repository);
+    $validation = $this->validationService($repository, [], NULL, [
+      'dungeoncrawler_content_storyline_authoring_drafts' => 'draft-1',
+    ]);
 
     $warnings = $validation->warnings('storyline', 'draft-1');
 
@@ -172,12 +184,162 @@ class ObjectImageServiceTest extends UnitTestCase {
     $repository = $this->createMock(GeneratedImageRepository::class);
     $repository->method('loadImagesForObject')->willReturn([['file_uri' => 'public://tools.png']]);
     $repository->method('resolveClientUrl')->willReturn('/sites/default/files/tools.png');
-    $validation = new ObjectImageValidationService($repository);
+    $validation = $this->validationService($repository, [
+      'item_id' => 'healers_tools',
+      'name' => 'Healer\'s Tools',
+    ]);
 
     $this->assertSame([], $validation->warnings('item', 'healers_tools', [
       'item_id' => 'healers_tools',
       'name' => 'Healer\'s Tools',
     ]));
   }
+
+
+  private function validationService(
+    GeneratedImageRepository $repository,
+    array $payload = [],
+    ?InstitutionLibraryService $institutions = NULL,
+    array $fields = [],
+  ): ObjectImageValidationService {
+    return new ObjectImageValidationService(
+      $repository,
+      $this->resolver($fields, $institutions),
+    );
+  }
+
+  /**
+   * @param array<string, mixed> $fields
+   *   Field value returned by each mocked table lookup.
+   */
+  private function resolver(array $fields = [], ?InstitutionLibraryService $institutions = NULL): ObjectImageTargetResolver {
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->willReturnCallback(function (string $table) use ($fields): SelectInterface {
+      $statement = $this->createMock(StatementInterface::class);
+      $statement->method('fetchField')->willReturn($fields[$table] ?? FALSE);
+      $select = $this->createMock(SelectInterface::class);
+      $select->method('fields')->willReturnSelf();
+      $select->method('condition')->willReturnSelf();
+      $select->method('range')->willReturnSelf();
+      $select->method('execute')->willReturn($statement);
+      return $select;
+    });
+    return new ObjectImageTargetResolver($database, $institutions);
+  }
+
+  public function testInstitutionEmblemUsesLibraryTarget(): void {
+    $institutions = $this->createMock(InstitutionLibraryService::class);
+    $institutions->method('loadByReference')->with('def-1')->willReturn(['canonicalSlug' => 'harbor-watch']);
+    $institutions->method('loadRow')->with('harbor-watch')->willReturn(['id' => 42]);
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $repository->expects($this->once())
+      ->method('loadImagesForObject')
+      ->with(InstitutionLibraryService::TABLE, '42', NULL, 'emblem', 'original')
+      ->willReturn([]);
+    $validation = $this->validationService($repository, [], $institutions);
+
+    $state = $validation->state('institution', 'def-1');
+
+    $this->assertSame('warn', $state['state']);
+    $this->assertSame('generated_image_missing', $state['reason']);
+  }
+
+  public function testInstitutionWithLinkedEmblemPasses(): void {
+    $institutions = $this->createMock(InstitutionLibraryService::class);
+    $institutions->method('loadByReference')->willReturn(['canonicalSlug' => 'harbor-watch']);
+    $institutions->method('loadRow')->willReturn(['id' => 42]);
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $repository->method('loadImagesForObject')->willReturn([['file_uri' => 'public://emblem.png']]);
+    $repository->method('resolveClientUrl')->willReturn('/sites/default/files/emblem.png');
+    $validation = $this->validationService($repository, [], $institutions);
+
+    $state = $validation->state('institution', 'def-1');
+
+    $this->assertSame('pass', $state['state']);
+    $this->assertSame('', $state['reason']);
+  }
+
+  public function testMissingCanonicalActorTargetFailsLoudly(): void {
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $validation = $this->validationService($repository);
+
+    $state = $validation->state('actor', 'missing');
+
+    $this->assertSame('fail', $state['state']);
+    $this->assertSame('canonical_target_missing', $state['reason']);
+    $this->assertSame([], $validation->warnings('actor', 'missing'));
+  }
+
+  public function testTargetResolverCoversEveryObjectType(): void {
+    $registry = json_encode(['visual' => ['sprite_id' => 'custom_item_sprite']]);
+    $resolver = $this->resolver([
+      'dungeoncrawler_content_registry' => $registry,
+      'dc_campaign_characters' => 17,
+      'dungeoncrawler_content_storyline_authoring_drafts' => 'draft-1',
+    ]);
+    $institutions = $this->createMock(InstitutionLibraryService::class);
+    $institutions->method('loadByReference')->willReturn(['canonicalSlug' => 'harbor-watch']);
+    $institutions->method('loadRow')->willReturn(['id' => 42]);
+    $resolver = $this->resolver([
+      'dungeoncrawler_content_registry' => $registry,
+      'dc_campaign_characters' => 17,
+      'dungeoncrawler_content_storyline_authoring_drafts' => 'draft-1',
+    ], $institutions);
+
+    $this->assertSame(['dungeoncrawler_content_rooms', 'room-1', 'room_view', 'establishing'], $resolver->resolve('room', 'room-1'));
+    $this->assertSame(['dungeoncrawler_content_dungeons', 'dungeon-1', 'preview', 'original'], $resolver->resolve('dungeon', 'dungeon-1'));
+    $this->assertSame(['dungeoncrawler_content_terrain_images', 'grass', 'tile', 'original'], $resolver->resolve('terrain', 'grass'));
+    $this->assertSame(['dc_dungeon_sprites', 'custom_item_sprite', 'sprite', 'original'], $resolver->resolve('item', 'healers_tools'));
+    $this->assertSame(['dc_dungeon_sprites', 'custom_item_sprite', 'sprite', 'original'], $resolver->resolve('obstacle', 'column'));
+    $this->assertSame(['dc_dungeon_sprites', 'trap_darts', 'sprite', 'original'], $resolver->resolve('trap', 'darts', ['visual' => []]));
+    $this->assertSame(['dc_dungeon_sprites', 'hazard_fire', 'sprite', 'original'], $resolver->resolve('hazard', 'fire', ['visual' => []]));
+    $this->assertSame(['dc_campaign_characters', '17', 'portrait', 'original'], $resolver->resolve('actor', 'goblin'));
+    $this->assertSame([InstitutionLibraryService::TABLE, '42', 'emblem', 'original'], $resolver->resolve('institution', 'def-1'));
+    $this->assertSame(['dungeoncrawler_content_storyline_authoring_drafts', 'draft-1', 'cover', 'original'], $resolver->resolve('storyline', 'draft-1'));
+  }
+
+  public function testActorFallsBackToCanonicalActorTarget(): void {
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $repository->expects($this->once())
+      ->method('loadImagesForObject')
+      ->with('dc_canonical_actors', 'goblin', NULL, 'portrait', 'original')
+      ->willReturn([['file_uri' => 'public://goblin.png']]);
+    $repository->method('resolveClientUrl')->willReturn('/sites/default/files/goblin.png');
+    $validation = $this->validationService($repository, [], NULL, [
+      'dc_campaign_characters' => FALSE,
+      'dc_canonical_actors' => 'goblin',
+    ]);
+
+    $state = $validation->state('actor', 'goblin');
+
+    $this->assertSame('pass', $state['state']);
+  }
+
+  public function testRoomImageMissingIsAWarningAndLinkedImagePasses(): void {
+    $missing = $this->createMock(GeneratedImageRepository::class);
+    $missing->expects($this->once())
+      ->method('loadImagesForObject')
+      ->with('dungeoncrawler_content_rooms', 'storm-dais', NULL, 'room_view', 'establishing')
+      ->willReturn([]);
+    $missingValidation = $this->validationService($missing);
+    $this->assertSame('warn', $missingValidation->state('room', 'storm-dais')['state']);
+
+    $linked = $this->createMock(GeneratedImageRepository::class);
+    $linked->method('loadImagesForObject')->willReturn([['file_uri' => 'public://room.png']]);
+    $linked->method('resolveClientUrl')->willReturn('/sites/default/files/room.png');
+    $linkedValidation = $this->validationService($linked);
+    $this->assertSame('pass', $linkedValidation->state('room', 'storm-dais')['state']);
+  }
+
+  public function testMissingDefinitionTargetFailsLoudly(): void {
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $validation = $this->validationService($repository);
+
+    $state = $validation->state('item', 'missing_item');
+
+    $this->assertSame('fail', $state['state']);
+    $this->assertSame('canonical_target_missing', $state['reason']);
+  }
+
 
 }

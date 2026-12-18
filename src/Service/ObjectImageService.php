@@ -9,8 +9,6 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 final class ObjectImageService {
 
-  private const TARGET_TYPES = ['room', 'dungeon', 'actor', 'item', 'obstacle', 'trap', 'hazard', 'terrain', 'institution', 'storyline'];
-
   public function __construct(
     private readonly ImageGenerationIntegrationService $images,
     private readonly GeneratedImageRepository $repository,
@@ -18,6 +16,7 @@ final class ObjectImageService {
     private readonly ?InstitutionLibraryService $institutions = NULL,
     private readonly ?StorylineAuthoringDraftService $storylines = NULL,
     private readonly ?TerrainImageGenerationService $terrainImages = NULL,
+    private readonly ?ObjectImageTargetResolver $targets = NULL,
   ) {}
 
   /**
@@ -207,67 +206,45 @@ final class ObjectImageService {
    * @return array{string,string,string,string}
    */
   public static function deterministicTarget(string $type, string $object_id, array $payload = []): array {
-    $type = strtolower(trim($type));
-    $object_id = trim($object_id);
-    if ($object_id === '') {
-      throw new \InvalidArgumentException('object_image_target_invalid');
-    }
-    if ($type === 'room') {
-      return ['dungeoncrawler_content_rooms', $object_id, 'room_view', 'establishing'];
-    }
-    if ($type === 'dungeon') {
-      return ['dungeoncrawler_content_dungeons', $object_id, 'preview', 'original'];
-    }
-    if ($type === 'actor') {
-      return ['dc_canonical_actors', $object_id, 'portrait', 'original'];
-    }
-    if (in_array($type, ['item', 'obstacle', 'trap', 'hazard'], TRUE)) {
-      $existing = trim((string) ($payload['visual']['sprite_id'] ?? ''));
-      $sprite_id = $existing !== '' && !str_starts_with($existing, 'generic_')
-        ? $existing
-        : CanonicalDefinitionService::defaultSpriteId($type, $object_id);
-      return ['dc_dungeon_sprites', $sprite_id, 'sprite', 'original'];
-    }
-    if ($type === 'terrain') {
-      return ['dungeoncrawler_content_terrain_images', $object_id, 'tile', 'original'];
-    }
-    if ($type === 'storyline') {
-      return ['dungeoncrawler_content_storyline_authoring_drafts', $object_id, 'cover', 'original'];
-    }
-    throw new \InvalidArgumentException('object_image_target_invalid');
+    return ObjectImageTargetResolver::deterministicTarget($type, $object_id, $payload);
+  }
+
+  /**
+   * Public target resolution shared by every object family.
+   *
+   * @return array{string,string,string,string}
+   *   Table name, linked object ID, slot, and variant.
+   */
+  public function resolveTarget(string $type, string $object_id, array $payload = []): array {
+    return $this->target($type, $object_id, $payload);
+  }
+
+  /**
+   * Canonical institution library image target.
+   *
+   * @return array{string,string,string,string}
+   */
+  public static function institutionTarget(InstitutionLibraryService $institutions, string $object_id): array {
+    return ObjectImageTargetResolver::institutionTarget($institutions, $object_id);
   }
 
   /**
    * @return array{string,string,string,string}
    */
-  private function target(string $type, string $object_id): array {
+  private function target(string $type, string $object_id, array $payload = []): array {
     $type = strtolower(trim($type));
     $object_id = trim($object_id);
-    if (!in_array($type, self::TARGET_TYPES, TRUE) || $object_id === '') {
-      throw new \InvalidArgumentException('object_image_target_invalid');
-    }
-    if (in_array($type, ['item', 'obstacle', 'trap', 'hazard'], TRUE)) {
-      $payload = $this->definitions->definitionPayload($type, $object_id);
-      return self::deterministicTarget($type, $object_id, $payload);
-    }
-    if ($type === 'actor') {
-      return $this->definitions->actorPortraitTarget($object_id);
-    }
-    if ($type === 'institution') {
-      $reference = $this->institutions?->loadByReference($object_id);
-      $slug = is_array($reference) ? trim((string) ($reference['canonicalSlug'] ?? '')) : '';
-      $row = $slug !== '' ? $this->institutions?->loadRow($slug) : NULL;
-      if (!is_array($row) || (int) ($row['id'] ?? 0) < 1) {
-        throw new \OutOfBoundsException('institution_image_target_missing');
-      }
-      return [InstitutionLibraryService::TABLE, (string) $row['id'], 'emblem', 'original'];
-    }
     if ($type === 'storyline') {
-      $this->storylines?->getDraft($object_id)
+      $this->storylines?->getDraftForViewing($object_id)
         ?? throw new \OutOfBoundsException('storyline_image_target_missing');
-      return ['dungeoncrawler_content_storyline_authoring_drafts', $object_id, 'cover', 'original'];
     }
-    return self::deterministicTarget($type, $object_id);
+    if ($payload === [] && in_array($type, ['item', 'obstacle', 'trap', 'hazard'], TRUE)) {
+      $payload = $this->definitions->definitionPayload($type, $object_id);
+    }
+    if ($this->targets === NULL) {
+      throw new \LogicException('object_image_target_resolver_unavailable');
+    }
+    return $this->targets->resolve($type, $object_id, $payload);
   }
 
 }

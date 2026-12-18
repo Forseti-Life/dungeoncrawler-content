@@ -98,7 +98,7 @@ final class StorylinePublicationStorage {
     }
   }
 
-  public function load(string $template_id, string $publication_id): array {
+  public function load(string $template_id, string $publication_id, bool $preserve_json_types = FALSE): array {
     if ($template_id === '' || trim($template_id) !== $template_id || preg_match('/^[a-f0-9]{64}$/', $publication_id) !== 1) {
       throw new \InvalidArgumentException('storyline_publication_reference_invalid');
     }
@@ -122,8 +122,11 @@ final class StorylinePublicationStorage {
     if (!hash_equals($publication_id, hash('sha256', $encoded))) {
       throw new \UnexpectedValueException('storyline_publication_integrity_invalid:' . $publication_id);
     }
-    $definition = json_decode($encoded, TRUE, 512, JSON_THROW_ON_ERROR);
-    if (!is_array($definition) || ($definition['template_id'] ?? NULL) !== $template_id) {
+    $definition = json_decode($encoded, $preserve_json_types ? FALSE : TRUE, 512, JSON_THROW_ON_ERROR);
+    $identity = $preserve_json_types
+      ? ($definition instanceof \stdClass ? ($definition->template_id ?? NULL) : NULL)
+      : (is_array($definition) ? ($definition['template_id'] ?? NULL) : NULL);
+    if ($identity !== $template_id) {
       throw new \UnexpectedValueException('storyline_publication_identity_mismatch:' . $publication_id);
     }
     return [
@@ -169,7 +172,19 @@ final class StorylinePublicationStorage {
     if ($match === NULL) {
       throw new \OutOfBoundsException('storyline_publication_version_not_found:' . $template_id . ':' . $version);
     }
-    return $match;
+    $verified = $this->load($template_id, $match['publication_id'], $preserve_json_types);
+    if (!$verified['is_publication']) {
+      throw new \UnexpectedValueException('storyline_publication_not_attested:' . $verified['publication_id']);
+    }
+    $definition = $verified['template_data'];
+    $actual = $preserve_json_types
+      ? ($definition instanceof \stdClass ? ($definition->metadata->version ?? $definition->version ?? NULL) : NULL)
+      : ($definition['metadata']['version'] ?? $definition['version'] ?? NULL);
+    if ($actual !== $version) {
+      throw new \UnexpectedValueException('storyline_publication_version_invalid:' . $template_id . ':' . $version);
+    }
+    $verified['version'] = $actual;
+    return $verified;
   }
 
   /**
@@ -216,6 +231,29 @@ final class StorylinePublicationStorage {
       throw new \UnexpectedValueException('storyline_publication_version_ambiguous:' . $template_id . ':' . $latest['version']);
     }
     return $latest;
+  }
+
+  /**
+   * Loads the highest published version after strict snapshot verification.
+   *
+   * Unlike loadLatestPublished(), this attests the chosen row through load() so
+   * storage metadata, identity, and the content hash are verified before use.
+   */
+  public function loadLatestVerified(string $template_id, bool $preserve_json_types = FALSE): array {
+    $latest = $this->loadLatestPublished($template_id);
+    $verified = $this->load($template_id, $latest['publication_id'], $preserve_json_types);
+    if (!$verified['is_publication']) {
+      throw new \UnexpectedValueException('storyline_publication_not_attested:' . $verified['publication_id']);
+    }
+    $definition = $verified['template_data'];
+    $version = $preserve_json_types
+      ? ($definition instanceof \stdClass ? ($definition->metadata->version ?? $definition->version ?? NULL) : NULL)
+      : ($definition['metadata']['version'] ?? $definition['version'] ?? NULL);
+    if (!is_string($version) || trim($version) === '' || $version !== $latest['version']) {
+      throw new \UnexpectedValueException('storyline_publication_version_invalid:' . $template_id . ':' . $latest['version']);
+    }
+    $verified['version'] = $version;
+    return $verified;
   }
 
   /**

@@ -11,6 +11,139 @@ namespace Drupal\dungeoncrawler_content\Service\EditorGm;
  */
 final class EditorDraftStatusProjection {
 
+  public const CHECK_STATES = ['pass', 'fail', 'warn', 'na'];
+
+  /**
+   * Builds one canonical validation check row.
+   *
+   * @param array<string, mixed> $options
+   *   Optional keys: object_type, object_id, detail, blocks_publish,
+   *   counts_toward_completion, source, evidence, finding_code, route,
+   *   resolution.
+   *
+   * @return array<string, mixed>
+   *   Canonical validation check metadata.
+   */
+  public static function check(
+    string $check_id,
+    string $check_type,
+    string $label,
+    string $state,
+    array $options = [],
+  ): array {
+    if ($check_id === '' || $check_type === '' || $label === '' || !in_array($state, self::CHECK_STATES, TRUE)) {
+      throw new \InvalidArgumentException('validation_check_invalid:' . $check_id . ':' . $state);
+    }
+    $resolution = $options['resolution'] ?? NULL;
+    if ($resolution !== NULL && !in_array($resolution, ['creative', 'automated', 'editorial'], TRUE)) {
+      throw new \InvalidArgumentException('validation_check_resolution_invalid:' . $check_id);
+    }
+    $applicable = $state !== 'na';
+    $counts = array_key_exists('counts_toward_completion', $options)
+      ? (bool) $options['counts_toward_completion']
+      : $applicable;
+    $blocks_publish = (bool) ($options['blocks_publish'] ?? FALSE);
+    if ($blocks_publish && $state !== 'fail') {
+      throw new \InvalidArgumentException('validation_check_publish_block_invalid:' . $check_id . ':' . $state);
+    }
+    return [
+      'check_id' => $check_id,
+      'object_type' => (string) ($options['object_type'] ?? ''),
+      'object_id' => (string) ($options['object_id'] ?? ''),
+      'check_type' => $check_type,
+      'label' => $label,
+      'detail' => (string) ($options['detail'] ?? ''),
+      'state' => $state,
+      'applicable' => $applicable,
+      'blocks_publish' => $blocks_publish,
+      'counts_toward_completion' => $counts,
+      'source' => (string) ($options['source'] ?? ''),
+      'evidence' => $options['evidence'] ?? NULL,
+      'finding_code' => isset($options['finding_code']) ? (string) $options['finding_code'] : NULL,
+      'route' => isset($options['route']) ? (string) $options['route'] : NULL,
+      'resolution' => $resolution,
+    ];
+  }
+
+  /**
+   * Builds the canonical validation check list for one object.
+   *
+   * @param array<int, array<string, mixed>> $checks
+   *   Canonical checks or shorthand rows with check_id/check_type/label/state.
+   *
+   * @return array<int, array<string, mixed>>
+   *   Canonical check rows.
+   */
+  public static function checks(array $checks): array {
+    $normalized = [];
+    $seen = [];
+    foreach ($checks as $check) {
+      $row = self::check(
+        (string) ($check['check_id'] ?? ''),
+        (string) ($check['check_type'] ?? ''),
+        (string) ($check['label'] ?? ''),
+        (string) ($check['state'] ?? ''),
+        $check,
+      );
+      if (isset($seen[$row['check_id']])) {
+        throw new \InvalidArgumentException('validation_check_duplicate:' . $row['check_id']);
+      }
+      $seen[$row['check_id']] = TRUE;
+      $normalized[] = $row;
+    }
+    return $normalized;
+  }
+
+  /**
+   * Percent from canonical validation checks with N/A excluded.
+   *
+   * @param array<int, array<string, mixed>> $checks
+   *   Canonical check rows.
+   */
+  public static function checkPercent(array $checks): int {
+    $counted = 0;
+    $passed = 0;
+    $all_passed = TRUE;
+    foreach (self::checks($checks) as $check) {
+      if (!$check['counts_toward_completion']) {
+        continue;
+      }
+      $counted++;
+      if ($check['state'] === 'pass') {
+        $passed++;
+      }
+      else {
+        $all_passed = FALSE;
+      }
+    }
+    if ($counted === 0) {
+      return 100;
+    }
+    $percent = (int) round(100 * $passed / $counted);
+    return $all_passed ? 100 : min(99, $percent);
+  }
+
+  /**
+   * Summary counts for a canonical validation check list.
+   *
+   * @return array{completed: int, total: int, applicable: int, na: int}
+   */
+  public static function checkCounts(array $checks): array {
+    $counts = ['completed' => 0, 'total' => 0, 'applicable' => 0, 'na' => 0];
+    foreach (self::checks($checks) as $check) {
+      if (!$check['counts_toward_completion']) {
+        $counts['na']++;
+        continue;
+      }
+      $counts['total']++;
+      $counts['applicable']++;
+      if ($check['state'] === 'pass') {
+        $counts['completed']++;
+      }
+    }
+    return $counts;
+  }
+
   /**
    * @param array $draft
    *   The saved draft: draft_id, revision, status.
@@ -24,24 +157,35 @@ final class EditorDraftStatusProjection {
    *   lists the checklist items actionable under that stage.
    */
   public static function project(string $schema_version, array $draft, array $validation, array $checklist, array $stages, array $counts): array {
-    $applicable = array_filter($checklist, static fn(array $item): bool => empty($item['deferred']));
+    $normalized_checklist = [];
     $checks_by_id = [];
     foreach ($checklist as $item) {
+      $state = isset($item['state']) ? (string) $item['state'] : (empty($item['deferred']) ? (!empty($item['complete']) ? 'pass' : 'fail') : 'na');
+      if (!in_array($state, self::CHECK_STATES, TRUE)) {
+        throw new \InvalidArgumentException('validation_check_state_invalid:' . (string) ($item['id'] ?? ''));
+      }
+      $item['state'] = $state;
+      $item['applicable'] = $state !== 'na';
+      $item['complete'] = $state === 'pass';
+      $item['counts_toward_completion'] = $state !== 'na';
+      $normalized_checklist[] = $item;
       $checks_by_id[$item['id']] = $item;
     }
+    $checklist = $normalized_checklist;
+    $applicable = array_filter($checklist, static fn(array $item): bool => $item['counts_toward_completion']);
     $last_stage = array_key_last($stages);
     $current_stage = $last_stage;
     $stage_rows = [];
     foreach ($stages as $number => $stage) {
       $done = self::completeChecks($stage['checks']);
-      $total = count($stage['checks']);
+      $total = self::checkCount($stage['checks']);
       if ($current_stage === $last_stage && $number < $last_stage && $done !== $total) {
         $current_stage = $number;
       }
       $incomplete_checks = [];
       foreach ($stage['check_ids'] ?? [] as $check_id) {
         $check = $checks_by_id[$check_id] ?? NULL;
-        if ($check === NULL || !empty($check['deferred']) || $check['complete']) {
+        if ($check === NULL || !empty($check['deferred']) || !$check['counts_toward_completion'] || $check['complete']) {
           continue;
         }
         $row = [
@@ -87,19 +231,89 @@ final class EditorDraftStatusProjection {
         array_filter($applicable, static fn(array $item): bool => $item['group'] === 'minimum_content' && !$item['complete']),
       )),
       'checklist' => $checklist,
+      'validation_checks' => array_values(array_map(
+        static fn(array $item): array => [
+          'check_id' => (string) $item['id'],
+          'object_type' => 'draft',
+          'object_id' => (string) $draft['draft_id'],
+          'check_type' => (string) ($item['check_type'] ?? $item['id']),
+          'label' => (string) $item['label'],
+          'detail' => (string) ($item['detail'] ?? ''),
+          'state' => (string) $item['state'],
+          'applicable' => (bool) $item['applicable'],
+          'blocks_publish' => (bool) ($item['blocks_publish'] ?? FALSE),
+          'counts_toward_completion' => (bool) $item['counts_toward_completion'],
+          'source' => (string) ($item['source'] ?? ''),
+          'evidence' => $item['evidence'] ?? NULL,
+          'finding_code' => isset($item['finding_code']) ? (string) $item['finding_code'] : NULL,
+          'route' => isset($item['route']) ? (string) $item['route'] : NULL,
+          'resolution' => $item['resolution'] ?? NULL,
+        ],
+        $checklist,
+      )),
     ];
   }
 
+  /**
+   * Counts checks that count toward completion, excluding N/A rows.
+   */
+  public static function checkCount(array $checks): int {
+    $count = 0;
+    foreach ($checks as $check) {
+      if (is_array($check)) {
+        $state = $check['state'] ?? NULL;
+        if (in_array($state, self::CHECK_STATES, TRUE)) {
+          if ($state !== 'na' && ($check['counts_toward_completion'] ?? TRUE)) {
+            $count++;
+          }
+          continue;
+        }
+        throw new \InvalidArgumentException('validation_check_state_invalid');
+      }
+      $count++;
+    }
+    return $count;
+  }
+
   public static function completeChecks(array $checks): int {
-    return count(array_filter($checks, static fn(bool|float $check): bool => (float) $check === 1.0));
+    $completed = 0;
+    foreach ($checks as $check) {
+      if (is_array($check)) {
+        $state = $check['state'] ?? NULL;
+        if (!in_array($state, self::CHECK_STATES, TRUE)) {
+          throw new \InvalidArgumentException('validation_check_state_invalid');
+        }
+        if ($state === 'pass' && ($check['counts_toward_completion'] ?? TRUE)) {
+          $completed++;
+        }
+        continue;
+      }
+      if ((float) $check === 1.0) {
+        $completed++;
+      }
+    }
+    return $completed;
   }
 
   public static function stagePercent(array $checks): int {
-    if ($checks === []) {
+    $total = self::checkCount($checks);
+    if ($total === 0) {
       return 100;
     }
-    $percent = (int) round(100 * array_sum($checks) / count($checks));
-    return self::completeChecks($checks) === count($checks) ? 100 : min(99, $percent);
+    $sum = 0.0;
+    foreach ($checks as $check) {
+      if (is_array($check)) {
+        $state = (string) $check['state'];
+        if ($state === 'na' || !($check['counts_toward_completion'] ?? TRUE)) {
+          continue;
+        }
+        $sum += $state === 'pass' ? 1.0 : 0.0;
+        continue;
+      }
+      $sum += (float) $check;
+    }
+    $percent = (int) round(100 * $sum / $total);
+    return self::completeChecks($checks) === $total ? 100 : min(99, $percent);
   }
 
   public static function validationChecks(bool $valid, array $review): array {

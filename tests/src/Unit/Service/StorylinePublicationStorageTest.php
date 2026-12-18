@@ -45,6 +45,46 @@ final class StorylinePublicationStorageTest extends UnitTestCase {
     $this->assertSame($versioned, $latest['template_data']);
   }
 
+  public function testLatestVerifiedLoadsStrictPublishedSnapshot(): void {
+    [$storage] = $this->fixture();
+    $definition = [
+      'template_id' => 'story',
+      'metadata' => ['version' => '1.2.0', 'authorship' => ['draft_id' => 'draft-1']],
+      'contacts' => [],
+      'questline' => (object) ['quest_nodes' => []],
+    ];
+    $id = $storage->recordPublished('story', $definition);
+    $verified = $storage->loadLatestVerified('story');
+    $this->assertSame($id, $verified['publication_id']);
+    $this->assertSame('1.2.0', $verified['version']);
+    $this->assertTrue($verified['is_publication']);
+    $this->assertSame(['quest_nodes' => []], $verified['template_data']['questline']);
+    $typed = $storage->loadLatestVerified('story', TRUE);
+    $this->assertInstanceOf(\stdClass::class, $typed['template_data']);
+    $this->assertInstanceOf(\stdClass::class, $typed['template_data']->questline);
+    $this->assertSame([], $typed['template_data']->contacts);
+  }
+
+  public function testLatestVerifiedReportsUnpublishedStoryline(): void {
+    [$storage] = $this->fixture();
+    $storage->record('story', ['template_id' => 'story', 'metadata' => ['version' => '1.0.0']]);
+    $this->expectExceptionMessage('storyline_publication_not_found:story');
+    $storage->loadLatestVerified('story');
+  }
+
+  public function testLatestVerifiedRejectsCorruptedPublishedSnapshot(): void {
+    [$storage, $database] = $this->fixture();
+    $definition = ['template_id' => 'story', 'metadata' => ['version' => '1.0.0']];
+    $id = $storage->recordPublished('story', $definition);
+    $corrupted = json_encode(['template_id' => 'story', 'metadata' => ['version' => '1.0.0'], 'name' => 'Tampered'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $database->update('dc_canonical_storyline_versions')
+      ->fields(['template_data' => $corrupted])
+      ->condition('publication_id', $id)
+      ->execute();
+    $this->expectExceptionMessage('storyline_publication_integrity_invalid:' . $id);
+    $storage->loadLatestVerified('story');
+  }
+
   /**
    * Padded identities cannot enter or address a publication graph.
    */
