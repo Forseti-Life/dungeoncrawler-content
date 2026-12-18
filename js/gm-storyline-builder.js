@@ -263,6 +263,590 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
     elements.refreshObjectLists?.();
   }
 
+  // ---- Object validation check helpers ----
+  const validationObjectKinds = {
+    actor: ['actors', 'actor_id'],
+    dungeon: ['dungeons', 'dungeon_id'],
+    room: ['rooms', 'room_id'],
+    item: ['items', 'item_id'],
+    institution: ['institutions', 'institution_id'],
+    task: ['tasks', 'task_id'],
+    objective: ['objectives', 'objective_id'],
+  };
+
+  function normalizeValidationCheckState(value) {
+    const state = String(value ?? '').trim().toLowerCase();
+    if (['pass', 'passed', 'ok', 'complete', 'completed', 'valid', 'true'].includes(state)) return 'pass';
+    if (['warn', 'warning', 'warned'].includes(state)) return 'warn';
+    if (['na', 'n/a', 'not_applicable', 'not-applicable', 'skipped', 'deferred'].includes(state)) return 'na';
+    return 'fail';
+  }
+
+  function humanizeValidationCheckKey(value) {
+    const clean = String(value || '').replace(/^[a-z_]+:/i, '').replace(/[_:-]+/g, ' ').trim();
+    return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : '';
+  }
+
+  function validationCheckIsImage(check) {
+    const type = String(check?.check_type || check?.type || '').toLowerCase();
+    const checkId = String(check?.check_id || check?.id || '');
+    const route = String(check?.route || '').toLowerCase();
+    const code = String(check?.finding_code || check?.code || '').toLowerCase();
+    return type === 'image'
+      || route === 'image_editor'
+      || code === 'generated_image_missing'
+      || checkId.startsWith('image:');
+  }
+
+  function validationCheckIsFlow(check) {
+    const type = String(check?.check_type || check?.type || '').toLowerCase();
+    const checkId = String(check?.check_id || check?.id || '');
+    const code = String(check?.finding_code || check?.code || '').toLowerCase();
+    return type === 'flow'
+      || checkId.startsWith('flow:')
+      || checkId.startsWith('canonical:flow:')
+      || /(^|_)flow(_|$)/.test(code);
+  }
+
+  function validationCheckIsLegacy(checkOrType) {
+    const check = typeof checkOrType === 'string' ? { check_type: checkOrType } : checkOrType;
+    return String(check?.check_type || check?.type || '').toLowerCase() === 'legacy';
+  }
+
+  function normalizeValidationCheckResolution(raw) {
+    const value = String(raw || '').trim().toLowerCase();
+    return ['creative', 'automated', 'editorial'].includes(value) ? value : '';
+  }
+
+  function validationCheckResolution(check) {
+    if (!check) return null;
+    const explicit = normalizeValidationCheckResolution(check.resolution);
+    if (explicit) return explicit;
+    if (validationCheckIsImage(check) && check.state !== 'na' && !validationCheckIsLegacy(check)) return 'creative';
+    return null;
+  }
+
+  function normalizeValidationCheck(entry, index, legacyKey) {
+    if (!entry || typeof entry !== 'object') {
+      return null;
+    }
+    const legacyBoolean = typeof entry.legacyValue === 'boolean';
+    const rawState = entry.state ?? entry.status;
+    let state;
+    if (rawState !== undefined && rawState !== null && String(rawState) !== '') {
+      state = normalizeValidationCheckState(rawState);
+    } else if (entry.applicable === false) {
+      state = 'na';
+    } else if (legacyBoolean) {
+      state = entry.legacyValue ? 'pass' : 'fail';
+    } else if (typeof entry.passed === 'boolean') {
+      state = entry.passed ? 'pass' : 'fail';
+    } else if (typeof entry.valid === 'boolean') {
+      state = entry.valid ? 'pass' : 'fail';
+    } else if (entry.severity !== undefined) {
+      const severity = String(entry.severity || '').toLowerCase();
+      state = severity === 'warning' || severity === 'warn' || severity === 'info' ? 'warn' : 'fail';
+    } else {
+      state = 'fail';
+    }
+    const checkId = String(entry.check_id || entry.id || entry.check || legacyKey || `check:${index}`);
+    const explicitLabel = String(entry.label || entry.title || entry.name || '').trim();
+    const label = explicitLabel
+      || (legacyBoolean ? String(legacyKey || checkId) : humanizeValidationCheckKey(checkId) || humanizeValidationCheckKey(entry.check_type || entry.type))
+      || 'Validation check';
+    const detail = String(entry.detail || entry.message || entry.description || '').trim();
+    const applicable = entry.applicable === false || state === 'na' ? false : true;
+    const check = {
+      check_id: checkId,
+      check_type: String(entry.check_type || entry.type || (legacyBoolean ? 'legacy' : '')).trim(),
+      label,
+      detail,
+      state,
+      applicable,
+      blocks_publish: entry.blocks_publish === true
+        ? true
+        : (entry.blocks_publish === false ? false : state === 'fail' && !legacyBoolean && entry.severity === undefined),
+      counts_toward_completion: entry.counts_toward_completion === false || state === 'na'
+        ? false
+        : entry.counts_toward_completion === true || legacyBoolean || state !== 'na',
+      source: String(entry.source || '').trim(),
+      evidence: entry.evidence && typeof entry.evidence === 'object' && !Array.isArray(entry.evidence) ? entry.evidence : {},
+      finding_code: String(entry.finding_code || entry.code || '').trim(),
+      route: String(entry.route || '').trim(),
+      resolution: normalizeValidationCheckResolution(entry.resolution) || null,
+      order: index,
+      legacy: legacyBoolean,
+    };
+    check.resolution = validationCheckResolution(check);
+    return check;
+  }
+
+  function validationCheckSortWeight(check) {
+    const stateWeight = check.state === 'fail' ? 0 : (check.state === 'warn' ? 1 : (check.state === 'pass' ? 2 : 3));
+    const imageWeight = validationCheckIsImage(check) ? 1 : 0;
+    const resolutionWeight = check.resolution === 'creative' ? 1 : 0;
+    return stateWeight * 1000 + imageWeight * 100 + resolutionWeight * 10;
+  }
+
+  function normalizeValidationChecks(source) {
+    let raw = source;
+    if (raw && !Array.isArray(raw) && typeof raw === 'object') {
+      if (raw.validation_checks && typeof raw.validation_checks === 'object') {
+        raw = raw.validation_checks;
+      } else if (Array.isArray(raw.findings)) {
+        raw = raw.findings;
+      }
+    }
+    if (!raw || typeof raw !== 'object') {
+      return [];
+    }
+    let normalized = [];
+    if (Array.isArray(raw)) {
+      normalized = raw.map((entry, index) => normalizeValidationCheck(entry, index));
+    } else {
+      normalized = Object.entries(raw).map(([key, value], index) => {
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          return normalizeValidationCheck({ check_id: key, ...value }, index);
+        }
+        return normalizeValidationCheck({ check_id: key, check_type: 'legacy', legacyValue: value === true }, index);
+      });
+    }
+    return normalized
+      .filter(Boolean)
+      .sort((left, right) => validationCheckSortWeight(left) - validationCheckSortWeight(right) || left.order - right.order);
+  }
+
+  function validationCheckLabel(check) {
+    return String(check?.label || check?.check_id || check?.finding_code || '').trim();
+  }
+
+  function validationCheckDetail(check) {
+    const detail = String(check?.detail || '').trim();
+    if (check?.state === 'na' && !detail) {
+      return 'Not applicable.';
+    }
+    return detail;
+  }
+
+  function summarizeValidationChecks(source) {
+    const checks = normalizeValidationChecks(source);
+    const notApplicable = checks.filter((check) => check.state === 'na' || check.applicable === false);
+    const counted = checks.filter((check) => check.state !== 'na' && check.applicable !== false && check.counts_toward_completion !== false);
+    const passedChecks = counted.filter((check) => check.state === 'pass');
+    const errors = checks.filter((check) => check.state === 'fail');
+    const warnings = checks.filter((check) => check.state === 'warn');
+    const total = counted.length;
+    const passed = passedChecks.length;
+    const percent = total === 0 ? 100 : (passed === total ? 100 : Math.min(99, Math.round((100 * passed) / total)));
+    const outstanding = checks.filter((check) => check.state === 'fail' || check.state === 'warn');
+    return {
+      checks,
+      counted,
+      total,
+      passed,
+      percent,
+      errors,
+      warnings,
+      outstanding,
+      failed: outstanding.map(validationCheckLabel),
+      notApplicable,
+      naReasons: notApplicable.map((check) => ({ label: validationCheckLabel(check), reason: validationCheckDetail(check) })),
+    };
+  }
+
+  function validationCheckPrompt(check) {
+    return String(check?.detail || check?.label || check?.finding_code || '').trim();
+  }
+
+  function validationCheckStateLabel(state) {
+    if (state === 'pass') return 'Pass';
+    if (state === 'warn') return 'Warning';
+    if (state === 'na') return 'N/A';
+    return 'Fail';
+  }
+
+  function validationResolutionLabel(resolution) {
+    const value = String(resolution || '').toLowerCase();
+    if (value === 'creative') return 'Creative input needed';
+    if (value === 'automated') return 'Automatic check';
+    if (value === 'editorial') return 'Editorial review';
+    return '';
+  }
+
+  function validationRouteLabel(route) {
+    const value = String(route || '').trim();
+    if (!value) return '';
+    const words = value.replace(/[_:-]+/g, ' ').trim();
+    if (!words) return '';
+    return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+  }
+
+  function validationCheckMetaParts(check) {
+    const parts = [];
+    const resolutionLabel = validationResolutionLabel(check?.resolution);
+    if (resolutionLabel) parts.push(resolutionLabel);
+    const routeLabel = validationRouteLabel(check?.route);
+    if (routeLabel) parts.push(`Route: ${routeLabel}`);
+    if (check?.state === 'fail' && check?.blocks_publish === true) {
+      parts.push('Blocks publishing');
+    } else if (check?.state === 'warn' && check?.blocks_publish === false) {
+      parts.push('Publishing allowed');
+    }
+    return parts;
+  }
+
+  function validationCheckSummaryText(summary) {
+    if (!summary || !summary.checks?.length) return 'No validation checks available yet.';
+    const parts = [`${summary.passed}/${summary.total} checks passed`];
+    if (summary.errors.length) parts.push(`${summary.errors.length} ${summary.errors.length === 1 ? 'error' : 'errors'}`);
+    if (summary.warnings.length) parts.push(`${summary.warnings.length} ${summary.warnings.length === 1 ? 'warning' : 'warnings'}`);
+    if (summary.notApplicable.length) parts.push(`${summary.notApplicable.length} N/A`);
+    return parts.join(' · ');
+  }
+
+  function validationCheckOutstandingText(summary) {
+    if (!summary?.total) {
+      return summary?.outstanding?.length
+        ? `Outstanding: ${summary.failed.join(', ')}.`
+        : '';
+    }
+    return summary.outstanding.length
+      ? `Validation checks: ${summary.passed}/${summary.total} passed. Outstanding: ${summary.failed.join(', ')}.`
+      : `Validation checks: ${summary.passed}/${summary.total} passed.`;
+  }
+
+  function isCreativeUserInputCheck(check) {
+    if (!check || check.state === 'pass' || check.state === 'na' || check.applicable === false) return false;
+    if (validationCheckIsFlow(check)) return false;
+    return validationCheckResolution(check) === 'creative';
+  }
+
+  function validationCheckBlocksPublish(check) {
+    return check?.state === 'fail' && check?.blocks_publish === true;
+  }
+
+  function normalizeImageTargetType(value) {
+    const raw = String(value || '').trim().toLowerCase();
+    if (raw === 'location' || raw === 'scene') return 'room';
+    if (raw === 'npc') return 'actor';
+    if (raw === 'quest') return 'task';
+    if (raw === 'district') return 'dungeon';
+    return raw;
+  }
+
+  function normalizeImageTarget(target) {
+    if (typeof target === 'string') {
+      const [type, ...rest] = target.split(':');
+      const normalizedType = normalizeImageTargetType(type);
+      const id = rest.join(':').trim();
+      return normalizedType && id ? { type: normalizedType, id, role: '', state: '', reason: '' } : null;
+    }
+    if (!target || typeof target !== 'object') return null;
+    const type = normalizeImageTargetType(target.type ?? target.family ?? target.target_type);
+    const id = String(target.id ?? target.target_id ?? target.object_id ?? '').trim();
+    if (!type || !id) return null;
+    return {
+      type,
+      id,
+      role: String(target.role || '').trim(),
+      state: String(target.state || '').trim(),
+      reason: String(target.reason || target.reason_code || '').trim(),
+    };
+  }
+
+  function imageTargetCacheKey(target) {
+    const normalized = normalizeImageTarget(target);
+    return normalized ? `${normalized.type}:${normalized.id}` : '';
+  }
+
+  function validationCheckIsImageTargetFetchable(target) {
+    const normalized = normalizeImageTarget(target);
+    return Boolean(normalized) && ['room', 'dungeon', 'actor', 'item', 'institution'].includes(normalized.type);
+  }
+
+  function imageTargetsForRow(row, kind) {
+    if (row && typeof row === 'object' && row.image_check) {
+      const directTargets = normalizeValidationChecks([row.image_check])[0]?.evidence?.targets;
+      if (Array.isArray(directTargets)) {
+        return directTargets.map(normalizeImageTarget).filter(Boolean);
+      }
+    }
+    const imageCheck = normalizeValidationChecks(row).find((check) => validationCheckIsImage(check));
+    const targets = imageCheck?.evidence?.targets;
+    if (Array.isArray(targets)) {
+      return targets.map(normalizeImageTarget).filter(Boolean);
+    }
+    if (kind === 'actor' || kind === 'institution' || kind === 'item') {
+      const field = kind === 'actor' ? 'actor_id' : (kind === 'institution' ? 'institution_id' : 'item_id');
+      const id = String(row?.[field] || '').trim();
+      return id ? [{ type: kind, id, role: '', state: '', reason: '' }] : [];
+    }
+    return [];
+  }
+
+  function inheritedImagePreview(row, kind, cache) {
+    const targets = imageTargetsForRow(row, kind);
+    let firstKey = '';
+    let firstTarget = null;
+    const pendingKeys = [];
+    for (const target of targets) {
+      const key = imageTargetCacheKey(target);
+      if (!key) continue;
+      if (!firstKey) {
+        firstKey = key;
+        firstTarget = target;
+      }
+      if (typeof cache?.get === 'function') {
+        const cached = cache.get(key);
+        if (typeof cached === 'string' && cached) {
+          return { url: cached, key, target, inherited: true, targets, pendingKeys: [] };
+        }
+        if (cached === null) continue;
+      }
+      if (validationCheckIsImageTargetFetchable(target) && !pendingKeys.includes(key)) {
+        pendingKeys.push(key);
+      }
+    }
+    return {
+      url: '',
+      key: firstKey,
+      target: firstTarget,
+      inherited: false,
+      targets,
+      pendingKeys,
+    };
+  }
+
+  function hierarchyRowForObject(hierarchy, kind, id) {
+    const keys = validationObjectKinds[kind];
+    if (!keys) return null;
+    const [group, field] = keys;
+    const targetId = String(id ?? '').trim();
+    if (!targetId) return null;
+    const rows = Array.isArray(hierarchy?.[group]) ? hierarchy[group] : [];
+    return rows.find((entry) => String(entry?.[field] || '') === targetId) || null;
+  }
+
+  function validationPercentForRow(row) {
+    if (!row) return 0;
+    const raw = row.completion_percent;
+    if (raw !== undefined && raw !== null && raw !== '' && Number.isFinite(Number(raw))) {
+      return Number(raw);
+    }
+    const summary = summarizeValidationChecks(row);
+    return summary.total > 0 ? summary.percent : 0;
+  }
+
+  function collectValidationSeverityEntries(validation, severity, formatFinding, isImageEntry) {
+    const format = typeof formatFinding === 'function'
+      ? formatFinding
+      : (finding) => String(typeof finding === 'string' ? finding : (finding?.message || finding?.code || finding?.path || '')).trim();
+    const imageTest = typeof isImageEntry === 'function'
+      ? isImageEntry
+      : (entry) => {
+        const finding = entry?.finding || {};
+        const message = String(entry?.message || '').toLowerCase();
+        const code = String(finding?.code || '').toLowerCase();
+        const route = String(finding?.route || '').toLowerCase();
+        return code === 'generated_image_missing' || route === 'image_editor'
+          || message.includes('generated image') || message.includes('visual coverage');
+      };
+    const stages = Array.isArray(validation?.stages) ? validation.stages : [];
+    const plural = `${severity}s`;
+    const entries = [];
+    const isNotApplicable = (finding) => finding && typeof finding === 'object'
+      && (String(finding.state || '').toLowerCase() === 'na' || finding.applicable === false);
+    (Array.isArray(validation?.[plural]) ? validation[plural] : []).forEach((finding) => {
+      if (isNotApplicable(finding)) return;
+      const formatted = format(finding);
+      if (formatted) {
+        entries.push({ message: formatted, finding: finding && typeof finding === 'object' ? finding : null });
+      }
+    });
+    stages.forEach((stage) => {
+      (Array.isArray(stage?.findings) ? stage.findings : [])
+        .filter((finding) => String(finding?.severity || '') === severity)
+        .forEach((finding) => {
+          if (isNotApplicable(finding)) return;
+          const formatted = format(finding);
+          if (formatted) {
+            entries.push({ message: formatted, finding });
+          }
+        });
+      (Array.isArray(stage?.[plural]) ? stage[plural] : []).forEach((finding) => {
+        const formatted = format(finding);
+        if (formatted) {
+          entries.push({ message: formatted, finding: null });
+        }
+      });
+    });
+    const unique = [];
+    const seen = new Set();
+    entries.forEach((entry) => {
+      const key = String(entry?.message || '').trim();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      unique.push(entry);
+    });
+    if (severity === 'warning') {
+      unique.sort((left, right) => {
+        const leftImage = imageTest(left);
+        const rightImage = imageTest(right);
+        if (leftImage === rightImage) return 0;
+        return leftImage ? 1 : -1;
+      });
+    }
+    return unique;
+  }
+
+  function creativeActionItemText(item) {
+    const message = String(item?.message || '').trim();
+    const type = String(item?.entity_type || '').trim();
+    const id = String(item?.entity_id || '').trim();
+    if (!type || !id) return message;
+    const label = `${type.charAt(0).toUpperCase()}${type.slice(1)} "${id}"`;
+    return message ? `${label}: ${message}` : label;
+  }
+
+  function creativeActionItemsFromState(state, validation) {
+    const hierarchy = state?.hierarchy || {};
+    const items = [];
+    const seen = new Set();
+    const push = (entry) => {
+      const message = String(entry.message || '').trim();
+      if (!message) return;
+      const key = `${entry.entity_type || ''}:${entry.entity_id || ''}:${entry.code || ''}:${message}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      items.push({
+        entity_type: String(entry.entity_type || ''),
+        entity_id: String(entry.entity_id || ''),
+        message,
+        code: String(entry.code || ''),
+        route: String(entry.route || ''),
+        state: entry.state === 'fail' ? 'fail' : 'warn',
+        is_image: entry.is_image === true,
+        resolution: 'creative',
+        blocks_publish: entry.blocks_publish === true,
+      });
+    };
+    const creativeFindings = Array.isArray(hierarchy.creative_findings)
+      ? hierarchy.creative_findings
+      : (Array.isArray(state?.creative_findings) ? state.creative_findings : []);
+    creativeFindings.forEach((finding) => {
+      if (!finding || typeof finding !== 'object') return;
+      const resolution = String(finding.resolution || 'creative').toLowerCase();
+      if (resolution !== 'creative') return;
+      const code = String(finding.finding_code || finding.code || '');
+      const route = String(finding.route || '');
+      push({
+        entity_type: finding.entity_type,
+        entity_id: finding.entity_id,
+        message: finding.prompt || finding.message || finding.detail || '',
+        code,
+        route,
+        state: String(finding.severity || '').toLowerCase() === 'error' ? 'fail' : 'warn',
+        is_image: code === 'generated_image_missing' || route === 'image_editor',
+        blocks_publish: finding.blocks_publish === true,
+      });
+    });
+    Object.entries(validationObjectKinds).forEach(([kind, [group, field]]) => {
+      const rows = Array.isArray(hierarchy?.[group]) ? hierarchy[group] : [];
+      rows.forEach((row) => {
+        if (!row || typeof row !== 'object') return;
+        normalizeValidationChecks(row).forEach((check) => {
+          if (!isCreativeUserInputCheck(check)) return;
+          push({
+            entity_type: row.entity_type || kind,
+            entity_id: row[field] || '',
+            message: validationCheckPrompt(check),
+            code: check.finding_code,
+            route: check.route,
+            state: check.state,
+            is_image: validationCheckIsImage(check),
+            blocks_publish: validationCheckBlocksPublish(check),
+          });
+        });
+      });
+    });
+    const pushCreativeFinding = (finding, stageName) => {
+      if (!finding || typeof finding !== 'object') return;
+      if (String(finding.resolution || '').toLowerCase() !== 'creative') return;
+      const check = normalizeValidationCheck(finding, 0);
+      if (!check || !isCreativeUserInputCheck(check)) return;
+      push({
+        entity_type: finding.entity_type || stageName || '',
+        entity_id: finding.entity_id || '',
+        message: validationCheckPrompt(check),
+        code: check.finding_code,
+        route: check.route,
+        state: check.state,
+        is_image: validationCheckIsImage(check),
+        blocks_publish: check.blocks_publish === true,
+      });
+    };
+    ['errors', 'warnings'].forEach((severity) => {
+      (Array.isArray(validation?.[severity]) ? validation[severity] : []).forEach((finding) => {
+        pushCreativeFinding(finding, '');
+      });
+    });
+    const stages = Array.isArray(validation?.stages) ? validation.stages : [];
+    stages.forEach((stage) => {
+      (Array.isArray(stage?.findings) ? stage.findings : []).forEach((finding) => {
+        if (!finding || typeof finding !== 'object') return;
+        if (String(finding.resolution || '').toLowerCase() !== 'creative') return;
+        const check = normalizeValidationCheck(finding, 0);
+        if (!check || !isCreativeUserInputCheck(check)) return;
+        push({
+          entity_type: finding.entity_type || stage.stage || '',
+          entity_id: finding.entity_id || '',
+          message: validationCheckPrompt(check),
+          code: check.finding_code,
+          route: check.route,
+          state: check.state,
+          is_image: validationCheckIsImage(check),
+          blocks_publish: check.blocks_publish === true,
+        });
+      });
+    });
+    return items.sort((left, right) => Number(left.is_image) - Number(right.is_image));
+  }
+
+  function assistantWorklistPlan(state, validation, formatFinding, isImageEntry) {
+    const creative = creativeActionItemsFromState(state, validation);
+    const errors = collectValidationSeverityEntries(validation, 'error', formatFinding, isImageEntry);
+    const warnings = collectValidationSeverityEntries(validation, 'warning', formatFinding, isImageEntry);
+    const creativeMessages = new Set(creative.map((item) => item.message));
+    const isCreativeEntry = (entry) => {
+      if (creativeMessages.has(entry.message)) return true;
+      const finding = entry.finding && typeof entry.finding === 'object' ? entry.finding : null;
+      return Boolean(finding) && String(finding.resolution || '').toLowerCase() === 'creative';
+    };
+    const systemErrors = errors.filter((entry) => !isCreativeEntry(entry));
+    const systemWarnings = warnings.filter((entry) => !isCreativeEntry(entry));
+    const missing = (Array.isArray(state?.missing_content) ? state.missing_content : [])
+      .map((entry) => {
+        if (typeof entry === 'string') return entry.trim();
+        if (entry && typeof entry === 'object') return String(entry.message || entry.label || entry.code || '').trim();
+        return '';
+      })
+      .filter(Boolean);
+    const current = (Array.isArray(state?.next_steps) ? state.next_steps : [])
+      .map((step) => (typeof step === 'string' ? step.trim() : String(step?.message || '').trim()))
+      .find(Boolean) || '';
+    const systemCount = systemErrors.length + systemWarnings.length;
+    return {
+      creative,
+      missing,
+      systemErrors,
+      systemWarnings,
+      systemCount,
+      current,
+      creativeCount: creative.length,
+      missingCount: missing.length,
+    };
+  }
+
   function parseCommaList(raw) {
     return String(raw || '')
       .split(',')
@@ -466,6 +1050,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         const actorPortraitUrlTemplate = settings.actorPortraitUrlTemplate || '';
         const objectImageUrlTemplate = settings.objectImageUrlTemplate || '';
         const objectLabels = settings.objectLabels || {};
+        const objectImagePreviewCache = new Map();
+        const objectImagePreviewPromises = new Map();
         const storylineStepTabs = document.querySelector('[data-gm-storyline-step-tabs]');
 
         const assistantPanel = wizard.querySelector('[data-gm-assistant-panel]');
@@ -1236,12 +1822,20 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               ? 'dungeon'
               : (collection === 'room_entries'
                 ? 'room'
-                : (collection === 'item_entries' ? 'item' : 'institution')));
-          const idField = kind === 'actor'
-            ? 'actor_id'
-            : (kind === 'dungeon'
-              ? 'dungeon_id'
-              : (kind === 'room' ? 'room_id' : (kind === 'item' ? 'item_id' : 'institution_id')));
+                : (collection === 'item_entries'
+                  ? 'item'
+                  : (collection === 'institution_entries'
+                    ? 'institution'
+                    : (collection === 'task_entries' ? 'task' : 'objective')))));
+          const idField = {
+            actor: 'actor_id',
+            dungeon: 'dungeon_id',
+            room: 'room_id',
+            item: 'item_id',
+            institution: 'institution_id',
+            task: 'task_id',
+            objective: 'objective_id',
+          }[kind] || 'institution_id';
           const id = (row.querySelector(`[data-col-field="${idField}"]`)?.value || '').trim();
           const isDraftScoped = isDraftScopedObjectId(id);
           row.classList.add('gm-storyline-wizard__row--compact-object');
@@ -1256,6 +1850,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               : '');
           const compactLabel = fallbackLabel || id || kind;
           const compactPercent = bindingValidationPercent(kind, id, row);
+          const hierarchyRow = objectValidationRow(kind, id, row);
+          const checkSummary = summarizeValidationChecks(hierarchyRow || {});
           const compactLink = document.createElement(compactHref ? 'a' : 'span');
           compactLink.className = 'gm-storyline-wizard__compact-object-link';
           if (compactHref) {
@@ -1269,41 +1865,89 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           const compactScore = document.createElement('strong');
           compactScore.className = 'gm-storyline-wizard__compact-object-score';
           compactScore.textContent = `${compactPercent}%`;
-          compactScore.setAttribute('aria-label', `${compactPercent}% validation complete`);
+          if (checkSummary.total > 0 || checkSummary.outstanding.length > 0) {
+            compactScore.setAttribute(
+              'aria-label',
+              checkSummary.total > 0
+                ? `${compactPercent}% validation complete (${checkSummary.passed}/${checkSummary.total} checks passed)`
+                : `${compactPercent}% validation complete (${checkSummary.warnings.length} warnings)`,
+            );
+            compactScore.title = validationCheckOutstandingText(checkSummary);
+          } else {
+            compactScore.setAttribute('aria-label', `${compactPercent}% validation complete`);
+          }
           const compactPreview = document.createElement('span');
           compactPreview.className = 'gm-storyline-wizard__compact-object-preview';
           const compactRowSource = rowSource.get(row) || {};
-          const previewUrl = kind === 'actor'
-            ? String(compactRowSource.portrait_url || '')
-            : String(compact.dataset.imageUrl || '');
-          if (previewUrl) {
+          const inheritedPreview = inheritedImagePreview(hierarchyRow, kind, objectImagePreviewCache);
+          const renderPreview = (url, alt) => {
             const image = document.createElement('img');
-            image.src = previewUrl;
-            image.alt = `${compactLabel} ${kind === 'actor' ? 'portrait' : 'image'}`;
+            image.src = url;
+            image.alt = alt;
             compactPreview.replaceChildren(image);
-          }
-          else if (kind !== 'actor' && !isDraftScoped && id && objectImageUrlTemplate) {
-            const imageKey = `${kind}:${id}`;
-            if (compact.dataset.imageKey !== imageKey) {
-              compact.dataset.imageKey = imageKey;
-              delete compact.dataset.imageUrl;
-              const historyUrl = objectImageUrlTemplate
-                .replace('{draft_id}', encodeURIComponent(draftId))
-                .replace('{kind}', kind)
-                .replace('{object_id}', encodeURIComponent(id));
-              fetch(historyUrl, { credentials: 'same-origin' })
-                .then((response) => response.ok ? response.json() : null)
-                .then((body) => {
-                  if (!compact.isConnected || compact.dataset.imageKey !== imageKey) return;
-                  const url = String(body?.data?.preview_url || '');
-                  if (!url) return;
-                  compact.dataset.imageUrl = url;
-                  const image = document.createElement('img');
-                  image.src = url;
-                  image.alt = `${compactLabel} image`;
-                  compactPreview.replaceChildren(image);
-                })
-                .catch(() => {});
+            compactPreview.classList.remove('is-empty');
+          };
+          const renderNoImage = () => {
+            const placeholder = document.createElement('span');
+            placeholder.className = 'gm-storyline-wizard__compact-object-no-image';
+            placeholder.textContent = 'No image yet';
+            compactPreview.replaceChildren(placeholder);
+            compactPreview.classList.add('is-empty');
+          };
+          const portraitUrl = kind === 'actor' ? String(compactRowSource.portrait_url || '') : '';
+          const ownKey = `${kind}:${id}`;
+          if (portraitUrl) {
+            renderPreview(portraitUrl, `${compactLabel} portrait`);
+          } else if (String(compact.dataset.imageUrl || '')) {
+            renderPreview(String(compact.dataset.imageUrl), `${compactLabel} image`);
+          } else if (inheritedPreview.url) {
+            renderPreview(inheritedPreview.url, `${compactLabel} image`);
+          } else if (kind !== 'actor' && !isDraftScoped && id && objectImagePreviewCache.get(ownKey)) {
+            compact.dataset.imageUrl = String(objectImagePreviewCache.get(ownKey));
+            renderPreview(compact.dataset.imageUrl, `${compactLabel} image`);
+          } else {
+            renderNoImage();
+            const pendingKeys = [];
+            if (kind !== 'actor' && !isDraftScoped && id && objectImageUrlTemplate && !objectImagePreviewCache.has(ownKey)) {
+              pendingKeys.push(ownKey);
+            }
+            inheritedPreview.pendingKeys.forEach((key) => {
+              if (!pendingKeys.includes(key) && !objectImagePreviewCache.has(key)) pendingKeys.push(key);
+            });
+            const pendingKeyString = pendingKeys.join('|');
+            if (pendingKeys.length && objectImageUrlTemplate && compact.dataset.previewPending !== pendingKeyString) {
+              compact.dataset.previewPending = pendingKeyString;
+              (async () => {
+                for (const key of pendingKeys) {
+                  const [targetKind, ...rest] = key.split(':');
+                  const targetId = rest.join(':');
+                  const historyUrl = objectImageUrlTemplate
+                    .replace('{draft_id}', encodeURIComponent(draftId))
+                    .replace('{kind}', targetKind)
+                    .replace('{object_id}', encodeURIComponent(targetId));
+                  try {
+                    const response = await fetch(historyUrl, { credentials: 'same-origin' });
+                    if (response.status === 404) {
+                      objectImagePreviewCache.set(key, null);
+                      continue;
+                    }
+                    if (!response.ok) continue;
+                    const body = await response.json().catch(() => null);
+                    const url = String(body?.data?.preview_url || '');
+                    if (!url) {
+                      objectImagePreviewCache.set(key, null);
+                      continue;
+                    }
+                    objectImagePreviewCache.set(key, url);
+                    if (!compact.isConnected) return;
+                    if (key === ownKey) compact.dataset.imageUrl = url;
+                    renderPreview(url, `${compactLabel} image`);
+                    return;
+                  } catch (error) {
+                    // Keep the placeholder when the preview request fails.
+                  }
+                }
+              })();
             }
           }
           const unlink = document.createElement('button');
@@ -1312,7 +1956,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           unlink.dataset.removeRow = '';
           unlink.textContent = 'Unlink';
           unlink.title = `Remove ${compactLabel} from this storyline without deleting the object.`;
-          compact.replaceChildren(compactPreview, compactLink, compactScore, unlink);
+          const checkDetails = checkSummary.checks.length ? renderValidationCheckDetails(kind, checkSummary) : null;
+          compact.replaceChildren(...[compactPreview, compactLink, compactScore, unlink, checkDetails].filter(Boolean));
           if (!compact.parentElement) {
             row.insertBefore(compact, row.querySelector(':scope > .gm-storyline-wizard__row-headline')?.nextSibling || null);
           }
@@ -1532,19 +2177,155 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           });
         }
 
+        function objectValidationRow(kind, id, domRow) {
+          const keys = validationObjectKinds[kind];
+          if (!keys) return null;
+          const [group, field] = keys;
+          const targetId = String(id || '').trim();
+          if (!targetId) return null;
+          const rows = storylineWarningStatus?.hierarchy?.[group] || [];
+          if (kind === 'room' && domRow && typeof domRow.querySelector === 'function') {
+            const binding = rows.find((entry) => (
+              String(entry?.room_id || '') === targetId
+              && String(entry?.binding_dungeon_id || '') === String(domRow.querySelector('[data-col-field="dungeon_id"]')?.value || '').trim()
+              && String(entry?.binding_chapter_id || '') === String(domRow.querySelector('[data-col-field="chapter_id"]')?.value || '').trim()
+              && String(entry?.binding_scene_id || '') === String(domRow.querySelector('[data-col-field="scene_id"]')?.value || '').trim()
+            ));
+            if (binding) return binding;
+          }
+          return rows.find((entry) => String(entry?.[field] || '') === targetId) || null;
+        }
+
         function objectValidationPercent(kind, id) {
-          const keys = {
-            actor: ['actors', 'actor_id'],
-            dungeon: ['dungeons', 'dungeon_id'],
-            room: ['rooms', 'room_id'],
-            item: ['items', 'item_id'],
-            institution: ['institutions', 'institution_id'],
-            task: ['tasks', 'task_id'],
+          return validationPercentForRow(objectValidationRow(kind, id));
+        }
+
+        function validationCheckSummary(kind, id, domRow) {
+          const row = objectValidationRow(kind, id, domRow);
+          const summary = summarizeValidationChecks(row || {});
+          return { ...summary, row };
+        }
+
+        function itemValidationCheckSummary(itemId) {
+          const summary = validationCheckSummary('item', itemId);
+          return { passed: summary.passed, total: summary.total, failed: summary.failed };
+        }
+
+        function renderValidationCheckDetails(kind, summary) {
+          const details = document.createElement('details');
+          details.className = 'editor-page__check-details gm-storyline-wizard__compact-object-checks';
+          details.dataset.objectChecks = kind;
+          const summaryLabel = document.createElement('summary');
+          summaryLabel.className = 'editor-page__check-summary';
+          summaryLabel.textContent = validationCheckSummaryText(summary);
+          details.appendChild(summaryLabel);
+          if (summary.checks.length) {
+            const list = document.createElement('ul');
+            list.className = 'editor-page__check-list';
+            summary.checks.forEach((check) => {
+              const item = document.createElement('li');
+              item.className = `editor-page__check-row editor-page__check-row--${check.state}`;
+              const state = document.createElement('span');
+              state.className = `editor-page__check-state editor-page__check-state--${check.state}`;
+              state.textContent = validationCheckStateLabel(check.state);
+              const body = document.createElement('div');
+              body.className = 'editor-page__check-body';
+              const label = document.createElement('strong');
+              label.className = 'editor-page__check-label';
+              label.textContent = validationCheckLabel(check);
+              body.appendChild(label);
+              const detail = validationCheckDetail(check);
+              if (detail) {
+                const detailNode = document.createElement('span');
+                detailNode.className = 'editor-page__check-detail';
+                detailNode.textContent = detail;
+                body.appendChild(detailNode);
+              }
+              const metaParts = validationCheckMetaParts(check);
+              if (metaParts.length) {
+                const meta = document.createElement('span');
+                meta.className = 'editor-page__check-meta';
+                meta.textContent = metaParts.join(' · ');
+                body.appendChild(meta);
+              }
+              item.append(state, body);
+              list.appendChild(item);
+            });
+            details.appendChild(list);
+          }
+          return details;
+        }
+
+        function mountObjectPreview(container, kind, id, hierarchyRow, label) {
+          container.replaceChildren();
+          const inherited = inheritedImagePreview(hierarchyRow, kind, objectImagePreviewCache);
+          const renderImage = (url) => {
+            const image = document.createElement('img');
+            image.src = url;
+            image.alt = `${label} image`;
+            container.replaceChildren(image);
+            container.classList.remove('is-empty');
           };
-          const [group, field] = keys[kind] || [];
-          const row = (storylineWarningStatus?.hierarchy?.[group] || [])
-            .find((entry) => String(entry?.[field] || '') === id);
-          return row ? Number(row.completion_percent || 0) : 0;
+          const renderPlaceholder = () => {
+            const placeholder = document.createElement('span');
+            placeholder.className = 'gm-storyline-wizard__compact-object-no-image';
+            placeholder.textContent = 'No image yet';
+            container.replaceChildren(placeholder);
+            container.classList.add('is-empty');
+          };
+          if (inherited.url) {
+            renderImage(inherited.url);
+          } else {
+            renderPlaceholder();
+          }
+          const pendingKeys = inherited.pendingKeys.filter((key) => !objectImagePreviewCache.has(key));
+          if (!pendingKeys.length || !objectImageUrlTemplate) {
+            return;
+          }
+          const loadPreview = (key) => {
+            if (objectImagePreviewPromises.has(key)) {
+              return objectImagePreviewPromises.get(key);
+            }
+            const [targetKind, ...rest] = key.split(':');
+            const targetId = rest.join(':');
+            const historyUrl = objectImageUrlTemplate
+              .replace('{draft_id}', encodeURIComponent(draftId))
+              .replace('{kind}', targetKind)
+              .replace('{object_id}', encodeURIComponent(targetId));
+            const promise = (async () => {
+              try {
+                const response = await fetch(historyUrl, { credentials: 'same-origin' });
+                if (response.status === 404) {
+                  objectImagePreviewCache.set(key, null);
+                  return null;
+                }
+                if (!response.ok) {
+                  objectImagePreviewPromises.delete(key);
+                  return null;
+                }
+                const body = await response.json().catch(() => null);
+                const url = String(body?.data?.preview_url || '');
+                objectImagePreviewCache.set(key, url || null);
+                return url || null;
+              } catch (error) {
+                objectImagePreviewPromises.delete(key);
+                return null;
+              }
+            })();
+            objectImagePreviewPromises.set(key, promise);
+            return promise;
+          };
+          (async () => {
+            for (const key of pendingKeys) {
+              const url = await loadPreview(key);
+              if (url) {
+                if (container.isConnected) {
+                  renderImage(url);
+                }
+                return;
+              }
+            }
+          })();
         }
 
         function refreshCompactObjectRows() {
@@ -3059,9 +3840,47 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               .map((row) => String(row.item_id || '').trim())
               .filter(Boolean),
           );
+          const itemValidationBadge = (itemId) => {
+            const badge = document.createElement('small');
+            badge.className = 'editor-page__linked-status';
+            const percent = Number(objectValidationPercent('item', itemId) || 0);
+            const checks = itemValidationCheckSummary(itemId);
+            badge.textContent = checks.total > 0
+              ? `${percent}% validated (${checks.passed}/${checks.total} checks)`
+              : `${percent}% validated`;
+            if (checks.total > 0) {
+              badge.title = checks.failed.length
+                ? `Outstanding checks: ${checks.failed.join(', ')}`
+                : 'All item validation checks passed.';
+            }
+            return badge;
+          };
+          const itemImageBadge = (itemId, itemLabel) => {
+            const key = `item:${itemId}`;
+            const cached = objectImagePreviewCache.get(key);
+            const row = itemRows.get(itemId) || {};
+            const placement = [row.chapter_id, row.scene_id, row.quest_id].filter(Boolean).join(' / ');
+            const instanceCount = Number(row.instance_count || 0);
+            const placementNote = placement ? `Placement: ${placement}.` : 'Placement not set.';
+            const instanceNote = instanceCount > 0 ? `Instances: ${instanceCount}.` : '';
+            if (typeof cached === 'string' && cached) {
+              const image = document.createElement('img');
+              image.className = 'editor-page__linked-thumb';
+              image.src = cached;
+              image.alt = `${itemLabel} image`;
+              image.title = `${instanceNote} ${placementNote}`.trim();
+              return image;
+            }
+            const placeholder = document.createElement('small');
+            placeholder.className = 'editor-page__linked-status';
+            placeholder.textContent = 'No image yet';
+            placeholder.title = `${instanceNote} ${placementNote}`.trim();
+            return placeholder;
+          };
           unique.forEach((object) => {
             const item = document.createElement('li');
             if (object.kind === 'item' && (isDraftScopedObjectId(object.id) || pendingItemIds.has(object.id))) {
+              item.className = 'editor-page__linked-entity';
               const itemRow = itemRows.get(object.id);
               if (!itemHasCanonicalRealization(itemRow)) {
                 const dependency = pendingItemDependency(object.id);
@@ -3077,7 +3896,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
                   create.textContent = `Item: ${object.name || object.label} — create canonical item`;
                   create.title = `Create the canonical item ${object.id}, required by this storyline's tasks or quests. The form is prefilled from the item spec.`;
                   create.dataset.editorShortcut = `${object.kind}:${object.id}`;
-                  item.appendChild(create);
+                  item.append(create, itemValidationBadge(object.id), itemImageBadge(object.id, object.label));
                   appendStageLink(7, item);
                   return;
                 }
@@ -3086,7 +3905,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
                 pending.textContent = `Item: ${object.label} — pending publication`;
                 pending.title = `The canonical item for ${object.id} is created when this storyline is published. Edit its item row in the Items Framework step.`;
                 pending.dataset.editorShortcut = `${object.kind}:${object.id}`;
-                item.appendChild(pending);
+                item.append(pending, itemValidationBadge(object.id), itemImageBadge(object.id, object.label));
                 appendStageLink(7, item);
                 return;
               }
@@ -3114,6 +3933,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               progress.className = 'editor-page__linked-status';
               progress.dataset.storylineSiteProgress = object.id;
               item.appendChild(progress);
+            } else if (object.kind === 'item') {
+              item.className = 'editor-page__linked-entity';
+              item.append(itemValidationBadge(object.id), itemImageBadge(object.id, object.label));
             }
             appendStageLink(object.kind === 'dungeon' ? 5 : 7, item);
           });
@@ -3891,21 +4713,19 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           return String(finding.message || finding.code || finding.path || '').trim();
         }
 
+        function isImageGenerationFinding(entry) {
+          const finding = entry?.finding || {};
+          const message = String(entry?.message || '').toLowerCase();
+          const code = String(finding?.code || '').toLowerCase();
+          const route = String(finding?.route || '').toLowerCase();
+          return code === 'generated_image_missing'
+            || route === 'image_editor'
+            || message.includes('generated image')
+            || message.includes('visual coverage');
+        }
         function collectValidationMessages(validation, severity) {
-          const messages = [];
-          const stages = Array.isArray(validation?.stages) ? validation.stages : [];
-          const plural = `${severity}s`;
-          (Array.isArray(validation?.[plural]) ? validation[plural] : []).forEach((finding) => {
-            messages.push(formatAssistantFinding(finding));
-          });
-          stages.forEach((stage) => {
-            (Array.isArray(stage?.findings) ? stage.findings : [])
-              .filter((finding) => String(finding?.severity || '') === severity)
-              .forEach((finding) => messages.push(formatAssistantFinding(finding)));
-            (Array.isArray(stage?.[plural]) ? stage[plural] : [])
-              .forEach((finding) => messages.push(formatAssistantFinding(finding)));
-          });
-          return messages.filter((message, index, all) => message && all.indexOf(message) === index);
+          return collectValidationSeverityEntries(validation, severity, formatAssistantFinding, isImageGenerationFinding)
+            .map((entry) => entry.message);
         }
 
         function renderAssistantQuestionWorklist(contextSnapshot) {
@@ -3915,27 +4735,89 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           assistantLog.querySelectorAll('[data-gm-question-worklist]').forEach((node) => node.remove());
           const state = contextSnapshot?.current_state || {};
           const validation = contextSnapshot?.validation_summary || {};
-          const missing = Array.isArray(state?.missing_content)
-            ? state.missing_content.filter((item) => typeof item === 'string' && item.trim() !== '')
-            : [];
-          const errors = collectValidationMessages(validation, 'error');
-          const warnings = collectValidationMessages(validation, 'warning');
-          if (missing.length === 0 && errors.length === 0 && warnings.length === 0) {
+          const plan = assistantWorklistPlan(state, validation, formatAssistantFinding, isImageGenerationFinding);
+          const creative = plan.creative;
+          const missing = plan.missing;
+          const errors = plan.systemErrors.map((entry) => entry.message);
+          const warnings = plan.systemWarnings.map((entry) => entry.message);
+          const creativeTexts = creative.map((entry) => creativeActionItemText(entry));
+          if (missing.length === 0 && creative.length === 0 && errors.length === 0 && warnings.length === 0 && !plan.current) {
             return;
           }
           const item = document.createElement('li');
           item.className = 'gm-storyline-wizard__assistant-item gm-storyline-wizard__assistant-item--assistant gm-storyline-wizard__assistant-question-worklist';
           item.dataset.gmQuestionWorklist = 'true';
 
-          const current = Array.isArray(state?.next_steps)
-            ? String(state.next_steps.find((step) => typeof step === 'string' && step.trim() !== '') || '').trim()
-            : '';
+          const firstCreative = creative[0] || null;
+          const creativePrompt = (entry) => {
+            if (entry?.is_image) {
+              return Drupal.t(
+                'Creative direction needed for storyline image. Provide art direction (subject, style, mood), or say "use default art direction" to auto-generate.'
+              );
+            }
+            return Drupal.t('Needs your input: @message', {'@message': creativeActionItemText(entry)});
+          };
+          let current = plan.current;
+          if (current === 'How should I address the next validation error shown in the worklist?') {
+            if (errors.length > 0) {
+              current = Drupal.t(
+                'Validation finding: @message Options: ask the GM to fix this finding now, skip to the next finding, or switch focus to warnings.',
+                {'@message': errors[0]},
+              );
+            }
+            else if (firstCreative) {
+              current = creativePrompt(firstCreative);
+            }
+          }
+          if (current === 'How should I handle the next validation warning shown in the worklist?') {
+            if (warnings.length > 0) {
+              if (warnings[0].toLowerCase().includes('generated image') || warnings[0].toLowerCase().includes('visual coverage')) {
+                current = Drupal.t(
+                  'Creative direction needed for storyline image. Provide art direction (subject, style, mood), or say "use default art direction" to auto-generate.'
+                );
+              }
+              else {
+                current = Drupal.t(
+                  'Validation warning: @message Options: ask the GM to fix this warning, accept it under Review warnings, or continue story changes.',
+                  {'@message': warnings[0]},
+                );
+              }
+            }
+            else if (firstCreative) {
+              current = creativePrompt(firstCreative);
+            }
+          }
+          if (!current && firstCreative) {
+            current = creativePrompt(firstCreative);
+          }
           if (current) {
             const question = document.createElement('p');
             const label = document.createElement('strong');
-            label.textContent = Drupal.t('Current question');
+            const creativeLead = current.startsWith('Needs your input:') || current.startsWith('Creative direction needed');
+            label.textContent = current.startsWith('Validation finding:') || current.startsWith('Validation warning:')
+              ? Drupal.t('Next validation item')
+              : (creativeLead ? Drupal.t('Needs your input') : Drupal.t('Current question'));
             question.append(label, document.createElement('br'), document.createTextNode(current));
             item.appendChild(question);
+          }
+          if (creativeTexts.length > 0) {
+            const needsInput = document.createElement('div');
+            needsInput.className = 'gm-storyline-wizard__assistant-needs-input';
+            needsInput.dataset.creativePrompts = String(creativeTexts.length);
+            const heading = document.createElement('strong');
+            heading.textContent = Drupal.t('Needs your input (@count)', {'@count': creativeTexts.length});
+            const list = document.createElement('ul');
+            list.className = 'gm-storyline-wizard__assistant-input-list';
+            creativeTexts.forEach((value, index) => {
+              const line = document.createElement('li');
+              line.textContent = value;
+              if (creative[index]?.route) {
+                line.dataset.route = creative[index].route;
+              }
+              list.appendChild(line);
+            });
+            needsInput.append(heading, list);
+            item.appendChild(needsInput);
           }
           if (missing[0] === 'At least one district binding') {
             const source = wizard.querySelector('[data-storyline-world-link] a');
@@ -3956,9 +4838,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           remaining.className = 'gm-storyline-wizard__assistant-question-remaining';
           const summary = document.createElement('summary');
           summary.textContent = Drupal.t(
-            'Remaining work: @content minimum-content items, @errors errors, @warnings warnings',
+            'Remaining work: @content minimum-content items, @creative creative prompts, @errors errors, @warnings warnings',
             {
               '@content': missing.length,
+              '@creative': creativeTexts.length,
               '@errors': errors.length,
               '@warnings': warnings.length,
             },
@@ -3983,7 +4866,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           };
 
           addSection(`Minimum content still needed (${missing.length})`, missing);
-          addSection(`Errors to resolve (${errors.length})`, errors);
+          addSection(`Needs your input (${creativeTexts.length})`, creativeTexts);
+          addSection(`Automatic checks to resolve (${errors.length})`, errors);
           addSection(`Warnings to review (${warnings.length})`, warnings);
           item.appendChild(remaining);
           assistantLog.appendChild(item);
@@ -5558,7 +6442,24 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               'gm-storyline-wizard__compact-object-score',
               `${objectValidationPercent('task', questId)}%`,
             );
-            header.append(
+            const taskSummary = validationCheckSummary('task', questId);
+            if (taskSummary.total > 0 || taskSummary.outstanding.length > 0) {
+              validation.setAttribute(
+                'aria-label',
+                taskSummary.total > 0
+                  ? `${objectValidationPercent('task', questId)}% validation complete (${taskSummary.passed}/${taskSummary.total} checks passed)`
+                  : `${objectValidationPercent('task', questId)}% validation complete (${taskSummary.warnings.length} warnings)`,
+              );
+              validation.title = validationCheckOutstandingText(taskSummary);
+            }
+            const questHeaderNodes = [];
+            if (questId) {
+              const questPreview = document.createElement('span');
+              questPreview.className = 'gm-storyline-wizard__compact-object-preview gm-storyline-wizard__outline-object-preview';
+              mountObjectPreview(questPreview, 'task', questId, objectValidationRow('task', questId), questId);
+              questHeaderNodes.push(questPreview);
+            }
+            questHeaderNodes.push(
               outlineEl('strong', '', questId || '(new quest: give it an ID)'),
               validation,
               outlineButton('Open quest editor', () => showRow(questRow)),
@@ -5568,6 +6469,51 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
                 renderQuestOutline();
               }, 'btn btn-secondary btn-sm'),
             );
+            header.append(...questHeaderNodes);
+            if (taskSummary.checks.length) {
+              header.append(renderValidationCheckDetails('task', taskSummary));
+            }
+            const attachedObjectives = questId
+              ? objectiveRows.filter((row) => rowValue(row, 'task_id') === questId)
+              : [];
+            if (attachedObjectives.length) {
+              const objectiveList = document.createElement('div');
+              objectiveList.className = 'gm-storyline-wizard__outline-objectives';
+              attachedObjectives.forEach((objectiveRow) => {
+                const objectiveId = rowValue(objectiveRow, 'objective_id');
+                const objectiveLabel = rowValue(objectiveRow, 'description') || objectiveId || '(unnamed objective)';
+                const line = document.createElement('div');
+                line.className = 'gm-storyline-wizard__outline-objective';
+                line.dataset.objectiveCard = objectiveId;
+                const objectivePreview = document.createElement('span');
+                objectivePreview.className = 'gm-storyline-wizard__compact-object-preview gm-storyline-wizard__outline-object-preview';
+                mountObjectPreview(
+                  objectivePreview,
+                  'objective',
+                  objectiveId,
+                  objectValidationRow('objective', objectiveId),
+                  objectiveLabel,
+                );
+                const objectivePercent = objectValidationPercent('objective', objectiveId);
+                const objectiveSummary = validationCheckSummary('objective', objectiveId);
+                const objectiveScore = outlineEl('span', 'gm-storyline-wizard__compact-object-score', `${objectivePercent}%`);
+                if (objectiveSummary.total > 0 || objectiveSummary.outstanding.length > 0) {
+                  objectiveScore.setAttribute(
+                    'aria-label',
+                    objectiveSummary.total > 0
+                      ? `${objectivePercent}% validation complete (${objectiveSummary.passed}/${objectiveSummary.total} checks passed)`
+                      : `${objectivePercent}% validation complete (${objectiveSummary.warnings.length} warnings)`,
+                  );
+                  objectiveScore.title = validationCheckOutstandingText(objectiveSummary);
+                }
+                line.append(objectivePreview, outlineEl('strong', '', objectiveLabel), objectiveScore);
+                if (objectiveSummary.checks.length) {
+                  line.append(renderValidationCheckDetails('objective', objectiveSummary));
+                }
+                objectiveList.append(line);
+              });
+              header.append(objectiveList);
+            }
             card.append(header);
 
             const goalText = rowValue(questRow, 'goal_text');
@@ -5933,9 +6879,28 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               card.append(outlineEl('h5', '', 'Objectives not attached to a quest'));
               orphanObjectives.forEach((objectiveRow) => {
                 const line = outlineEl('div', 'gm-storyline-wizard__card-actions');
+                const orphanId = rowValue(objectiveRow, 'objective_id');
+                const orphanLabel = rowValue(objectiveRow, 'description') || orphanId || '(unnamed objective)';
+                const orphanPreview = document.createElement('span');
+                orphanPreview.className = 'gm-storyline-wizard__compact-object-preview gm-storyline-wizard__outline-object-preview';
+                mountObjectPreview(orphanPreview, 'objective', orphanId, objectValidationRow('objective', orphanId), orphanLabel);
+                const orphanPercent = objectValidationPercent('objective', orphanId);
+                const orphanSummary = validationCheckSummary('objective', orphanId);
+                const orphanScore = outlineEl('span', 'gm-storyline-wizard__compact-object-score', `${orphanPercent}%`);
+                if (orphanSummary.total > 0 || orphanSummary.outstanding.length > 0) {
+                  orphanScore.setAttribute(
+                    'aria-label',
+                    orphanSummary.total > 0
+                      ? `${orphanPercent}% validation complete (${orphanSummary.passed}/${orphanSummary.total} checks passed)`
+                      : `${orphanPercent}% validation complete (${orphanSummary.warnings.length} warnings)`,
+                  );
+                  orphanScore.title = validationCheckOutstandingText(orphanSummary);
+                }
                 line.append(
-                  outlineEl('strong', '', rowValue(objectiveRow, 'description') || rowValue(objectiveRow, 'objective_id') || '(unnamed objective)'),
-                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `objective ${rowValue(objectiveRow, 'objective_id') || '?'}; quest ${rowValue(objectiveRow, 'task_id') || '?'}`),
+                  orphanPreview,
+                  outlineEl('strong', '', orphanLabel),
+                  outlineEl('span', 'gm-storyline-wizard__outline-meta', `objective ${orphanId || '?'}; quest ${rowValue(objectiveRow, 'task_id') || '?'}`),
+                  orphanScore,
                   outlineButton('All fields', () => showRow(objectiveRow)),
                   outlineButton('Delete', () => {
                     objectiveRow.remove();
@@ -5943,6 +6908,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
                     renderQuestOutline();
                   }),
                 );
+                if (orphanSummary.checks.length) {
+                  line.append(renderValidationCheckDetails('objective', orphanSummary));
+                }
                 card.append(line);
               });
             }

@@ -402,3 +402,196 @@
   justify-self: start;
   font-size: 0.72rem;
 }
+
+/* Storyline builder object validation checks, previews, and creative prompts. */
+.editor-page--storyline-editor .gm-storyline-wizard__compact-object,
+.editor-page--storyline-editor .gm-storyline-wizard__outline-card header,
+.editor-page--storyline-editor .gm-storyline-wizard__outline-objective,
+.editor-page--storyline-editor .gm-storyline-wizard__card-actions {
+  flex-wrap: wrap;
+}
+
+.editor-page--storyline-editor .gm-storyline-wizard__compact-object-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.editor-page--storyline-editor .gm-storyline-wizard__compact-object-preview.is-empty {
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.editor-page--storyline-editor .gm-storyline-wizard__compact-object-no-image {
+  padding: 0.15rem;
+  color: rgba(255, 248, 230, 0.58);
+  font-size: 0.55rem;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.editor-page--storyline-editor .gm-storyline-wizard__outline-object-preview {
+  flex: 0 0 2.25rem;
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+.editor-page--storyline-editor .gm-storyline-wizard__outline-objectives {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 0.4rem;
+  min-width: 0;
+  margin-top: 0.35rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed rgba(186, 143, 76, 0.35);
+}
+
+.editor-page--storyline-editor .gm-storyline-wizard__outline-objective {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.editor-page--storyline-editor .gm-storyline-wizard__outline-objective > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editor-page--storyline-editor .editor-page__check-details {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+  margin-top: 0.35rem;
+  font-size: 0.75rem;
+}
+
+.editor-page--storyline-editor .editor-page__check-summary {
+  cursor: pointer;
+  color: #f6d68a;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.editor-page--storyline-editor .editor-page__check-list {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.editor-page--storyline-editor .editor-page__check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.3rem 0.45rem;
+  border-left: 3px solid rgba(148, 163, 184, 0.5);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.editor-page--storyline-editor .editor-page__check-row--pass {
+  border-left-color: #86efac;
+}
+
+.editor-page--storyline-editor .editor-page__check-row--fail {
+  border-left-color: #fca5a5;
+  background: rgba(248, 113, 113, 0.08);
+}
+
+.editor-page--storyline-editor .editor-page__check-row--warn {
+  border-left-color: #fcd34d;
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.editor-page--storyline-editor .editor-page__check-row--na {
+  border-left-color: rgba(148, 163, 184, 0.55);
+  background: rgba(148, 163, 184, 0.06);
+}
+
+.editor-page--storyline-editor .editor-page__check-state {
+  display: inline-block;
+  flex: 0 0 auto;
+  min-width: 3rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-align: center;
+  text-transform: uppercase;
+  background: rgba(148, 163, 184, 0.22);
+  color: rgba(255, 248, 230, 0.78);
+}
+
+.editor-page--storyline-editor .editor-page__check-state--pass {
+  background: rgba(34, 197, 94, 0.22);
+  color: #bbf7d0;
+}
+
+.editor-page--storyline-editor .editor-page__check-state--fail {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fecaca;
+}
+
+.editor-page--storyline-editor .editor-page__check-state--warn {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fde68a;
+}
+
+.editor-page--storyline-editor .editor-page__check-state--na {
+  background: rgba(148, 163, 184, 0.18);
+  color: rgba(226, 232, 240, 0.62);
+}
+
+.editor-page--storyline-editor .editor-page__check-body {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.editor-page--storyline-editor .editor-page__check-label {
+  color: #fff4d6;
+  font-size: 0.74rem;
+  line-height: 1.25;
+}
+
+.editor-page--storyline-editor .editor-page__check-detail {
+  color: rgba(255, 248, 230, 0.82);
+  font-size: 0.72rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.editor-page--storyline-editor .editor-page__check-meta {
+  color: rgba(255, 248, 230, 0.62);
+  font-size: 0.66rem;
+  line-height: 1.25;
+}
+
+.editor-page--storyline-editor .gm-storyline-wizard__assistant-needs-input {
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border-left: 3px solid #f6d68a;
+  border-radius: 6px;
+  background: rgba(240, 200, 122, 0.08);
+}
+
+.editor-page--storyline-editor .gm-storyline-wizard__assistant-needs-input > strong {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: #f6d68a;
+  font-size: 0.78rem;
+}
+
+.editor-page--storyline-editor .gm-storyline-wizard__assistant-input-list {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding-left: 1.1rem;
+  color: rgba(255, 248, 230, 0.9);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
