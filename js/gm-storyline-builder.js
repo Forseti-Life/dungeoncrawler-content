@@ -1127,7 +1127,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           pending: storylineStatusPending,
           tabs: stepTabs,
           missing: storylineStatusMissing,
-          refreshObjectLists: () => refreshCompactObjectRows(),
+          refreshObjectLists: () => {
+            refreshCompactObjectRows();
+            refreshObjectEditorLinks();
+          },
           refreshValidationSections: (status) => renderSectionValidation(status),
           refreshWorldStatus: (status) => renderWorldPlacementStatus(status),
           refreshSiteProgress: () => refreshSiteProgress(true),
@@ -1919,33 +1922,12 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               compact.dataset.previewPending = pendingKeyString;
               (async () => {
                 for (const key of pendingKeys) {
-                  const [targetKind, ...rest] = key.split(':');
-                  const targetId = rest.join(':');
-                  const historyUrl = objectImageUrlTemplate
-                    .replace('{draft_id}', encodeURIComponent(draftId))
-                    .replace('{kind}', targetKind)
-                    .replace('{object_id}', encodeURIComponent(targetId));
-                  try {
-                    const response = await fetch(historyUrl, { credentials: 'same-origin' });
-                    if (response.status === 404) {
-                      objectImagePreviewCache.set(key, null);
-                      continue;
-                    }
-                    if (!response.ok) continue;
-                    const body = await response.json().catch(() => null);
-                    const url = String(body?.data?.preview_url || '');
-                    if (!url) {
-                      objectImagePreviewCache.set(key, null);
-                      continue;
-                    }
-                    objectImagePreviewCache.set(key, url);
-                    if (!compact.isConnected) return;
-                    if (key === ownKey) compact.dataset.imageUrl = url;
-                    renderPreview(url, `${compactLabel} image`);
-                    return;
-                  } catch (error) {
-                    // Keep the placeholder when the preview request fails.
-                  }
+                  const url = await loadObjectImagePreview(key);
+                  if (!url) continue;
+                  if (!compact.isConnected) return;
+                  if (key === ownKey) compact.dataset.imageUrl = url;
+                  renderPreview(url, `${compactLabel} image`);
+                  return;
                 }
               })();
             }
@@ -2256,6 +2238,42 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           return details;
         }
 
+        function loadObjectImagePreview(key) {
+          if (objectImagePreviewPromises.has(key)) {
+            return objectImagePreviewPromises.get(key);
+          }
+          const [targetKind, ...rest] = key.split(':');
+          const targetId = rest.join(':');
+          const historyUrl = objectImageUrlTemplate
+            .replace('{draft_id}', encodeURIComponent(draftId))
+            .replace('{kind}', targetKind)
+            .replace('{object_id}', encodeURIComponent(targetId));
+          const promise = (async () => {
+            try {
+              const response = await fetch(historyUrl, { credentials: 'same-origin' });
+              if (response.status === 404) {
+                objectImagePreviewCache.set(key, null);
+                objectImagePreviewPromises.delete(key);
+                return null;
+              }
+              if (!response.ok) {
+                objectImagePreviewPromises.delete(key);
+                return null;
+              }
+              const body = await response.json().catch(() => null);
+              const url = String(body?.data?.preview_url || '');
+              objectImagePreviewCache.set(key, url || null);
+              objectImagePreviewPromises.delete(key);
+              return url || null;
+            } catch (error) {
+              objectImagePreviewPromises.delete(key);
+              return null;
+            }
+          })();
+          objectImagePreviewPromises.set(key, promise);
+          return promise;
+        }
+
         function mountObjectPreview(container, kind, id, hierarchyRow, label) {
           container.replaceChildren();
           const inherited = inheritedImagePreview(hierarchyRow, kind, objectImagePreviewCache);
@@ -2282,42 +2300,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           if (!pendingKeys.length || !objectImageUrlTemplate) {
             return;
           }
-          const loadPreview = (key) => {
-            if (objectImagePreviewPromises.has(key)) {
-              return objectImagePreviewPromises.get(key);
-            }
-            const [targetKind, ...rest] = key.split(':');
-            const targetId = rest.join(':');
-            const historyUrl = objectImageUrlTemplate
-              .replace('{draft_id}', encodeURIComponent(draftId))
-              .replace('{kind}', targetKind)
-              .replace('{object_id}', encodeURIComponent(targetId));
-            const promise = (async () => {
-              try {
-                const response = await fetch(historyUrl, { credentials: 'same-origin' });
-                if (response.status === 404) {
-                  objectImagePreviewCache.set(key, null);
-                  return null;
-                }
-                if (!response.ok) {
-                  objectImagePreviewPromises.delete(key);
-                  return null;
-                }
-                const body = await response.json().catch(() => null);
-                const url = String(body?.data?.preview_url || '');
-                objectImagePreviewCache.set(key, url || null);
-                return url || null;
-              } catch (error) {
-                objectImagePreviewPromises.delete(key);
-                return null;
-              }
-            })();
-            objectImagePreviewPromises.set(key, promise);
-            return promise;
-          };
           (async () => {
             for (const key of pendingKeys) {
-              const url = await loadPreview(key);
+              const url = await loadObjectImagePreview(key);
               if (url) {
                 if (container.isConnected) {
                   renderImage(url);
@@ -3930,18 +3915,28 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             const instanceCount = Number(row.instance_count || 0);
             const placementNote = placement ? `Placement: ${placement}.` : 'Placement not set.';
             const instanceNote = instanceCount > 0 ? `Instances: ${instanceCount}.` : '';
-            if (typeof cached === 'string' && cached) {
+            const renderImage = (url) => {
               const image = document.createElement('img');
               image.className = 'editor-page__linked-thumb';
-              image.src = cached;
+              image.src = url;
               image.alt = `${itemLabel} image`;
               image.title = `${instanceNote} ${placementNote}`.trim();
               return image;
+            };
+            if (typeof cached === 'string' && cached) {
+              return renderImage(cached);
             }
             const placeholder = document.createElement('small');
             placeholder.className = 'editor-page__linked-status';
             placeholder.textContent = 'No image yet';
             placeholder.title = `${instanceNote} ${placementNote}`.trim();
+            if (!isDraftScopedObjectId(itemId) && objectImageUrlTemplate && !objectImagePreviewCache.has(key)) {
+              loadObjectImagePreview(key).then((url) => {
+                if (url && placeholder.isConnected) {
+                  placeholder.replaceWith(renderImage(url));
+                }
+              });
+            }
             return placeholder;
           };
           unique.forEach((object) => {
