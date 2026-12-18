@@ -53,6 +53,18 @@ assert(
   'room and dungeon rows expose compact editor links plus validation percentages',
 );
 assert(
+  builder.includes('refreshCompactObjectRows();')
+    && builder.includes('refreshObjectEditorLinks();')
+    && /refreshObjectLists: \(\) => \{[^}]*refreshObjectEditorLinks\(\);[^}]*\}/s.test(builder),
+  'status refreshes re-render object editor rows and their validation/image badges',
+);
+assert(
+  /function loadObjectImagePreview\(key\)/.test(builder)
+    && builder.includes('loadObjectImagePreview(`item:${objectId}`)')
+    && builder.includes('objectImagePreviewPromises'),
+  'object previews share one cached image loader across compact rows and editor item badges',
+);
+assert(
   builder.includes("row.classList.add('gm-storyline-wizard__row--compact-object')")
     && builder.includes('Open ${compactLabel}')
     && builder.includes('`${compactPercent}%`')
