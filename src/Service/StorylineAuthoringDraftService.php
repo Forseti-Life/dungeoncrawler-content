@@ -5,6 +5,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DependencyCheckProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\ImageCheckProjection;
+use Drupal\dungeoncrawler_content\Service\EditorGm\StorylinePublicationCheckProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Uuid\UuidInterface;
@@ -5141,6 +5142,22 @@ class StorylineAuthoringDraftService {
     $dungeons = [];
     $primary_district_id = self::primaryDistrictId($payload);
     $dungeon_ids = [];
+    $publication = [
+      'status' => 'unpublished',
+      'snapshot' => NULL,
+      'template_id' => '',
+      'publication_id' => NULL,
+      'version' => NULL,
+      'error' => NULL,
+    ];
+    $publication_context = [];
+    if (isset($this->database)) {
+      $publication = StorylinePublicationCheckProjection::loadSnapshot(
+        $this->database,
+        (string) ($draft['published_template_id'] ?? ''),
+      );
+      $publication_context['database'] = $this->database;
+    }
     foreach (array_filter((array) ($objects['dungeons']['generation_specs'] ?? []), 'is_array') as $dungeon_spec) {
       $dungeon_id = trim((string) ($dungeon_spec['dungeon_id'] ?? ''));
       if ($dungeon_id !== '') {
@@ -5361,6 +5378,18 @@ class StorylineAuthoringDraftService {
           $image_percent = EditorDraftStatusProjection::checkPercent([$image_check]);
           $status['completion_percent'] = (int) round((int) $status['completion_percent'] * $image_percent / 100);
         }
+        $publication_result = StorylinePublicationCheckProjection::actor($publication, $actor_id, $publication_context);
+        $status['validation_checks'][] = $publication_result['check'];
+        if (($publication_result['state'] ?? '') === 'fail') {
+          $status['completion_percent'] = (int) round(
+            (int) $status['completion_percent']
+            * EditorDraftStatusProjection::checkPercent([$publication_result['check']])
+            / 100,
+          );
+          $status['valid'] = FALSE;
+          $status['code'] = 'storyline_actor_published_invalid';
+          $status['message'] = (string) ($publication_result['check']['detail'] ?? 'Published actor is no longer intact.');
+        }
       }
       $actors[] = $status;
       $groups['actors'][] = (int) $status['completion_percent'];
@@ -5383,7 +5412,11 @@ class StorylineAuthoringDraftService {
       $placement_by_item[(string) ($placement_finding['item_id'] ?? '')][] = $placement_finding;
     }
     $seen_item_flow_findings = [];
+    $seen_item_publication_findings = [];
     $seen_institution_dependency_findings = [];
+    $seen_institution_publication_findings = [];
+    $seen_objective_publication_findings = [];
+    $seen_task_publication_findings = [];
     $draft_institution_ids = array_fill_keys(array_values(array_filter(array_map(
       static fn(array $row): string => trim((string) ($row['institution_id'] ?? '')),
       array_values(array_filter((array) ($objects['institutions'] ?? []), 'is_array')),
@@ -5485,6 +5518,7 @@ class StorylineAuthoringDraftService {
         $flow_facts = [];
         $flow_failed = FALSE;
         $institution_flow_failed = FALSE;
+        $publication_result = NULL;
         if ($type === 'items') {
           $item_id = trim((string) ($entry['item_id'] ?? ''));
           $quest_id = trim((string) ($entry['quest_id'] ?? ''));
@@ -5520,6 +5554,16 @@ class StorylineAuthoringDraftService {
           $flow_failed = ($flow_check['state'] ?? '') === 'fail';
           if ($flow_failed) {
             $complete = FALSE;
+          }
+          if ($item_id !== '') {
+            $publication_result = StorylinePublicationCheckProjection::item($publication, $item_id, $publication_context);
+            $item_validation[] = $publication_result['check'];
+            if (($publication_result['state'] ?? '') === 'fail') {
+              $percent = (int) round(
+                $percent * EditorDraftStatusProjection::checkPercent([$publication_result['check']]) / 100,
+              );
+              $complete = FALSE;
+            }
           }
         }
         $groups[$type][] = $percent;
@@ -5561,6 +5605,20 @@ class StorylineAuthoringDraftService {
               'message' => is_array($placement_finding)
                 ? (string) $placement_finding['message']
                 : (string) ($item_validation[0]['detail'] ?? 'Item flow does not resolve.'),
+            ];
+          }
+          if ($publication_result !== NULL
+            && ($publication_result['state'] ?? '') === 'fail'
+            && !isset($seen_item_publication_findings[$item_id])) {
+            $seen_item_publication_findings[$item_id] = TRUE;
+            $findings[] = [
+              'severity' => 'error',
+              'code' => 'storyline_item_published_invalid',
+              'entity_type' => 'item',
+              'entity_id' => $item_id,
+              'completion_percent' => $percent,
+              'resolution' => 'automated',
+              'message' => (string) ($publication_result['check']['detail'] ?? 'Published item is no longer intact.'),
             ];
           }
         }
@@ -5693,6 +5751,10 @@ class StorylineAuthoringDraftService {
           if ($image_check !== NULL) {
             $institution_validation[] = $image_check;
           }
+          if ($institution_id !== '') {
+            $publication_result = StorylinePublicationCheckProjection::institution($publication, $institution_id, $publication_context);
+            $institution_validation[] = $publication_result['check'];
+          }
           $percent = EditorDraftStatusProjection::checkPercent($institution_validation);
           $complete = $percent === 100;
           $groups[$type][count($groups[$type]) - 1] = $percent;
@@ -5711,6 +5773,20 @@ class StorylineAuthoringDraftService {
             ];
           }
           $institution_statuses[] = $institution_status;
+          if ($publication_result !== NULL
+            && ($publication_result['state'] ?? '') === 'fail'
+            && !isset($seen_institution_publication_findings[$institution_id])) {
+            $seen_institution_publication_findings[$institution_id] = TRUE;
+            $findings[] = [
+              'severity' => 'error',
+              'code' => 'storyline_institution_published_invalid',
+              'entity_type' => 'institution',
+              'entity_id' => $institution_id,
+              'completion_percent' => $percent,
+              'resolution' => 'automated',
+              'message' => (string) ($publication_result['check']['detail'] ?? 'Published institution is no longer intact.'),
+            ];
+          }
           if ($institution_dependency !== NULL
             && $institution_dependency['state'] === 'fail'
             && !isset($seen_institution_dependency_findings[$institution_id])) {
@@ -5926,14 +6002,24 @@ class StorylineAuthoringDraftService {
       if ($image_check !== NULL) {
         $checks[] = $image_check;
       }
-      $percent = EditorDraftStatusProjection::checkPercent($checks);
       $failed = $this->firstFailedCanonicalCheck($checks);
+      $publication_result = NULL;
+      if ($objective_id !== '') {
+        $publication_result = StorylinePublicationCheckProjection::objective(
+          $publication,
+          $objective_id,
+          $publication_context + ['objective' => $objective],
+        );
+        $checks[] = $publication_result['check'];
+      }
+      $publication_failed = $publication_result !== NULL && ($publication_result['state'] ?? '') === 'fail';
+      $percent = EditorDraftStatusProjection::checkPercent($checks);
       $status = [
         'objective_id' => $objective_id,
         'task_id' => (string) ($objective['task_id'] ?? ''),
         'type' => $objective_type,
         'completion_percent' => $percent,
-        'valid' => $failed === NULL,
+        'valid' => $failed === NULL && !$publication_failed,
         'canonical_source' => $this->canonicalSourceForChecks($checks, 'storyline_derived'),
         'validation_checks' => $checks,
       ];
@@ -5945,6 +6031,18 @@ class StorylineAuthoringDraftService {
           'entity_id' => $objective_id,
           'completion_percent' => $percent,
           'message' => (string) ($failed['detail'] ?? 'Objective canonical contract is invalid.'),
+        ];
+      }
+      if ($publication_failed && !isset($seen_objective_publication_findings[$objective_id])) {
+        $seen_objective_publication_findings[$objective_id] = TRUE;
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'storyline_objective_published_invalid',
+          'entity_type' => 'objective',
+          'entity_id' => $objective_id,
+          'completion_percent' => $percent,
+          'resolution' => 'automated',
+          'message' => (string) ($publication_result['check']['detail'] ?? 'Published objective is no longer intact.'),
         ];
       }
       $objective_statuses[] = $status;
@@ -5995,13 +6093,23 @@ class StorylineAuthoringDraftService {
       if ($image_check !== NULL) {
         $checks[] = $image_check;
       }
+      $failed = $this->firstFailedCanonicalCheck($checks);
+      $publication_result = NULL;
+      if ($task_id !== '') {
+        $publication_result = StorylinePublicationCheckProjection::task(
+          $publication,
+          $task_id,
+          $publication_context + ['task' => $task, 'process_flow' => $process_flow],
+        );
+        $checks[] = $publication_result['check'];
+      }
+      $publication_failed = $publication_result !== NULL && ($publication_result['state'] ?? '') === 'fail';
       $canonical_percent = EditorDraftStatusProjection::checkPercent($checks);
       $percent = (int) round($base_percent * $canonical_percent / 100);
-      $failed = $this->firstFailedCanonicalCheck($checks);
       $status = [
         'task_id' => $task_id,
         'completion_percent' => $percent,
-        'valid' => $base_valid && $failed === NULL,
+        'valid' => $base_valid && $failed === NULL && !$publication_failed,
         'canonical_source' => $this->canonicalSourceForChecks($checks, 'storyline_derived'),
         'validation_checks' => $checks,
       ];
@@ -6013,6 +6121,18 @@ class StorylineAuthoringDraftService {
           'entity_id' => $task_id,
           'completion_percent' => $percent,
           'message' => (string) ($failed['detail'] ?? 'Task canonical contract is invalid.'),
+        ];
+      }
+      if ($publication_failed && !isset($seen_task_publication_findings[$task_id])) {
+        $seen_task_publication_findings[$task_id] = TRUE;
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'storyline_task_published_invalid',
+          'entity_type' => 'task',
+          'entity_id' => $task_id,
+          'completion_percent' => $percent,
+          'resolution' => 'automated',
+          'message' => (string) ($publication_result['check']['detail'] ?? 'Published task is no longer intact.'),
         ];
       }
       $task_statuses[] = $status;
