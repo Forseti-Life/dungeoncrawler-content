@@ -4,6 +4,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\dungeoncrawler_content\Service\EditorGm\DependencyCheckProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
+use Drupal\dungeoncrawler_content\Service\EditorGm\ImageCheckProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Uuid\UuidInterface;
@@ -4787,6 +4788,345 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Appends a deduplicated visual target for task and objective image checks.
+   *
+   * @param array<string, array{type: string, id: string, role: string}> $targets
+   */
+  private function appendImageTarget(array &$targets, string $type, string $id, string $role): void {
+    $type = strtolower(trim($type));
+    $id = trim($id);
+    if ($type === '' || $id === '' || in_array($type, ['task', 'objective'], TRUE)) {
+      return;
+    }
+    $key = $type . ':' . $id;
+    if (!isset($targets[$key])) {
+      $targets[$key] = ['type' => $type, 'id' => $id, 'role' => $role];
+    }
+  }
+
+  /**
+   * Resolves scene rooms and the district that owns them.
+   *
+   * @return array<string, array{type: string, id: string, role: string}>
+   */
+  private function sceneImageTargets(array $scene_ids, string $chapter_id, array $process_flow, array $room_bindings, string $primary_district_id): array {
+    $targets = [];
+    $scene_map = [];
+    foreach ($this->sceneRowsFromFlow($process_flow) as $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      $scene_id = trim((string) ($row['scene_id'] ?? ''));
+      if ($scene_id !== '' && !isset($scene_map[$scene_id])) {
+        $scene_map[$scene_id] = $row;
+      }
+    }
+    $normalized_scene_ids = [];
+    foreach ($scene_ids as $scene_id) {
+      $scene_id = trim((string) $scene_id);
+      if ($scene_id !== '') {
+        $normalized_scene_ids[$scene_id] = TRUE;
+      }
+    }
+    $normalized_scene_ids = array_keys($normalized_scene_ids);
+    $bindings_by_room = [];
+    $bindings_by_scene = [];
+    $bindings_by_chapter = [];
+    foreach ($room_bindings as $binding) {
+      if (!is_array($binding)) {
+        continue;
+      }
+      $room_id = trim((string) ($binding['room_id'] ?? ''));
+      if ($room_id !== '' && !isset($bindings_by_room[$room_id])) {
+        $bindings_by_room[$room_id] = $binding;
+      }
+      $binding_scene_id = trim((string) ($binding['binding_scene_id'] ?? ''));
+      if ($binding_scene_id !== '') {
+        $bindings_by_scene[$binding_scene_id][] = $binding;
+      }
+      $binding_chapter_id = trim((string) ($binding['binding_chapter_id'] ?? ''));
+      if ($binding_chapter_id !== '') {
+        $bindings_by_chapter[$binding_chapter_id][] = $binding;
+      }
+    }
+    $dungeon_ids = [];
+    $add_scene_binding = static function (array $binding) use (&$dungeon_ids): string {
+      $dungeon_id = trim((string) ($binding['binding_dungeon_id'] ?? ''));
+      if ($dungeon_id !== '') {
+        $dungeon_ids[$dungeon_id] = TRUE;
+      }
+      return $dungeon_id;
+    };
+    foreach ($normalized_scene_ids as $scene_id) {
+      $scene = $scene_map[$scene_id] ?? NULL;
+      $rooms = is_array($scene) ? $this->normalizeCsvReferences($scene['room_ids'] ?? []) : [];
+      foreach ($rooms as $room_id) {
+        $this->appendImageTarget($targets, 'room', $room_id, 'scene_room');
+        if (isset($bindings_by_room[$room_id])) {
+          $add_scene_binding($bindings_by_room[$room_id]);
+        }
+      }
+      foreach ($bindings_by_scene[$scene_id] ?? [] as $binding) {
+        $room_id = trim((string) ($binding['room_id'] ?? ''));
+        if ($room_id !== '') {
+          $this->appendImageTarget($targets, 'room', $room_id, 'scene_room');
+        }
+        $add_scene_binding($binding);
+      }
+    }
+    $has_room_target = FALSE;
+    foreach ($targets as $target) {
+      if ($target['type'] === 'room') {
+        $has_room_target = TRUE;
+        break;
+      }
+    }
+    $trimmed_chapter_id = trim($chapter_id);
+    if (!$has_room_target && $trimmed_chapter_id !== '') {
+      foreach ($bindings_by_chapter[$trimmed_chapter_id] ?? [] as $binding) {
+        $binding_scene_id = trim((string) ($binding['binding_scene_id'] ?? ''));
+        if ($normalized_scene_ids !== [] && $binding_scene_id !== '' && !in_array($binding_scene_id, $normalized_scene_ids, TRUE)) {
+          continue;
+        }
+        $room_id = trim((string) ($binding['room_id'] ?? ''));
+        if ($room_id !== '') {
+          $this->appendImageTarget($targets, 'room', $room_id, 'scene_room');
+        }
+        $add_scene_binding($binding);
+      }
+    }
+    if ($normalized_scene_ids !== [] || $trimmed_chapter_id !== '') {
+      if ($dungeon_ids === [] && $primary_district_id !== '') {
+        $dungeon_ids[$primary_district_id] = TRUE;
+      }
+      foreach (array_keys($dungeon_ids) as $dungeon_id) {
+        $this->appendImageTarget($targets, 'dungeon', $dungeon_id, 'district');
+      }
+    }
+    return $targets;
+  }
+
+  /**
+   * Resolves explicit location, room, or district anchors as visual targets.
+   *
+   * @param array<string, array{type: string, id: string, role: string}> $targets
+   */
+  private function appendPlacementImageTargets(array &$targets, array $source, array $room_bindings, array $dungeon_ids, string $role): bool {
+    $bindings_by_room = [];
+    foreach ($room_bindings as $binding) {
+      if (!is_array($binding)) {
+        continue;
+      }
+      $room_id = trim((string) ($binding['room_id'] ?? ''));
+      if ($room_id !== '' && !isset($bindings_by_room[$room_id])) {
+        $bindings_by_room[$room_id] = $binding;
+      }
+    }
+    $references = [];
+    foreach (['location_id', 'location', 'destination_id', 'destination', 'room_id', 'district_id', 'dungeon_id'] as $key) {
+      $value = is_string($source[$key] ?? NULL) ? trim($source[$key]) : '';
+      if ($value !== '') {
+        $references[$value] = TRUE;
+      }
+    }
+    foreach (array_keys($references) as $reference) {
+      if (isset($bindings_by_room[$reference])) {
+        $this->appendImageTarget($targets, 'room', $reference, $role);
+        $dungeon_id = trim((string) ($bindings_by_room[$reference]['binding_dungeon_id'] ?? ''));
+        if ($dungeon_id !== '') {
+          $this->appendImageTarget($targets, 'dungeon', $dungeon_id, 'district');
+        }
+        continue;
+      }
+      if (isset($dungeon_ids[$reference])) {
+        $this->appendImageTarget($targets, 'dungeon', $reference, $role === 'location' ? 'district' : $role);
+      }
+    }
+    return $references !== [];
+  }
+
+  /**
+   * @return array<string, array{type: string, id: string, role: string}>
+   */
+  private function taskImageTargets(array $task, array $process_flow, array $room_bindings, array $institution_entries_by_id, array $dungeon_ids, string $primary_district_id): array {
+    $targets = [];
+    $scene_targets = $this->sceneImageTargets(
+      [(string) ($task['scene_id'] ?? '')],
+      (string) ($task['chapter_id'] ?? ''),
+      $process_flow,
+      $room_bindings,
+      $primary_district_id,
+    );
+    foreach ($scene_targets as $target) {
+      $this->appendImageTarget($targets, $target['type'], $target['id'], $target['role']);
+    }
+    $this->appendPlacementImageTargets($targets, $task, $room_bindings, $dungeon_ids, 'target_location');
+    foreach ($this->taskCanonicalTargets($task, $process_flow) as $target) {
+      $this->appendImageTarget($targets, $target['family'], $target['id'], 'target');
+    }
+    foreach ($this->taskInstitutionReferences($task, $process_flow) as $institution_id) {
+      $this->appendInstitutionSeatImageTarget($targets, $institution_id, $institution_entries_by_id, $room_bindings, $dungeon_ids);
+    }
+    return $targets;
+  }
+
+  /**
+   * @return array<string, array{type: string, id: string, role: string}>
+   */
+  private function objectiveImageTargets(array $objective, array $process_flow, array $tasks_by_id, array $room_bindings, array $institution_entries_by_id, array $dungeon_ids, string $primary_district_id): array {
+    $targets = [];
+    foreach ($this->objectiveCanonicalTargets($objective) as $target) {
+      $this->appendImageTarget($targets, $target['family'], $target['id'], 'target');
+    }
+    $has_explicit_location = $this->appendPlacementImageTargets($targets, $objective, $room_bindings, $dungeon_ids, 'location');
+    $scene_ids = [];
+    $objective_scene_id = trim((string) ($objective['scene_id'] ?? ''));
+    if ($objective_scene_id !== '') {
+      $scene_ids[] = $objective_scene_id;
+    }
+    if ($scene_ids !== []) {
+      foreach ($this->sceneImageTargets($scene_ids, (string) ($objective['chapter_id'] ?? ''), $process_flow, $room_bindings, $primary_district_id) as $target) {
+        $this->appendImageTarget($targets, $target['type'], $target['id'], $target['role']);
+      }
+    }
+    foreach ($this->objectiveInstitutionReferences($objective, $institution_entries_by_id) as $institution_id) {
+      $this->appendInstitutionSeatImageTarget($targets, $institution_id, $institution_entries_by_id, $room_bindings, $dungeon_ids);
+    }
+    if (!$has_explicit_location && $scene_ids === [] && $targets !== []) {
+      $owner_task_id = trim((string) ($objective['task_id'] ?? ''));
+      $owner_task = $owner_task_id !== '' && is_array($tasks_by_id[$owner_task_id] ?? NULL)
+        ? $tasks_by_id[$owner_task_id]
+        : NULL;
+      if ($owner_task !== NULL) {
+        foreach ($this->sceneImageTargets(
+          [(string) ($owner_task['scene_id'] ?? '')],
+          (string) ($owner_task['chapter_id'] ?? ''),
+          $process_flow,
+          $room_bindings,
+          $primary_district_id,
+        ) as $target) {
+          $this->appendImageTarget($targets, $target['type'], $target['id'], $target['role']);
+        }
+      }
+    }
+    return $targets;
+  }
+
+  /**
+   * @param array<string, bool> $ids
+   */
+  private function appendReputationInstitutionReferences(array $rows, array &$ids): void {
+    foreach ($rows as $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      foreach (['institution_id', 'institution', 'institution_ref', 'target_institution', 'target_institution_id'] as $key) {
+        $value = is_string($row[$key] ?? NULL) ? trim($row[$key]) : '';
+        if ($value !== '') {
+          $ids[$value] = TRUE;
+        }
+      }
+    }
+  }
+
+  /**
+   * @param array<string, bool> $ids
+   */
+  private function collectInstitutionReferencesFromSource(array $source, array &$ids): void {
+    foreach (['rewards', 'prerequisites'] as $section) {
+      $block = is_array($source[$section] ?? NULL) ? $source[$section] : [];
+      if (is_array($block['reputation'] ?? NULL)) {
+        $this->appendReputationInstitutionReferences($block['reputation'], $ids);
+      }
+    }
+    $story_impact = is_array($source['story_impact'] ?? NULL) ? $source['story_impact'] : [];
+    foreach (['world_state_changes', 'faction_standing_changes', 'reputation_changes'] as $key) {
+      $rows = is_array($story_impact[$key] ?? NULL) ? $story_impact[$key] : [];
+      foreach ($rows as $row) {
+        if (!is_array($row)) {
+          continue;
+        }
+        $this->appendReputationInstitutionReferences([$row], $ids);
+        if (strtolower(trim((string) ($row['target_type'] ?? ''))) === 'institution' && is_string($row['target_id'] ?? NULL)) {
+          $target_id = trim($row['target_id']);
+          if ($target_id !== '') {
+            $ids[$target_id] = TRUE;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * @return list<string>
+   */
+  private function taskInstitutionReferences(array $task, array $process_flow): array {
+    $ids = [];
+    $sources = [];
+    if (is_array($process_flow['quest_defaults'] ?? NULL)) {
+      $sources[] = $process_flow['quest_defaults'];
+    }
+    if (is_array($task['quest_metadata'] ?? NULL)) {
+      $sources[] = $task['quest_metadata'];
+    }
+    foreach (is_array($task['approaches'] ?? NULL) ? $task['approaches'] : [] as $approach) {
+      if (is_array($approach)) {
+        $sources[] = $approach;
+      }
+    }
+    foreach ($sources as $source) {
+      $this->collectInstitutionReferencesFromSource($source, $ids);
+    }
+    return array_keys($ids);
+  }
+
+  /**
+   * @return list<string>
+   */
+  private function objectiveInstitutionReferences(array $objective, array $institution_entries_by_id): array {
+    $ids = [];
+    $typed = trim((string) ($objective['target_institution_id'] ?? ''));
+    if ($typed !== '') {
+      $ids[$typed] = TRUE;
+    }
+    foreach (['target', 'target_id'] as $key) {
+      $value = is_string($objective[$key] ?? NULL) ? trim($objective[$key]) : '';
+      if ($value !== '' && isset($institution_entries_by_id[$value])) {
+        $ids[$value] = TRUE;
+      }
+    }
+    return array_keys($ids);
+  }
+
+  /**
+   * @param array<string, array{type: string, id: string, role: string}> $targets
+   */
+  private function appendInstitutionSeatImageTarget(array &$targets, string $institution_id, array $institution_entries_by_id, array $room_bindings, array $dungeon_ids): void {
+    $entry = $institution_entries_by_id[$institution_id] ?? NULL;
+    if (!is_array($entry)) {
+      return;
+    }
+    $seat_id = trim((string) ($entry['seat_id'] ?? ''));
+    if ($seat_id === '') {
+      return;
+    }
+    foreach ($room_bindings as $binding) {
+      if (!is_array($binding) || trim((string) ($binding['room_id'] ?? '')) !== $seat_id) {
+        continue;
+      }
+      $this->appendImageTarget($targets, 'room', $seat_id, 'institution_seat');
+      $dungeon_id = trim((string) ($binding['binding_dungeon_id'] ?? ''));
+      if ($dungeon_id !== '') {
+        $this->appendImageTarget($targets, 'dungeon', $dungeon_id, 'district');
+      }
+      return;
+    }
+    if (isset($dungeon_ids[$seat_id])) {
+      $this->appendImageTarget($targets, 'dungeon', $seat_id, 'institution_seat');
+    }
+  }
+
+  /**
    * Child-object validation and completion used as the Storyline ceiling.
    *
    * @return array<string, mixed>
@@ -4800,6 +5140,16 @@ class StorylineAuthoringDraftService {
     $institution_statuses = [];
     $dungeons = [];
     $primary_district_id = self::primaryDistrictId($payload);
+    $dungeon_ids = [];
+    foreach (array_filter((array) ($objects['dungeons']['generation_specs'] ?? []), 'is_array') as $dungeon_spec) {
+      $dungeon_id = trim((string) ($dungeon_spec['dungeon_id'] ?? ''));
+      if ($dungeon_id !== '') {
+        $dungeon_ids[$dungeon_id] = TRUE;
+      }
+    }
+    if ($primary_district_id !== '') {
+      $dungeon_ids[$primary_district_id] = TRUE;
+    }
     foreach (array_filter((array) ($objects['dungeons']['generation_specs'] ?? []), 'is_array') as $spec) {
       if (!empty($spec['optional'])) {
         continue;
@@ -4997,6 +5347,19 @@ class StorylineAuthoringDraftService {
             'prompt' => $prompt,
             'blocks_publish' => FALSE,
           ];
+        }
+        $image_check = ImageCheckProjection::evaluateTarget(
+          'actor',
+          $actor_id,
+          'actor',
+          $actor_id,
+          $this->imageValidation,
+          ['na_detail' => 'Actor has no resolvable portrait target.'],
+        );
+        if ($image_check !== NULL) {
+          $status['validation_checks'][] = $image_check;
+          $image_percent = EditorDraftStatusProjection::checkPercent([$image_check]);
+          $status['completion_percent'] = (int) round((int) $status['completion_percent'] * $image_percent / 100);
         }
       }
       $actors[] = $status;
@@ -5319,6 +5682,17 @@ class StorylineAuthoringDraftService {
               'message' => (string) ($canonical_check['detail'] ?? 'Institution canonical identity is invalid.'),
             ];
           }
+          $image_check = ImageCheckProjection::evaluateTarget(
+            'institution',
+            $institution_id,
+            'institution',
+            $institution_id,
+            $this->imageValidation,
+            ['na_detail' => 'Institution has no resolvable emblem target.'],
+          );
+          if ($image_check !== NULL) {
+            $institution_validation[] = $image_check;
+          }
           $percent = EditorDraftStatusProjection::checkPercent($institution_validation);
           $complete = $percent === 100;
           $groups[$type][count($groups[$type]) - 1] = $percent;
@@ -5457,11 +5831,13 @@ class StorylineAuthoringDraftService {
     $task_playability = is_array($structure['task_playability'] ?? NULL) ? $structure['task_playability'] : [];
     $structure_findings = is_array($structure['findings'] ?? NULL) ? $structure['findings'] : [];
     $task_index_by_id = [];
+    $tasks_by_id = [];
     $approach_owner_index = [];
     foreach ($tasks as $idx => $task) {
       $task_id = trim((string) ($task['task_id'] ?? ''));
       if ($task_id !== '' && !isset($task_index_by_id[$task_id])) {
         $task_index_by_id[$task_id] = $idx;
+        $tasks_by_id[$task_id] = $task;
       }
       foreach (is_array($task['approaches'] ?? NULL) ? $task['approaches'] : [] as $approach) {
         if (!is_array($approach)) {
@@ -5541,6 +5917,15 @@ class StorylineAuthoringDraftService {
           'storyline_objective_target',
         );
       }
+      $image_check = ImageCheckProjection::evaluate(
+        'objective',
+        $objective_id,
+        $this->objectiveImageTargets($objective, $process_flow, $tasks_by_id, $room_bindings, $institution_entries_by_id, $dungeon_ids, $primary_district_id),
+        $this->imageValidation,
+      );
+      if ($image_check !== NULL) {
+        $checks[] = $image_check;
+      }
       $percent = EditorDraftStatusProjection::checkPercent($checks);
       $failed = $this->firstFailedCanonicalCheck($checks);
       $status = [
@@ -5600,6 +5985,15 @@ class StorylineAuthoringDraftService {
           $target['id'],
           'storyline_task_target',
         );
+      }
+      $image_check = ImageCheckProjection::evaluate(
+        'task',
+        $task_id,
+        $this->taskImageTargets($task, $process_flow, $room_bindings, $institution_entries_by_id, $dungeon_ids, $primary_district_id),
+        $this->imageValidation,
+      );
+      if ($image_check !== NULL) {
+        $checks[] = $image_check;
       }
       $canonical_percent = EditorDraftStatusProjection::checkPercent($checks);
       $percent = (int) round($base_percent * $canonical_percent / 100);
@@ -5672,7 +6066,7 @@ class StorylineAuthoringDraftService {
     }
   }
 
-  private function roomHierarchyStatus(string $room_id): array {
+  protected function roomHierarchyStatus(string $room_id): array {
     $room_editor = new RoomEditorService(
       $this->database,
       $this->currentUser,
