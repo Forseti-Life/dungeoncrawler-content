@@ -2699,6 +2699,60 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Dependency graphs whose nodes, edges, or findings touch one subject.
+   *
+   * Permission-free for the editor status projections.
+   *
+   * @return array<int, array{draft_id: string, graph: array}>
+   *   Current storyline dependency graphs that reference the subject.
+   */
+  public function dependencyGraphsForSubject(string $kind, string $id): array {
+    if (!in_array($kind, ['actor', 'institution', 'room', 'district'], TRUE) || trim($id) === '') {
+      throw new \InvalidArgumentException('dependency_graph_subject_invalid:' . $kind . ':' . $id);
+    }
+    $resolver = new StorylineDependencyResolver(new StorylinePublicationStorage($this->database));
+    $graphs = [];
+    foreach ($this->currentStorylineVersions(TRUE) as ['row' => $row, 'payload' => $payload]) {
+      $graph = $resolver->dependencyGraph($payload);
+      if (!$this->graphReferencesSubject($graph, $kind, $id)) {
+        continue;
+      }
+      $graphs[] = [
+        'draft_id' => (string) $row['draft_id'],
+        'graph' => $graph,
+      ];
+    }
+    return $graphs;
+  }
+
+  /**
+   * Whether any graph node, edge, or finding names one exact subject.
+   */
+  private function graphReferencesSubject(array $graph, string $kind, string $id): bool {
+    $matches = static fn(mixed $type, mixed $object_id): bool => $type === $kind && $object_id === $id;
+    foreach ((array) ($graph['nodes'] ?? []) as $node) {
+      if (is_array($node) && $matches($node['type'] ?? NULL, $node['id'] ?? NULL)) {
+        return TRUE;
+      }
+    }
+    foreach ((array) ($graph['edges'] ?? []) as $edge) {
+      if (is_array($edge)
+        && ($matches($edge['from_type'] ?? NULL, $edge['from_id'] ?? NULL)
+          || $matches($edge['to_type'] ?? NULL, $edge['to_id'] ?? NULL))) {
+        return TRUE;
+      }
+    }
+    foreach ((array) ($graph['findings'] ?? []) as $finding) {
+      if (is_array($finding)
+        && ($matches($finding['object_type'] ?? NULL, $finding['object_id'] ?? NULL)
+          || $matches($finding['target_type'] ?? NULL, $finding['target_id'] ?? NULL))) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
    * What each storyline needs from one dungeon or room.
    *
    * Read by the Dungeon and Room editors so a site is built from the story
