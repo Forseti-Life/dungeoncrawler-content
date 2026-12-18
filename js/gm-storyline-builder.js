@@ -3572,7 +3572,21 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
 
         async function loadSiteProgress(dungeonId, refresh) {
           const existing = linkedDungeonStatuses.get(dungeonId);
+          const now = Date.now();
+          if (existing && existing.state === 'error'
+            && Number(existing.nextRetryAt || 0) > now) {
+            return;
+          }
           if (existing && (!refresh || existing.state === 'loading')) {
+            return;
+          }
+          if (navigator.onLine === false) {
+            linkedDungeonStatuses.set(dungeonId, {
+              state: 'error',
+              error: 'offline_waiting_on_network',
+              nextRetryAt: Date.now() + SITE_PROGRESS_TRANSPORT_RETRY_MS,
+            });
+            renderSiteProgress();
             return;
           }
           const result = { state: 'loading' };
@@ -3600,6 +3614,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           } catch (error) {
             result.error = error.message;
             result.state = 'error';
+            result.nextRetryAt = Date.now()
+              + (isTransportFailure(error) ? SITE_PROGRESS_TRANSPORT_RETRY_MS : SITE_PROGRESS_RETRY_MS);
           }
           renderSiteProgress();
         }
@@ -3613,9 +3629,23 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           renderSiteProgress();
         }
 
+        const STATUS_REFRESH_RETRY_MS = 30000;
+        const STATUS_TRANSPORT_RETRY_MS = 120000;
+        const SITE_PROGRESS_RETRY_MS = 30000;
+        const SITE_PROGRESS_TRANSPORT_RETRY_MS = 120000;
         let refreshingDraftStatus = false;
         let lastDraftStatusRefreshAt = 0;
+        let nextDraftStatusRetryAt = 0;
         let statusRefreshFailed = false;
+
+        function isTransportFailure(error) {
+          const message = String(error?.message || '').toLowerCase();
+          return message.includes('failed to fetch')
+            || message.includes('networkerror')
+            || message.includes('err_address_unreachable')
+            || message.includes('load failed')
+            || message.includes('network error');
+        }
 
         function statusValidationSummary(status) {
           const stages = Array.isArray(status?.validation_stages) ? status.validation_stages : [];
@@ -3660,7 +3690,13 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           if (refreshingDraftStatus || !draftId || viewedRevision !== null || draftDirty || assistantBusy || storylineLoading) {
             return;
           }
-          if (Date.now() - lastDraftStatusRefreshAt < 10000) {
+          const now = Date.now();
+          if (now - lastDraftStatusRefreshAt < 10000 || now < nextDraftStatusRetryAt) {
+            return;
+          }
+          if (navigator.onLine === false) {
+            nextDraftStatusRetryAt = Date.now() + STATUS_TRANSPORT_RETRY_MS;
+            setDraftStatus('Waiting on network/server connectivity before draft status can refresh.');
             return;
           }
           const loadUrl = resolveDraftUrl(draftsSettings.loadUrlTemplate, draftId);
@@ -3675,6 +3711,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             const response = await fetch(loadUrl, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(60000) });
             if (!response.ok) {
               if (draftId === requestedDraftId && viewedRevision === null && !draftDirty) {
+                nextDraftStatusRetryAt = Date.now() + STATUS_REFRESH_RETRY_MS;
                 renderStatusRefreshFailure(`Draft status refresh failed (HTTP ${response.status}). Reload the page to retrieve current findings.`);
               }
               return;
@@ -3692,9 +3729,15 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               statusRefreshFailed = false;
               renderValidationResult(statusValidationSummary(draft.current_state));
             }
+            nextDraftStatusRetryAt = 0;
           } catch (error) {
             if (draftId === requestedDraftId && viewedRevision === null && !draftDirty) {
+              nextDraftStatusRetryAt = Date.now()
+                + (isTransportFailure(error) ? STATUS_TRANSPORT_RETRY_MS : STATUS_REFRESH_RETRY_MS);
               renderStatusRefreshFailure(`Draft status refresh failed: ${error?.message || 'network error'}. Reload the page to retrieve current findings.`);
+              if (isTransportFailure(error)) {
+                setDraftStatus('Waiting on network/server connectivity before retrying draft status refresh.');
+              }
             }
           } finally {
             refreshingDraftStatus = false;
@@ -3791,6 +3834,30 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
               empty.textContent = 'No districts or sites linked to this storyline.';
               districtLinks.appendChild(empty);
             }
+            const addItem = document.createElement('li');
+            addItem.className = 'gm-storyline-wizard__district-link-add';
+            const addLink = document.createElement('a');
+            addLink.href = '#';
+            addLink.textContent = districtLinks.children.length
+              ? 'Add another district'
+              : 'Add a district';
+            addLink.addEventListener('click', (event) => {
+              event.preventDefault();
+              const row = addCollectionRow('dungeon_entries');
+              if (!row) {
+                return;
+              }
+              markDraftDirty();
+              refreshObjectEditorLinks();
+              setDraftStatus('Added a district. Unsaved changes.');
+              showRow(row);
+              const firstField = row.querySelector('[data-col-field="dungeon_id"]');
+              if (firstField instanceof HTMLElement) {
+                firstField.focus();
+              }
+            });
+            addItem.appendChild(addLink);
+            districtLinks.appendChild(addItem);
           }
           const sceneCount = (blueprint.process_flow?.scenes || []).length;
           if (sceneCount > 0 && draftId && draftsSettings.sceneReviewUrl) {
@@ -4704,13 +4771,29 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
         }
 
         function formatAssistantFinding(finding) {
+          const simplify = (raw) => {
+            const text = String(raw || '').trim();
+            if (!text) {
+              return '';
+            }
+            if (text.startsWith('[DCV_NAV_CONNECTOR_SOURCE_INVALID]')) {
+              return 'A progression connector points to an unknown source actor. Link it to an authored quest giver/contact.';
+            }
+            if (text.startsWith('[entity_type_contracts:item]')) {
+              return 'An item reference is not linked to the canonical item registry. Re-link it in Items Framework.';
+            }
+            return text
+              .replace(/^\[[A-Z0-9_:-]+\]\s*/u, '')
+              .replace(/progression_connectors\[\d+\]/gu, 'progression connector')
+              .replace(/asset_references\[\d+\]/gu, 'item reference');
+          };
           if (typeof finding === 'string') {
-            return finding;
+            return simplify(finding);
           }
           if (!finding || typeof finding !== 'object') {
             return '';
           }
-          return String(finding.message || finding.code || finding.path || '').trim();
+          return simplify(finding.message || finding.code || finding.path || '');
         }
 
         function isImageGenerationFinding(entry) {
@@ -4723,6 +4806,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
             || message.includes('generated image')
             || message.includes('visual coverage');
         }
+
         function collectValidationMessages(validation, severity) {
           return collectValidationSeverityEntries(validation, severity, formatAssistantFinding, isImageGenerationFinding)
             .map((entry) => entry.message);
@@ -7137,6 +7221,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117
           if (document.visibilityState === 'visible') {
             refreshStatusOnReturn();
           }
+        });
+        window.addEventListener('online', () => {
+          nextDraftStatusRetryAt = 0;
+          refreshStatusOnReturn();
         });
         window.addEventListener('beforeunload', (event) => {
           if (!draftDirty) {

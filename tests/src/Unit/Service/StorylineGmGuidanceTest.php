@@ -349,6 +349,27 @@ class StorylineGmGuidanceTest extends UnitTestCase {
   }
 
   /**
+   * Paused checkpoints are not auto-advanced by a generic "continue".
+   */
+  public function testPausedWorkRequiresExplicitResumeBeforeAdvance(): void {
+    $logger = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $parser = new EditorGmIntentParser(NULL, $logger);
+    $this->expectException(\RuntimeException::class);
+    $this->expectExceptionMessage('editor_gm_intent_parser_unavailable');
+    $parser->parse('continue', [
+      'draft' => ['revision' => 9],
+      'validation_summary' => ['error_count' => 1, 'warning_count' => 0],
+      'authoring_workflow' => ['bounded_work' => ['active_work' => [
+        'job_id' => 'verified-job',
+        'expected_revision' => 9,
+        'step' => 2,
+        'status' => 'paused',
+      ]]],
+    ], new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL), 'Storyline Builder');
+  }
+
+  /**
    * An intent carries no next step: the next step follows the work.
    */
   public function testIntentContractHasNoNextStep(): void {
@@ -689,7 +710,7 @@ class StorylineGmGuidanceTest extends UnitTestCase {
   }
 
   /**
-   * An actor without a character sheet is fixed by the sheet build.
+   * An actor without a character sheet is a deferable warning.
    */
   public function testActorWithoutSheetNamesTheSheetBuild(): void {
     $payload = ['objects' => ['actors' => ['generation_specs' => [
@@ -699,16 +720,16 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $this->assertSame(['actor_sheet_missing'], array_column($findings, 'code'));
 
     $step = (new AgentHarnessManagementService())->storylineNextStepFromSavedState([
-      'current_state' => ['error_count' => 1, 'warning_count' => 0],
-      'validation_summary' => ['error_count' => 1, 'warning_count' => 0, 'stages' => [[
+      'current_state' => ['error_count' => 0, 'warning_count' => 1],
+      'validation_summary' => ['error_count' => 0, 'warning_count' => 1, 'stages' => [[
         'stage' => 'actor_character_sheets',
         'route' => 'actor_sheet_build',
-        'errors' => array_column($findings, 'message'),
+        'warnings' => array_column($findings, 'message'),
         'findings' => array_map(static fn(array $finding): array => $finding + ['route' => 'actor_sheet_build'], $findings),
       ]]],
     ])[0];
-    $this->assertStringContainsString("Actor 'Pikk Nettlefoot' has no character sheet linked to this storyline.", $step);
-    $this->assertStringContainsString('ask the GM to build the character sheets for the roster', $step);
+    $this->assertStringContainsString("Actor 'Pikk Nettlefoot' has no character sheet linked to this storyline", $step);
+    $this->assertStringContainsString('accept it under Review warnings', $step);
   }
 
   /**
@@ -722,7 +743,7 @@ class StorylineGmGuidanceTest extends UnitTestCase {
         'route' => 'actor_sheet_build',
         'findings' => [
           ['severity' => 'error', 'code' => 'actor_duplicates_library_actor', 'route' => 'draft_operation', 'message' => "Actor 'Celia' already exists in the library as 'tal-mission-handler'."],
-          ['severity' => 'error', 'code' => 'actor_sheet_missing', 'route' => 'actor_sheet_build', 'message' => "Actor 'Celia' has no character sheet."],
+          ['severity' => 'warning', 'code' => 'actor_sheet_missing', 'route' => 'actor_sheet_build', 'message' => "Actor 'Celia' has no character sheet."],
         ],
       ]]],
     ])[0];
@@ -797,6 +818,52 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $this->assertSame(
       'Validation finding: A site is not published. This needs a change in the District Editor, not a Storyline draft edit. Options: ask the GM to open the referenced site in the District Editor and address its validation, or continue story changes.',
       $management->storylineNextStepFromSavedState($snapshot)[0],
+    );
+  }
+
+  /**
+   * Paused work does not hide the next concrete validation finding.
+   */
+  public function testPausedWorkDoesNotOverrideValidationGuidance(): void {
+    $management = new AgentHarnessManagementService();
+    $step = $management->storylineNextStepFromSavedState([
+      'authoring_workflow' => ['bounded_work' => ['active_work' => ['status' => 'paused']]],
+      'current_state' => ['error_count' => 1],
+      'validation_summary' => ['error_count' => 1, 'stages' => [[
+        'stage' => 'objective_control_chain',
+        'route' => 'draft_operation',
+        'errors' => ['raw one'],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'objective_unlinked',
+          'route' => 'draft_operation',
+          'objective_id' => 'objective-light-the-beacon',
+          'message' => 'raw one',
+        ]],
+      ]]],
+    ])[0];
+    $this->assertSame('The GM is auto-fixing quest objective linkage and revalidating now.', $step);
+    $this->assertStringNotContainsString('Resume the saved authoring work', $step);
+  }
+
+  /**
+   * Auto-remediable objective linkage errors are hidden from user worklists.
+   */
+  public function testObjectiveLinkageErrorsAreAutoRemediationNextStep(): void {
+    $step = StorylineAuthoringDraftService::recommendNextAuthoringAction([
+      'error_count' => 1,
+      'validation_stages' => [[
+        'stage' => 'objective_control_chain',
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'objective_orphan_task',
+          'message' => 'Objective "Pick up the first rock." is not referenced by any approach of quest "Pick up the first rock.".',
+        ]],
+      ]],
+    ]);
+    $this->assertSame(
+      ['The GM is auto-fixing quest objective linkage and revalidating now.'],
+      $step,
     );
   }
 
@@ -898,6 +965,24 @@ class StorylineGmGuidanceTest extends UnitTestCase {
       'error_count' => 28,
       'warning_count' => 10,
     ]));
+    $this->assertSame([
+      'Validation finding: The objective "pick up all seven rocks" is not attached to any task. Options: ask the GM to fix this finding now, skip to the next finding, or switch focus to warnings.',
+    ], StorylineAuthoringDraftService::recommendNextAuthoringAction([
+      'error_count' => 1,
+      'findings' => [[
+        'severity' => 'error',
+        'message' => 'The objective "pick up all seven rocks" is not attached to any task.',
+      ]],
+    ]));
+    $this->assertSame([
+      'Validation warning: A cast member has no affiliation. Options: ask the GM to fix this warning, accept it under Review warnings, or continue story changes.',
+    ], StorylineAuthoringDraftService::recommendNextAuthoringAction([
+      'warning_count' => 1,
+      'findings' => [[
+        'severity' => 'warning',
+        'message' => 'A cast member has no affiliation.',
+      ]],
+    ]));
   }
 
   public function testQuestionWorkflowUsesExistingMinimumContentList(): void {
@@ -923,11 +1008,93 @@ class StorylineGmGuidanceTest extends UnitTestCase {
       'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
     ];
     $registry = new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL);
-    foreach (['generate', 'start', 'continue', 'next question'] as $utterance) {
+    foreach (['generate', 'start', 'continue', 'next question', 'next validation item'] as $utterance) {
       $intent = $parser->parse($utterance, $snapshot, $registry, 'Storyline Builder');
       $this->assertSame('direct_response', $intent['type']);
       $this->assertSame('status', $intent['focus']);
     }
+  }
+
+  public function testWorkThroughErrorsPhraseRoutesToValidationReview(): void {
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $intent = $parser->parse(
+      "Let's work through the errors",
+      [
+        'validation_summary' => ['error_count' => 3, 'warning_count' => 2],
+        'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
+      ],
+      new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL),
+      'Storyline Builder',
+    );
+    $this->assertSame('direct_response', $intent['type']);
+    $this->assertSame('validation_review', $intent['focus']);
+  }
+
+  public function testFixDraftErrorsAndWarningsRoutesToRemediationPlan(): void {
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $tool = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface::class);
+    $tool->method('definition')->willReturn(new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition(
+      'plan_storyline_remediation',
+      'planning',
+      'Plan remediation.',
+      FALSE,
+      'test',
+      [\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Expected revision.')],
+    ));
+    $intent = $parser->parse(
+      "Lets get this draft errors and warnings fixed.",
+      [
+        'draft' => ['revision' => 42],
+        'validation_summary' => ['error_count' => 3, 'warning_count' => 2],
+        'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
+      ],
+      new EditorGmToolRegistry([$tool], [], NULL),
+      'Storyline Builder',
+    );
+    $this->assertSame('tool_call', $intent['type']);
+    $this->assertSame('plan_storyline_remediation', $intent['tool_name']);
+    $this->assertSame(['expected_revision' => 42], $intent['arguments']);
+    $this->assertTrue($intent['authorizes_changes']);
+  }
+
+  public function testFocusOnFixingDraftRoutesToBoundedDraftWork(): void {
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $tool = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface::class);
+    $tool->method('definition')->willReturn(new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition(
+      'plan_storyline_work',
+      'planning',
+      'Plan bounded storyline work.',
+      FALSE,
+      'test',
+      [
+        \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Expected revision.'),
+        \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition::argument('steps', 'array', TRUE, 'Work steps.'),
+      ],
+    ));
+    $intent = $parser->parse(
+      'just focus on fixing the draft',
+      [
+        'draft' => ['revision' => 11],
+        'validation_summary' => [
+          'error_count' => 1,
+          'warning_count' => 0,
+          'stages' => [[
+            'findings' => [[
+              'severity' => 'error',
+              'code' => 'objective_orphan_task',
+            ]],
+          ]],
+        ],
+        'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
+      ],
+      new EditorGmToolRegistry([$tool], [], NULL),
+      'Storyline Builder',
+    );
+    $this->assertSame('tool_call', $intent['type']);
+    $this->assertSame('plan_storyline_work', $intent['tool_name']);
+    $this->assertSame(11, $intent['arguments']['expected_revision']);
+    $this->assertCount(3, $intent['arguments']['steps']);
+    $this->assertTrue($intent['authorizes_changes']);
   }
 
   public function testDistrictQuestionRoutesToWorldEditorSelection(): void {

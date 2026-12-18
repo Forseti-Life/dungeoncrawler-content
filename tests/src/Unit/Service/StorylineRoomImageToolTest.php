@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
+use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext;
@@ -11,6 +12,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RevalidateStor
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\ImageGenerationIntegrationService;
 use Drupal\dungeoncrawler_content\Service\ObjectImageService;
+use Drupal\dungeoncrawler_content\Service\ObjectImageTargetResolver;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\Tests\UnitTestCase;
 
@@ -84,7 +86,7 @@ class StorylineRoomImageToolTest extends UnitTestCase {
       'status' => 'editing',
       'payload' => ['objects' => ['rooms' => ['generation_specs' => [['room_id' => 'lantern-room']]]]],
     ]);
-    $drafts->expects($generate ? $this->once() : $this->never())->method('summarizeDraftStatus')
+    $drafts->expects($generate ? $this->once() : $this->never())->method('persistedDraftStatus')
       ->willReturn(['completion_percent' => 100]);
     $provider = $this->createMock(ImageGenerationIntegrationService::class);
     $provider->expects($generate ? $this->once() : $this->never())->method('generateImage')->willReturn([
@@ -99,7 +101,8 @@ class StorylineRoomImageToolTest extends UnitTestCase {
       ->with($this->anything(), $this->callback(static fn(array $link): bool =>
         $link['object_id'] === 'lantern-room' && $link['slot'] === 'room_view' && $link['is_primary'] === 1
       ))->willReturn(['stored' => TRUE]);
-    $images = new ObjectImageService($provider, $repository, $definitions);
+    $targets = new ObjectImageTargetResolver($this->createMock(Connection::class));
+    $images = new ObjectImageService($provider, $repository, $definitions, targets: $targets);
     return [
       new GenerateStorylineRoomImageTool($images, $account),
       new StorylineBuilderGmToolContext('draft-1', 'editing', $drafts, $definitions),

@@ -45,7 +45,12 @@ final class ObjectImageController extends ControllerBase {
     }
     try {
       if ($request->isMethod('GET')) {
-        $versions = $this->images->versions($kind, $object_id);
+        try {
+          $versions = $this->images->versions($kind, $object_id);
+        }
+        catch (\OutOfBoundsException) {
+          $versions = [];
+        }
         return new JsonResponse(['data' => [
           'kind' => $kind,
           'object_id' => $object_id,

@@ -1004,11 +1004,37 @@ class QuestStructureValidatorService {
     }
 
     // Objective ownership (orphans).
+    $friendly_id = static function (string $value): string {
+      $value = preg_replace('/^draft-[0-9a-f-]+-/i', '', $value) ?? $value;
+      $value = preg_replace('/^storyline-/', '', $value) ?? $value;
+      $value = str_replace(['-', '_'], ' ', $value);
+      $value = trim((string) preg_replace('/\s+/', ' ', $value));
+      return $value !== '' ? $value : 'unnamed';
+    };
+    $objective_label = static function (array $objective, string $objective_id) use ($friendly_id): string {
+      $description = trim((string) ($objective['description'] ?? ''));
+      return $description !== '' ? $description : $friendly_id($objective_id);
+    };
+    $task_label = static function (array $task, string $task_id) use ($friendly_id): string {
+      $goal = trim((string) ($task['goal_text'] ?? ''));
+      if ($goal === '' && is_array($task['goal'] ?? NULL)) {
+        $goal = trim((string) (($task['goal']['text'] ?? $task['goal']['goal_text'] ?? '')));
+      }
+      return $goal !== '' ? $goal : $friendly_id($task_id);
+    };
     foreach ($objective_rows as $idx => $objective) {
       $objective_id = trim((string) ($objective['objective_id'] ?? ''));
       $owner = trim((string) ($objective['task_id'] ?? ''));
       if ($owner === '' || !isset($taskById[$owner])) {
-        $this->add($findings, $this->finding('objective_orphan_task', 'error', "process_flow.{$objectives_key}[$idx].task_id", "Objective '$objective_id' is not owned by a known task.", 'objective', $objective_id));
+        $label = $objective_label(is_array($objective) ? $objective : [], $objective_id);
+        $this->add($findings, $this->finding(
+          'objective_orphan_task',
+          'error',
+          "process_flow.{$objectives_key}[$idx].task_id",
+          sprintf('Objective "%s" is not linked to any known quest.', $label),
+          'objective',
+          $objective_id
+        ));
         continue;
       }
       $task = $taskById[$owner];
@@ -1030,7 +1056,16 @@ class QuestStructureValidatorService {
           }
         }
         if (!$referenced) {
-          $this->add($findings, $this->finding('objective_orphan_task', 'error', "process_flow.{$objectives_key}[$idx].objective_id", "Objective '$objective_id' is not referenced by any approach of task '$owner'.", 'objective', $objective_id));
+          $label = $objective_label(is_array($objective) ? $objective : [], $objective_id);
+          $quest_label = $task_label($task, $owner);
+          $this->add($findings, $this->finding(
+            'objective_orphan_task',
+            'error',
+            "process_flow.{$objectives_key}[$idx].objective_id",
+            sprintf('Objective "%s" is not referenced by any approach of quest "%s".', $label, $quest_label),
+            'objective',
+            $objective_id
+          ));
         }
       }
     }

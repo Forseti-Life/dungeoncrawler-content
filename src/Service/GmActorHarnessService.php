@@ -152,6 +152,9 @@ class GmActorHarnessService implements AgentHarnessInterface {
    */
   public function replayRoomChat(array $payload, int $iterations = 1): array {
     $iterations = max(1, $iterations);
+    if ($iterations > AgentHarnessManagementService::MAX_PROCESSED_LOOP_COUNT) {
+      throw new \InvalidArgumentException('gm_actor_replay_iteration_limit_exceeded');
+    }
     $required = ['campaign_id', 'room_id', 'actor_id', 'character_id', 'message'];
     foreach ($required as $key) {
       if (!array_key_exists($key, $payload)) {

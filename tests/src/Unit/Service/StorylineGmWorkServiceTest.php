@@ -142,13 +142,9 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
       return $this->intent($state->draft['revision']);
     });
     $args = $service->plan('draft-original', 3, $this->steps())['proposed_execution']['arguments'];
-    try {
-      $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
-      $this->fail('Invalid native schema must stop this request.');
-    }
-    catch (StorylineDraftValidationException $exception) {
-      $this->assertSame('storyline_draft_schema_invalid', $exception->getMessage());
-    }
+    $paused_result = $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+    $this->assertSame('paused', $paused_result['work_progress']['status']);
+    $this->assertSame('storyline_draft_schema_invalid', $paused_result['work_progress']['failure']['error']);
     $this->assertSame(0, $state->applied);
     $this->assertNull($store->get($args['job_id'])['pending_operations']);
     $paused = $service->activeWork('draft-original');
@@ -173,13 +169,9 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
     $args = $service->plan('draft-original', 3, $this->steps())['proposed_execution']['arguments'];
 
     for ($i = 0; $i < 3; $i++) {
-      try {
-        $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
-        $this->fail('Expected validation rejection before save.');
-      }
-      catch (StorylineDraftValidationException $exception) {
-        $this->assertSame('storyline_draft_schema_invalid', $exception->getMessage());
-      }
+      $result = $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+      $this->assertSame('paused', $result['work_progress']['status']);
+      $this->assertSame('storyline_draft_schema_invalid', $result['work_progress']['failure']['error']);
     }
     $paused = $service->activeWork('draft-original');
     $this->assertSame('paused', $paused['status']);
@@ -203,13 +195,9 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
     $drafts->method('planDraftOperations')->willThrowException(new \InvalidArgumentException('storyline_draft_operation_path_not_found'));
     $parser->method('parse')->willReturn($this->intentWithPath(3, '/storyline/player_hook'));
     $args = $service->plan('draft-original', 3, $this->steps())['proposed_execution']['arguments'];
-    try {
-      $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
-      $this->fail('A missing operation path must fail this unit.');
-    }
-    catch (\InvalidArgumentException $exception) {
-      $this->assertSame('storyline_draft_operation_path_not_found', $exception->getMessage());
-    }
+    $result = $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+    $this->assertSame('paused', $result['work_progress']['status']);
+    $this->assertSame('storyline_draft_operation_path_not_found', $result['work_progress']['failure']['error']);
     $paused = $service->activeWork('draft-original');
     $this->assertSame('paused', $paused['status']);
     $this->assertSame(['resume', 'skip', 'cancel'], $paused['allowed_actions']);
@@ -237,13 +225,9 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
       ],
     ]);
     $args = $service->plan('draft-original', 3, $this->steps())['proposed_execution']['arguments'];
-    try {
-      $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
-      $this->fail('Duplicate append keys must fail this unit.');
-    }
-    catch (\InvalidArgumentException $exception) {
-      $this->assertSame('storyline_draft_batch_key_invalid_or_duplicate:1', $exception->getMessage());
-    }
+    $result = $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+    $this->assertSame('paused', $result['work_progress']['status']);
+    $this->assertSame('storyline_draft_batch_key_invalid_or_duplicate:1', $result['work_progress']['failure']['error']);
     $paused = $service->activeWork('draft-original');
     $this->assertSame('paused', $paused['status']);
     $this->assertSame(['resume', 'skip', 'cancel'], $paused['allowed_actions']);
@@ -273,13 +257,9 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
       ],
     ]);
     $args = $service->plan('draft-original', 3, $this->steps())['proposed_execution']['arguments'];
-    try {
-      $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
-      $this->fail('Non-unique operation match must fail this unit.');
-    }
-    catch (\InvalidArgumentException $exception) {
-      $this->assertSame('storyline_draft_operation_match_count_invalid:0:2', $exception->getMessage());
-    }
+    $result = $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+    $this->assertSame('paused', $result['work_progress']['status']);
+    $this->assertSame('storyline_draft_operation_match_count_invalid:0:2', $result['work_progress']['failure']['error']);
     $paused = $service->activeWork('draft-original');
     $this->assertSame('paused', $paused['status']);
     $this->assertSame(['resume', 'skip', 'cancel'], $paused['allowed_actions']);
@@ -455,13 +435,10 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
       'scene_id' => 'village',
     ],
     ])['proposed_execution']['arguments'];
-    try {
-      $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
-      $this->fail('A scene-scoped unit must not rename the whole story.');
-    }
-    catch (\DomainException $exception) {
-      $this->assertSame('storyline_work_patch_outside_scene_scope:village', $exception->getMessage());
-    }
+    $result = $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+    $this->assertSame('paused', $result['work_progress']['status']);
+    $this->assertSame('storyline_work_patch_outside_scene_scope:village', $result['work_progress']['failure']['error']);
+    $this->assertSame('scene_scope_violation', $result['work_progress']['failure']['findings'][0]['code'] ?? '');
     $this->assertSame(0, $state->applied);
     $this->assertNull($store->get($args['job_id'])['pending_operations']);
   }
@@ -483,13 +460,10 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
       'instruction' => 'Add one branch choice.',
       'scene_id' => 'village',
     ]])['proposed_execution']['arguments'];
-    try {
-      $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
-      $this->fail('A scoped unit that changes nothing should be rejected.');
-    }
-    catch (\DomainException $exception) {
-      $this->assertSame('storyline_work_patch_scene_noop:village', $exception->getMessage());
-    }
+    $result = $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+    $this->assertSame('paused', $result['work_progress']['status']);
+    $this->assertSame('storyline_work_patch_scene_noop:village', $result['work_progress']['failure']['error']);
+    $this->assertSame('scene_scope_noop', $result['work_progress']['failure']['findings'][0]['code'] ?? '');
     $this->assertSame(0, $state->applied);
     $this->assertNull($store->get($args['job_id'])['pending_operations']);
   }
@@ -544,12 +518,8 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
     ]));
     $parser->method('parse')->willReturn($this->intent(3));
     $args = $service->plan('draft-original', 3, $this->steps())['proposed_execution']['arguments'];
-    try {
-      $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
-      $this->fail('Expected paused unit before skip.');
-    }
-    catch (StorylineDraftValidationException) {
-    }
+    $paused_result = $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+    $this->assertSame('paused', $paused_result['work_progress']['status']);
     $paused = $service->activeWork('draft-original');
     $this->assertSame(['resume', 'skip', 'cancel'], $paused['allowed_actions']);
     $skipped = $service->skip('draft-original', $args['job_id'], 3, 0);
@@ -585,6 +555,23 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
     }
     $result = $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
     $this->assertSame(1, $result['work_progress']['step']);
+  }
+
+  public function testProcessedLoopCutoffPausesSavedWork(): void {
+    [$service, , $parser, $store] = $this->fixture();
+    $parser->method('parse')->willReturn($this->intent(3));
+    $args = $service->plan('draft-original', 3, $this->steps())['proposed_execution']['arguments'];
+    $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+
+    $job = $store->get($args['job_id']);
+    $job['processed_loops'] = StorylineGmWorkService::MAX_PROCESSED_LOOPS;
+    $store->set($args['job_id'], $job);
+
+    $result = $service->advance('draft-original', $args['job_id'], 4, 1);
+    $this->assertSame('paused', $result['work_progress']['status']);
+    $this->assertSame('storyline_work_loop_cutoff', $result['work_progress']['failure']['error']);
+    $this->assertSame(StorylineGmWorkService::MAX_PROCESSED_LOOPS, $result['work_progress']['processed_loops']);
+    $this->assertSame(StorylineGmWorkService::MAX_PROCESSED_LOOPS, $result['work_progress']['max_processed_loops']);
   }
 
   /**

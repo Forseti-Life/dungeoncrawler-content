@@ -5,6 +5,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\Tests\UnitTestCase;
+use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessManagementService;
 use Drupal\dungeoncrawler_content\Service\ActorProcessFlowPlanner;
 use Drupal\dungeoncrawler_content\Service\PlayerAgentEncounterPolicy;
 use Drupal\dungeoncrawler_content\Service\PlayerAgentExplorationPolicy;
@@ -32,6 +33,30 @@ class PlayerAgentHarnessServiceTest extends UnitTestCase {
     $container = new ContainerBuilder();
     $container->set('logger.factory', $logger_factory);
     \Drupal::setContainer($container);
+  }
+
+  /**
+   * @covers ::runSteps
+   */
+  public function testRunStepsRejectsLoopCountsAboveCutoff(): void {
+    $adapter = $this->createMock(PlayerAgentRuntimeAdapterInterface::class);
+    $adapter->expects($this->never())->method('buildSnapshot');
+    $session_service = $this->createMock(SessionService::class);
+
+    $harness = new PlayerAgentHarnessService(
+      $adapter,
+      new PlayerAgentExplorationPolicy(),
+      new PlayerAgentEncounterPolicy(),
+      new PlayerAgentProgressTracker($session_service)
+    );
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('player_agent_step_limit_exceeded');
+    $harness->runSteps(
+      12,
+      ['actor_id' => 'pc-1', 'character_id' => 77],
+      AgentHarnessManagementService::MAX_PROCESSED_LOOP_COUNT + 1,
+    );
   }
 
   /**

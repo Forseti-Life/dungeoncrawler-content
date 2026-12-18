@@ -498,7 +498,7 @@ class QuestStructureValidatorServiceTest extends UnitTestCase {
     $result = $this->validator()->validateDraft($draft);
     $unknown = $this->findFinding($result, 'objective_orphan_task', 'process_flow.objectives[0].task_id');
     $this->assertNotNull($unknown);
-    $this->assertSame("Objective 'objective-rock' is not owned by a known task.", $unknown['message']);
+    $this->assertSame('Objective "Collect the rocks." is not linked to any known quest.', $unknown['message']);
 
     $unreferenced = $this->baseDraft();
     $unreferenced['payload']['process_flow']['objectives'][] = [
@@ -512,7 +512,7 @@ class QuestStructureValidatorServiceTest extends UnitTestCase {
     $unreferenced_result = $this->validator()->validateDraft($unreferenced);
     $extra = $this->findFinding($unreferenced_result, 'objective_orphan_task', 'process_flow.objectives[1].objective_id');
     $this->assertNotNull($extra);
-    $this->assertSame("Objective 'objective-extra' is not referenced by any approach of task 'task-rock'.", $extra['message']);
+    $this->assertSame('Objective "Extra rocks." is not referenced by any approach of quest "Collect all 7 rocks.".', $extra['message']);
   }
 
   public function testCompositeObjectives(): void {

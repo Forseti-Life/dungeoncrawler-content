@@ -6,6 +6,10 @@
 **Expansion targets:** Canonical object editor, future content authoring tools  
 **Compatibility policy:** **No backward compatibility layer** for editor embedding
 
+> **Cross-agent rollout note:** The full all-GM LangGraph rollout matrix lives
+> in `docs/dungeoncrawler/GM_AGENT_LANGGRAPH_ROLLOUT_PLAN.md`, which extends
+> this editor harness architecture to all GM harness agents and surfaces.
+
 ## Executive decision
 
 We should build a **separate editor-scoped GM harness** instead of extending

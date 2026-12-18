@@ -261,6 +261,9 @@ class PlayerAgentHarnessService implements AgentHarnessInterface {
    */
   public function runSteps(int $campaign_id, array $profile, int $steps = 1, array $run_state = [], bool $stop_on_failure = TRUE): array {
     $steps = max(1, $steps);
+    if ($steps > AgentHarnessManagementService::MAX_PROCESSED_LOOP_COUNT) {
+      throw new \InvalidArgumentException('player_agent_step_limit_exceeded');
+    }
     $run_state = $this->normalizeRunState($run_state);
     $results = [];
     $stop_reason = NULL;

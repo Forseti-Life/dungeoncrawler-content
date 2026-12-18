@@ -39,6 +39,11 @@ class StorylineChapterSceneProjectionTest extends UnitTestCase {
     ];
   }
 
+  private function questline(StorylineAuthoringDraftService $service, array $tasks, array $choices = [], array $objectives = []): array {
+    return (new \ReflectionMethod(StorylineAuthoringDraftService::class, 'buildQuestlineFromTaskRows'))
+      ->invoke($service, 'story-1', $tasks, $choices, $objectives);
+  }
+
   public function testExplicitChaptersProjectSceneOwnershipAndDerivedQuestIds(): void {
     $service = $this->service();
     $payload = $this->explicitPayload([
@@ -67,6 +72,80 @@ class StorylineChapterSceneProjectionTest extends UnitTestCase {
       ['story-quest-task-a', 'story-quest-task-b'],
       $chapters[0]['quest_ids']);
     $this->assertSame([], $chapters[1]['quest_ids']);
+  }
+
+  public function testApproachWithoutDestinationOnFinalTaskBecomesTerminalChoice(): void {
+    $service = $this->service();
+    $questline = $this->questline($service, [[
+      'task_id' => 'task-a',
+      'chapter_id' => 'chapter-one',
+      'scene_id' => 'scene-a',
+      'status' => 'available',
+      'goal' => ['goal_id' => 'g-a', 'text' => 'Collect rocks', 'completion' => 'any_approach'],
+      'approaches' => [[
+        'approach_id' => 'approach-a',
+        'label' => 'Collect rocks',
+        'visibility' => 'known',
+        'objective_ids' => ['objective-a'],
+      ]],
+    ]], [], [[
+      'objective_id' => 'objective-a',
+      'task_id' => 'task-a',
+      'type' => 'collect',
+      'item' => 'rock',
+      'required' => '7',
+    ]]);
+
+    $this->assertCount(1, $questline['quest_nodes']);
+    $choices = $questline['quest_nodes'][0]['choices'] ?? [];
+    $this->assertCount(1, $choices);
+    $this->assertTrue((bool) ($choices[0]['terminal'] ?? FALSE));
+    $this->assertSame('', (string) ($choices[0]['target_quest_id'] ?? ''));
+    $this->assertSame('', (string) ($choices[0]['target_scene_id'] ?? ''));
+  }
+
+  public function testLinkedBranchChoiceWithoutDestinationOnFinalTaskBecomesTerminal(): void {
+    $service = $this->service();
+    $questline = $this->questline($service, [[
+      'task_id' => 'task-a',
+      'chapter_id' => 'chapter-one',
+      'scene_id' => 'scene-a',
+      'status' => 'available',
+      'goal' => ['goal_id' => 'g-a', 'text' => 'Collect rocks', 'completion' => 'any_approach'],
+      'approaches' => [[
+        'approach_id' => 'approach-a',
+        'label' => 'Collect rocks',
+        'decision_choice_id' => 'choice-rocks',
+        'visibility' => 'known',
+        'objective_ids' => ['objective-a'],
+      ]],
+    ]], [[
+      'decision_id' => 'decision-rocks',
+      'choice_id' => 'choice-rocks',
+      'source_task_id' => 'task-a',
+      'approach_id' => 'approach-a',
+      'label' => 'Collect rocks',
+      'trigger' => [
+        'type' => 'objective_result',
+        'condition' => 'completed',
+        'interaction' => 'complete',
+        'source_id' => 'objective-a',
+      ],
+      'effects' => ['summary' => 'Collect rocks'],
+    ]], [[
+      'objective_id' => 'objective-a',
+      'task_id' => 'task-a',
+      'type' => 'collect',
+      'item' => 'rock',
+      'required' => '7',
+    ]]);
+
+    $this->assertCount(1, $questline['quest_nodes']);
+    $choices = $questline['quest_nodes'][0]['choices'] ?? [];
+    $this->assertCount(1, $choices);
+    $this->assertTrue((bool) ($choices[0]['terminal'] ?? FALSE));
+    $this->assertSame('', (string) ($choices[0]['target_quest_id'] ?? ''));
+    $this->assertSame('', (string) ($choices[0]['target_scene_id'] ?? ''));
   }
 
   public function testDefaultTriggersAndGateTextUseQualifiedTypes(): void {

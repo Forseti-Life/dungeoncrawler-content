@@ -238,12 +238,13 @@ class StorylineQuestModelMigrationTest extends UnitTestCase {
           'objective_ids' => ['obj-1'],
         ]],
       ]],
-      'objectives' => [[
+      'objective_completion_criteria' => [[
         'objective_id' => 'obj-1',
         'task_id' => 'available',
         'type' => 'collect',
         'description' => 'Collect the stones',
       ]],
+      'objectives' => [],
     ]);
     $this->expectException(StorylineQuestModelMigrationException::class);
     $this->expectExceptionMessage('quest_migration_goal_conflict');
@@ -283,6 +284,28 @@ class StorylineQuestModelMigrationTest extends UnitTestCase {
     $this->migrate($payload);
   }
 
+  public function testPlaceholderObjectiveReferenceResolvesToOwnedTaskObjective(): void {
+    $fixture = json_decode(
+      (string) file_get_contents(dirname(__DIR__, 3) . '/fixtures/quest_subsystem/rocks-shaped.json'),
+      TRUE,
+      512,
+      JSON_THROW_ON_ERROR
+    );
+    $payload = $fixture['payload'];
+    $payload['process_flow']['tasks'][0]['approaches'][0]['approach_id'] = 'approach-task-available-primary';
+    $payload['process_flow']['tasks'][0]['approaches'][0]['label'] = 'Collect all 7 rocks';
+    $payload['process_flow']['tasks'][0]['approaches'][0]['visibility'] = 'known';
+    $payload['process_flow']['tasks'][0]['approaches'][0]['outcome_label'] = 'Collect all 7 rocks';
+    $payload['process_flow']['tasks'][0]['approaches'][0]['objective_ids'] = ['rock1.objective_id'];
+    $migrated = $this->migrate($payload);
+    $objective_id = (string) ($migrated['process_flow']['objectives'][0]['objective_id'] ?? '');
+    $this->assertNotSame('', $objective_id);
+    $this->assertSame(
+      [$objective_id],
+      $migrated['process_flow']['tasks'][0]['approaches'][0]['objective_ids']
+    );
+    $this->assertSchemaValid($migrated);
+  }
 
   public function testMultipleApproachChoicesClaimTheirOwnObjectives(): void {
     $choice = static fn (string $id, string $label, array $objective_ids): array => [

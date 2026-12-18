@@ -267,9 +267,10 @@ async function main() {
       await districts.page.locator('[data-step-tab="5"]').click();
       const step = districts.page.locator('[data-step-panel="5"]');
       const links = step.locator('[data-storyline-district-links] a');
-      assert.equal(await links.count(), 3);
+      assert.equal(await links.count(), 4);
       assert.equal(await links.first().textContent(), 'Primary district: Lantern Watch');
       assert.equal(await links.first().getAttribute('href'), '/dungeon/lantern-watch?storyline_draft_id=fixture');
+      assert.equal(await links.nth(3).textContent(), 'Add another district');
       assert.equal(await step.locator('[data-district-map], [data-district-management]').count(), 0);
       assert.equal(await step.locator('[data-collection="dungeon_entries"]').isVisible(), true);
       assert.equal(await step.locator('[data-collection="room_entries"]').isVisible(), true);

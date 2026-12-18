@@ -9,6 +9,7 @@ use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Exception\StorylineDraftValidationException;
 use Drupal\dungeoncrawler_content\Exception\StorylineQuestModelMigrationException;
+use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessManagementService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineDraftOperationsTool;
 
 /**
@@ -23,6 +24,7 @@ class StorylineGmWorkService {
   public const MAX_STEP_FAILURES = 3;
   public const MAX_LABEL_LENGTH = 80;
   public const MAX_INSTRUCTION_LENGTH = 500;
+  public const MAX_PROCESSED_LOOPS = AgentHarnessManagementService::MAX_PROCESSED_LOOP_COUNT;
 
   public static function stepSchema(): array {
     return [
@@ -266,6 +268,7 @@ class StorylineGmWorkService {
           'last_outcome' => NULL,
           'total_cleared_errors' => 0,
           'total_introduced_errors' => 0,
+          'processed_loops' => 0,
         ];
         $transaction = $this->database->startTransaction();
         try {
@@ -291,6 +294,25 @@ class StorylineGmWorkService {
       }
       if ($step < $job['cursor'] || $job['cursor'] === count($job['steps'])) {
         return $this->result($job, $draft, TRUE);
+      }
+      if ((int) ($job['processed_loops'] ?? 0) >= self::MAX_PROCESSED_LOOPS) {
+        $job['step_failures'] = self::MAX_STEP_FAILURES;
+        $job['last_failure'] = [
+          'error' => 'storyline_work_loop_cutoff',
+          'step' => $job['cursor'],
+          'label' => (string) ($job['steps'][$job['cursor']]['label'] ?? ''),
+          'findings' => [[
+            'code' => 'work_loop_cutoff',
+            'pointer' => '/bounded_work_step',
+            'message' => sprintf(
+              'Processed-loop cutoff reached (%d/%d). Stop and re-plan to avoid indefinite retries.',
+              (int) ($job['processed_loops'] ?? 0),
+              self::MAX_PROCESSED_LOOPS,
+            ),
+          ]],
+        ];
+        $this->store->set($job_id, $job);
+        return $this->result($job, $draft, FALSE);
       }
       if ($draft['status'] !== 'editing' || $expected_revision !== $job['revision']) {
         throw new \DomainException('storyline_work_revision_conflict:' . $draft_id);
@@ -364,6 +386,9 @@ class StorylineGmWorkService {
             'rejected_operations' => $operations,
           ];
           $this->store->set($job_id, $job);
+          if ($findings !== []) {
+            return $this->result($job, $draft, FALSE);
+          }
           throw $exception;
         }
         $this->renewLock($lock_name);
@@ -381,6 +406,7 @@ class StorylineGmWorkService {
         );
         $job['completed_labels'][] = $job['steps'][$job['cursor']]['label'];
         $job['cursor']++;
+        $job['processed_loops'] = ((int) ($job['processed_loops'] ?? 0)) + 1;
         $job['revision'] = $receipt['saved']['revision'];
         $job['pending_operations'] = NULL;
         $job['step_failures'] = 0;
@@ -718,6 +744,8 @@ class StorylineGmWorkService {
       'last_outcome' => is_array($job['last_outcome'] ?? NULL) ? $job['last_outcome'] : NULL,
       'total_cleared_errors' => (int) ($job['total_cleared_errors'] ?? 0),
       'total_introduced_errors' => (int) ($job['total_introduced_errors'] ?? 0),
+      'processed_loops' => (int) ($job['processed_loops'] ?? 0),
+      'max_processed_loops' => self::MAX_PROCESSED_LOOPS,
     ];
   }
 

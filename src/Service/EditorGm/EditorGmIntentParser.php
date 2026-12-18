@@ -26,6 +26,82 @@ class EditorGmIntentParser {
   public const MODEL_MAX_TOKENS = 4096;
 
   private const MAX_UTTERANCE_LENGTH = 20000;
+  private const STATUS_REQUEST_SYNONYMS = [
+    'status',
+    'draft status',
+    'next step',
+    'next validation item',
+    'next validation finding',
+    'ok next step',
+    'okay next step',
+    'what next',
+    'what is next',
+    'what is the next step',
+    "what's next",
+    "what's the next step",
+    'ok what next',
+    'ok what is next',
+    'okay what next',
+    'okay what is next',
+    'where are we',
+    'what remains',
+    'what still needs work',
+    'what needs review',
+    'what is missing',
+    'what is left',
+    'how complete is this',
+    'how complete is the draft',
+    'check again',
+    'recheck',
+    'check the draft again',
+    'validate again',
+    'revalidate',
+  ];
+  private const VALIDATION_REVIEW_SYNONYMS = [
+    'lets go through them',
+    "let's go through them",
+    'go through them',
+    'lets review them',
+    "let's review them",
+    'review them',
+    'lets work through the errors',
+    "let's work through the errors",
+    'work through the errors',
+    'work through errors',
+    'lets fix the errors',
+    "let's fix the errors",
+    'show me the warnings',
+    'show the warnings',
+    'open the warnings',
+    'review the warnings',
+    'go through the warnings',
+    'explain the warnings',
+    'what are the warnings',
+  ];
+  private const WORKFLOW_ADVANCE_SYNONYMS = [
+    'start',
+    'begin',
+    'continue',
+    'next',
+    'next step',
+    'next question',
+    'next validation item',
+    'generate',
+    'generate it',
+    'continue generation',
+    'start generation',
+    'keep going',
+    'apply as you go',
+    'assume all is well',
+    'assume all is well and continue',
+  ];
+  private const ACTIVE_WORK_COMMAND_SYNONYMS = [
+    'continue', 'resume', 'resume saved work', 'finish it', 'continue the work',
+    'continue generating', 'keep going', 'apply as you go', 'assume all is well',
+    'assume all is well and continue', 'finish generation',
+    'cancel saved work', 'cancel the saved work', 'stop saved work', 'stop the saved work',
+    'skip this step', 'skip this step of the saved work', 'skip this unit', 'skip the paused step',
+  ];
 
   protected LoggerInterface $logger;
   protected AgentHarnessManagementService $harnessManagement;
@@ -185,20 +261,35 @@ class EditorGmIntentParser {
         && ($institution_lookup = $this->groundedInstitutionLookupIntent($utterance, $context_snapshot)) !== NULL) {
         return $institution_lookup;
       }
+      if ($registry->has('plan_storyline_work')
+        && ($draft_fix = $this->groundedStorylineDraftFixIntent($utterance, $context_snapshot)) !== NULL) {
+        return $draft_fix;
+      }
+      if ($registry->has('plan_storyline_remediation')
+        && ($bulk_remediation = $this->groundedStorylineBulkRemediationIntent($utterance, $context_snapshot)) !== NULL) {
+        return $bulk_remediation;
+      }
       if ($registry->has('publish_storyline_quest_templates')
         && ($quest_publication = $this->groundedQuestTemplatePublicationIntent($utterance, $context_snapshot)) !== NULL) {
         return $quest_publication;
       }
       $active_work = $context_snapshot['authoring_workflow']['bounded_work']['active_work'] ?? NULL;
-      $cancel_work = in_array($this->normalizeGovernanceUtterance($utterance), ['cancel saved work', 'cancel the saved work', 'stop saved work', 'stop the saved work'], TRUE);
-      $skip_work = in_array($this->normalizeGovernanceUtterance($utterance), ['skip this step', 'skip this step of the saved work', 'skip this unit', 'skip the paused step'], TRUE);
-      if (is_array($active_work) && in_array($this->normalizeGovernanceUtterance($utterance), [
-        'continue', 'resume', 'resume saved work', 'finish it', 'continue the work',
-        'continue generating', 'keep going', 'apply as you go', 'assume all is well',
+      $normalized = $this->normalizeGovernanceUtterance($utterance);
+      $cancel_work = in_array($normalized, ['cancel saved work', 'cancel the saved work', 'stop saved work', 'stop the saved work'], TRUE);
+      $skip_work = in_array($normalized, ['skip this step', 'skip this step of the saved work', 'skip this unit', 'skip the paused step'], TRUE);
+      $explicit_resume = in_array($normalized, ['resume', 'resume saved work'], TRUE);
+      $generic_continue = in_array($normalized, [
+        'continue', 'finish it', 'continue the work', 'continue generating',
+        'keep going', 'apply as you go', 'assume all is well',
         'assume all is well and continue', 'finish generation',
-        'cancel saved work', 'cancel the saved work', 'stop saved work', 'stop the saved work',
-        'skip this step', 'skip this step of the saved work', 'skip this unit', 'skip the paused step',
-      ], TRUE)) {
+      ], TRUE);
+      if (is_array($active_work) && in_array($normalized, self::ACTIVE_WORK_COMMAND_SYNONYMS, TRUE)) {
+        $work_status = strtolower(trim((string) ($active_work['status'] ?? 'running')));
+        if ($work_status === 'paused' && $generic_continue && !$explicit_resume && !$cancel_work && !$skip_work) {
+          // A paused checkpoint requires explicit resume intent; plain
+          // "continue" should be interpreted against current validation.
+        }
+        else {
         $action = $cancel_work ? 'cancel' : ($skip_work ? 'skip' : 'advance');
         return [
           'type' => 'tool_call',
@@ -211,6 +302,7 @@ class EditorGmIntentParser {
           },
           'next_steps' => [],
         ];
+        }
       }
       $finalization_intent = $this->storylineFinalizationIntent($utterance, $context_snapshot);
       if ($finalization_intent !== NULL) {
@@ -732,36 +824,7 @@ STEP;
 
   private function isStatusOnlyRequest(string $utterance): bool {
     $normalized = $this->normalizeGovernanceUtterance($utterance);
-
-    return in_array($normalized, [
-      'status',
-      'draft status',
-      'next step',
-      'ok next step',
-      'okay next step',
-      'what next',
-      'what is next',
-      'what is the next step',
-      "what's next",
-      "what's the next step",
-      'ok what next',
-      'ok what is next',
-      'okay what next',
-      'okay what is next',
-      'where are we',
-      'what remains',
-      'what still needs work',
-      'what needs review',
-      'what is missing',
-      'what is left',
-      'how complete is this',
-      'how complete is the draft',
-      'check again',
-      'recheck',
-      'check the draft again',
-      'validate again',
-      'revalidate',
-    ], TRUE);
+    return in_array($normalized, self::STATUS_REQUEST_SYNONYMS, TRUE);
   }
 
   /**
@@ -773,21 +836,7 @@ STEP;
       return FALSE;
     }
     $normalized = $this->normalizeGovernanceUtterance($utterance);
-    return in_array($normalized, [
-      'lets go through them',
-      "let's go through them",
-      'go through them',
-      'lets review them',
-      "let's review them",
-      'review them',
-      'show me the warnings',
-      'show the warnings',
-      'open the warnings',
-      'review the warnings',
-      'go through the warnings',
-      'explain the warnings',
-      'what are the warnings',
-    ], TRUE);
+    return in_array($normalized, self::VALIDATION_REVIEW_SYNONYMS, TRUE);
   }
 
   private function normalizeGovernanceUtterance(string $utterance): string {
@@ -853,17 +902,7 @@ STEP;
 
   private function isStorylineQuestionAdvanceRequest(string $utterance, array $snapshot): bool {
     $normalized = $this->normalizeGovernanceUtterance($utterance);
-    if (!in_array($normalized, [
-      'start',
-      'begin',
-      'continue',
-      'next',
-      'next question',
-      'generate',
-      'generate it',
-      'continue generation',
-      'start generation',
-    ], TRUE)) {
+    if (!in_array($normalized, self::WORKFLOW_ADVANCE_SYNONYMS, TRUE)) {
       return FALSE;
     }
 
@@ -888,11 +927,7 @@ STEP;
     $missing = array_values(array_filter((array) ($snapshot['current_state']['missing_content'] ?? []), 'is_string'));
     $label = (string) ($missing[0] ?? '');
     $answer = trim($utterance);
-    if (in_array($this->normalizeGovernanceUtterance($answer), [
-      'start', 'begin', 'continue', 'next', 'next question', 'generate',
-      'generate it', 'continue generation', 'start generation', 'keep going',
-      'apply as you go', 'assume all is well', 'assume all is well and continue',
-    ], TRUE)) {
+    if (in_array($this->normalizeGovernanceUtterance($answer), self::WORKFLOW_ADVANCE_SYNONYMS, TRUE)) {
       return NULL;
     }
     if ($answer === '' || str_ends_with($answer, '?')
@@ -1319,6 +1354,95 @@ STEP;
       ],
       'reasoning' => 'Apply the requested, grounded linked-quest reference correction without changing quest content or generating assets.',
       'next_steps' => [],
+    ];
+  }
+
+  /**
+   * Routes explicit "fix the draft findings" requests into remediation flow.
+   */
+  private function groundedStorylineBulkRemediationIntent(string $utterance, array $snapshot): ?array {
+    if ((int) ($snapshot['validation_summary']['error_count'] ?? 0) <= 0
+      && (int) ($snapshot['validation_summary']['warning_count'] ?? 0) <= 0) {
+      return NULL;
+    }
+
+    $normalized = $this->normalizeGovernanceUtterance($utterance);
+    if (preg_match('/\b(?:fix|fixed|resolve|resolved|repair|repaired|clear|cleared|address|addressed|work through)\b/u', $normalized) !== 1
+      || preg_match('/\b(?:draft\s+)?(?:errors?|warnings?|findings?|issues?)\b/u', $normalized) !== 1) {
+      return NULL;
+    }
+    return [
+      'type' => 'tool_call',
+      'tool_name' => 'plan_storyline_remediation',
+      'arguments' => [
+        'expected_revision' => (int) ($snapshot['draft']['revision'] ?? 0),
+      ],
+      'reasoning' => 'The author explicitly requested fixing current draft errors/warnings, so route into native storyline remediation planning.',
+      'next_steps' => [],
+      'authorizes_changes' => TRUE,
+      'authorization_evidence' => $utterance,
+    ];
+  }
+
+  /**
+   * Routes explicit "focus on fixing the draft" requests to bounded draft work.
+   */
+  private function groundedStorylineDraftFixIntent(string $utterance, array $snapshot): ?array {
+    if ((int) ($snapshot['validation_summary']['error_count'] ?? 0) <= 0) {
+      return NULL;
+    }
+    $normalized = $this->normalizeGovernanceUtterance($utterance);
+    if (preg_match('/\b(?:focus on|just|only)?\s*(?:fix|fixing|fixed|resolve|resolving|repair|repairing|work through)\b/u', $normalized) !== 1
+      || preg_match('/\bdraft\b/u', $normalized) !== 1) {
+      return NULL;
+    }
+    $has_objective_linkage_errors = FALSE;
+    foreach ((array) ($snapshot['validation_summary']['stages'] ?? []) as $stage) {
+      if (!is_array($stage)) {
+        continue;
+      }
+      foreach ((array) ($stage['findings'] ?? []) as $finding) {
+        if (!is_array($finding) || ($finding['severity'] ?? '') !== 'error') {
+          continue;
+        }
+        if (in_array((string) ($finding['code'] ?? ''), [
+          'objective_orphan_task',
+          'approach_objective_task_mismatch',
+          'objective_unlinked',
+        ], TRUE)) {
+          $has_objective_linkage_errors = TRUE;
+          break 2;
+        }
+      }
+    }
+    $steps = $has_objective_linkage_errors ? [
+      [
+        'label' => 'Repair task objective links',
+        'instruction' => 'For every task, ensure each approach objective_ids value references objectives owned by that same task. Replace placeholder objective references with grounded objective IDs.',
+      ],
+      [
+        'label' => 'Repair collect item bindings',
+        'instruction' => 'For collect objectives, ensure required item rows are linked to the same task and share task chapter/scene bindings where required.',
+      ],
+      [
+        'label' => 'Restore progression path',
+        'instruction' => 'Repair task progression so the opening scene has at least one valid path to storyline completion and no dead-end caused by broken quest links.',
+      ],
+    ] : [[
+      'label' => 'Resolve validation errors',
+      'instruction' => 'Apply bounded draft changes that clear current validation errors in stage order, preserving authored intent and revalidating after each batch.',
+    ]];
+    return [
+      'type' => 'tool_call',
+      'tool_name' => 'plan_storyline_work',
+      'arguments' => [
+        'expected_revision' => (int) ($snapshot['draft']['revision'] ?? 0),
+        'steps' => $steps,
+      ],
+      'reasoning' => 'The author explicitly requested focusing on fixing draft errors, so route to bounded draft work planning.',
+      'next_steps' => [],
+      'authorizes_changes' => TRUE,
+      'authorization_evidence' => $utterance,
     ];
   }
 

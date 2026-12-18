@@ -647,6 +647,9 @@ class StorylineManagerService {
    * Creates a campaign storyline instance from a raw definition.
    */
   public function createCampaignStoryline(int $campaign_id, array $definition, array $options = []): array {
+    if (is_string($definition['template_id'] ?? NULL)) {
+      StorylineDependencyResolver::assertCompositionAvailable($definition['template_id'], $definition);
+    }
     return $this->persistCampaignStoryline($campaign_id, $definition, $options);
   }
 
@@ -7278,6 +7281,24 @@ class StorylineManagerService {
         $nodes[$task_id] = $node;
       }
     }
+    $friendly_id = static function (string $value): string {
+      $value = preg_replace('/^draft-[0-9a-f-]+-/i', '', $value) ?? $value;
+      $value = preg_replace('/^storyline-/', '', $value) ?? $value;
+      $value = str_replace(['-', '_'], ' ', $value);
+      $value = trim((string) preg_replace('/\s+/', ' ', $value));
+      return $value !== '' ? $value : 'unnamed';
+    };
+    $task_label_for = static function (string $task_id, array $nodes) use ($friendly_id): string {
+      $goal = is_array($nodes[$task_id]['goal'] ?? NULL) ? $nodes[$task_id]['goal'] : [];
+      $goal_text = trim((string) ($goal['goal_text'] ?? ''));
+      if ($goal_text === '') {
+        $goal_text = trim((string) ($goal['text'] ?? ''));
+      }
+      return $goal_text !== '' ? $goal_text : $friendly_id($task_id);
+    };
+    $raw_to_scoped = array_values(array_filter((array) ($storyline_data['metadata']['quest_id_map'] ?? []), 'is_string'))
+      ? array_filter((array) ($storyline_data['metadata']['quest_id_map'] ?? []), 'is_string')
+      : [];
     $builder = $storyline_data['metadata']['storyline_builder'] ?? [];
     $rows = array_values(array_filter(
       (array) ($builder['objectives'] ?? $builder['objective_completion_criteria'] ?? []),
@@ -7297,14 +7318,25 @@ class StorylineManagerService {
       }
       $seen_objective_ids[$objective_id] = TRUE;
       $task_id = trim((string) ($row['task_id'] ?? ''));
+      if ($task_id !== '' && !isset($nodes[$task_id]) && isset($raw_to_scoped[$task_id])) {
+        $task_id = trim((string) $raw_to_scoped[$task_id]);
+      }
       if ($task_id === '' || !isset($nodes[$task_id])) {
+        $objective_label = trim((string) ($row['description'] ?? ''));
+        if ($objective_label === '') {
+          $objective_label = $friendly_id($objective_id);
+        }
         $report(
           'objective_unlinked',
-          "Objective '{$objective_id}' is not linked to a task; its task_id must name an existing task.",
+          sprintf(
+            'Objective "%s" is not linked to a known quest. Set its task to an existing quest card.',
+            $objective_label,
+          ),
           ['objective_id' => $objective_id],
         );
         continue;
       }
+      $row['task_id'] = $task_id;
       $linked_rows[] = $row;
     }
 
@@ -7320,9 +7352,13 @@ class StorylineManagerService {
     foreach ($nodes as $task_id => $node) {
       $task_rows = $rows_by_task[$task_id] ?? [];
       if ($task_rows === []) {
+        $task_label = $task_label_for($task_id, $nodes);
         $report(
           'quest_objective_missing',
-          "Task '{$task_id}' has no objective. Every task needs at least one objective row whose task_id is '{$task_id}'.",
+          sprintf(
+            'Quest "%s" has no objective. Add at least one objective row for this quest.',
+            $task_label,
+          ),
           ['quest_id' => $task_id],
         );
         continue;

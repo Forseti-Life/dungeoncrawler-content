@@ -972,6 +972,75 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     }
   }
 
+  public function testStorylinePlanMatchFailureReturnsValidationEnvelope(): void {
+    $definition = \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition::class;
+    $tool_interface = \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface::class;
+    $plan = $this->createMock($tool_interface);
+    $plan->method('definition')->willReturn(new $definition(
+      'plan_storyline_draft_operations',
+      $definition::FAMILY_PLANNING,
+      'Plan a change.',
+      FALSE,
+      'test',
+    ));
+    $plan->method('execute')->willThrowException(new \InvalidArgumentException('storyline_draft_operation_match_count_invalid:0:0'));
+
+    $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([$plan], [], NULL);
+    $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn(['draft_id' => 'test-draft', 'revision' => 7]);
+    $drafts->method('validateDraft')->willReturn(['valid' => TRUE, 'errors' => [], 'warnings' => []]);
+    $context = new \Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext(
+      'test-draft',
+      'editing',
+      $drafts,
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::class),
+    );
+    $assembler = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmContextAssemblerInterface::class);
+    $assembler->method('assemble')->willReturn(['draft' => ['draft_id' => 'test-draft', 'revision' => 7]]);
+    $surface = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmSurfaceInterface::class);
+    $surface->method('id')->willReturn('storyline_builder');
+    $surface->method('label')->willReturn('Storyline Builder');
+    $surface->method('scope')->willReturn('draft');
+    $surface->method('validationProfiles')->willReturn(['editing']);
+    $surface->method('registry')->willReturn($registry);
+    $surface->method('assembler')->willReturn($assembler);
+    $surface->method('createContext')->willReturn($context);
+
+    $parser = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser::class);
+    $parser->method('parse')->willReturn([
+      'type' => 'tool_call',
+      'tool_name' => 'plan_storyline_draft_operations',
+      'arguments' => [
+        'expected_revision' => 7,
+        'operations' => [[
+          'type' => 'patch',
+          'path' => '/process_flow/objectives',
+          'match' => ['field' => 'objective_id', 'value' => 'missing'],
+          'value' => ['required' => '7'],
+        ]],
+      ],
+      'reasoning' => 'Bind the objective to a task.',
+      'authorizes_changes' => TRUE,
+    ]);
+
+    $harness = new EditorGmHarnessService([$surface], $parser);
+    $result = $harness->handle('storyline_builder', 'test-draft', [
+      'schema_version' => EditorGmHarnessService::REQUEST_CONTRACT_VERSION,
+      'tool_context' => [
+        'tool_id' => 'storyline_builder',
+        'draft_id' => 'test-draft',
+        'scope' => ['storyline_request_mode' => 'mutation'],
+      ],
+      'intent' => ['type' => 'natural_language', 'utterance' => 'Bind this objective now.'],
+      'options' => ['dry_run' => FALSE],
+    ]);
+
+    $this->assertSame('editor_validation_blocked', $result['route_family']);
+    $this->assertSame('validation_blocked', $result['tool_result']['intent']);
+    $this->assertSame('operation_match_not_unique', $result['tool_result']['findings'][0]['code'] ?? '');
+    $this->assertStringContainsString('matched 0 rows', $result['tool_result']['findings'][0]['message'] ?? '');
+  }
+
   public static function lookupContinuationProvider(): array {
     return [
       'choice applied' => ['write'],

@@ -8,6 +8,7 @@ use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessInterface;
 use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessManagementService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
+use Drupal\dungeoncrawler_content\Service\DungeonEditorFindingsInterface;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Psr\Log\LoggerInterface;
@@ -2147,6 +2148,18 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     $completed_count = 0;
 
     foreach ($ordered as $index => $task) {
+      if ($completed_count >= AgentHarnessManagementService::MAX_PROCESSED_LOOP_COUNT) {
+        $remaining = count($ordered) - $index;
+        $accumulated_tool_calls[] = [
+          'tool' => 'task_queue_loop_cutoff',
+          'message' => sprintf(
+            'Processed-loop cutoff reached after %d task(s); %d task(s) deferred to prevent loop churn.',
+            $completed_count,
+            $remaining,
+          ),
+        ];
+        break;
+      }
       if (!$delegated_room_batch && $index > 0 && (microtime(TRUE) - $started_at) >= AgentHarnessManagementService::DEFAULT_SERIAL_TIME_BUDGET_SECONDS) {
         $remaining = count($ordered) - $index;
         $accumulated_tool_calls[] = [
@@ -3179,7 +3192,38 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       );
     }
 
-    $result = $tool->execute($arguments, $context);
+    try {
+      $result = $tool->execute($arguments, $context);
+    }
+    catch (\Throwable $exception) {
+      $operations = array_values(array_filter((array) ($arguments['operations'] ?? []), 'is_array'));
+      $findings = $this->storylineDraftOperationFindings($exception, $operations);
+      if ($surface->id() === StorylineBuilderGmSurface::ID
+        && $definition->name === 'plan_storyline_draft_operations'
+        && $findings !== []) {
+        $result = [
+          'intent' => 'validation_blocked',
+          'tool' => $definition->name,
+          'dry_run' => FALSE,
+          'tool_calls' => $tool_calls,
+          'error' => $exception->getMessage(),
+          'findings' => $findings,
+          'assistant_response' => 'No changes were saved because the requested draft change does not match the current draft structure. Review the finding and retry.',
+          'next_steps' => ['Retry with a unique existing match selector and exact path, or skip this finding in the worklist.'],
+        ];
+        return $this->envelope(
+          $surface,
+          'editor_validation_blocked',
+          $snapshot,
+          $result,
+          $context->validation(),
+          [['level' => 'error', 'text' => $result['assistant_response']]],
+          [],
+          $tool_calls,
+        );
+      }
+      throw $exception;
+    }
     if ($surface->id() === RoomEditorGmSurface::ID && array_key_exists('active_draft_id', $result)) {
       $draft_id = $result['active_draft_id'];
       $context = $this->createContext($surface, $draft_id, $profile, $scope);
@@ -3638,10 +3682,15 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       $missing_count = count(array_filter((array) ($state['missing_content'] ?? []), 'is_string'));
       $error_count = (int) ($snapshot['validation_summary']['error_count'] ?? $state['error_count'] ?? 0);
       $warning_count = (int) ($snapshot['validation_summary']['warning_count'] ?? $state['warning_count'] ?? 0);
+      $next = (string) ($next_steps[0] ?? 'Review the updated storyline.');
+      $heading = str_starts_with($next, 'Validation finding:')
+        || str_starts_with($next, 'Validation warning:')
+        ? 'Next validation item'
+        : 'Current question';
       $response = [
-        'answer' => "Current question\n"
-          . ($next_steps[0] ?? 'Review the updated storyline.')
-          . "\n\nRemaining work\n"
+        'answer' => $heading . "\n"
+          . $next
+          . "\n\nWorklist summary\n"
           . sprintf(
             '%d minimum-content item(s), %d error(s), and %d warning(s) remain in the saved validation state.',
             $missing_count,
@@ -4380,6 +4429,61 @@ PROMPT, $surface_label, $next_step_rule);
       }
     }
     return 'No changes were planned. ' . implode(' ', $messages) . ' Reference repair cannot claim or transfer ownership.';
+  }
+
+  /**
+   * Builds actionable findings for direct storyline operation contract failures.
+   *
+   * @param array<int, array<string, mixed>> $operations
+   */
+  private function storylineDraftOperationFindings(\Throwable $exception, array $operations): array {
+    $findings = [];
+    if ($exception instanceof DungeonEditorFindingsInterface) {
+      $findings = array_values(array_filter($exception->getFindings(), 'is_array'));
+    }
+    if ($findings !== []) {
+      return $findings;
+    }
+
+    $message = $exception->getMessage();
+    if (str_starts_with($message, 'storyline_draft_operation_path_not_found')) {
+      $paths = array_values(array_filter(array_map(static fn(array $operation): string => (string) ($operation['path'] ?? ''), $operations)));
+      return [[
+        'code' => 'operation_path_not_found',
+        'pointer' => '/operations',
+        'message' => $paths === []
+          ? 'One or more operation paths do not exist in the current draft payload. Paths must be rooted at /player_hook, /ending, /process_flow/... or /objects/....'
+          : sprintf('Operation path not found in the current draft payload: %s. Paths must be rooted at /player_hook, /ending, /process_flow/... or /objects/....', implode(', ', $paths)),
+      ]];
+    }
+    if (str_starts_with($message, 'storyline_draft_batch_key_invalid_or_duplicate')) {
+      $keys = array_values(array_filter(array_map(static fn(array $operation): string => (string) ($operation['key'] ?? ''), $operations)));
+      $duplicates = array_values(array_unique(array_keys(array_filter(array_count_values(array_filter($keys, static fn(string $key): bool => $key !== '')), static fn(int $count): bool => $count > 1))));
+      return [[
+        'code' => 'operation_batch_key_invalid_or_duplicate',
+        'pointer' => '/operations',
+        'message' => $duplicates === []
+          ? 'Append operation keys must be valid and unique within one batch when using $draft_ref links.'
+          : sprintf('Duplicate append keys in this batch: %s. Every append key must be unique within one operation batch when using $draft_ref links.', implode(', ', $duplicates)),
+      ]];
+    }
+    if (str_starts_with($message, 'storyline_draft_operation_match_count_invalid')) {
+      $parts = explode(':', $message);
+      $op_index = isset($parts[1]) ? max(0, (int) $parts[1]) : -1;
+      $matched_count = isset($parts[2]) ? (int) $parts[2] : 0;
+      $op = ($op_index >= 0 && isset($operations[$op_index]) && is_array($operations[$op_index])) ? $operations[$op_index] : [];
+      $path = (string) ($op['path'] ?? '/unknown');
+      $match = is_array($op['match'] ?? NULL) ? $op['match'] : [];
+      $match_label = isset($match['field'], $match['value'])
+        ? sprintf('%s=%s', (string) $match['field'], json_encode($match['value']))
+        : json_encode($match, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+      return [[
+        'code' => 'operation_match_not_unique',
+        'pointer' => '/operations',
+        'message' => sprintf('Operation match must resolve exactly one row, but matched %d rows at %s using %s. Use a unique match.fields selector or resolve duplicate rows first.', $matched_count, $path, $match_label),
+      ]];
+    }
+    return [];
   }
 
   /**

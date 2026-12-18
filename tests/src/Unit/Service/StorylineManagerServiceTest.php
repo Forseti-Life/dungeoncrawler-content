@@ -1857,7 +1857,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
 
     $definition['metadata']['storyline_builder']['objectives'] = [];
     $arguments = [$definition, 'definition', &$findings];
-    $this->assertContains("Task 'task-a' has no objective. Every task needs at least one objective row whose task_id is 'task-a'.", $method->invokeArgs($service, $arguments));
+    $this->assertContains('Quest "task a" has no objective. Add at least one objective row for this quest.', $method->invokeArgs($service, $arguments));
   }
 
   /**
@@ -1892,6 +1892,25 @@ class StorylineManagerServiceTest extends UnitTestCase {
     );
     $this->assertSame('inform-the-captain', $findings[0]['objective_id']);
     $this->assertSame('inform-the-captain', $findings[1]['quest_id']);
+  }
+
+  /**
+   * Raw draft task IDs are resolved through quest_id_map during validation.
+   *
+   * @covers ::validateStorylineBuilderObjectives
+   */
+  public function testBuilderObjectiveLinkResolvesThroughQuestIdMap(): void {
+    $findings = [];
+    $errors = $this->validateBuilderObjectives(
+      [$this->objectiveRow('report-in', 'inform-the-captain')],
+      ['storyline-inform-the-captain-a1b2c3'],
+      $findings,
+      [],
+      ['inform-the-captain' => 'storyline-inform-the-captain-a1b2c3'],
+    );
+
+    $this->assertSame([], $errors);
+    $this->assertSame([], $findings);
   }
 
   /**
@@ -2040,7 +2059,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
   /**
    * Runs objective validation for a builder storyline with the given tasks.
    */
-  private function validateBuilderObjectives(array $rows, array $task_ids, array &$findings, array $node_overrides = []): array {
+  private function validateBuilderObjectives(array $rows, array $task_ids, array &$findings, array $node_overrides = [], array $quest_id_map = []): array {
     $method = new \ReflectionMethod(StorylineManagerService::class, 'validateObjectiveControlChainStage');
     $method->setAccessible(TRUE);
     $nodes = array_map(
@@ -2048,7 +2067,10 @@ class StorylineManagerServiceTest extends UnitTestCase {
       $task_ids,
     );
     $arguments = [[
-      'metadata' => ['storyline_builder' => ['identity' => [], 'objectives' => $rows]],
+      'metadata' => [
+        'storyline_builder' => ['identity' => [], 'objectives' => $rows],
+        'quest_id_map' => $quest_id_map,
+      ],
       'questline' => ['primary_quest_id' => $task_ids[0], 'ordered_quest_ids' => $task_ids, 'quest_nodes' => $nodes],
       'contacts' => [['entity_id' => 'captain'], ['entity_id' => 'guide']],
       'asset_references' => [],

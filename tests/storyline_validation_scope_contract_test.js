@@ -257,8 +257,8 @@ assert(
 );
 
 assert(
-  /gm-storyline-builder:\s*\n\s+version:\s+20261217-quest-model-q14-1\b/.test(libraries)
-    && /20261217-quest-model-q14-1\\b/.test(modelContract),
+  /gm-storyline-builder:\s*\n\s+version:\s+20261218-quest-composite-q08-6\b/.test(libraries)
+    && /20261218-quest-composite-q08-6\\b/.test(modelContract),
   'builder library version and contract literal are bumped together for Q14',
 );
 

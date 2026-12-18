@@ -56,6 +56,11 @@ class AgentHarnessManagementService {
   public const DEFAULT_SERIAL_TIME_BUDGET_SECONDS = 45.0;
 
   /**
+   * Hard cap on sequential processed loops per harness invocation.
+   */
+  public const MAX_PROCESSED_LOOP_COUNT = 25;
+
+  /**
    * Storyline Builder natural-language selectable entry tools.
    */
   private const STORYLINE_NL_TOOLS = [
@@ -842,10 +847,20 @@ class AgentHarnessManagementService {
         $details = array_values(array_filter(array_map(static fn($row) => trim((string) ($row['message'] ?? '')), (array) ($failure['findings'] ?? []))));
         $summary = $details[0] ?? $error;
         $lead = $label === '' ? 'Saved work paused.' : sprintf('Saved work paused at "%s".', $label);
+        $loop_limited = ((int) ($progress['processed_loops'] ?? 0)) >= ((int) ($progress['max_processed_loops'] ?? 0))
+          && ((int) ($progress['max_processed_loops'] ?? 0)) > 0;
         $exhausted = ((int) ($progress['failed_attempts'] ?? 0)) >= ((int) ($progress['max_failed_attempts'] ?? 0));
-        $pause_answer = $exhausted
+        $pause_answer = $loop_limited
+          ? sprintf(
+            '%s %s Processed-loop cutoff reached; stop this saved work or start a revised plan. (%d/%d loops)',
+            $lead,
+            $summary,
+            (int) ($progress['processed_loops'] ?? 0),
+            (int) ($progress['max_processed_loops'] ?? 0),
+          )
+          : ($exhausted
           ? sprintf('%s %s Attempts are exhausted; skip this unit or stop saved work. (%d/%d attempts)', $lead, $summary, (int) ($progress['failed_attempts'] ?? 0), (int) ($progress['max_failed_attempts'] ?? 0))
-          : sprintf('%s %s Saved work is ready to resume. (%d/%d attempts)', $lead, $summary, (int) ($progress['failed_attempts'] ?? 0), (int) ($progress['max_failed_attempts'] ?? 0));
+            : sprintf('%s %s Saved work is ready to resume. (%d/%d attempts)', $lead, $summary, (int) ($progress['failed_attempts'] ?? 0), (int) ($progress['max_failed_attempts'] ?? 0)));
         $lines = [$pause_answer];
         if ($last_outcome !== []) {
           $lines[] = $batch_summary;
@@ -1248,8 +1263,12 @@ class AgentHarnessManagementService {
   public function nextStepFromSavedState(array $context_snapshot, string $surface_label): array {
     $guidance = self::SURFACE_GUIDANCE[$surface_label]
       ?? throw new \LogicException('next_step_surface_unsupported:' . $surface_label);
-    if (!empty($context_snapshot['authoring_workflow']['bounded_work']['active_work'])) {
-      return ['Resume the saved authoring work.'];
+    $active_work = $context_snapshot['authoring_workflow']['bounded_work']['active_work'] ?? NULL;
+    if (is_array($active_work) && $active_work !== []) {
+      $work_status = strtolower(trim((string) ($active_work['status'] ?? 'running')));
+      if ($work_status === '' || $work_status === 'running') {
+        return ['Resume the saved authoring work.'];
+      }
     }
     $state = is_array($context_snapshot['current_state'] ?? NULL) ? $context_snapshot['current_state'] : [];
     $validation = is_array($context_snapshot['validation_summary'] ?? NULL) ? $context_snapshot['validation_summary'] : [];
@@ -1258,6 +1277,10 @@ class AgentHarnessManagementService {
     $next_steps = $guidance['recommend']($state);
     $next = trim((string) ($next_steps[0] ?? ''));
     if ($next === 'How should I address the next validation error shown in the worklist?') {
+      if ($surface_label === self::SURFACE_STORYLINE
+        && $this->hasAutoRemediableStorylineObjectiveLinkageError($validation)) {
+        return ['The GM is auto-fixing quest objective linkage and revalidating now.'];
+      }
       foreach (self::ERROR_ROUTE_STEPS as $route => $step) {
         $found = $this->firstValidationFinding($validation, 'error', $route);
         if ($found['message'] === '') {
@@ -1288,6 +1311,40 @@ class AgentHarnessManagementService {
       }
     }
     return $next_steps;
+  }
+
+  /**
+   * Auto-remediable objective-linkage errors should not be user worklist items.
+   */
+  private function hasAutoRemediableStorylineObjectiveLinkageError(array $validation): bool {
+    $auto_codes = [
+      'objective_orphan_task',
+      'approach_objective_task_mismatch',
+      'objective_unlinked',
+    ];
+    $has_auto = FALSE;
+    $has_non_auto = FALSE;
+    foreach ((array) ($validation['stages'] ?? []) as $stage) {
+      if (!is_array($stage)) {
+        continue;
+      }
+      foreach ((array) ($stage['findings'] ?? []) as $finding) {
+        if (!is_array($finding) || ($finding['severity'] ?? '') !== 'error') {
+          continue;
+        }
+        $code = (string) ($finding['code'] ?? '');
+        if ($code === '') {
+          continue;
+        }
+        if (in_array($code, $auto_codes, TRUE)) {
+          $has_auto = TRUE;
+        }
+        else {
+          $has_non_auto = TRUE;
+        }
+      }
+    }
+    return $has_auto && !$has_non_auto;
   }
 
   private function storylineWarningStep(array $selected, array $snapshot): string {
