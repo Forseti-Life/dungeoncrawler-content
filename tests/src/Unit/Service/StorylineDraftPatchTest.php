@@ -610,6 +610,226 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertNotContains('Every item is created canonically and attached', $state['missing_content']);
   }
 
+  public function testItemFlowResolvesRequiredProcessFlowItem(): void {
+    [$service] = $this->fixture();
+    $hierarchy = $this->taskObjectiveHierarchy(
+      $service,
+      $this->activeTaskDefinitions(),
+      $this->taskObjectiveFlow(),
+      $this->taskObjectiveObjects(),
+    );
+
+    $item = $hierarchy['items'][0];
+    $checks = array_column($item['validation_checks'], NULL, 'check_id');
+    $this->assertSame('item-rock', $item['item_id']);
+    $this->assertSame(100, $item['completion_percent']);
+    $this->assertTrue($item['valid']);
+    $this->assertTrue($item['item_flow']['required']);
+    $this->assertSame('pass', $item['item_flow']['state']);
+    $this->assertSame('pass', $checks['flow:item:item-rock']['state']);
+    $this->assertFalse($checks['flow:item:item-rock']['blocks_publish']);
+    $this->assertSame([], $hierarchy['findings']);
+  }
+
+  public function testItemFlowMarksOptionalUnusedItemNotApplicable(): void {
+    [$service] = $this->fixture();
+    $hierarchy = $this->taskObjectiveHierarchy(
+      $service,
+      $this->activeTaskDefinitions(),
+      [],
+      ['items' => ['generation_specs' => [
+        ['item_id' => 'item-extra', 'purpose' => 'Optional flavour item.'],
+      ]]],
+    );
+
+    $item = $hierarchy['items'][0];
+    $checks = array_column($item['validation_checks'], NULL, 'check_id');
+    $this->assertSame('item-extra', $item['item_id']);
+    $this->assertSame(100, $item['completion_percent']);
+    $this->assertTrue($item['valid']);
+    $this->assertFalse($item['item_flow']['required']);
+    $this->assertSame('na', $item['item_flow']['state']);
+    $this->assertFalse($checks['flow:item:item-extra']['counts_toward_completion']);
+    $this->assertSame('na', $checks['flow:item:item-extra']['state']);
+    $this->assertSame([], $hierarchy['findings']);
+  }
+
+  public function testItemFlowFailsRequiredItemWithoutReachableAcquisitionPath(): void {
+    [$service] = $this->fixture();
+    $flow = $this->taskObjectiveFlow();
+    $flow['objectives'][0]['runtime_spawn'] = FALSE;
+    $objects = ['items' => ['generation_specs' => [
+      ['item_id' => 'item-rock', 'purpose' => 'Quest item'],
+    ]]];
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $flow, $objects);
+
+    $item = $hierarchy['items'][0];
+    $checks = array_column($item['validation_checks'], NULL, 'check_id');
+    $this->assertSame(0, $item['completion_percent']);
+    $this->assertFalse($item['valid']);
+    $this->assertSame('fail', $item['item_flow']['state']);
+    $this->assertSame('creative', $item['item_flow']['resolution']);
+    $this->assertSame('fail', $checks['flow:item:item-rock']['state']);
+    $this->assertTrue($checks['flow:item:item-rock']['blocks_publish']);
+    $this->assertSame('storyline_item_flow_invalid', $checks['flow:item:item-rock']['finding_code']);
+    $this->assertSame('draft_operation', $checks['flow:item:item-rock']['route']);
+    $issue_codes = array_column($item['item_flow']['issues'], 'code');
+    $this->assertContains('item_flow_acquisition_missing', $issue_codes);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['code'] === 'storyline_item_flow_invalid'));
+    $this->assertCount(1, $findings);
+    $this->assertSame('item', $findings[0]['entity_type']);
+    $this->assertSame('item-rock', $findings[0]['entity_id']);
+    $this->assertSame('creative', $findings[0]['resolution']);
+  }
+
+  public function testItemFlowFailsSupplyShortfall(): void {
+    [$service] = $this->fixture();
+    $objects = ['items' => ['generation_specs' => [
+      ['item_id' => 'item-rock', 'quantity' => 2, 'purpose' => 'Quest item'],
+    ]]];
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $this->taskObjectiveFlow(), $objects);
+
+    $item = $hierarchy['items'][0];
+    $this->assertSame('fail', $item['item_flow']['state']);
+    $this->assertSame('shortfall', $item['item_flow']['supply']['status']);
+    $this->assertSame(2, $item['item_flow']['supply']['known_supply']);
+    $this->assertSame(7, $item['item_flow']['supply']['demand']);
+    $this->assertContains('item_flow_supply_shortfall', array_column($item['item_flow']['issues'], 'code'));
+    $this->assertSame('creative', $item['item_flow']['resolution']);
+    $this->assertSame(0, $item['completion_percent']);
+    $this->assertFalse($item['valid']);
+  }
+
+  public function testItemFlowFailsChapterMismatchAsAutomated(): void {
+    [$service] = $this->fixture();
+    $flow = $this->taskObjectiveFlow();
+    $flow['chapters'][] = ['chapter_id' => 'chapter-two', 'title' => 'Chapter Two', 'order' => 2];
+    $objects = ['items' => ['generation_specs' => [
+      [
+        'item_id' => 'item-rock',
+        'quantity' => 10,
+        'purpose' => 'Quest item',
+        'scene_id' => 'scene-one',
+        'chapter_id' => 'chapter-two',
+      ],
+    ]]];
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $flow, $objects);
+
+    $item = $hierarchy['items'][0];
+    $this->assertSame('fail', $item['item_flow']['state']);
+    $this->assertSame('automated', $item['item_flow']['resolution']);
+    $this->assertContains('item_flow_chapter_mismatch', array_column($item['item_flow']['issues'], 'code'));
+    $this->assertSame(0, $item['completion_percent']);
+    $this->assertFalse($item['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_id'] === 'item-rock'));
+    $this->assertCount(1, $findings);
+    $this->assertSame('automated', $findings[0]['resolution']);
+  }
+
+  public function testItemFlowFailsSceneBindingWithoutReachableRoom(): void {
+    [$service] = $this->fixture();
+    $objects = ['items' => ['generation_specs' => [
+      [
+        'item_id' => 'item-rock',
+        'quantity' => 10,
+        'purpose' => 'Quest item',
+        'scene_id' => 'scene-one',
+      ],
+    ]]];
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $this->taskObjectiveFlow(), $objects);
+
+    $item = $hierarchy['items'][0];
+    $this->assertSame('fail', $item['item_flow']['state']);
+    $this->assertFalse($item['item_flow']['spatial']['resolved']);
+    $this->assertContains('item_placement_missing', array_column($item['item_flow']['issues'], 'code'));
+    $this->assertSame(0, $item['completion_percent']);
+    $this->assertFalse($item['valid']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_id'] === 'item-rock'));
+    $this->assertCount(1, $findings);
+    $this->assertSame('item_placement_missing', $findings[0]['code']);
+    $this->assertSame('automated', $findings[0]['resolution']);
+  }
+
+  public function testItemFlowFailsUnknownPlacementLocation(): void {
+    [$service] = $this->fixture();
+    $objects = ['items' => ['generation_specs' => [
+      [
+        'item_id' => 'item-rock',
+        'quantity' => 10,
+        'purpose' => 'Quest item',
+        'scene_id' => 'scene-one',
+        'room_id' => 'missing-room',
+      ],
+    ]]];
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $this->taskObjectiveFlow(), $objects);
+
+    $item = $hierarchy['items'][0];
+    $this->assertSame('fail', $item['item_flow']['state']);
+    $this->assertSame('automated', $item['item_flow']['resolution']);
+    $this->assertContains('item_placement_unknown', array_column($item['item_flow']['issues'], 'code'));
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_id'] === 'item-rock'));
+    $this->assertCount(1, $findings);
+    $this->assertSame('item_placement_unknown', $findings[0]['code']);
+  }
+
+  public function testItemFlowFailsDanglingQuestBinding(): void {
+    [$service] = $this->fixture();
+    $objects = ['items' => ['generation_specs' => [
+      [
+        'item_id' => 'item-rock',
+        'quantity' => 10,
+        'purpose' => 'Quest item',
+        'quest_id' => 'missing-quest',
+      ],
+    ]]];
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $this->taskObjectiveFlow(), $objects);
+
+    $item = $hierarchy['items'][0];
+    $this->assertSame('fail', $item['item_flow']['state']);
+    $this->assertSame('automated', $item['item_flow']['resolution']);
+    $this->assertContains('item_flow_quest_unknown', array_column($item['item_flow']['issues'], 'code'));
+    $this->assertSame(0, $item['completion_percent']);
+    $this->assertFalse($item['valid']);
+  }
+
+  public function testItemFlowResolvesRequiredPrerequisiteTarget(): void {
+    [$service] = $this->fixture();
+    $objects = ['items' => ['generation_specs' => [
+      [
+        'item_id' => 'item-rock',
+        'quantity' => 10,
+        'purpose' => 'Quest item',
+        'prerequisite_ids' => ['item-component'],
+      ],
+      ['item_id' => 'item-component', 'quantity' => 10, 'purpose' => 'Crafting component'],
+    ]]];
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $this->taskObjectiveFlow(), $objects);
+
+    $by_id = array_column($hierarchy['items'], NULL, 'item_id');
+    $component = $by_id['item-component'];
+    $this->assertTrue($component['item_flow']['required']);
+    $this->assertSame('pass', $component['item_flow']['state']);
+    $this->assertSame(100, $component['completion_percent']);
+    $this->assertTrue($component['valid']);
+    $this->assertContains('prerequisite', array_column($component['item_flow']['use_nodes'], 'type'));
+    $this->assertSame([], $hierarchy['findings']);
+  }
+
+  public function testItemFlowEmitsOneFindingForDuplicateItemEntries(): void {
+    [$service] = $this->fixture();
+    $objects = ['items' => ['generation_specs' => [
+      ['item_id' => 'item-rock', 'quantity' => 2, 'purpose' => 'Quest item'],
+      ['item_id' => 'item-rock', 'quantity' => 2, 'purpose' => 'Quest item'],
+    ]]];
+    $hierarchy = $this->taskObjectiveHierarchy($service, $this->activeTaskDefinitions(), $this->taskObjectiveFlow(), $objects);
+
+    $this->assertCount(2, $hierarchy['items']);
+    $this->assertSame(0, $hierarchy['items'][0]['completion_percent']);
+    $this->assertSame(0, $hierarchy['items'][1]['completion_percent']);
+    $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_type'] === 'item' && $finding['entity_id'] === 'item-rock'));
+    $this->assertCount(1, $findings);
+  }
+
   public function testSimpleTaskObjectiveBecomesOneKnownCompletionApproach(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'buildQuestlineFromTaskRows');
     $service = (new \ReflectionClass(StorylineAuthoringDraftService::class))->newInstanceWithoutConstructor();

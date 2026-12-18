@@ -1414,4 +1414,559 @@ final class QuestDependencyProjectionService {
     return $dependencies;
   }
 
+  /**
+   * Resolves each authored item's process-flow participation.
+   *
+   * Required items must resolve to a reachable acquisition or supply path and
+   * a use node in the current process flow, with agreeing quest, scene,
+   * chapter, and placement bindings. Optional unused items are N/A. Issues are
+   * deterministic wiring errors or missing acquisition/use intent.
+   *
+   * @return array{items: array<string, array<string, mixed>>}
+   */
+  public function itemFlowFacts(array $payload): array {
+    $projection = $this->project($payload);
+    $requirements = is_array($projection['requirements'] ?? NULL) ? $projection['requirements'] : [];
+    $dependencies = is_array($projection['item_dependencies'] ?? NULL) ? $projection['item_dependencies'] : [];
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
+
+    $tasks = [];
+    $approaches = [];
+    foreach ((array) ($flow['tasks'] ?? []) as $task) {
+      if (!is_array($task)) {
+        continue;
+      }
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      if ($task_id === '') {
+        continue;
+      }
+      if (!isset($tasks[$task_id])) {
+        $tasks[$task_id] = $task;
+      }
+      foreach ((array) ($task['approaches'] ?? []) as $approach) {
+        if (!is_array($approach)) {
+          continue;
+        }
+        $approach_id = trim((string) ($approach['approach_id'] ?? ''));
+        if ($approach_id !== '') {
+          $approaches[$task_id . "\0" . $approach_id] = $approach;
+        }
+      }
+    }
+
+    $scene_rows = (array_key_exists('scenes', $flow) && is_array($flow['scenes']))
+      ? $flow['scenes']
+      : (array) ($flow['journal_entries'] ?? []);
+    $scenes = [];
+    foreach ($scene_rows as $scene) {
+      if (!is_array($scene)) {
+        continue;
+      }
+      $scene_id = trim((string) ($scene['scene_id'] ?? $scene['id'] ?? ''));
+      if ($scene_id === '') {
+        continue;
+      }
+      $scenes[$scene_id] = [
+        'scene_id' => $scene_id,
+        'chapter_id' => trim((string) ($scene['chapter_id'] ?? '')),
+      ];
+    }
+
+    $chapters = [];
+    foreach ((array) ($flow['chapters'] ?? []) as $chapter) {
+      if (!is_array($chapter)) {
+        continue;
+      }
+      $chapter_id = trim((string) ($chapter['chapter_id'] ?? $chapter['id'] ?? ''));
+      if ($chapter_id !== '') {
+        $chapters[$chapter_id] = TRUE;
+      }
+    }
+
+    $objective_rows = array_filter((array) ($flow['objectives'] ?? []), 'is_array');
+    if ($objective_rows === []) {
+      $objective_rows = array_filter((array) ($flow['objective_completion_criteria'] ?? []), 'is_array');
+    }
+    $objective_pairs = [];
+    $objective_tasks = [];
+    foreach ($objective_rows as $objective) {
+      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+      if ($objective_id === '') {
+        continue;
+      }
+      $task_id = trim((string) ($objective['task_id'] ?? $objective['quest_id'] ?? ''));
+      if ($task_id !== '') {
+        $objective_pairs[$task_id . "\0" . $objective_id] = TRUE;
+      }
+      $objective_tasks[$objective_id][$task_id] = TRUE;
+    }
+
+    $rooms = [];
+    $dungeons = [];
+    foreach ((array) ($objects['dungeons']['generation_specs'] ?? []) as $dungeon) {
+      if (!is_array($dungeon)) {
+        continue;
+      }
+      $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? $dungeon['id'] ?? ''));
+      if ($dungeon_id !== '') {
+        $dungeons[$dungeon_id] = $dungeon;
+      }
+    }
+    foreach ((array) ($objects['rooms']['generation_specs'] ?? []) as $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      $room_id = trim((string) ($room['room_id'] ?? $room['id'] ?? ''));
+      if ($room_id !== '') {
+        $rooms[$room_id] = $room;
+      }
+    }
+
+    $item_specs = [];
+    $item_order = [];
+    foreach ((array) ($objects['items']['generation_specs'] ?? []) as $spec) {
+      if (!is_array($spec)) {
+        continue;
+      }
+      $item_id = trim((string) ($spec['item_id'] ?? ''));
+      if ($item_id === '' || isset($item_specs[$item_id])) {
+        continue;
+      }
+      $item_specs[$item_id] = $spec;
+      $item_order[] = $item_id;
+    }
+
+    $required = [];
+    foreach ($item_order as $item_id) {
+      $spec = $item_specs[$item_id];
+      $requirement = $requirements['item:' . $item_id] ?? [];
+      $is_required = FALSE;
+      foreach ((array) ($requirement['sources'] ?? []) as $source) {
+        if (!is_array($source)) {
+          continue;
+        }
+        if (in_array(strtolower(trim((string) ($source['source'] ?? ''))), ['objective', 'quest', 'reward'], TRUE)) {
+          $is_required = TRUE;
+        }
+      }
+      foreach (['quest_id', 'scene_id', 'chapter_id', 'room_id', 'location_id'] as $field) {
+        if (trim((string) ($spec[$field] ?? '')) !== '') {
+          $is_required = TRUE;
+        }
+      }
+      if (strtolower(trim((string) ($spec['acquisition'] ?? ''))) === 'reward'
+        || trim((string) ($spec['reward'] ?? '')) !== ''
+        || $this->referenceList($spec['prerequisite_ids'] ?? []) !== []) {
+        $is_required = TRUE;
+      }
+      $dependency = $dependencies[$item_id] ?? [];
+      if ((int) ($dependency['required_count'] ?? 0) > 0 || (array) ($dependency['required_by'] ?? []) !== []) {
+        $is_required = TRUE;
+      }
+      $required[$item_id] = $is_required;
+    }
+    do {
+      $changed = FALSE;
+      foreach ($item_order as $item_id) {
+        if (empty($required[$item_id])) {
+          continue;
+        }
+        foreach ($this->referenceList($item_specs[$item_id]['prerequisite_ids'] ?? []) as $reference) {
+          if (isset($item_specs[$reference]) && empty($required[$reference])) {
+            $required[$reference] = TRUE;
+            $changed = TRUE;
+          }
+        }
+      }
+    } while ($changed);
+
+    $item_data = [];
+    foreach ($item_order as $item_id) {
+      $spec = $item_specs[$item_id];
+      $requirement = is_array($requirements['item:' . $item_id] ?? NULL) ? $requirements['item:' . $item_id] : [];
+      $sources = array_values(array_filter((array) ($requirement['sources'] ?? []), 'is_array'));
+      $dependency = is_array($dependencies[$item_id] ?? NULL) ? $dependencies[$item_id] : [];
+      $issues = [];
+      $acquisition_paths = [];
+      $use_nodes = [];
+      $bound_task_ids = [];
+      $objective_task_ids = [];
+
+      $add_issue = static function (string $code, string $message, string $resolution) use (&$issues): void {
+        foreach ($issues as $existing) {
+          if (($existing['code'] ?? '') === $code && ($existing['message'] ?? '') === $message) {
+            return;
+          }
+        }
+        $issues[] = ['code' => $code, 'message' => $message, 'resolution' => $resolution];
+      };
+      $add_unique = static function (array &$list, array $entry): void {
+        $key = json_encode($entry);
+        foreach ($list as $existing) {
+          if (json_encode($existing) === $key) {
+            return;
+          }
+        }
+        $list[] = $entry;
+      };
+
+      foreach ($sources as $source) {
+        $source_type = strtolower(trim((string) ($source['source'] ?? '')));
+        $path = (string) ($source['path'] ?? '');
+        $task_id = trim((string) ($source['task_id'] ?? ''));
+        $objective_id = trim((string) ($source['objective_id'] ?? ''));
+        if ($source_type === 'objective') {
+          if ($task_id === '' || !isset($tasks[$task_id])) {
+            $add_issue('item_flow_task_unknown', sprintf("Item '%s' is referenced by an objective whose task '%s' is not in the current process flow.", $item_id, $task_id), 'automated');
+          }
+          elseif ($objective_id !== '' && !isset($objective_pairs[$task_id . "\0" . $objective_id])) {
+            if (isset($objective_tasks[$objective_id])) {
+              $add_issue('item_flow_objective_mismatch', sprintf("Objective '%s' referenced by item '%s' does not belong to task '%s'.", $objective_id, $item_id, $task_id), 'automated');
+            }
+            else {
+              $add_issue('item_flow_objective_unknown', sprintf("Objective '%s' referenced by item '%s' is not in the current process flow.", $objective_id, $item_id), 'automated');
+            }
+          }
+          else {
+            $add_unique($use_nodes, [
+              'type' => 'objective',
+              'task_id' => $task_id,
+              'objective_id' => $objective_id,
+              'path' => $path,
+            ]);
+            $bound_task_ids[$task_id] = TRUE;
+            $objective_task_ids[$task_id] = TRUE;
+            if (!empty($source['runtime']) && !empty($source['runtime_spawn'])
+              && ($source['demand_valid'] ?? TRUE) !== FALSE && (int) ($source['demand'] ?? 0) > 0) {
+              $add_unique($acquisition_paths, ['type' => 'runtime_spawn', 'task_id' => $task_id, 'objective_id' => $objective_id, 'path' => $path]);
+            }
+          }
+        }
+        elseif ($source_type === 'quest') {
+          if ($task_id === '' || !isset($tasks[$task_id])) {
+            $add_issue('item_flow_task_unknown', sprintf("Item '%s' is bound to quest '%s', which is not in the current process flow.", $item_id, $task_id), 'automated');
+          }
+          else {
+            $add_unique($use_nodes, ['type' => 'quest', 'task_id' => $task_id, 'path' => $path]);
+            $bound_task_ids[$task_id] = TRUE;
+          }
+        }
+        elseif ($source_type === 'reward') {
+          $owner_id = trim((string) ($source['owner_id'] ?? ''));
+          if (str_contains($path, '.approaches[')) {
+            if ($task_id === '' || !isset($tasks[$task_id])) {
+              $add_issue('item_flow_reward_task_unknown', sprintf("Item '%s' is rewarded by a task approach on unknown task '%s'.", $item_id, $task_id), 'automated');
+            }
+            elseif ($owner_id === '' || !isset($approaches[$task_id . "\0" . $owner_id])) {
+              $add_issue('item_flow_reward_unknown', sprintf("Item '%s' is rewarded by approach '%s' on task '%s', which is not in the current process flow.", $item_id, $owner_id, $task_id), 'automated');
+            }
+            else {
+              $add_unique($use_nodes, ['type' => 'reward', 'task_id' => $task_id, 'approach_id' => $owner_id, 'path' => $path]);
+              $bound_task_ids[$task_id] = TRUE;
+              $add_unique($acquisition_paths, ['type' => 'reward', 'task_id' => $task_id, 'approach_id' => $owner_id, 'path' => $path]);
+            }
+          }
+          elseif ($task_id !== '' && !isset($tasks[$task_id])) {
+            $add_issue('item_flow_quest_unknown', sprintf("Item '%s' names quest '%s', which is not in the current process flow.", $item_id, $task_id), 'automated');
+          }
+          else {
+            $node = ['type' => 'reward', 'task_id' => $task_id, 'path' => $path];
+            $add_unique($use_nodes, $node);
+            if ($task_id !== '') {
+              $bound_task_ids[$task_id] = TRUE;
+            }
+            $add_unique($acquisition_paths, ['type' => 'reward', 'task_id' => $task_id, 'path' => $path]);
+          }
+        }
+        elseif ($source_type === 'prerequisite') {
+          $owner_id = trim((string) ($source['owner_id'] ?? ''));
+          if ($owner_id !== '' && $owner_id !== $item_id) {
+            $add_unique($use_nodes, ['type' => 'prerequisite', 'owner_item_id' => $owner_id, 'path' => $path]);
+          }
+        }
+      }
+
+      $spec_quest = trim((string) ($spec['quest_id'] ?? ''));
+      $spec_scene = trim((string) ($spec['scene_id'] ?? ''));
+      $spec_chapter = trim((string) ($spec['chapter_id'] ?? ''));
+      $room_ref = trim((string) ($spec['room_id'] ?? ''));
+      $location_ref = trim((string) ($spec['location_id'] ?? ''));
+
+      foreach ($this->referenceList($spec['prerequisite_ids'] ?? []) as $reference) {
+        if (isset($item_specs[$reference])) {
+          continue;
+        }
+        $target_requirement = is_array($requirements['item:' . $reference] ?? NULL) ? $requirements['item:' . $reference] : NULL;
+        if ($target_requirement === NULL || in_array($target_requirement['state'] ?? '', ['missing_definition', 'unknown'], TRUE)) {
+          $add_issue('item_flow_prerequisite_unknown', sprintf("Item '%s' requires prerequisite item '%s', which does not resolve to an item definition.", $item_id, $reference), 'automated');
+        }
+      }
+
+      $spec_quest_valid = FALSE;
+      if ($spec_quest !== '') {
+        if (!isset($tasks[$spec_quest])) {
+          $add_issue('item_flow_quest_unknown', sprintf("Item '%s' names quest '%s', which is not in the current process flow.", $item_id, $spec_quest), 'automated');
+        }
+        else {
+          $spec_quest_valid = TRUE;
+          $bound_task_ids[$spec_quest] = TRUE;
+          $add_unique($use_nodes, ['type' => 'quest', 'task_id' => $spec_quest, 'path' => 'objects.items.generation_specs.' . $item_id . '.quest_id']);
+        }
+      }
+      $spec_scene_valid = FALSE;
+      if ($spec_scene !== '') {
+        if (!isset($scenes[$spec_scene])) {
+          $add_issue('item_flow_scene_unknown', sprintf("Item '%s' names scene '%s', which is not in the current process flow.", $item_id, $spec_scene), 'automated');
+        }
+        else {
+          $spec_scene_valid = TRUE;
+        }
+      }
+      $spec_chapter_valid = FALSE;
+      if ($spec_chapter !== '') {
+        if (!isset($chapters[$spec_chapter])) {
+          $add_issue('item_flow_chapter_unknown', sprintf("Item '%s' names chapter '%s', which is not in the current process flow.", $item_id, $spec_chapter), 'automated');
+        }
+        else {
+          $spec_chapter_valid = TRUE;
+        }
+      }
+
+      if ($spec_quest_valid && $objective_task_ids !== [] && !isset($objective_task_ids[$spec_quest])) {
+        $add_issue('item_flow_task_mismatch', sprintf("Item '%s' is bound to quest '%s' but its objective is used by task '%s'.", $item_id, $spec_quest, (string) array_key_first($objective_task_ids)), 'automated');
+      }
+      $scene_chapter = $spec_scene_valid ? (string) $scenes[$spec_scene]['chapter_id'] : '';
+      foreach (array_keys($bound_task_ids) as $task_id) {
+        $task = $tasks[$task_id];
+        $task_scene = trim((string) ($task['scene_id'] ?? ''));
+        $task_chapter = trim((string) ($task['chapter_id'] ?? ''));
+        if ($task_chapter === '' && $task_scene !== '' && isset($scenes[$task_scene])) {
+          $task_chapter = $scenes[$task_scene]['chapter_id'];
+        }
+        if ($spec_scene_valid && $task_scene !== '' && $task_scene !== $spec_scene) {
+          $add_issue('item_flow_scene_mismatch', sprintf("Item '%s' is bound to scene '%s' but task '%s' belongs to scene '%s'.", $item_id, $spec_scene, $task_id, $task_scene), 'automated');
+        }
+        if ($spec_chapter_valid && $task_chapter !== '' && $task_chapter !== $spec_chapter) {
+          $add_issue('item_flow_chapter_mismatch', sprintf("Item '%s' is bound to chapter '%s' but task '%s' belongs to chapter '%s'.", $item_id, $spec_chapter, $task_id, $task_chapter), 'automated');
+        }
+        if ($spec_scene_valid && $scene_chapter !== '' && $task_chapter !== '' && $scene_chapter !== $task_chapter) {
+          $add_issue('item_flow_chapter_mismatch', sprintf("Item '%s' is bound to scene '%s' in chapter '%s' but task '%s' belongs to chapter '%s'.", $item_id, $spec_scene, $scene_chapter, $task_id, $task_chapter), 'automated');
+        }
+      }
+      if ($spec_chapter_valid && $spec_scene_valid && $scene_chapter !== '' && $scene_chapter !== $spec_chapter) {
+        $add_issue('item_flow_chapter_mismatch', sprintf("Item '%s' is bound to chapter '%s' but scene '%s' belongs to chapter '%s'.", $item_id, $spec_chapter, $spec_scene, $scene_chapter), 'automated');
+      }
+
+      $location = $room_ref !== '' ? $room_ref : $location_ref;
+      $spatial_authored = $spec_scene !== '' || $location !== '' || $room_ref !== '' || $location_ref !== '';
+      $placement_resolved = FALSE;
+      if ($spatial_authored) {
+        if ($location !== '') {
+          if (isset($rooms[$location])) {
+            $room = $rooms[$location];
+            $room_dungeon = trim((string) ($room['dungeon_id'] ?? ''));
+            $room_scene = trim((string) ($room['scene_id'] ?? ''));
+            if ($room_dungeon !== '' && !isset($dungeons[$room_dungeon])) {
+              $add_issue('item_placement_unknown', sprintf("Item '%s' is placed in room '%s', whose dungeon '%s' is not in this storyline.", $item_id, $location, $room_dungeon), 'automated');
+            }
+            elseif ($spec_scene_valid && $room_scene !== $spec_scene) {
+              $add_issue('item_placement_unknown', sprintf("Item '%s' is placed in room '%s', which is not bound to scene '%s'.", $item_id, $location, $spec_scene), 'automated');
+            }
+            else {
+              $placement_resolved = TRUE;
+            }
+          }
+          elseif (isset($dungeons[$location])) {
+            if ($spec_scene !== '') {
+              $add_issue('item_placement_missing', sprintf("Item '%s' binds scene '%s' but its location '%s' is a dungeon with no room placement.", $item_id, $spec_scene, $location), 'automated');
+            }
+            else {
+              $placement_resolved = TRUE;
+            }
+          }
+          else {
+            $add_issue('item_placement_unknown', sprintf("Item '%s' is placed at '%s', which is not a room or dungeon of this storyline.", $item_id, $location), 'automated');
+          }
+        }
+        if ($spec_scene !== '' && $location === '' && $spec_scene_valid) {
+          foreach ($rooms as $room) {
+            $room_dungeon = trim((string) ($room['dungeon_id'] ?? ''));
+            if ($room_dungeon !== '' && !isset($dungeons[$room_dungeon])) {
+              continue;
+            }
+            if (trim((string) ($room['scene_id'] ?? '')) === $spec_scene) {
+              $placement_resolved = TRUE;
+              break;
+            }
+          }
+          if (!$placement_resolved) {
+            $add_issue('item_placement_missing', sprintf("Item '%s' binds scene '%s' but no reachable room is bound to that scene.", $item_id, $spec_scene), 'automated');
+          }
+        }
+        elseif ($spec_scene === '' && $location === '') {
+          foreach ($rooms as $room) {
+            $room_dungeon = trim((string) ($room['dungeon_id'] ?? ''));
+            if ($room_dungeon === '' || isset($dungeons[$room_dungeon])) {
+              $placement_resolved = TRUE;
+              break;
+            }
+          }
+          if (!$placement_resolved) {
+            $add_issue('item_placement_missing', sprintf("Item '%s' has no reachable room placement in this storyline.", $item_id), 'automated');
+          }
+        }
+      }
+
+      $known_supply = $requirement['known_supply'] ?? ($dependency['known_supply'] ?? NULL);
+      $demand = (int) ($dependency['demand'] ?? 0);
+      if ($demand <= 0) {
+        foreach ($sources as $source) {
+          $source_demand = (int) ($source['demand'] ?? 0);
+          if ($source_demand > $demand) {
+            $demand = $source_demand;
+          }
+        }
+      }
+      if ($demand <= 0) {
+        $demand = (int) ($requirement['required_count'] ?? 0);
+      }
+      if ($demand <= 0) {
+        $demand = 1;
+      }
+      $supply_status = $dependency['supply_status'] ?? NULL;
+      $has_invalid_demand = FALSE;
+      $has_shortfall = FALSE;
+      foreach ($sources as $source) {
+        $status = strtolower(trim((string) ($source['supply_status'] ?? '')));
+        if ($status === 'invalid_demand') {
+          $has_invalid_demand = TRUE;
+        }
+        if ($status === 'shortfall') {
+          $has_shortfall = TRUE;
+        }
+      }
+      if ($supply_status === NULL && $sources !== []) {
+        $statuses = [];
+        foreach ($sources as $source) {
+          $status = strtolower(trim((string) ($source['supply_status'] ?? '')));
+          if ($status !== '') {
+            $statuses[$status] = TRUE;
+          }
+        }
+        foreach (['invalid_demand', 'shortfall', 'unknown', 'sufficient'] as $candidate) {
+          if (isset($statuses[$candidate])) {
+            $supply_status = $candidate;
+            break;
+          }
+        }
+      }
+      if ($has_invalid_demand) {
+        $add_issue('item_flow_demand_invalid', sprintf("Item '%s' has an invalid flow demand.", $item_id), 'automated');
+      }
+      if ($known_supply !== NULL) {
+        if ($has_shortfall || ((int) $known_supply > 0 && $demand > 0 && (int) $known_supply < $demand)) {
+          $add_issue('item_flow_supply_shortfall', sprintf("Item '%s' supply path provides %d but the process flow requires %d.", $item_id, (int) $known_supply, $demand), 'creative');
+        }
+        elseif ((int) $known_supply >= max(1, $demand)) {
+          $add_unique($acquisition_paths, ['type' => 'authored_supply', 'known_supply' => (int) $known_supply, 'demand' => $demand]);
+        }
+      }
+
+      $item_data[$item_id] = [
+        'spec' => $spec,
+        'requirement' => $requirement,
+        'dependency' => $dependency,
+        'issues' => $issues,
+        'acquisition_paths' => $acquisition_paths,
+        'use_nodes' => $use_nodes,
+        'supply' => [
+          'status' => $supply_status,
+          'known_supply' => $known_supply,
+          'demand' => $demand,
+          'required_count' => (int) ($dependency['required_count'] ?? 0),
+          'runtime_spawn' => (bool) ($dependency['runtime_spawn'] ?? FALSE),
+          'identity' => (string) ($dependency['identity'] ?? 'interchangeable'),
+          'shared' => (bool) ($dependency['shared'] ?? FALSE),
+          'required_by' => array_values((array) ($dependency['required_by'] ?? [])),
+          'referring_paths' => array_values((array) ($dependency['referring_paths'] ?? [])),
+        ],
+        'bound_task_ids' => array_keys($bound_task_ids),
+        'placement_resolved' => $placement_resolved,
+        'spatial_authored' => $spatial_authored,
+      ];
+    }
+
+    $facts = [];
+    foreach ($item_order as $item_id) {
+      $data = $item_data[$item_id];
+      $issues = $data['issues'];
+      $is_required = !empty($required[$item_id]);
+      if ($is_required) {
+        if ($data['acquisition_paths'] === []) {
+          $issues[] = [
+            'code' => 'item_flow_acquisition_missing',
+            'message' => sprintf("Item '%s' is required by the storyline flow but has no reachable acquisition or supply path. Define how the party obtains it.", $item_id),
+            'resolution' => 'creative',
+          ];
+        }
+        if ($data['use_nodes'] === []) {
+          $issues[] = [
+            'code' => 'item_flow_use_missing',
+            'message' => sprintf("Item '%s' is required but no process-flow task, objective, or reward uses it. Define where it is used in the flow.", $item_id),
+            'resolution' => 'creative',
+          ];
+        }
+      }
+      $spec = $data['spec'];
+      $state = !$is_required ? 'na' : ($issues === [] ? 'pass' : 'fail');
+      $resolution = NULL;
+      if ($issues !== []) {
+        $resolution = 'creative';
+        foreach ($issues as $issue) {
+          if (($issue['resolution'] ?? '') === 'automated') {
+            $resolution = 'automated';
+            break;
+          }
+        }
+      }
+      $detail = match ($state) {
+        'na' => 'No storyline process flow uses this item yet.',
+        'pass' => 'Item resolves to an acquisition or supply path and a process-flow use node.',
+        default => (string) $issues[0]['message'],
+      };
+      $facts[$item_id] = [
+        'item_id' => $item_id,
+        'purpose' => trim((string) ($spec['purpose'] ?? '')),
+        'required' => $is_required,
+        'state' => $state,
+        'detail' => $detail,
+        'resolution' => $resolution,
+        'acquisition_paths' => $data['acquisition_paths'],
+        'use_nodes' => $data['use_nodes'],
+        'issues' => $issues,
+        'binding' => [
+          'quest_id' => trim((string) ($spec['quest_id'] ?? '')),
+          'scene_id' => trim((string) ($spec['scene_id'] ?? '')),
+          'chapter_id' => trim((string) ($spec['chapter_id'] ?? '')),
+          'task_ids' => $data['bound_task_ids'],
+        ],
+        'spatial' => [
+          'scene_id' => trim((string) ($spec['scene_id'] ?? '')),
+          'room_id' => trim((string) ($spec['room_id'] ?? '')),
+          'location_id' => trim((string) ($spec['location_id'] ?? '')),
+          'authored' => (bool) ($data['spatial_authored'] ?? FALSE),
+          'resolved' => (bool) ($data['placement_resolved'] ?? FALSE),
+        ],
+        'supply' => $data['supply'],
+        'required_by' => $data['supply']['required_by'],
+        'required_count' => $data['supply']['required_count'],
+        'known_supply' => $data['supply']['known_supply'],
+        'demand' => $data['supply']['demand'],
+      ];
+    }
+
+    return ['items' => $facts];
+  }
+
 }

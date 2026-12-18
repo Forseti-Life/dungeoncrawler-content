@@ -66,6 +66,9 @@ class StorylineAuthoringDraftService {
     'actor_sheet_missing' => 'actor_sheet_build',
     'actor_placement_missing' => 'draft_operation',
     'actor_placement_unknown' => 'draft_operation',
+    'storyline_item_flow_invalid' => 'draft_operation',
+    'item_placement_missing' => 'draft_operation',
+    'item_placement_unknown' => 'draft_operation',
     'room_scene_unknown' => 'draft_operation',
     'scene_location_missing' => 'draft_operation',
     'institution_leader_unknown' => 'draft_operation',
@@ -3064,6 +3067,95 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Required items with authored spatial bindings must resolve to reachable places.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  private function itemPlacementFindings(array $draft, ?array $flow_facts = NULL): array {
+    if ($flow_facts === NULL) {
+      $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+      $flow_facts = $this->dependencyProjection()->itemFlowFacts($payload);
+    }
+    $findings = [];
+    foreach ((array) ($flow_facts['items'] ?? []) as $item_id => $facts) {
+      foreach ((array) ($facts['issues'] ?? []) as $issue) {
+        $code = (string) ($issue['code'] ?? '');
+        if ($code !== 'item_placement_missing' && $code !== 'item_placement_unknown') {
+          continue;
+        }
+        $spatial = is_array($facts['spatial'] ?? NULL) ? $facts['spatial'] : [];
+        $location_id = trim((string) ($spatial['room_id'] ?? '')) ?: trim((string) ($spatial['location_id'] ?? ''));
+        $findings[] = [
+          'severity' => 'error',
+          'code' => $code,
+          'item_id' => (string) $item_id,
+          'purpose' => (string) ($facts['purpose'] ?? ''),
+          'scene_id' => (string) ($spatial['scene_id'] ?? ''),
+          'location_id' => $location_id,
+          'message' => (string) ($issue['message'] ?? ''),
+        ];
+      }
+    }
+    return $findings;
+  }
+
+  /**
+   * Canonical process-flow check for one authored item.
+   *
+   * @param array<string, mixed> $facts
+   *   Item flow facts from QuestDependencyProjectionService::itemFlowFacts().
+   *
+   * @return array<string, mixed>
+   */
+  private function itemFlowCheck(string $item_id, array $facts): array {
+    $state = (string) ($facts['state'] ?? 'na');
+    if (!in_array($state, EditorDraftStatusProjection::CHECK_STATES, TRUE)) {
+      $state = 'na';
+    }
+    $facts['item_id'] = $item_id;
+    $facts['state'] = $state;
+    $options = [
+      'object_type' => 'item',
+      'object_id' => $item_id,
+      'source' => 'item_flow_facts',
+      'evidence' => $facts,
+    ];
+    if ($state === 'na') {
+      $options['counts_toward_completion'] = FALSE;
+      $detail = 'No storyline process flow uses this item yet.';
+      $options['resolution'] = NULL;
+    }
+    elseif ($state === 'fail') {
+      $options['blocks_publish'] = TRUE;
+      $options['finding_code'] = 'storyline_item_flow_invalid';
+      $options['route'] = 'draft_operation';
+      $options['resolution'] = in_array($facts['resolution'] ?? NULL, ['creative', 'automated', 'editorial'], TRUE)
+        ? $facts['resolution']
+        : 'creative';
+      $issues = array_values(array_filter((array) ($facts['issues'] ?? []), 'is_array'));
+      $detail = trim((string) ($facts['detail'] ?? ''));
+      if ($detail === '' && $issues !== []) {
+        $detail = (string) ($issues[0]['message'] ?? 'Item flow does not resolve.');
+      }
+      if ($detail === '') {
+        $detail = sprintf("Item '%s' does not resolve to an acquisition path and process-flow use node.", $item_id);
+      }
+    }
+    else {
+      $detail = 'Item resolves to an acquisition or supply path and a process-flow use node.';
+      $options['resolution'] = NULL;
+    }
+    $options['detail'] = $detail;
+    return EditorDraftStatusProjection::check(
+      'flow:item:' . $item_id,
+      'flow',
+      'Item flow resolves',
+      $state,
+      $options,
+    );
+  }
+
+  /**
    * What ties one cast member to the rest of the cast in a storyline draft.
    *
    * Groups come from the actor's sheet (ancestry, class) and its authored
@@ -4161,6 +4253,8 @@ class StorylineAuthoringDraftService {
     $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
     $findings = [];
     $groups = [];
+    $item_statuses = [];
+    $institution_statuses = [];
     $dungeons = [];
     $primary_district_id = self::primaryDistrictId($payload);
     foreach (array_filter((array) ($objects['dungeons']['generation_specs'] ?? []), 'is_array') as $spec) {
@@ -4266,6 +4360,13 @@ class StorylineAuthoringDraftService {
       }
     }
     $item_dependencies = $this->dependencyProjection()->itemDependencies($payload);
+    $item_flow = $this->dependencyProjection()->itemFlowFacts($payload);
+    $item_flow_items = is_array($item_flow['items'] ?? NULL) ? $item_flow['items'] : [];
+    $placement_by_item = [];
+    foreach ($this->itemPlacementFindings($draft, $item_flow) as $placement_finding) {
+      $placement_by_item[(string) ($placement_finding['item_id'] ?? '')][] = $placement_finding;
+    }
+    $seen_item_flow_findings = [];
     $draft_institution_ids = array_fill_keys(array_values(array_filter(array_map(
       static fn(array $row): string => trim((string) ($row['institution_id'] ?? '')),
       array_values(array_filter((array) ($objects['institutions'] ?? []), 'is_array')),
@@ -4281,6 +4382,9 @@ class StorylineAuthoringDraftService {
         $percent = $complete ? 100 : 0;
         $pending = FALSE;
         $dependency = [];
+        $item_validation = [];
+        $flow_facts = [];
+        $flow_failed = FALSE;
         if ($type === 'items') {
           $item_id = trim((string) ($entry['item_id'] ?? ''));
           $quest_id = trim((string) ($entry['quest_id'] ?? ''));
@@ -4288,6 +4392,33 @@ class StorylineAuthoringDraftService {
           $pending = $item_id !== '' && isset($pending_item_ids[$item_id]);
           if ($pending) {
             $percent = $complete ? 50 : 0;
+            $complete = FALSE;
+          }
+          $flow_facts = $item_flow_items[$item_id] ?? [
+            'item_id' => $item_id,
+            'purpose' => trim((string) ($entry['purpose'] ?? '')),
+            'required' => FALSE,
+            'state' => 'na',
+            'detail' => 'No storyline process flow uses this item yet.',
+            'resolution' => NULL,
+            'acquisition_paths' => [],
+            'use_nodes' => [],
+            'issues' => [],
+            'supply' => [],
+            'required_by' => [],
+            'required_count' => 0,
+            'known_supply' => NULL,
+            'demand' => 0,
+          ];
+          if (!empty($placement_by_item[$item_id])) {
+            $flow_facts['placement_findings'] = $placement_by_item[$item_id];
+          }
+          $flow_check = $this->itemFlowCheck($item_id, $flow_facts);
+          $item_validation = [$flow_check];
+          $flow_percent = EditorDraftStatusProjection::checkPercent($item_validation);
+          $percent = (int) round($percent * $flow_percent / 100);
+          $flow_failed = ($flow_check['state'] ?? '') === 'fail';
+          if ($flow_failed) {
             $complete = FALSE;
           }
         }
@@ -4313,7 +4444,25 @@ class StorylineAuthoringDraftService {
             'completion_percent' => $percent,
             'valid' => $complete,
             'pending_publication' => $pending,
+            'canonical_source' => NULL,
+            'validation_checks' => $item_validation,
+            'item_flow' => $flow_facts,
           ];
+          if ($flow_failed && !isset($seen_item_flow_findings[$item_id])) {
+            $seen_item_flow_findings[$item_id] = TRUE;
+            $placement_finding = $placement_by_item[$item_id][0] ?? NULL;
+            $findings[] = [
+              'severity' => 'error',
+              'code' => is_array($placement_finding) ? (string) $placement_finding['code'] : 'storyline_item_flow_invalid',
+              'entity_type' => 'item',
+              'entity_id' => $item_id,
+              'completion_percent' => $percent,
+              'resolution' => $flow_facts['resolution'] ?? 'creative',
+              'message' => is_array($placement_finding)
+                ? (string) $placement_finding['message']
+                : (string) ($item_validation[0]['detail'] ?? 'Item flow does not resolve.'),
+            ];
+          }
         }
         else {
           $institution_id = trim((string) ($entry['institution_id'] ?? ''));
