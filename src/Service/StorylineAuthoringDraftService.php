@@ -3382,6 +3382,174 @@ class StorylineAuthoringDraftService {
    *
    * @return array<string, mixed>
    */
+  /**
+   * Projects canonical identity evidence for one authored institution.
+   *
+   * @param array<string, mixed> $entry
+   * @param array<string, true> $draft_institution_ids
+   *
+   * @return array<string, mixed>
+   */
+  private function institutionCanonicalCheck(array $entry, array $draft_institution_ids): array {
+    $institution_id = trim((string) ($entry['institution_id'] ?? ''));
+    $normalizer = new InstitutionNormalizationService();
+    $fail = function (string $detail, array $evidence = []) use ($institution_id): array {
+      return EditorDraftStatusProjection::check(
+        'canon:institution:' . $institution_id,
+        'canon',
+        'Institution canonical identity valid',
+        'fail',
+        [
+          'object_type' => 'institution',
+          'object_id' => $institution_id,
+          'detail' => $detail,
+          'source' => 'institution_canonical_identity',
+          'evidence' => $evidence,
+          'resolution' => 'automated',
+          'blocks_publish' => TRUE,
+        ],
+      );
+    };
+    try {
+      $normalized = $normalizer->normalizeInstitutionInput([
+        'domain' => (string) ($entry['domain'] ?? ''),
+        'display_name' => (string) ($entry['name'] ?? ''),
+      ]);
+    }
+    catch (\InvalidArgumentException $exception) {
+      return $fail(
+        'Institution domain and name do not normalize to a canonical identity.',
+        ['error' => $exception->getMessage()],
+      );
+    }
+    $expected_id = (string) $normalized['subject_id'];
+    if ($institution_id === '' || $institution_id !== $expected_id) {
+      return $fail(
+        sprintf('Institution ID "%s" does not match canonical identity "%s".', $institution_id, $expected_id),
+        ['institution_id' => $institution_id, 'expected_institution_id' => $expected_id],
+      );
+    }
+    $normalized_domain = (string) $normalized['domain'];
+    $normalized_label = (string) $normalized['normalized_label'];
+    $evidence = [
+      'canonical_source' => 'storyline_derived',
+      'normalized_domain' => $normalized_domain,
+      'normalized_label' => $normalized_label,
+    ];
+    $references = [];
+    $parent = trim((string) ($entry['parent_institution_id'] ?? ''));
+    if ($parent !== '') {
+      $references[] = $parent;
+    }
+    foreach ((array) ($entry['stances'] ?? []) as $stance) {
+      if (is_array($stance)) {
+        $target = trim((string) ($stance['toward_institution_id'] ?? ''));
+        if ($target !== '') {
+          $references[] = $target;
+        }
+      }
+    }
+    $references = array_values(array_unique($references));
+    if ($this->institutionLibrary !== NULL) {
+      try {
+        $row = $this->institutionLibrary->loadRow($normalized_label);
+        if ($row !== NULL) {
+          if (($row['status'] ?? NULL) !== InstitutionLibraryService::STATUS_NORMALIZED) {
+            return $fail(
+              'Institution library row is quarantined or not normalized.',
+              ['canonical_source' => 'library_backed', 'library_status' => (string) ($row['status'] ?? '')],
+            );
+          }
+          $described = $this->institutionLibrary->describeStorylineInstitutionSources([$institution_id]);
+          $payload = $described['sources'][$institution_id]['snapshot']['source'] ?? NULL;
+          if (!is_array($payload)
+            || ($payload['librarySubjectId'] ?? NULL) !== $institution_id
+            || ($payload['canonicalSlug'] ?? NULL) !== $normalized_label
+            || ($payload['domain'] ?? NULL) !== $normalized_domain
+            || $normalizer->normalizeToken((string) ($payload['canonicalLabel'] ?? '')) !== $normalized_label) {
+            return $fail(
+              'Institution library row identity is inconsistent with the authored institution.',
+              ['canonical_source' => 'library_backed'],
+            );
+          }
+          $request_source = (string) ($payload['requestContext']['request_source'] ?? '');
+          $evidence['canonical_source'] = $request_source === 'storyline_authoring'
+            ? 'storyline_derived'
+            : 'library_backed';
+          $evidence['library_status'] = (string) ($row['status'] ?? '');
+        }
+      }
+      catch (\Throwable $exception) {
+        return $fail(
+          'Institution library row is unavailable, quarantined, or inconsistent.',
+          ['canonical_source' => 'library_backed', 'error' => $exception->getMessage()],
+        );
+      }
+      foreach ($references as $reference) {
+        if ($reference === $institution_id || isset($draft_institution_ids[$reference])) {
+          continue;
+        }
+        try {
+          $payload = $this->institutionLibrary->loadByReference($reference);
+          if ($payload === NULL) {
+            return $fail(
+              sprintf('Referenced library institution "%s" was not found.', $reference),
+              ['reference' => $reference],
+            );
+          }
+          $described = $this->institutionLibrary->describeStorylineInstitutionSources([$reference]);
+          $source_payload = $described['sources'][$reference]['snapshot']['source'] ?? $payload;
+          $ref_normalized = $normalizer->normalizeInstitutionInput([
+            'domain' => (string) ($source_payload['domain'] ?? ''),
+            'display_name' => (string) ($source_payload['canonicalLabel'] ?? ''),
+          ]);
+          if (($source_payload['librarySubjectId'] ?? NULL) !== $reference
+            || ($source_payload['canonicalSlug'] ?? NULL) !== $ref_normalized['normalized_label']
+            || $ref_normalized['subject_id'] !== $reference
+            || ($source_payload['domain'] ?? NULL) !== $ref_normalized['domain']) {
+            return $fail(
+              sprintf('Referenced library institution "%s" has inconsistent canonical identity.', $reference),
+              ['reference' => $reference],
+            );
+          }
+        }
+        catch (\Throwable $exception) {
+          return $fail(
+            sprintf('Referenced library institution "%s" is unavailable or quarantined.', $reference),
+            ['reference' => $reference, 'error' => $exception->getMessage()],
+          );
+        }
+      }
+    }
+    else {
+      foreach ($references as $reference) {
+        if ($reference === $institution_id || isset($draft_institution_ids[$reference])) {
+          continue;
+        }
+        return $fail(
+          sprintf('Referenced library institution "%s" cannot be resolved without the institution library.', $reference),
+          ['reference' => $reference],
+        );
+      }
+    }
+    return EditorDraftStatusProjection::check(
+      'canon:institution:' . $institution_id,
+      'canon',
+      'Institution canonical identity valid',
+      'pass',
+      [
+        'object_type' => 'institution',
+        'object_id' => $institution_id,
+        'detail' => $evidence['canonical_source'] === 'library_backed'
+          ? sprintf('Canonical identity matches library-backed institution "%s".', $institution_id)
+          : sprintf('Canonical identity is storyline-derived as "%s".', $institution_id),
+        'source' => 'institution_canonical_identity',
+        'evidence' => $evidence,
+        'resolution' => 'automated',
+      ],
+    );
+  }
+
   private function draftHierarchyStatus(array $draft, array $pending_item_ids = []): array {
     $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
     $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
@@ -3478,6 +3646,10 @@ class StorylineAuthoringDraftService {
       }
     }
     $item_dependencies = $this->dependencyProjection()->itemDependencies($payload);
+    $draft_institution_ids = array_fill_keys(array_values(array_filter(array_map(
+      static fn(array $row): string => trim((string) ($row['institution_id'] ?? '')),
+      array_values(array_filter((array) ($objects['institutions'] ?? []), 'is_array')),
+    ))), TRUE);
     foreach (['items' => (array) ($objects['items']['generation_specs'] ?? []),
       'institutions' => (array) ($objects['institutions'] ?? [])] as $type => $entries) {
       foreach (array_filter($entries, 'is_array') as $entry) {
@@ -3524,10 +3696,43 @@ class StorylineAuthoringDraftService {
           ];
         }
         else {
+          $institution_id = trim((string) ($entry['institution_id'] ?? ''));
+          $identifier_check = EditorDraftStatusProjection::check(
+            'identity:institution:' . $institution_id,
+            'identity',
+            'Institution details complete',
+            $complete ? 'pass' : 'fail',
+            [
+              'object_type' => 'institution',
+              'object_id' => $institution_id,
+              'detail' => $complete
+                ? 'Identity, domain, name, and description are authored.'
+                : 'Institution needs identity, domain, name, and description.',
+              'source' => 'institution_record',
+              'resolution' => 'creative',
+            ],
+          );
+          $institution_validation = [$identifier_check];
+          $canonical_check = $this->institutionCanonicalCheck($entry, $draft_institution_ids);
+          $institution_validation[] = $canonical_check;
+          if ($canonical_check['state'] === 'fail') {
+            $findings[] = [
+              'severity' => 'error',
+              'code' => 'storyline_institution_canonical_invalid',
+              'entity_type' => 'institution',
+              'entity_id' => $institution_id,
+              'message' => (string) ($canonical_check['detail'] ?? 'Institution canonical identity is invalid.'),
+            ];
+          }
+          $percent = EditorDraftStatusProjection::checkPercent($institution_validation);
+          $complete = $percent === 100;
+          $groups[$type][count($groups[$type]) - 1] = $percent;
           $institution_statuses[] = [
-            'institution_id' => (string) ($entry['institution_id'] ?? ''),
+            'institution_id' => $institution_id,
             'completion_percent' => $percent,
             'valid' => $complete,
+            'canonical_source' => $canonical_check['evidence']['canonical_source'] ?? NULL,
+            'validation_checks' => $institution_validation,
           ];
         }
       }

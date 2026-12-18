@@ -4214,6 +4214,169 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(0, $stage['metrics']['flow_validation_warnings']);
   }
 
+  /**
+   * A canonical institution ID is accepted when its canonical identity derives from the authored domain and name.
+   */
+  public function testInstitutionCanonicalCheckPassesStorylineDerivedIdentity(): void {
+    [$service] = $this->fixture();
+    $library = $this->createMock(InstitutionLibraryService::class);
+    $library->method('loadRow')->with('village-watch')->willReturn(NULL);
+    $institution_id = 'institution_organization_village-watch';
+    $hierarchy = $this->institutionHierarchy($service, $library, [
+      'institution_id' => $institution_id,
+      'domain' => 'organization',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('pass', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertSame('storyline_derived', $checks['canon:institution:' . $institution_id]['evidence']['canonical_source']);
+    $this->assertSame('storyline_derived', $status['canonical_source']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['valid']);
+  }
+
+  /**
+   * A canonical institution ID backed by a normalized library row is reported as library-backed.
+   */
+  public function testInstitutionCanonicalCheckPassesLibraryBackedIdentity(): void {
+    [$service] = $this->fixture();
+    $library = $this->createMock(InstitutionLibraryService::class);
+    $library->method('loadRow')->with('village-watch')->willReturn(['status' => InstitutionLibraryService::STATUS_NORMALIZED]);
+    $institution_id = 'institution_organization_village-watch';
+    $library->method('describeStorylineInstitutionSources')->with([$institution_id])->willReturn([
+      'roots' => [$institution_id],
+      'sources' => [
+        $institution_id => [
+          'snapshot' => [
+            'source' => [
+              'librarySubjectId' => $institution_id,
+              'canonicalSlug' => 'village-watch',
+              'canonicalLabel' => 'Village Watch',
+              'domain' => 'organization',
+              'requestContext' => ['request_source' => 'library_import'],
+            ],
+          ],
+        ],
+      ],
+    ]);
+    $hierarchy = $this->institutionHierarchy($service, $library, [
+      'institution_id' => $institution_id,
+      'domain' => 'organization',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('pass', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertSame('library_backed', $status['canonical_source']);
+    $this->assertTrue($status['valid']);
+  }
+
+  /**
+   * A hand-authored institution ID that does not match its canonical identity fails.
+   */
+  public function testInstitutionCanonicalCheckFailsMismatchedIdentity(): void {
+    [$service] = $this->fixture();
+    $institution_id = 'institution_organization_guild-watch';
+    $hierarchy = $this->institutionHierarchy($service, NULL, [
+      'institution_id' => $institution_id,
+      'domain' => 'organization',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertTrue($checks['canon:institution:' . $institution_id]['blocks_publish']);
+    $this->assertStringContainsString('institution_organization_village-watch', $checks['canon:institution:' . $institution_id]['detail']);
+    $this->assertSame(50, $status['completion_percent']);
+    $this->assertFalse($status['valid']);
+    $this->assertContains('storyline_institution_canonical_invalid', array_column($hierarchy['findings'], 'code'));
+  }
+
+  /**
+   * An invalid institution domain and name fails canonical validation without throwing.
+   */
+  public function testInstitutionCanonicalCheckFailsInvalidIdentity(): void {
+    [$service] = $this->fixture();
+    $institution_id = 'institution_planet_village-watch';
+    $hierarchy = $this->institutionHierarchy($service, NULL, [
+      'institution_id' => $institution_id,
+      'domain' => 'planet',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertStringContainsString('normalize', $checks['canon:institution:' . $institution_id]['detail']);
+    $this->assertFalse($status['valid']);
+  }
+
+  /**
+   * A referenced library institution that does not exist fails canonical validation.
+   */
+  public function testInstitutionCanonicalCheckFailsMissingReferencedLibraryRow(): void {
+    [$service] = $this->fixture();
+    $library = $this->createMock(InstitutionLibraryService::class);
+    $library->method('loadRow')->willReturn(NULL);
+    $library->method('loadByReference')->with('institution_place_missing')->willReturn(NULL);
+    $institution_id = 'institution_organization_village-watch';
+    $hierarchy = $this->institutionHierarchy($service, $library, [
+      'institution_id' => $institution_id,
+      'domain' => 'organization',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+      'parent_institution_id' => 'institution_place_missing',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertStringContainsString('institution_place_missing', $checks['canon:institution:' . $institution_id]['detail']);
+    $this->assertFalse($status['valid']);
+  }
+
+  /**
+   * A quarantined library row fails canonical validation even when its ID matches.
+   */
+  public function testInstitutionCanonicalCheckFailsQuarantinedLibraryRow(): void {
+    [$service] = $this->fixture();
+    $library = $this->createMock(InstitutionLibraryService::class);
+    $library->method('loadRow')->with('village-watch')->willReturn(['status' => 'quarantined']);
+    $institution_id = 'institution_organization_village-watch';
+    $hierarchy = $this->institutionHierarchy($service, $library, [
+      'institution_id' => $institution_id,
+      'domain' => 'organization',
+      'name' => 'Village Watch',
+      'description' => 'Keeps the village roads safe.',
+    ]);
+    $status = $hierarchy['institutions'][0];
+    $checks = array_column($status['validation_checks'], NULL, 'check_id');
+
+    $this->assertSame('fail', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertStringContainsString('quarantined', $checks['canon:institution:' . $institution_id]['detail']);
+    $this->assertFalse($status['valid']);
+  }
+
+  private function institutionHierarchy(StorylineAuthoringDraftService $service, ?InstitutionLibraryService $library, array $institution): array {
+    if ($library !== NULL) {
+      $property = new \ReflectionProperty(StorylineAuthoringDraftService::class, 'institutionLibrary');
+      $property->setAccessible(TRUE);
+      $property->setValue($service, $library);
+    }
+    return (new \ReflectionMethod($service, 'draftHierarchyStatus'))->invoke($service, [
+      'draft_id' => 'draft-1',
+      'payload' => ['objects' => ['institutions' => [$institution]]],
+    ]);
+  }
+
   private function fixture(?callable $edit_draft = NULL): array {
     $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
       ->disableOriginalConstructor()
