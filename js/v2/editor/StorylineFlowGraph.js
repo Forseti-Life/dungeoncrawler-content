@@ -21,6 +21,31 @@ function label(text) {
   return lines.map((line) => line.replace(/[&"<>\\#]/g, (character) => `#${character.codePointAt(0)};`)).join('<br/>');
 }
 
+const nodeTypeLabels = {
+  chapter: 'Chapter', scene: 'Scene', actor: 'Actor', conflict: 'Conflict',
+  quest: 'Quest', decision: 'Decision', choice: 'Choice', environment: 'Environment',
+  storyline_implication: 'Storyline implication', terminal_outcome: 'Terminal outcome',
+};
+
+function humanizeFlowId(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const machinePrefixes = new Set(['storyline', 'draft', 'quest', 'task', 'objective', 'approach', 'way', 'choice', 'decision', 'scene', 'chapter', 'room', 'item', 'actor']);
+  const tokens = raw.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ' ').split(/[-_\s]+/).filter(Boolean);
+  const isMachineSuffix = (token) => /^[0-9a-f]{4,}$/i.test(token) && (/[a-f]/i.test(token) || token.length >= 6);
+  if (tokens.length && isMachineSuffix(tokens[tokens.length - 1])) tokens.pop();
+  while (tokens.length > 1 && machinePrefixes.has(tokens[0].toLowerCase()) && !/^\d+$/.test(tokens[1])) tokens.shift();
+  const clean = tokens.join(' ');
+  if (!clean) return '';
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
+function flowNodeLabel(node) {
+  const authored = String(node?.label || '').trim();
+  if (authored) return authored;
+  return humanizeFlowId(node?.id) || nodeTypeLabels[node?.type] || 'Storyline item';
+}
+
 export function buildStorylineFlowSource(graph) {
   const nodes = graph?.nodes || [];
   const edges = graph?.edges || [];
@@ -37,7 +62,7 @@ export function buildStorylineFlowSource(graph) {
     const id = `n${index}`;
     ids.set(String(node.id), id);
     const type = Object.hasOwn(colors, node.type) ? node.type : 'default';
-    const text = label(`${node.approach?.visibility ? `[${node.approach.visibility}] ` : ''}${node.label || node.id}`);
+    const text = label(`${node.approach?.visibility ? `[${node.approach.visibility}] ` : ''}${flowNodeLabel(node)}`);
     lines.push(`${id}["${text}"]:::${type}`);
   }
   for (const edge of edges) {
@@ -160,7 +185,7 @@ export class StorylineFlowGraph {
       svg.setAttribute('aria-label', 'Storyline progression and relationships');
       this.resize();
     } catch (error) {
-      if (request === this.request) this.viewport.textContent = `Storyline flow could not be rendered: ${error.message}`;
+      if (request === this.request) this.viewport.textContent = 'Storyline flow could not be rendered. Revalidate the storyline to refresh the chart.';
       throw error;
     }
   }

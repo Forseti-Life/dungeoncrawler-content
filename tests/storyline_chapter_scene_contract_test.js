@@ -165,7 +165,7 @@ assert(
   'scene review reads scenes with legacy fallback and formats typed trigger objects safely',
 );
 assert(
-  /gm-storyline-builder:\s*\n\s+version:\s+20261218-auto-validation-step-1\b/.test(libraries),
+  /gm-storyline-builder:\s*\n\s+version:\s+20261219-object-editor-cleanup-1\b/.test(libraries),
   'builder library version is bumped for Q16',
 );
 

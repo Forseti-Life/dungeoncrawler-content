@@ -1100,3 +1100,22 @@ left, the draft's counts as its current state, the content on the right.
 A library actor's sheet opened outside a campaign sits in the Definition
 Editor page with the agent scoped to that actor; in a campaign the sheet
 is shown plain, as players see it.
+
+### Builder input conventions
+
+- The wizard exposes creative fields: names, purposes, narrative beats,
+  motivations, dialogue, and choices. Draft IDs are derived when an object
+  is created, hidden from the main row, and reachable through the row's
+  identity controls or a nested advanced section.
+- Cross-object links are shown as selects populated from the draft's own
+  records (chapters, scenes, quests, actors, districts, rooms, items,
+  institutions, choices, and objectives) instead of raw identifier text.
+  Unknown legacy values remain selectable as "current" entries so an
+  existing draft loads without losing links.
+- Objective rows show only the fields that apply to the selected objective
+  type. Composite child objectives stay available as hidden JSON under
+  "Child objectives (composite)" in the advanced section.
+- Review, validation, flow graph, and world-placement views use
+  human-readable stage, node, and place names. Raw map context and cell
+  identifiers are not shown; a district reports "Placed" or "Not placed"
+  and names conflicting districts.

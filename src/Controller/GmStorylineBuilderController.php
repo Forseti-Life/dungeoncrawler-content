@@ -683,9 +683,11 @@ TWIG,
           <dl>
             <div><dt>Validity</dt><dd data-storyline-status-validity>No draft</dd></div>
             <div><dt>Linked-object publication</dt><dd data-storyline-status-attestation>Not evaluated</dd></div>
-            <div><dt>Current focus</dt><dd data-storyline-status-focus>Stage 1</dd></div>
+            <div><dt>Current focus</dt><dd data-storyline-status-focus>Stage 1 of 9: Title, Description, Premise</dd></div>
             <div><dt>Objects</dt><dd data-storyline-status-counts>0 scenes · 0 actors · 0 placed rooms</dd></div>
           </dl>
+          <p class="gm-storyline-status__label"><strong>Next action</strong></p>
+          <ul data-storyline-status-next><li>Create or load a draft.</li></ul>
           <p class="gm-storyline-status__label"><strong>Pending publication</strong></p>
           <ul data-storyline-status-pending><li>No draft objects are pending publication.</li></ul>
           <p class="gm-storyline-status__label"><strong>Recommended Content</strong></p>
@@ -1184,20 +1186,20 @@ HTML;
         </div>
         <section class="gm-storyline-wizard__step" data-step-panel="1">
           <h3>Step 1 · Title, Description, Premise</h3>
-          <p>Define the canonical storyline identity and narrative premise.</p>
-          <div class="gm-storyline-wizard__tools"><strong>Canonical output:</strong> identity fields become the public storyline definition and are validated before creation.</div>
+          <p>Write the public-facing identity and story premise. Identifiers are handled automatically.</p>
+          <div class="gm-storyline-wizard__tools"><strong>Canonical output:</strong> these fields become the public storyline definition and are validated before creation.</div>
           <div class="gm-storyline-wizard__link-chips">{$storyline_explorer} {$editor_suite}</div>
-          <label>Storyline ID <input type="text" class="form-text" data-field="storyline_id" placeholder="island-ward-crisis-v1"></label>
+          <input type="hidden" data-field="storyline_id">
           <label>Title <input type="text" class="form-text" data-field="storyline_title" placeholder="The Wardfall Crisis"></label>
           <label>Description <textarea class="form-textarea" rows="3" data-field="storyline_description" placeholder="Public-facing summary for this storyline."></textarea></label>
           <label>Premise <textarea class="form-textarea" rows="4" data-field="storyline_premise" placeholder="Inciting situation, core conflict, and expected player role."></textarea></label>
           <label>Level range <input type="text" class="form-text" data-field="storyline_level_range" placeholder="1-4"></label>
           <label>Tags <input type="text" class="form-text" data-field="storyline_tags" placeholder="mystery, urban, political"></label>
           <label>Player hook <textarea class="form-textarea" rows="2" data-field="storyline_player_hook" placeholder="What players know and why they engage."></textarea></label>
-          <label>Entry quest giver (optional) <input type="text" class="form-text" data-field="storyline_entry_actor" placeholder="Canonical actor ID"></label>
+          <label>Entry quest giver (optional) <select class="form-select" data-field="storyline_entry_actor" data-reference-key="storyline_entry_actor" data-blank-label="— none —"><option value="">— none —</option></select></label>
           <label>Introduction path <select class="form-select" data-field="storyline_entry_introduction_path"><option value="direct">Direct</option><option value="brokered">Brokered</option></select></label>
-          <label>Entry broker <input type="text" class="form-text" data-field="storyline_entry_broker" placeholder="Canonical broker actor ID; leave blank for direct"></label>
-          <label>Entry location <input type="text" class="form-text" data-field="storyline_entry_location" placeholder="Canonical location ID"></label>
+          <label data-entry-broker-field hidden>Entry broker <select class="form-select" data-field="storyline_entry_broker" data-reference-key="storyline_entry_broker" data-blank-label="— none —"><option value="">— none —</option></select></label>
+          <label>Entry location <select class="form-select" data-field="storyline_entry_location" data-reference-key="storyline_entry_location" data-blank-label="— none —"><option value="">— none —</option></select></label>
           <label>Ending <textarea class="form-textarea" rows="2" data-field="storyline_ending" placeholder="Public-facing completion state and outcome."></textarea></label>
         </section>
 
@@ -1259,8 +1261,8 @@ HTML;
             <div class="gm-storyline-wizard__collection-header"><h4>Chapters</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="chapters">Add chapter</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="chapters"></div>
             <template data-row-template="chapters"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--analysis">
-              <input type="text" class="form-text" placeholder="Chapter ID" aria-label="Chapter ID" data-col-field="chapter_id">
-              <input type="number" class="form-text" min="1" placeholder="Order" data-col-field="order">
+              <input type="hidden" data-col-field="chapter_id">
+              <input type="hidden" data-col-field="order">
               <input type="text" class="form-text" placeholder="Chapter title" aria-label="Chapter title" data-col-field="title">
               <input type="text" class="form-text" placeholder="Chapter summary" aria-label="Chapter summary" data-col-field="summary">
               <input type="text" class="form-text" placeholder="Themes (comma separated)" aria-label="Chapter themes" data-col-field="themes">
@@ -1271,9 +1273,9 @@ HTML;
             <div class="gm-storyline-wizard__collection-header"><h4>Scenes</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="scenes">Add scene</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="scenes"></div>
             <template data-row-template="scenes"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--analysis">
-              <input type="text" class="form-text" placeholder="Chapter ID" aria-label="Scene chapter ID" data-col-field="chapter_id">
-              <input type="text" class="form-text" placeholder="Scene ID" aria-label="Scene ID" data-col-field="scene_id">
-              <input type="number" class="form-text" min="1" placeholder="Order" aria-label="Scene order" data-col-field="order">
+              <input type="hidden" data-col-field="scene_id">
+              <input type="hidden" data-col-field="order">
+              <select class="form-select" aria-label="Scene chapter" data-col-field="chapter_id" data-reference-key="chapter_id" data-blank-label="— no chapter —"></select>
               <input type="text" class="form-text" placeholder="Scene title" aria-label="Scene title" data-col-field="title">
               <input type="text" class="form-text" placeholder="Scene summary" aria-label="Scene summary" data-col-field="summary">
               <input type="text" class="form-text" placeholder="Entry text" aria-label="Scene entry text" data-col-field="entry_text">
@@ -1283,12 +1285,12 @@ HTML;
                 <option value="previous_scene_complete">Complete the previous scene</option>
               </select>
               <input type="text" class="form-text" placeholder="Trigger note (optional)" aria-label="Scene trigger note" data-col-field="trigger_condition">
-              <input type="text" class="form-text" placeholder="Room IDs (comma separated)" aria-label="Scene room IDs" data-col-field="room_ids">
+              <select class="form-select" multiple aria-label="Scene rooms" data-col-field="room_ids" data-reference-key="room_ids"></select>
               <input type="text" class="form-text" placeholder="Central conflict" aria-label="Scene central conflict" data-col-field="central_conflict">
               <input type="text" class="form-text" placeholder="Dramatic function" aria-label="Scene dramatic function" data-col-field="dramatic_function">
               <input type="text" class="form-text" placeholder="Themes (comma separated)" aria-label="Scene themes" data-col-field="themes">
-              <input type="text" class="form-text" placeholder="Actor IDs (comma separated)" aria-label="Scene actor IDs" data-col-field="character_ids">
-              <input type="text" class="form-text" placeholder="Foreshadows scene ID" aria-label="Foreshadows scene ID" data-col-field="foreshadows_scene_id">
+              <select class="form-select" multiple aria-label="Scene actors" data-col-field="character_ids" data-reference-key="character_ids"></select>
+              <select class="form-select" aria-label="Foreshadows scene" data-col-field="foreshadows_scene_id" data-reference-key="foreshadows_scene_id" data-blank-label="— none —"></select>
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>
@@ -1296,14 +1298,14 @@ HTML;
             <div class="gm-storyline-wizard__collection-header"><h4>Conflict arcs</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="conflict_entries">Add conflict</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="conflict_entries"></div>
             <template data-row-template="conflict_entries"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--analysis">
-              <input type="text" class="form-text" placeholder="Conflict ID" aria-label="Conflict ID" data-col-field="conflict_id">
+              <input type="hidden" data-col-field="conflict_id">
               <input type="text" class="form-text" placeholder="Conflict title" aria-label="Conflict title" data-col-field="title">
-              <input type="text" class="form-text" placeholder="Actor IDs (comma separated)" aria-label="Conflict actor IDs" data-col-field="actor_ids">
-              <input type="text" class="form-text" placeholder="Introduced scene ID" aria-label="Conflict introduced scene ID" data-col-field="introduced_scene_id">
-              <input type="text" class="form-text" placeholder="Escalation scene IDs (comma separated)" aria-label="Conflict escalation scene IDs" data-col-field="escalation_scene_ids">
-              <input type="text" class="form-text" placeholder="Resolved scene ID" aria-label="Conflict resolved scene ID" data-col-field="resolved_scene_id">
-              <input type="text" class="form-text" placeholder="Alternative resolution scene IDs" aria-label="Alternative resolution scene IDs (comma separated)" data-col-field="resolved_scene_ids">
-              <input type="text" class="form-text" placeholder="Intentional open-thread scene IDs" aria-label="Intentional open-thread scene IDs (comma separated)" data-col-field="open_thread_scene_ids">
+              <select class="form-select" multiple aria-label="Conflict actors" data-col-field="actor_ids" data-reference-key="actor_ids"></select>
+              <select class="form-select" aria-label="Conflict introduced scene" data-col-field="introduced_scene_id" data-reference-key="introduced_scene_id" data-blank-label="— no scene —"></select>
+              <select class="form-select" multiple aria-label="Conflict escalation scenes" data-col-field="escalation_scene_ids" data-reference-key="escalation_scene_ids"></select>
+              <select class="form-select" aria-label="Conflict resolved scene" data-col-field="resolved_scene_id" data-reference-key="resolved_scene_id" data-blank-label="— unresolved —"></select>
+              <select class="form-select" multiple aria-label="Alternative resolution scenes" data-col-field="resolved_scene_ids" data-reference-key="resolved_scene_ids"></select>
+              <select class="form-select" multiple aria-label="Intentional open-thread scenes" data-col-field="open_thread_scene_ids" data-reference-key="open_thread_scene_ids"></select>
               <select aria-label="Conflict status" data-col-field="status"><option value="active">Active</option><option value="resolved">Resolved</option><option value="intentional_open_thread">Intentional open thread</option><option value="branching">Resolved or open, depending on branch</option></select>
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
@@ -1312,9 +1314,9 @@ HTML;
             <div class="gm-storyline-wizard__collection-header"><h4>Relationship changes</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="relationship_entries">Add relationship change</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="relationship_entries"></div>
             <template data-row-template="relationship_entries"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--analysis">
-              <input type="text" class="form-text" placeholder="Scene ID" aria-label="Relationship change scene ID" data-col-field="scene_id">
-              <input type="text" class="form-text" placeholder="Source actor ID" aria-label="Relationship source actor ID" data-col-field="source_actor_id">
-              <input type="text" class="form-text" placeholder="Target actor ID" aria-label="Relationship target actor ID" data-col-field="target_actor_id">
+              <select class="form-select" aria-label="Relationship change scene" data-col-field="scene_id" data-reference-key="scene_id" data-blank-label="— no scene —"></select>
+              <select class="form-select" aria-label="Relationship source actor" data-col-field="source_actor_id" data-reference-key="source_actor_id" data-blank-label="— actor —"></select>
+              <select class="form-select" aria-label="Relationship target actor" data-col-field="target_actor_id" data-reference-key="target_actor_id" data-blank-label="— actor —"></select>
               <input type="number" class="form-number" min="-100" max="100" placeholder="Before" aria-label="Relationship score before" data-col-field="before">
               <input type="number" class="form-number" min="-100" max="100" placeholder="After" aria-label="Relationship score after" data-col-field="after">
               <input type="text" class="form-text" placeholder="Reason for change" aria-label="Relationship change reason" data-col-field="reason">
@@ -1327,21 +1329,21 @@ HTML;
             <div data-quest-outline aria-live="polite"></div>
           </div>
           <details class="gm-storyline-wizard__advanced">
-          <summary>All quest fields (IDs, chapter, scene, status)</summary>
+          <summary>Advanced quest settings</summary>
           <div class="gm-storyline-wizard__collection" data-collection="task_entries">
             <div class="gm-storyline-wizard__collection-header"><h4>Quests, goals and scene placement</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="task_entries">Add quest</button></div>
             <p>Quest order supplies the default linear path. Authored decisions below replace outgoing edges with conditional choices.</p>
             <p>Give a quest a <strong>goal</strong> when there is more than one way to finish it: write what the players are trying to achieve (“End the goblin threat”), not how. Then add each <strong>way</strong> of achieving it below. GM notes are never shown to players.</p>
             <div class="gm-storyline-wizard__rows" data-rows="task_entries"></div>
             <template data-row-template="task_entries"><div class="gm-storyline-wizard__row">
-              <input type="text" class="form-text" placeholder="Quest ID" aria-label="Quest ID" data-col-field="task_id">
+              <input type="hidden" data-col-field="task_id">
               <input type="hidden" data-col-field="goal_id">
-              <input type="text" class="form-text" placeholder="Chapter ID" aria-label="Quest chapter ID" data-col-field="chapter_id">
-              <input type="text" class="form-text" placeholder="Scene ID" aria-label="Quest scene ID" data-col-field="scene_id">
+              <select class="form-select" aria-label="Quest chapter" data-col-field="chapter_id" data-reference-key="chapter_id" data-blank-label="— no chapter —"></select>
+              <select class="form-select" aria-label="Quest scene" data-col-field="scene_id" data-reference-key="scene_id" data-blank-label="— no scene —"></select>
               <select class="form-select" aria-label="Quest status" data-col-field="status"><option value="available">Available</option><option value="active">Active</option><option value="completed">Completed</option><option value="locked">Locked</option></select>
               <input type="text" class="form-text" placeholder="Goal: what the players are trying to achieve" aria-label="Quest goal" data-col-field="goal_text">
               <input type="text" class="form-text" placeholder="GM notes on the goal (never shown to players)" aria-label="GM notes" data-col-field="gm_notes">
-              <input type="text" class="form-text" placeholder="Leads to quest ID(s) (blank: the next quest in the list)" aria-label="Quests this one leads to" title="Used when the quest has no ways or choices. Blank: the next quest in the list. Several IDs: comma separated." data-col-field="unlocks_to">
+              <select class="form-select" multiple aria-label="Quests this one leads to" title="Used when the quest has no ways or choices. Blank: the next quest in the list." data-col-field="unlocks_to" data-reference-key="unlocks_to"></select>
               <select class="form-select" aria-label="When several quests lead here" data-col-field="prerequisite_mode"><option value="any">Opens after any one quest that leads here</option><option value="all">Opens only after every quest that leads here</option></select>
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
@@ -1354,11 +1356,11 @@ HTML;
               <input type="text" class="form-text" placeholder="Way, as players read it" aria-label="Way label" data-col-field="label">
               <select class="form-select" aria-label="Way visibility" data-col-field="visibility"><option value="known">Known to players from the start</option><option value="discoverable">Hidden until discovered</option><option value="secret">Secret until used</option></select>
               <input type="text" class="form-text" placeholder="Discovered when: objective:ID or event:TYPE:REF" aria-label="Way reveal condition" data-col-field="reveal_when">
-              <input type="text" class="form-text" placeholder="Objective IDs for this way (comma separated; blank: the Game Master judges it)" aria-label="Way objective IDs" data-col-field="objective_ids">
+              <select class="form-select" multiple aria-label="Way objectives" data-col-field="objective_ids" data-reference-key="objective_ids"></select>
               <input type="text" class="form-text" placeholder="Outcome players read afterwards" aria-label="Way outcome label" data-col-field="outcome_label">
               <input type="number" min="0" class="form-text" placeholder="Reward XP for this way" aria-label="Way reward XP" data-col-field="reward_xp">
               <input type="number" min="0" class="form-text" placeholder="Reward gold for this way" aria-label="Way reward gold" data-col-field="reward_gold">
-              <input type="text" class="form-text" placeholder="Target task ID (blank: ends the storyline)" aria-label="Way target task ID" data-col-field="target_task_id">
+              <select class="form-select" aria-label="Way target quest" data-col-field="target_task_id" data-reference-key="target_task_id" data-blank-label="— ends the storyline —"></select>
               <input type="hidden" data-col-field="approach_id">
               <input type="hidden" data-col-field="task_id">
               <input type="hidden" data-col-field="target_scene_id">
@@ -1381,23 +1383,26 @@ HTML;
             <p>Action, skill, state, timer, and GM-decision triggers tell the gameplay GM when a choice is eligible. They are not background polling jobs; the GM or another runtime caller resolves the matching choice after play establishes the outcome.</p>
           </div>
           <details class="gm-storyline-wizard__advanced">
-          <summary>All choice fields (decision and choice IDs, triggers, targets)</summary>
+          <summary>Advanced choice settings</summary>
           <div class="gm-storyline-wizard__collection" data-collection="branch_choice_entries">
             <div class="gm-storyline-wizard__collection-header"><h4>Choices, approaches and triggers</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="branch_choice_entries">Add choice</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="branch_choice_entries"></div>
             <template data-row-template="branch_choice_entries"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--analysis">
-              <input type="text" class="form-text" placeholder="Decision ID" aria-label="Decision ID" data-col-field="decision_id">
-              <input type="text" class="form-text" placeholder="Source task ID (empty: applies from any task)" aria-label="Source task ID; leave empty for a storyline-wide choice" data-col-field="source_task_id">
-              <input type="text" class="form-text" placeholder="Unique choice ID" aria-label="Choice ID" data-col-field="choice_id">
+              <input type="hidden" data-col-field="decision_id">
+              <select class="form-select" aria-label="Source quest; leave empty for a storyline-wide choice" data-col-field="source_task_id" data-reference-key="source_task_id" data-blank-label="— any quest —"></select>
+              <input type="hidden" data-col-field="choice_id">
               <input type="text" class="form-text" placeholder="Player-facing choice" aria-label="Choice label" data-col-field="label">
               <select class="form-select" aria-label="Trigger type" data-col-field="trigger_type">{$trigger_type_options}</select>
               <select class="form-select" aria-label="Actor interaction" data-col-field="trigger_interaction">{$trigger_interaction_options}</select>
               <input type="text" class="form-text" placeholder="Trigger condition" aria-label="Trigger condition" data-col-field="trigger_condition">
-              <input type="text" class="form-text" placeholder="Affected actor/source ID" aria-label="Trigger source ID" data-col-field="trigger_source_id">
-              <input type="text" class="form-text" placeholder='Story state (optional), e.g. {"subject_type":"institution","subject_id":"…","measure":"members_lost","at_least":0.5}' aria-label="Measurable story state that resolves this choice on its own" title="When this state comes true in play, the engine resolves the choice by itself. Institution: members_lost with at_least (share of members dead or fled). Actor: dead, fled or lost. Task: completed, failed or superseded." data-col-field="trigger_when">
+              <select class="form-select" aria-label="Affected actor" data-col-field="trigger_source_id" data-reference-key="trigger_source_id" data-blank-label="— choose an actor —"></select>
+              <details class="gm-storyline-wizard__advanced">
+                <summary>Story-state condition (optional)</summary>
+                <input type="text" class="form-text" placeholder='e.g. {"subject_type":"institution","subject_id":"…","measure":"members_lost","at_least":0.5}' aria-label="Measurable story state that resolves this choice on its own" title="When this state comes true in play, the engine resolves the choice by itself. Institution: members_lost with at_least (share of members dead or fled). Actor: dead, fled or lost. Task: completed, failed or superseded." data-col-field="trigger_when">
+              </details>
               <input type="text" class="form-text" placeholder="Effect summary" aria-label="Effect summary" data-col-field="effect_summary">
-              <input type="text" class="form-text" placeholder="Target task ID" aria-label="Target task ID" data-col-field="target_task_id">
-              <input type="text" class="form-text" placeholder="Target scene ID" aria-label="Target scene ID" data-col-field="target_scene_id">
+              <select class="form-select" aria-label="Target quest" data-col-field="target_task_id" data-reference-key="target_task_id" data-blank-label="— no quest —"></select>
+              <select class="form-select" aria-label="Target scene" data-col-field="target_scene_id" data-reference-key="target_scene_id" data-blank-label="— terminal / no scene —"></select>
               <select class="form-select" aria-label="Terminal outcome" data-col-field="terminal"><option value="false">Continues story</option><option value="true">Terminal ending</option></select>
               <input type="hidden" data-col-field="approach_id">
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
@@ -1408,12 +1413,15 @@ HTML;
             <div class="gm-storyline-wizard__collection-header"><h4>Actor effects</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="branch_actor_effect_entries">Add actor effect</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="branch_actor_effect_entries"></div>
             <template data-row-template="branch_actor_effect_entries"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--effect">
-              <input type="text" class="form-text" placeholder="Choice ID" aria-label="Effect choice ID" data-col-field="choice_id">
-              <input type="text" class="form-text" placeholder="Actor ID" aria-label="Affected actor ID" data-col-field="actor_id">
+              <select class="form-select" aria-label="Decision choice this effect belongs to" data-col-field="choice_id" data-reference-key="choice_id" data-blank-label="— choose a decision —"></select>
+              <select class="form-select" aria-label="Affected actor" data-col-field="actor_id" data-reference-key="actor_id" data-blank-label="— choose an actor —"></select>
               <select class="form-select" aria-label="Actor interaction" data-col-field="interaction">{$actor_interaction_options}</select>
               <input type="text" class="form-text" placeholder="How does this actor react?" aria-label="Actor reaction" data-col-field="reaction">
               <input type="text" class="form-text" placeholder="What changes for the actor?" aria-label="Actor effect" data-col-field="effect">
-              <textarea class="form-textarea" rows="2" placeholder="State changes: key | operation | value" aria-label="Actor state changes" data-col-field="state_changes"></textarea>
+              <details class="gm-storyline-wizard__advanced">
+                <summary>State changes (optional)</summary>
+                <textarea class="form-textarea" rows="2" placeholder="State changes: key | operation | value" aria-label="Actor state changes" data-col-field="state_changes"></textarea>
+              </details>
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>
@@ -1421,11 +1429,14 @@ HTML;
             <div class="gm-storyline-wizard__collection-header"><h4>Environment effects</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="branch_environment_effect_entries">Add environment effect</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="branch_environment_effect_entries"></div>
             <template data-row-template="branch_environment_effect_entries"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--effect">
-              <input type="text" class="form-text" placeholder="Choice ID" aria-label="Effect choice ID" data-col-field="choice_id">
+              <select class="form-select" aria-label="Decision choice this effect belongs to" data-col-field="choice_id" data-reference-key="choice_id" data-blank-label="— choose a decision —"></select>
               <select class="form-select" aria-label="Environment target type" data-col-field="target_type">{$environment_target_type_options}</select>
-              <input type="text" class="form-text" placeholder="Target ID" aria-label="Environment target ID" data-col-field="target_id">
+              <select class="form-select" aria-label="Environment target" data-col-field="target_id" data-reference-key="target_id" data-reference-context="target_type"></select>
               <input type="text" class="form-text" placeholder="What changes in the environment?" aria-label="Environment effect" data-col-field="effect">
-              <textarea class="form-textarea" rows="2" placeholder="State changes: key | operation | value" aria-label="Environment state changes" data-col-field="state_changes"></textarea>
+              <details class="gm-storyline-wizard__advanced">
+                <summary>State changes (optional)</summary>
+                <textarea class="form-textarea" rows="2" placeholder="State changes: key | operation | value" aria-label="Environment state changes" data-col-field="state_changes"></textarea>
+              </details>
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>
@@ -1434,48 +1445,51 @@ HTML;
             <p>Required whenever a choice changes an actor or the environment.</p>
             <div class="gm-storyline-wizard__rows" data-rows="branch_storyline_effect_entries"></div>
             <template data-row-template="branch_storyline_effect_entries"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--effect">
-              <input type="text" class="form-text" placeholder="Choice ID" aria-label="Effect choice ID" data-col-field="choice_id">
+              <select class="form-select" aria-label="Decision choice this implication belongs to" data-col-field="choice_id" data-reference-key="choice_id" data-blank-label="— choose a decision —"></select>
               <select class="form-select" aria-label="Storyline target type" data-col-field="target_type">{$storyline_target_type_options}</select>
-              <input type="text" class="form-text" placeholder="Target ID" aria-label="Storyline target ID" data-col-field="target_id">
-              <input type="text" class="form-text" placeholder="Source actor ID (required if killed)" aria-label="Storyline source actor ID" data-col-field="source_actor_id">
+              <select class="form-select" aria-label="Storyline target" data-col-field="target_id" data-reference-key="target_id" data-reference-context="target_type"></select>
+              <select class="form-select" aria-label="Source actor (required if killed)" data-col-field="source_actor_id" data-reference-key="source_actor_id" data-blank-label="— no source actor —"></select>
               <select class="form-select" aria-label="Storyline operation" data-col-field="operation">{$storyline_operation_options}</select>
               <input type="text" class="form-text" placeholder="Storyline implication" aria-label="Storyline implication" data-col-field="effect">
               <select class="form-select" aria-label="Follow-up required" data-col-field="follow_up_required"><option value="false">No follow-up</option><option value="true">Follow-up required</option></select>
-              <textarea class="form-textarea" rows="2" placeholder="State changes: key | operation | value" aria-label="Storyline state changes" data-col-field="state_changes"></textarea>
+              <details class="gm-storyline-wizard__advanced">
+                <summary>State changes (optional)</summary>
+                <textarea class="form-textarea" rows="2" placeholder="State changes: key | operation | value" aria-label="Storyline state changes" data-col-field="state_changes"></textarea>
+              </details>
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>
-          <details class="gm-storyline-wizard__advanced">
-          <summary>Objectives (one or more per quest)</summary>
           <p>Each objective belongs to one quest and is named by the way that achieves it. A quest with a goal is completed by one of its ways; each way lists the objectives that achieve it.</p>
           <div class="gm-storyline-wizard__collection" data-collection="objective_entries">
             <div class="gm-storyline-wizard__collection-header"><h4>Objectives</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="objective_entries">Add objective</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="objective_entries"></div>
             <template data-row-template="objective_entries"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--objective">
-              <input type="text" class="form-text" placeholder="Objective ID" data-col-field="objective_id">
-              <input type="text" class="form-text" placeholder="Task ID this objective belongs to" aria-label="Task ID this objective belongs to" data-col-field="task_id">
-              <select class="form-select" aria-label="What the players do" data-col-field="type"><option value="">Type…</option><option value="interact">interact (target)</option><option value="escort">escort (destination)</option><option value="explore">explore (location)</option><option value="investigate">investigate (target)</option><option value="kill">kill (target, count)</option><option value="collect">collect (item, count)</option><option value="composite">composite (children)</option></select>
+              <input type="hidden" data-col-field="objective_id">
+              <select class="form-select" aria-label="Quest this objective belongs to" data-col-field="task_id" data-reference-key="task_id" data-blank-label="— choose a quest —"></select>
+              <select class="form-select" aria-label="What the players do" data-col-field="type"><option value="">Type…</option><option value="collect" data-completion-kind="count">Collect items</option><option value="kill" data-completion-kind="count">Defeat targets</option><option value="investigate" data-completion-kind="count">Investigate a lead</option><option value="explore" data-completion-kind="flag">Explore a location</option><option value="escort" data-completion-kind="flag">Escort to a destination</option><option value="interact" data-completion-kind="flag">Interact with a target</option><option value="composite" data-completion-kind="all_children">Composite (all child objectives)</option></select>
+              <input type="text" class="form-text" placeholder="Objective description" aria-label="Objective description" data-col-field="description">
               <input type="text" class="form-text" placeholder="What the players do next" aria-label="What the players do next" data-col-field="next_step">
-              <input type="text" class="form-text" placeholder="Target ID (interact, investigate, kill)" aria-label="Target ID" data-col-field="target">
+              <select class="form-select" aria-label="Objective target" data-col-field="target" data-reference-key="target" data-reference-context="type" data-blank-label="— choose a target —"></select>
               <input type="text" class="form-text" placeholder="Player-facing target label" aria-label="Player-facing target label" data-col-field="target_label">
               <input type="text" class="form-text" placeholder="Target aliases (comma separated)" aria-label="Target aliases (comma separated)" data-col-field="target_aliases">
-              <select class="form-select" aria-label="Check the target must agree to (interact)" data-col-field="requires_check"><option value="">Completes on talking</option><option value="request">Needs a successful Request (Diplomacy)</option></select>
-              <input type="text" class="form-text" placeholder="Item ID (collect)" aria-label="Item ID" data-col-field="item">
-              <input type="text" class="form-text" placeholder="Location ID (explore)" aria-label="Location ID" data-col-field="location">
+              <select class="form-select" aria-label="Item to collect" data-col-field="item" data-reference-key="item" data-blank-label="— choose an item —"></select>
+              <select class="form-select" aria-label="Location" data-col-field="location" data-reference-key="location" data-reference-context="type" data-blank-label="— choose a location —"></select>
               <input type="hidden" data-col-field="location_id">
+              <select class="form-select" aria-label="Destination" data-col-field="destination" data-reference-key="destination" data-reference-context="type" data-blank-label="— choose a destination —"></select>
+              <input type="text" class="form-text" placeholder="Count needed" aria-label="Count needed" data-col-field="required">
+              <select class="form-select" aria-label="Check the target must agree to (interact)" data-col-field="requires_check"><option value="">Completes on talking</option><option value="request">Needs a successful Request (Diplomacy)</option></select>
+              <input type="text" class="form-text" maxlength="1000" placeholder="Fixed discovery text for an explicit Search" aria-label="Fixed discovery text for an explicit Search" data-col-field="search_narration">
               <input type="text" class="form-text" maxlength="1000" placeholder="Wayfinding hint" aria-label="Wayfinding hint" data-col-field="wayfinding_hint">
-              <input type="text" class="form-text" maxlength="1000" placeholder="Fixed discovery text (requires Search)" aria-label="Fixed discovery text for an explicit Search" data-col-field="search_narration">
-              <input type="text" class="form-text" placeholder="Destination ID (escort)" aria-label="Destination ID" data-col-field="destination">
-              <select class="form-select" aria-label="Completion kind (set by type)" data-col-field="kind"><option value="">Kind (from type)</option><option value="count">count</option><option value="flag">flag</option><option value="all_children">all_children</option></select>
-              <input type="text" class="form-text" placeholder="Metric" data-col-field="metric">
-              <input type="text" class="form-text" placeholder="Description" data-col-field="description">
-              <input type="text" class="form-text" placeholder="Count needed (kill, collect)" aria-label="Count needed" data-col-field="required">
-              <textarea class="form-textarea" rows="2" placeholder='Children JSON (composite): [{"objective_id":"...","type":"...","description":"..."}]' aria-label="Child objectives (JSON)" data-col-field="children"></textarea>
+              <input type="hidden" data-col-field="kind">
+              <input type="hidden" data-col-field="metric">
+              <details class="gm-storyline-wizard__advanced">
+                <summary>Child objectives (composite)</summary>
+                <textarea class="form-textarea" rows="2" placeholder='Children JSON: [{"objective_id":"...","type":"...","description":"..."}]' aria-label="Child objectives (JSON)" data-col-field="children"></textarea>
+              </details>
               <input type="hidden" data-col-field="approach_id">
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>
-          </details>
           <div class="gm-storyline-wizard__actions"><button type="button" class="btn btn-secondary" data-step-back="1">Back</button></div>
         </section>
 
@@ -1485,16 +1499,16 @@ HTML;
           <div class="gm-storyline-wizard__tools"><strong>Canonical output:</strong> institutions with their purpose, seat, leader, parent and stances; cast members belong to them through their affiliations.</div>
           <div class="gm-storyline-wizard__collection" data-collection="institution_entries">
             <div class="gm-storyline-wizard__collection-header"><h4>Institutions</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="institution_entries">Add institution</button></div>
-            <p>An institution's ID is derived from its kind and name when the draft is saved; renaming it changes the ID everywhere it is used. Save a new institution before choosing it as a parent, in a stance, or on a cast member.</p>
+            <p>Save a new institution before choosing it as a parent, in a stance, or on a cast member.</p>
             <div class="gm-storyline-wizard__rows" data-rows="institution_entries"></div>
             <template data-row-template="institution_entries"><div class="gm-storyline-wizard__row gm-storyline-wizard__row--analysis">
               <select class="form-select" aria-label="Kind of institution" data-col-field="domain"><option value="">Kind of institution…</option>{$institution_domain_options}</select>
               <input type="text" class="form-text" placeholder="Name (Blackroot Clan)" aria-label="Institution name" data-col-field="name">
-              <input type="text" class="form-text" placeholder="ID (derived when saved)" aria-label="Institution ID, derived from kind and name" data-col-field="institution_id" readonly>
+              <input type="hidden" data-col-field="institution_id">
               <textarea class="form-textarea" rows="2" placeholder="Description: what the institution is" aria-label="Institution description" data-col-field="description"></textarea>
               <textarea class="form-textarea" rows="2" placeholder="Purpose: what it wants in this story" aria-label="Institution purpose" data-col-field="purpose"></textarea>
-              <input type="text" class="form-text" list="gm-storyline-place-ids" placeholder="Seat: room or site ID of this storyline" aria-label="Seat room or site ID" data-col-field="seat_id">
-              <input type="text" class="form-text" list="gm-storyline-cast-ids" placeholder="Leader: actor ID of a cast member" aria-label="Leader actor ID" data-col-field="leader_actor_id">
+              <select class="form-select" aria-label="Seat: room or site of this storyline" data-col-field="seat_id" data-reference-key="seat_id" data-blank-label="— choose a seat —"></select>
+              <select class="form-select" aria-label="Leader: a cast member" data-col-field="leader_actor_id" data-reference-key="leader_actor_id" data-blank-label="— choose a leader —"></select>
               <select class="form-select" aria-label="Parent institution" data-col-field="parent_institution_id" data-institution-options><option value="">Part of no other institution</option></select>
               <div class="gm-storyline-wizard__subrows" data-subrows="stances">
                 <div class="gm-storyline-wizard__collection-header"><strong>Stances toward other institutions</strong><button type="button" class="btn btn-secondary btn-sm" data-add-subrow>Add stance</button></div>
@@ -1523,8 +1537,8 @@ HTML;
             <div class="gm-storyline-wizard__collection-header"><h4>Actors in storyline</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="actor_entries">Add actor</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="actor_entries"></div>
             <template data-row-template="actor_entries"><div class="gm-storyline-wizard__row">
-              <input type="text" class="form-text" placeholder="Contact ID" aria-label="Contact ID" data-col-field="contact_id">
-              <input type="text" class="form-text" placeholder="Actor ID" data-col-field="actor_id">
+              <input type="hidden" data-col-field="contact_id">
+              <input type="hidden" data-col-field="actor_id">
               <input type="text" class="form-text" placeholder="Role" data-col-field="role">
               <input type="text" class="form-text" placeholder="Display name" data-col-field="display_name">
               <input type="text" class="form-text" placeholder="Motivation" data-col-field="motivation">
@@ -1533,9 +1547,9 @@ HTML;
               <select class="form-select" aria-label="Alignment" data-col-field="alignment"><option value="">Alignment not set (Neutral)</option><option value="LG">Lawful Good</option><option value="NG">Neutral Good</option><option value="CG">Chaotic Good</option><option value="LN">Lawful Neutral</option><option value="N">Neutral</option><option value="CN">Chaotic Neutral</option><option value="LE">Lawful Evil</option><option value="NE">Neutral Evil</option><option value="CE">Chaotic Evil</option></select>
               <select class="form-select" aria-label="Initial attitude" data-col-field="attitude"><option value="indifferent">Indifferent</option><option value="friendly">Friendly</option><option value="helpful">Helpful</option><option value="hostile">Hostile</option></select>
               <input type="text" class="form-text" placeholder="Availability" data-col-field="availability">
-              <input type="text" class="form-text" placeholder="Chapter ID" data-col-field="chapter_id">
-              <input type="text" class="form-text" placeholder="Scene ID" data-col-field="scene_id">
-              <input type="text" class="form-text" placeholder="Location ID" data-col-field="location_id">
+              <select class="form-select" aria-label="Chapter" data-col-field="chapter_id" data-reference-key="chapter_id" data-blank-label="— any chapter —"></select>
+              <select class="form-select" aria-label="Scene" data-col-field="scene_id" data-reference-key="scene_id" data-blank-label="— any scene —"></select>
+              <select class="form-select" aria-label="Location" data-col-field="location_id" data-reference-key="location_id" data-blank-label="— any location —"></select>
               <div class="gm-storyline-wizard__subrows" data-subrows="affiliations">
                 <div class="gm-storyline-wizard__collection-header"><strong>Institutions this actor is tied to</strong><button type="button" class="btn btn-secondary btn-sm" data-add-subrow>Add institution tie</button></div>
                 <div class="gm-storyline-wizard__rows" data-subrow-list></div>
@@ -1559,10 +1573,10 @@ HTML;
             <div class="gm-storyline-wizard__collection-header"><h4>Districts</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="dungeon_entries">Add district</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="dungeon_entries"></div>
             <template data-row-template="dungeon_entries"><div class="gm-storyline-wizard__row">
-              <input type="text" class="form-text" placeholder="District ID" data-col-field="dungeon_id">
-              <input type="text" class="form-text" placeholder="Chapter ID" aria-label="District chapter ID" data-col-field="chapter_id">
+              <input type="hidden" data-col-field="dungeon_id">
+              <select class="form-select" aria-label="Chapter" data-col-field="chapter_id" data-reference-key="chapter_id" data-blank-label="— any chapter —"></select>
               <input type="text" class="form-text" placeholder="Purpose" data-col-field="purpose">
-              <input type="text" class="form-text" placeholder="Entrance room" data-col-field="entrance_room">
+              <select class="form-select" aria-label="Entrance room" data-col-field="entrance_room" data-reference-key="entrance_room" data-blank-label="— choose an entrance room —"></select>
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>
@@ -1570,10 +1584,10 @@ HTML;
             <div class="gm-storyline-wizard__collection-header"><h4>Room placements</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="room_entries">Add room placement</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="room_entries"></div>
             <template data-row-template="room_entries"><div class="gm-storyline-wizard__row">
-              <input type="text" class="form-text" placeholder="District ID" data-col-field="dungeon_id">
-              <input type="text" class="form-text" placeholder="Chapter ID" aria-label="Room chapter ID" data-col-field="chapter_id">
-              <input type="text" class="form-text" placeholder="Scene ID" aria-label="Room scene ID" data-col-field="scene_id">
-              <input type="text" class="form-text" placeholder="Room ID" data-col-field="room_id">
+              <select class="form-select" aria-label="District" data-col-field="dungeon_id" data-reference-key="dungeon_id" data-blank-label="— choose a district —"></select>
+              <select class="form-select" aria-label="Chapter" data-col-field="chapter_id" data-reference-key="chapter_id" data-blank-label="— any chapter —"></select>
+              <select class="form-select" aria-label="Scene" data-col-field="scene_id" data-reference-key="scene_id" data-blank-label="— any scene —"></select>
+              <input type="hidden" data-col-field="room_id">
               <input type="text" class="form-text" placeholder="Narrative beat" data-col-field="narrative">
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
@@ -1590,17 +1604,17 @@ HTML;
             <div class="gm-storyline-wizard__collection-header"><h4>Items</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="item_entries">Add item</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="item_entries"></div>
             <template data-row-template="item_entries"><div class="gm-storyline-wizard__row">
-              <input type="text" class="form-text" placeholder="Item ID" data-col-field="item_id">
+              <input type="hidden" data-col-field="item_id">
               <input type="text" class="form-text" placeholder="Purpose" data-col-field="purpose">
               <input type="text" class="form-text" placeholder="Acquisition step" data-col-field="acquisition">
-              <input type="text" class="form-text" placeholder="Chapter ID" data-col-field="chapter_id">
-              <input type="text" class="form-text" placeholder="Scene ID" data-col-field="scene_id">
-              <input type="text" class="form-text" placeholder="Quest ID" data-col-field="quest_id">
-              <input type="text" class="form-text" placeholder="Actor ID" data-col-field="actor_id">
-              <input type="text" class="form-text" placeholder="Prerequisite item IDs" data-col-field="prerequisite_ids">
+              <select class="form-select" aria-label="Chapter" data-col-field="chapter_id" data-reference-key="chapter_id" data-blank-label="— any chapter —"></select>
+              <select class="form-select" aria-label="Scene" data-col-field="scene_id" data-reference-key="scene_id" data-blank-label="— any scene —"></select>
+              <select class="form-select" aria-label="Quest" data-col-field="quest_id" data-reference-key="quest_id" data-blank-label="— any quest —"></select>
+              <select class="form-select" aria-label="Actor" data-col-field="actor_id" data-reference-key="actor_id" data-blank-label="— any actor —"></select>
+              <select class="form-select" multiple aria-label="Prerequisite items" data-col-field="prerequisite_ids" data-reference-key="prerequisite_ids" data-blank-label="— none —"></select>
               <input type="text" class="form-text" placeholder="Reward use" data-col-field="reward">
               <input type="number" min="1" step="1" class="form-number" placeholder="Quantity" aria-label="Item quantity" data-col-field="quantity">
-              <input type="text" class="form-text" placeholder="Room ID" aria-label="Item room ID" data-col-field="room_id">
+              <select class="form-select" aria-label="Room" data-col-field="room_id" data-reference-key="room_id" data-blank-label="— no room —"></select>
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>

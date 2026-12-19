@@ -258,8 +258,8 @@ assert(
 );
 
 assert(
-  /gm-storyline-builder:\s*\n\s+version:\s+20261218-auto-validation-step-1\b/.test(libraries)
-    && /20261218-auto-validation-step-1\\b/.test(modelContract),
+  /gm-storyline-builder:\s*\n\s+version:\s+20261219-object-editor-cleanup-1\b/.test(libraries)
+    && /20261219-object-editor-cleanup-1\\b/.test(modelContract),
   'builder library version and contract literal are bumped together for Q14',
 );
 
