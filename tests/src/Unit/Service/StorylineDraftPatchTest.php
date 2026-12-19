@@ -173,6 +173,10 @@ class StorylineDraftPatchTest extends UnitTestCase {
         return ['draft_id' => $draft_id];
       }
 
+      public function persistedDraftStatus(string $draft_id): array {
+        return ['draft_id' => $draft_id];
+      }
+
     };
 
     $this->assertSame('older-draft', $service->findLatestDraftForTemplate('story', TRUE)['draft_id']);

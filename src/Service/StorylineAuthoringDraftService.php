@@ -1335,9 +1335,11 @@ class StorylineAuthoringDraftService {
       if ($existing_draft_id === NULL) {
         throw $exception;
       }
+      $existing = $this->getDraftForViewing($existing_draft_id);
+      $existing['current_state'] = $this->persistedDraftStatus((string) $existing['draft_id']);
       return [
         'status' => 'existing_draft',
-        'draft' => $this->getDraftForViewing($existing_draft_id),
+        'draft' => $existing,
       ];
     }
     if ($affected !== 1) {
@@ -1410,9 +1412,7 @@ class StorylineAuthoringDraftService {
     if ($requested_draft_id !== $draft_id) {
       $draft['redirected_from_draft_id'] = $requested_draft_id;
     }
-    $projected = $this->projectOwnership($draft);
-    $projected['current_state'] = $this->persistedDraftStatus((string) $projected['draft_id']);
-    return $projected;
+    return $this->projectOwnership($draft);
   }
 
   /**
@@ -1428,9 +1428,12 @@ class StorylineAuthoringDraftService {
     if ($draft_id === NULL) {
       return NULL;
     }
-    return $include_current_state
-      ? $this->getDraftForViewing($draft_id)
-      : $this->getDraft($draft_id);
+    if (!$include_current_state) {
+      return $this->getDraft($draft_id);
+    }
+    $draft = $this->getDraftForViewing($draft_id);
+    $draft['current_state'] = $this->persistedDraftStatus((string) $draft['draft_id']);
+    return $draft;
   }
 
   private function findLatestDraftIdForTemplate(string $template_id, bool $editable_only): ?string {
@@ -1660,6 +1663,7 @@ class StorylineAuthoringDraftService {
         throw new \DomainException('storyline_editable_draft_already_exists', 0, $exception);
       }
       $draft = $this->getDraftForViewing($existing_draft_id);
+      $draft['current_state'] = $this->persistedDraftStatus((string) $draft['draft_id']);
       $draft['resumed_existing'] = TRUE;
       return $draft;
     }
@@ -2396,18 +2400,111 @@ class StorylineAuthoringDraftService {
       $validation['hierarchy'] = $live_hierarchy;
       return $this->summarizeDraftState($projected, $validation);
     }
-    return $this->summarizeDraftState($projected, [
-      'valid' => FALSE,
-      'profile' => 'not_run',
-      'error_count' => 0,
-      'warning_count' => 0,
-      'hierarchy' => $this->draftHierarchyStatus($projected),
-    ]);
+    try {
+      $validation = $this->validateDraft($draft_id, 'editing');
+      $this->rememberDraftValidation($projected, $validation);
+      return $this->summarizeDraftState($projected, $validation);
+    }
+    catch (\Throwable $exception) {
+      $message = 'Draft validation failed: ' . $exception->getMessage();
+      return $this->summarizeDraftState($projected, [
+        'valid' => FALSE,
+        'profile' => 'editing',
+        'error_count' => 1,
+        'warning_count' => 0,
+        'errors' => [$message],
+        'warnings' => [],
+        'findings' => [[
+          'code' => 'validation_failed',
+          'severity' => 'error',
+          'path' => '',
+          'message' => $message,
+        ]],
+        'pending_publication' => [],
+        'stages' => [[
+          'stage' => 'validation',
+          'valid' => FALSE,
+          'errors' => [$message],
+          'warnings' => [],
+          'findings' => [],
+        ]],
+        'analysis' => [],
+        'hierarchy' => $this->draftHierarchyStatus($projected),
+        'world' => [],
+        'definition' => [],
+      ]);
+    }
   }
 
+  /**
+   * Reads the persisted validation status for list views.
+   *
+   * Every draft mutation stores its validation run; list views never run live
+   * validation or child-object checks.
+   */
   public function lastPersistedDraftStatus(string $draft_id): ?array {
     $draft = $this->loadDraftRow($draft_id);
-    return $draft === NULL ? NULL : $this->persistedDraftStatus($draft_id);
+    if ($draft === NULL) {
+      return NULL;
+    }
+    return $this->validationStatusFromRow($draft);
+  }
+
+  /**
+   * Rewrites a stored draft payload into the canonical current model.
+   *
+   * Migration happens on every load; this persists the migrated payload so
+   * stored data and payload hashes stop depending on read-time repair.
+   */
+  public function canonicalizeStoredDraftPayload(string $draft_id): bool {
+    $row = $this->database->select(self::TABLE, 'd')
+      ->fields('d', ['draft_id', 'revision', 'draft_payload', 'payload_hash'])
+      ->condition('d.draft_id', $draft_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      throw new \OutOfBoundsException('storyline_draft_not_found');
+    }
+    $payload = $this->decodePayload((string) $row['draft_payload']);
+    if (!is_array($payload['process_flow'] ?? NULL)) {
+      $payload['process_flow'] = [];
+    }
+    $payload = $this->migrateQuestModelPayload($payload);
+    $payload['process_flow']['narrative_architecture'] = $this->normalizeNarrativeArchitecture(
+      $payload['process_flow']['narrative_architecture'] ?? []
+    );
+    $encoded = $this->encodePayload($payload);
+    $hash = hash('sha256', $encoded);
+    if ($encoded === (string) $row['draft_payload']
+      && $hash === (string) $row['payload_hash']) {
+      return FALSE;
+    }
+    $transaction = $this->database->startTransaction();
+    try {
+      $this->database->update(self::TABLE)
+        ->fields([
+          'draft_payload' => $encoded,
+          'payload_hash' => $hash,
+          'last_validation_run' => NULL,
+        ])
+        ->condition('draft_id', $draft_id)
+        ->condition('revision', (int) $row['revision'])
+        ->execute();
+      $this->database->update(self::REVISION_TABLE)
+        ->fields([
+          'draft_payload' => $encoded,
+          'payload_hash' => $hash,
+        ])
+        ->condition('draft_id', $draft_id)
+        ->condition('revision', (int) $row['revision'])
+        ->execute();
+    }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+    return TRUE;
   }
 
   /**
@@ -12685,21 +12782,23 @@ class StorylineAuthoringDraftService {
     }
     foreach ($tasks as $index => $task) {
       $task_id = trim((string) ($task['task_id'] ?? ''));
-      $target = trim((string) ($task['unlocks_to'] ?? ''));
-      if ($task_id === '' || $target === '' || !isset($task_positions[$task_id])) {
+      $targets = $this->normalizeCsvReferences($task['unlocks_to'] ?? []);
+      if ($task_id === '' || $targets === [] || !isset($task_positions[$task_id])) {
         continue;
       }
-      if (isset($task_positions[$target])
-        && $task_positions[$task_id] !== NULL
-        && $task_positions[$target] < $task_positions[$task_id]) {
-        $this->migrationWarnings[] = [
-          'code' => 'task_unlock_scene_order_conflict',
-          'pointer' => '/process_flow/tasks/' . $index . '/unlocks_to',
-          'message' => sprintf(
-            "Task '%s' unlocks '%s', which sits in an earlier scene.",
-            $task_id,
-            $target),
-        ];
+      foreach ($targets as $target) {
+        if (isset($task_positions[$target])
+          && $task_positions[$task_id] !== NULL
+          && $task_positions[$target] < $task_positions[$task_id]) {
+          $this->migrationWarnings[] = [
+            'code' => 'task_unlock_scene_order_conflict',
+            'pointer' => '/process_flow/tasks/' . $index . '/unlocks_to',
+            'message' => sprintf(
+              "Task '%s' unlocks '%s', which sits in an earlier scene.",
+              $task_id,
+              $target),
+          ];
+        }
       }
     }
     if ($scenes === []) {
@@ -12864,6 +12963,17 @@ class StorylineAuthoringDraftService {
       }
       $objective_index_by_id[$objective_id] = $index;
     }
+    $objective_ids_by_task = [];
+    foreach ($objectives as $objective) {
+      if (!is_array($objective)) {
+        continue;
+      }
+      $objective_id = trim((string) ($objective['objective_id'] ?? ''));
+      $objective_task_id = trim((string) ($objective['task_id'] ?? ''));
+      if ($objective_id !== '' && $objective_task_id !== '') {
+        $objective_ids_by_task[$objective_task_id][] = $objective_id;
+      }
+    }
     $goal_text_by_task = [];
     foreach ($tasks as $index => &$task) {
       if (!is_array($task)) {
@@ -12965,7 +13075,14 @@ class StorylineAuthoringDraftService {
         }
         $objective_ids = $this->normalizeCsvReferences(
           $approach['objective_ids'] ?? []);
-        foreach ($objective_ids as $objective_id) {
+        foreach ($objective_ids as $oidx => $objective_id) {
+          if (!isset($objective_index_by_id[$objective_id])
+            && preg_match('/\.objective_id$/', $objective_id) === 1
+            && ($objective_ids_by_task[$task_id] ?? []) !== []
+            && count($objective_ids_by_task[$task_id]) === 1) {
+            $objective_id = $objective_ids_by_task[$task_id][0];
+            $objective_ids[$oidx] = $objective_id;
+          }
           if (isset($claimed_owner[$objective_id])) {
             $findings[] = $this->questMigrationFinding(
               'quest_migration_objective_multiple_approaches',
@@ -12982,6 +13099,9 @@ class StorylineAuthoringDraftService {
             $approach_id,
           ];
           $task_claimed[$task_id] = TRUE;
+        }
+        if (array_key_exists('objective_ids', $approach)) {
+          $approach['objective_ids'] = array_values($objective_ids);
         }
       }
       unset($approach);
@@ -13145,6 +13265,11 @@ class StorylineAuthoringDraftService {
       }
       $optr = '/process_flow/objectives/' . $oindex;
       $objective_task_id = trim((string) ($objective['task_id'] ?? ''));
+      if ($objective_task_id === ''
+        && isset($task_index_by_id[$objective_id])) {
+        $objective_task_id = $objective_id;
+        $objective['task_id'] = $objective_id;
+      }
       if (isset($claimed_owner[$objective_id])) {
         $owner_task_index = $claimed_owner[$objective_id][0];
         $owner_task_id = trim(

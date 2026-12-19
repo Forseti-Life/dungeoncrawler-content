@@ -8914,3 +8914,362 @@ function dungeoncrawler_content_update_10292(): string {
   ]);
   return 'Added nullable gm_notes column to dc_canonical_quests.';
 }
+
+/**
+ * Checks whether district metadata has a valid world_id and level_id pair.
+ */
+function _dungeoncrawler_content_district_metadata_valid(array $metadata): bool {
+  $world = $metadata['world_id'] ?? NULL;
+  return is_string($world)
+    && trim($world) !== ''
+    && trim($world) === $world
+    && is_int($metadata['level_id'] ?? NULL);
+}
+
+/**
+ * Collects the known valid (world_id, level_id) pairs for each district.
+ */
+function _dungeoncrawler_content_collect_district_metadata_pairs(): array {
+  $database = \Drupal::database();
+  $pairs = [];
+  $sources = [
+    ['dungeoncrawler_content_dungeon_editor_drafts', 'dungeon_payload'],
+    ['dungeoncrawler_content_dungeon_versions', 'dungeon_payload'],
+    ['dungeoncrawler_content_dungeons', 'dungeon_data'],
+  ];
+  foreach ($sources as [$table, $column]) {
+    $rows = $database->select($table, 't')
+      ->fields('t', ['dungeon_id', $column])
+      ->execute()
+      ->fetchAll();
+    foreach ($rows as $row) {
+      $payload = json_decode((string) $row->{$column}, TRUE);
+      if (!is_array($payload) || ($payload['kind'] ?? NULL) !== 'district') {
+        continue;
+      }
+      $metadata = is_array($payload['metadata'] ?? NULL) ? $payload['metadata'] : [];
+      if (_dungeoncrawler_content_district_metadata_valid($metadata)) {
+        $key = $metadata['world_id'] . '|' . $metadata['level_id'];
+        $pairs[(string) $row->dungeon_id][$key] = [
+          'world_id' => $metadata['world_id'],
+          'level_id' => $metadata['level_id'],
+        ];
+      }
+    }
+  }
+  $packages = $database->select('dungeoncrawler_content_district_copy_packages', 'p')
+    ->fields('p', ['dungeon_id', 'package_payload'])
+    ->execute()
+    ->fetchAll();
+  foreach ($packages as $package) {
+    $payload = json_decode((string) $package->package_payload, TRUE);
+    $aggregate = is_array($payload['published']['aggregate'] ?? NULL) ? $payload['published']['aggregate'] : [];
+    if (($aggregate['kind'] ?? NULL) !== 'district') {
+      continue;
+    }
+    $metadata = is_array($aggregate['metadata'] ?? NULL) ? $aggregate['metadata'] : [];
+    if (_dungeoncrawler_content_district_metadata_valid($metadata)) {
+      $key = $metadata['world_id'] . '|' . $metadata['level_id'];
+      $pairs[(string) $package->dungeon_id][$key] = [
+        'world_id' => $metadata['world_id'],
+        'level_id' => $metadata['level_id'],
+      ];
+    }
+  }
+  return $pairs;
+}
+
+/**
+ * Returns the metadata fallback pair for a district with no valid history.
+ */
+function _dungeoncrawler_content_district_metadata_fallback(string $dungeon_id, array $pairs): array {
+  if (!empty($pairs[$dungeon_id])) {
+    $candidates = array_values($pairs[$dungeon_id]);
+    return $candidates[0];
+  }
+  if ($dungeon_id === 'tpl_dungeon_sunken_cistern') {
+    return ['world_id' => 'Forseti', 'level_id' => -1];
+  }
+  return ['world_id' => 'Forseti', 'level_id' => 0];
+}
+
+/**
+ * Fills missing or invalid district world/level metadata.
+ *
+ * @return bool
+ *   TRUE when the payload was changed.
+ */
+function _dungeoncrawler_content_repair_district_metadata(array &$payload, array $fallback): bool {
+  if (($payload['kind'] ?? NULL) !== 'district') {
+    return FALSE;
+  }
+  if (!is_array($payload['metadata'] ?? NULL)) {
+    $payload['metadata'] = [];
+  }
+  $changed = FALSE;
+  $world = $payload['metadata']['world_id'] ?? NULL;
+  if (!is_string($world) || trim($world) === '' || trim($world) !== $world) {
+    $payload['metadata']['world_id'] = $fallback['world_id'];
+    $changed = TRUE;
+  }
+  if (!is_int($payload['metadata']['level_id'] ?? NULL)) {
+    $payload['metadata']['level_id'] = $fallback['level_id'];
+    $changed = TRUE;
+  }
+  return $changed;
+}
+
+/**
+ * Encodes a repaired dungeon payload using the editor's exact convention.
+ */
+function _dungeoncrawler_content_encode_repaired_dungeon_payload(array $payload): string {
+  if (isset($payload['metadata']['provenance']) && is_array($payload['metadata']['provenance'])) {
+    $payload['metadata']['provenance'] = (object) $payload['metadata']['provenance'];
+  }
+  return json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+}
+
+/**
+ * Backfills missing district world/level metadata across stored payloads.
+ */
+function dungeoncrawler_content_update_10293(): string {
+  $database = \Drupal::database();
+  $pairs = _dungeoncrawler_content_collect_district_metadata_pairs();
+  $counts = ['drafts' => 0, 'versions' => 0, 'dungeons' => 0, 'packages' => 0, 'failed' => 0];
+
+  $drafts = $database->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')
+    ->fields('d', ['id', 'dungeon_id', 'dungeon_payload'])
+    ->execute()
+    ->fetchAll();
+  foreach ($drafts as $row) {
+    try {
+      $payload = json_decode((string) $row->dungeon_payload, TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($payload) || ($payload['kind'] ?? NULL) !== 'district') {
+        continue;
+      }
+      $fallback = _dungeoncrawler_content_district_metadata_fallback((string) $row->dungeon_id, $pairs);
+      if (!_dungeoncrawler_content_repair_district_metadata($payload, $fallback)) {
+        continue;
+      }
+      $encoded = _dungeoncrawler_content_encode_repaired_dungeon_payload($payload);
+      $database->update('dungeoncrawler_content_dungeon_editor_drafts')
+        ->fields([
+          'dungeon_payload' => $encoded,
+          'payload_hash' => hash('sha256', $encoded),
+          'last_validation_run' => NULL,
+        ])
+        ->condition('id', (int) $row->id)
+        ->execute();
+      $counts['drafts']++;
+    }
+    catch (\Throwable $e) {
+      $counts['failed']++;
+    }
+  }
+
+  $versions = $database->select('dungeoncrawler_content_dungeon_versions', 'v')
+    ->fields('v', ['version_id', 'dungeon_id', 'dungeon_payload'])
+    ->execute()
+    ->fetchAll();
+  foreach ($versions as $row) {
+    try {
+      $payload = json_decode((string) $row->dungeon_payload, TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($payload) || ($payload['kind'] ?? NULL) !== 'district') {
+        continue;
+      }
+      $fallback = _dungeoncrawler_content_district_metadata_fallback((string) $row->dungeon_id, $pairs);
+      if (!_dungeoncrawler_content_repair_district_metadata($payload, $fallback)) {
+        continue;
+      }
+      $encoded = _dungeoncrawler_content_encode_repaired_dungeon_payload($payload);
+      $database->update('dungeoncrawler_content_dungeon_versions')
+        ->fields([
+          'dungeon_payload' => $encoded,
+          'payload_hash' => hash('sha256', $encoded),
+        ])
+        ->condition('version_id', (string) $row->version_id)
+        ->condition('dungeon_id', (string) $row->dungeon_id)
+        ->execute();
+      $counts['versions']++;
+    }
+    catch (\Throwable $e) {
+      $counts['failed']++;
+    }
+  }
+
+  $dungeons = $database->select('dungeoncrawler_content_dungeons', 'd')
+    ->fields('d', ['dungeon_id', 'dungeon_data'])
+    ->execute()
+    ->fetchAll();
+  foreach ($dungeons as $row) {
+    try {
+      $payload = json_decode((string) $row->dungeon_data, TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($payload) || ($payload['kind'] ?? NULL) !== 'district') {
+        continue;
+      }
+      $fallback = _dungeoncrawler_content_district_metadata_fallback((string) $row->dungeon_id, $pairs);
+      if (!_dungeoncrawler_content_repair_district_metadata($payload, $fallback)) {
+        continue;
+      }
+      $encoded = _dungeoncrawler_content_encode_repaired_dungeon_payload($payload);
+      $database->update('dungeoncrawler_content_dungeons')
+        ->fields(['dungeon_data' => $encoded])
+        ->condition('dungeon_id', (string) $row->dungeon_id)
+        ->execute();
+      $counts['dungeons']++;
+    }
+    catch (\Throwable $e) {
+      $counts['failed']++;
+    }
+  }
+
+  $packages = $database->select('dungeoncrawler_content_district_copy_packages', 'p')
+    ->fields('p', ['version_id', 'dungeon_id', 'package_payload', 'world_id', 'level_id'])
+    ->execute()
+    ->fetchAll();
+  foreach ($packages as $row) {
+    try {
+      $payload = json_decode((string) $row->package_payload, TRUE, 512, JSON_THROW_ON_ERROR);
+      $aggregate = is_array($payload['published']['aggregate'] ?? NULL) ? $payload['published']['aggregate'] : NULL;
+      if (!is_array($aggregate) || ($aggregate['kind'] ?? NULL) !== 'district') {
+        continue;
+      }
+      $fallback = _dungeoncrawler_content_district_metadata_fallback((string) $row->dungeon_id, $pairs);
+      $changed = FALSE;
+      if (!is_string($payload['world_id'] ?? NULL) || trim((string) $payload['world_id']) === '') {
+        $payload['world_id'] = $fallback['world_id'];
+        $changed = TRUE;
+      }
+      if (!is_int($payload['level_id'] ?? NULL)) {
+        $payload['level_id'] = $fallback['level_id'];
+        $changed = TRUE;
+      }
+      if (_dungeoncrawler_content_repair_district_metadata($aggregate, $fallback)) {
+        $payload['published']['aggregate'] = $aggregate;
+        $changed = TRUE;
+      }
+      $hex_metadata = $payload['map_data']['hex_map']['metadata'] ?? NULL;
+      if (is_array($hex_metadata['canonical_metadata'] ?? NULL)) {
+        $hex_payload = ['kind' => 'district', 'metadata' => $hex_metadata['canonical_metadata']];
+        if (_dungeoncrawler_content_repair_district_metadata($hex_payload, $fallback)) {
+          $payload['map_data']['hex_map']['metadata']['canonical_metadata'] = $hex_payload['metadata'];
+          $changed = TRUE;
+        }
+      }
+      if (!$changed) {
+        continue;
+      }
+      $encoded = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+      $database->update('dungeoncrawler_content_district_copy_packages')
+        ->fields([
+          'package_payload' => $encoded,
+          'world_id' => $aggregate['metadata']['world_id'],
+          'level_id' => $aggregate['metadata']['level_id'],
+        ])
+        ->condition('version_id', (string) $row->version_id)
+        ->condition('dungeon_id', (string) $row->dungeon_id)
+        ->execute();
+      $counts['packages']++;
+    }
+    catch (\Throwable $e) {
+      $counts['failed']++;
+    }
+  }
+
+  return sprintf(
+    'Repaired district metadata: %d drafts, %d versions, %d dungeons, %d copy packages; %d failures.',
+    $counts['drafts'], $counts['versions'], $counts['dungeons'], $counts['packages'], $counts['failed']
+  );
+}
+
+/**
+ * Persists canonical quest-model payloads for every stored storyline draft.
+ */
+function _dungeoncrawler_content_canonicalize_storyline_draft_payloads($database, $service): array {
+  $counts = ['drafts' => 0, 'failed' => 0];
+  $ids = $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')
+    ->fields('d', ['draft_id'])
+    ->execute()
+    ->fetchCol();
+  foreach ($ids as $draft_id) {
+    try {
+      if ($service->canonicalizeStoredDraftPayload((string) $draft_id)) {
+        $counts['drafts']++;
+      }
+    }
+    catch (\Throwable $e) {
+      $counts['failed']++;
+    }
+  }
+  return $counts;
+}
+
+/**
+ * Backfills stored validation status for drafts that have no current run.
+ */
+function _dungeoncrawler_content_backfill_storyline_validation_status($database, $service): array {
+  $account_switcher = \Drupal::service('account_switcher');
+  $account_switcher->switchTo(\Drupal\user\Entity\User::load(1));
+  $counts = ['repaired' => 0, 'failed' => 0];
+  try {
+    $ids = $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')
+      ->fields('d', ['draft_id'])
+      ->execute()
+      ->fetchCol();
+    foreach ($ids as $draft_id) {
+      try {
+        if ($service->lastPersistedDraftStatus((string) $draft_id) !== NULL) {
+          continue;
+        }
+        $service->validateAndStoreDraft((string) $draft_id, 'editing');
+        if ($service->lastPersistedDraftStatus((string) $draft_id) !== NULL) {
+          $counts['repaired']++;
+        }
+        else {
+          $counts['failed']++;
+        }
+      }
+      catch (\Throwable $e) {
+        $counts['failed']++;
+      }
+    }
+  }
+  finally {
+    $account_switcher->switchBack();
+  }
+  return $counts;
+}
+
+/**
+ * Canonicalizes stored storyline payloads and backfills validation status.
+ */
+function dungeoncrawler_content_update_10294(): string {
+  $database = \Drupal::database();
+  $service = \Drupal::service('dungeoncrawler_content.storyline_authoring_drafts');
+  $payload_counts = _dungeoncrawler_content_canonicalize_storyline_draft_payloads($database, $service);
+  $status_counts = _dungeoncrawler_content_backfill_storyline_validation_status($database, $service);
+  return sprintf(
+    'Canonicalized storyline draft payloads: %d drafts (%d failures). Backfilled storyline draft validation status: %d repaired; %d failed.',
+    $payload_counts['drafts'],
+    $payload_counts['failed'],
+    $status_counts['repaired'],
+    $status_counts['failed']
+  );
+}
+
+/**
+ * Re-runs payload canonicalization after legacy migration normalization fixes.
+ */
+function dungeoncrawler_content_update_10295(): string {
+  $database = \Drupal::database();
+  $service = \Drupal::service('dungeoncrawler_content.storyline_authoring_drafts');
+  $payload_counts = _dungeoncrawler_content_canonicalize_storyline_draft_payloads($database, $service);
+  $status_counts = _dungeoncrawler_content_backfill_storyline_validation_status($database, $service);
+  return sprintf(
+    'Canonicalized storyline draft payloads: %d drafts (%d failures). Backfilled storyline draft validation status: %d repaired; %d failed.',
+    $payload_counts['drafts'],
+    $payload_counts['failed'],
+    $status_counts['repaired'],
+    $status_counts['failed']
+  );
+}

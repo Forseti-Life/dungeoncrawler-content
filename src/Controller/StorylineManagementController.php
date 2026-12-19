@@ -52,13 +52,20 @@ class StorylineManagementController extends ControllerBase {
     $storylines_destination = Url::fromRoute('dungeoncrawler_content.storyline_management')->toString();
     try {
       $templates = $this->storylineManager->listTemplates();
-      $template_names = array_column($templates, 'name', 'template_id');
-      foreach ($templates as $template) {
-        $template_id = trim((string) ($template['template_id'] ?? ''));
-        if ($template_id === '') {
-          continue;
-        }
-
+    }
+    catch (\Throwable $e) {
+      $templates = [];
+      $this->messenger()->addError($this->t('Unable to load canonical storylines: %error', [
+        '%error' => $e->getMessage(),
+      ]));
+    }
+    $template_names = array_column($templates, 'name', 'template_id');
+    foreach ($templates as $template) {
+      $template_id = trim((string) ($template['template_id'] ?? ''));
+      if ($template_id === '') {
+        continue;
+      }
+      try {
         $latest_draft = $can_edit_storylines
           ? $this->drafts->findLatestDraftForTemplate($template_id, TRUE, FALSE)
           : NULL;
@@ -66,14 +73,24 @@ class StorylineManagementController extends ControllerBase {
           ? $this->drafts->findLatestDraftForTemplate($template_id, FALSE, FALSE)
           : NULL;
         $completeness = NULL;
+        $status_unavailable = FALSE;
         $cover_url = '';
         if ($can_edit_storylines && $latest_status_draft !== NULL && !empty($latest_status_draft['draft_id'])) {
-          $snapshot = $this->drafts->lastPersistedDraftStatus(
-            (string) $latest_status_draft['draft_id'],
-          );
-          $completeness = is_array($snapshot)
-            ? $this->completenessFromDraftStatus($snapshot)
-            : NULL;
+          try {
+            $snapshot = $this->drafts->lastPersistedDraftStatus(
+              (string) $latest_status_draft['draft_id'],
+            );
+            $completeness = is_array($snapshot)
+              ? $this->completenessFromDraftStatus($snapshot)
+              : NULL;
+          }
+          catch (\Throwable $e) {
+            $status_unavailable = TRUE;
+            $this->messenger()->addWarning($this->t('Authoring status unavailable for %name: %error', [
+              '%name' => (string) ($template['name'] ?? $template_id),
+              '%error' => $e->getMessage(),
+            ]));
+          }
         }
         $cover_draft_id = (string) (($latest_draft['draft_id'] ?? $latest_status_draft['draft_id'] ?? ''));
         if ($cover_draft_id !== '') {
@@ -127,15 +144,17 @@ class StorylineManagementController extends ControllerBase {
               'query' => ['draft_id' => $history_draft_id],
             ])->toString()
             : '',
+          'status_unavailable' => $status_unavailable,
         ];
 
         $storylines[] = $record;
       }
-    }
-    catch (\Throwable $e) {
-      $this->messenger()->addError($this->t('Unable to load canonical storylines: %error', [
-        '%error' => $e->getMessage(),
-      ]));
+      catch (\Throwable $e) {
+        $this->messenger()->addError($this->t('Unable to load storyline %name: %error', [
+          '%name' => (string) ($template['name'] ?? $template_id),
+          '%error' => $e->getMessage(),
+        ]));
+      }
     }
     $canonical_total = count($storylines);
     try {

@@ -66,6 +66,8 @@
                     <span><strong>Structure/object:</strong> {{ storyline.structure_object_completeness }}%</span>
                     <span><strong>Overall:</strong> {{ storyline.overall_completeness }}%</span>
                   </div>
+                {% elseif storyline.status_unavailable %}
+                  <p class="dc-character-card__meta">Authoring status unavailable.</p>
                 {% endif %}
               </div>
               <div class="dc-character-card__arrow" aria-hidden="true">&rsaquo;</div>

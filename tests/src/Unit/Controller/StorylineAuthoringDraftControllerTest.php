@@ -24,9 +24,8 @@ class StorylineAuthoringDraftControllerTest extends UnitTestCase {
     $drafts = $this->createMock(StorylineAuthoringDraftService::class);
     $drafts->expects($this->once())->method('saveDraft')
       ->with('story', 1, $payload)
-      ->willReturn(['draft_id' => 'story', 'revision' => 2, 'payload' => $payload]);
-    $drafts->expects($this->once())->method('getDraftForViewing')
-      ->with('story')->willReturn($view);
+      ->willReturn($view);
+    $drafts->expects($this->never())->method('getDraftForViewing');
     $csrf = $this->createMock(CsrfTokenGenerator::class);
     $csrf->expects($this->once())->method('validate')
       ->with('token', CsrfRequestHeaderAccessCheck::TOKEN_KEY)->willReturn(TRUE);

@@ -183,7 +183,7 @@ final class ObjectImageService {
       );
     }
     if ($type === 'storyline') {
-      $draft = $this->storylines?->getDraftForViewing($object_id);
+      $draft = $this->storylines?->getDraft($object_id);
       if (!is_array($draft)) {
         throw new \OutOfBoundsException('storyline_image_target_missing');
       }
@@ -234,10 +234,6 @@ final class ObjectImageService {
   private function target(string $type, string $object_id, array $payload = []): array {
     $type = strtolower(trim($type));
     $object_id = trim($object_id);
-    if ($type === 'storyline') {
-      $this->storylines?->getDraftForViewing($object_id)
-        ?? throw new \OutOfBoundsException('storyline_image_target_missing');
-    }
     if ($payload === [] && in_array($type, ['item', 'obstacle', 'trap', 'hazard'], TRUE)) {
       $payload = $this->definitions->definitionPayload($type, $object_id);
     }
