@@ -845,6 +845,7 @@ TWIG,
           'back_url' => $back_url,
           'back_label' => $this->t('Back to Storyline Builder'),
           'stages_title' => '',
+          'hide_sidebar' => TRUE,
           'form' => $form,
         ],
         '#template' => "{% embed '@dungeoncrawler_content/editor-page-shell.html.twig' %}"
