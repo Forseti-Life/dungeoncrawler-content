@@ -59,7 +59,7 @@
     {% block header_actions %}{% endblock %}
   </div>
 
-  <div class="character-setup-page__layout">
+  <div class="character-setup-page__layout{% if hide_sidebar %} character-setup-page__layout--no-sidebar{% endif %}">
     {% if not hide_sidebar %}
     <div class="character-setup-page__sidebar">
       <div class="character-setup-page__sidebar-stack"{% if surface %} data-{{ surface }}-gm-status{% endif %}>

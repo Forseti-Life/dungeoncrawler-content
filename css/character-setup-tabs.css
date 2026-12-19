@@ -44,6 +44,10 @@
   align-items: start;
 }
 
+.character-setup-page__layout--no-sidebar {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .character-setup-page__sidebar,
 .character-setup-page__sidebar-card,
 .character-setup-page__workspace {

@@ -99,7 +99,7 @@ character-creation-gm-chat:
     - core/drupalSettings
 
 character-setup-tabs:
-  version: 20261118-format-8
+  version: 20261118-format-9
   css:
     theme:
       css/character-setup-tabs.css: {}
