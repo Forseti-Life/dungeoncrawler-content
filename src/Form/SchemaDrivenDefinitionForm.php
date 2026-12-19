@@ -279,6 +279,11 @@ final class SchemaDrivenDefinitionForm extends FormBase {
             . Html::escape($reference_location !== '' ? $reference_location : (string) $this->t('Not provided'))
             . '</p>',
         ],
+        'location_requirement' => [
+          '#markup' => '<p><strong>' . $this->t('Required item location') . ':</strong> '
+            . Html::escape((string) $this->t('Provide at least one of: 1) storyline_location_h3, 2) inventory_actor_id, 3) storage_object_id.'))
+            . '</p>',
+        ],
         'checks' => [
           '#markup' => '<ul class="dc-definition-hero__storyline-checks">' . $check_markup . '</ul>',
         ],
@@ -466,15 +471,20 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     if ($definition_id === NULL && $payload_id !== '' && $this->definitions->currentVersion($family, $payload_id) !== NULL) {
       $form_state->setErrorByName($this->mapper->elementName('/' . $id_property) ?? 'definition', $this->t('definition_exists: a @family with id @id already exists.', ['@family' => $family, '@id' => $payload_id]));
     }
-    if ($family === 'item' && trim((string) ($payload['storyline_id'] ?? '')) !== '') {
+    $storyline_context = $this->storylineItemContextFromQuery($family);
+    if ($family === 'item' && (trim((string) ($payload['storyline_id'] ?? '')) !== '' || $storyline_context !== [])) {
       $has_placement_source = trim((string) ($payload['storyline_location_h3'] ?? '')) !== ''
         || trim((string) ($payload['inventory_actor_id'] ?? '')) !== ''
         || trim((string) ($payload['storage_object_id'] ?? '')) !== '';
       if (!$has_placement_source) {
-        $form_state->setErrorByName(
-          'definition',
-          $this->t('storyline_item_location_required: set storyline_location_h3, inventory_actor_id, or storage_object_id.')
-        );
+        $message = $this->t('storyline_item_location_required: location is required. Set one of: storyline_location_h3, inventory_actor_id, or storage_object_id.');
+        foreach (['/storyline_location_h3', '/inventory_actor_id', '/storage_object_id'] as $pointer) {
+          $name = $this->mapper->elementName($pointer);
+          if (is_string($name) && $name !== '') {
+            $form_state->setErrorByName($name, $message);
+          }
+        }
+        $form_state->setErrorByName('definition', $message);
       }
     }
   }
