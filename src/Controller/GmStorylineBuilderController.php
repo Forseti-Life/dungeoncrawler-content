@@ -848,7 +848,7 @@ TWIG,
           'form' => $form,
         ],
         '#template' => "{% embed '@dungeoncrawler_content/editor-page-shell.html.twig' %}"
-          . '{% block stages %}<p class="editor-page__hint">{{ "This item editor is opened from Storyline Builder and carries storyline context for validation and placement."|t }}</p>{% endblock %}'
+          . '{% block stages %}{% endblock %}'
           . '{% block state %}{% endblock %}'
           . '{% block sidebar_links %}{% endblock %}'
           . '{% block heading %}<h2 class="character-setup-page__panel-title">{{ title }}</h2>{% endblock %}'
