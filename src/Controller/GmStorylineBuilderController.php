@@ -844,7 +844,7 @@ TWIG,
           'intro' => $this->t('Edit this storyline-linked item in the same editor shell as Storyline Builder.'),
           'back_url' => $back_url,
           'back_label' => $this->t('Back to Storyline Builder'),
-          'stages_title' => $this->t('Storyline item editing'),
+          'stages_title' => '',
           'form' => $form,
         ],
         '#template' => "{% embed '@dungeoncrawler_content/editor-page-shell.html.twig' %}"
