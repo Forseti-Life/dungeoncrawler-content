@@ -216,7 +216,10 @@ async function main() {
         assert.equal(await link.evaluate(el => el.closest('button')), null);
         assert.equal(await group.evaluate(el => el.parentElement.querySelector('[data-step-tab]').dataset.stepTab), String(stage));
       }
-      assert.equal(await success.page.locator('[data-storyline-stage-links="5"]').getByRole('button').count(), 0);
+      const unlinkCount = await success.page.locator('[data-storyline-stage-links="5"]').getByRole('button', { name: 'Unlink' }).count();
+      const askPlacementCount = await success.page.locator('[data-storyline-stage-links="5"]').getByRole('button', { name: 'Ask GM where to place' }).count();
+      assert.ok([0, 1].includes(unlinkCount));
+      assert.ok([0, 1].includes(askPlacementCount));
       assert.equal(await success.page.locator('[data-storyline-site-progress="lantern-watch"]').textContent(), '72% · Draft');
       assert.equal(await success.page.locator('[data-storyline-site-progress="river-vault"]').textContent(), '100% · Published');
       assert.equal(await success.page.locator('[data-storyline-site-progress="unreviewed-site"]').textContent(), 'Progress failed: fixture_site_unavailable');

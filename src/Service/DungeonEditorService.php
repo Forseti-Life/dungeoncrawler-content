@@ -2214,12 +2214,14 @@ class DungeonEditorService {
       'dungeon_id' => $dungeon_id,
       'name' => (string) ($draft['dungeon']['name'] ?? $dungeon_id),
       'completion_percent' => (int) ($status['completion_percent'] ?? 0),
+      'room_completion_percent' => (int) ($status['room_completion_percent'] ?? 0),
       'valid' => (bool) ($run['validation']['is_valid'] ?? FALSE),
       'source' => $draft['status'] === 'active' ? 'active_draft' : 'published',
       'draft_id' => $draft['draft_id'],
       'canonical_valid' => (bool) ($run['validation']['is_valid'] ?? FALSE),
       'error_count' => (int) ($run['validation']['counts']['error'] ?? 0),
       'warning_count' => (int) ($run['validation']['counts']['warning'] ?? 0),
+      'rooms' => array_values((array) ($status['rooms'] ?? [])),
       'findings' => array_values((array) ($run['validation']['findings'] ?? [])),
       'validated_at' => $run['validated_at'],
       'validation_revision' => $run['revision'],
@@ -2646,6 +2648,72 @@ class DungeonEditorService {
       }
       unset($check);
     }
+    $room_completion = $placements === []
+      ? 0
+      : EditorDraftStatusProjection::averageCompletionPercent(array_map(
+        static fn(array $placement): int => (int) ($room_statuses[(string) $placement['placement_id']]['completion_percent'] ?? 0),
+        $placements,
+      ));
+    $incorporated_room_checks = [];
+    $incorporated_room_ids = [];
+    foreach ($placements as $placement) {
+      $placement_id = (string) ($placement['placement_id'] ?? '');
+      if ($placement_id === '') {
+        continue;
+      }
+      $room_id = (string) ($placement['room_id'] ?? '');
+      $room_name = (string) ($this->roomVersion((string) $placement['version_id'])['name'] ?? $room_id);
+      $completion = (int) ($room_statuses[$placement_id]['completion_percent'] ?? 0);
+      $label = sprintf('Incorporated room "%s" is complete', $room_name === '' ? $room_id : $room_name);
+      $check_id = 'incorporated_room:' . $placement_id;
+      $check = EditorDraftStatusProjection::check($check_id, 'incorporated_room', $label, $completion >= 100 ? 'pass' : 'warn', [
+        'object_type' => 'room',
+        'object_id' => $room_id,
+        'detail' => sprintf('%d%% complete.', $completion),
+        'blocks_publish' => FALSE,
+        'source' => 'room_completion_projection',
+        'evidence' => [
+          'room_id' => $room_id,
+          'placement_id' => $placement_id,
+          'version_id' => (string) ($placement['version_id'] ?? ''),
+          'completion_percent' => $completion,
+        ],
+        'route' => 'room_editor',
+        'resolution' => 'editorial',
+      ]);
+      $checklist[] = [
+        'id' => $check['check_id'],
+        'label' => $check['label'],
+        'state' => $check['state'],
+        'group' => 'validation',
+        'detail' => $check['detail'],
+        'check_type' => $check['check_type'],
+        'source' => $check['source'],
+        'evidence' => $check['evidence'],
+        'finding_code' => $check['finding_code'],
+        'route' => $check['route'],
+        'resolution' => $check['resolution'],
+        'blocks_publish' => $check['blocks_publish'],
+      ];
+      $incorporated_room_checks[] = max(0.0, min(1.0, $completion / 100));
+      $incorporated_room_ids[] = $check_id;
+    }
+    if ($incorporated_room_checks === []) {
+      $incorporated_room_checks[] = 0.0;
+    }
+    $incorporated_rooms_stage = [
+      'label' => 'Incorporated rooms',
+      'checks' => $incorporated_room_checks,
+      'check_ids' => $incorporated_room_ids,
+      'metrics' => [
+        'incorporated_rooms' => count($placements),
+        'complete_rooms' => count(array_filter(
+          $incorporated_room_checks,
+          static fn(float $value): bool => $value >= 1.0,
+        )),
+        'room_completion_percent' => $room_completion,
+      ],
+    ];
     $result = EditorDraftStatusProjection::project('dungeon-draft-status-v1', $draft, $validation, $checklist, [
       1 => [
         'label' => 'Identity and purpose',
@@ -2679,7 +2747,8 @@ class DungeonEditorService {
           'empty_site_deferred' => $empty_deferred,
         ],
       ],
-      5 => [
+      5 => $incorporated_rooms_stage,
+      6 => [
         'label' => 'Published',
         'checks' => [$draft['status'] === 'published'],
         'metrics' => ['published_version_id' => $draft['published_version_id']],
@@ -2736,24 +2805,38 @@ class DungeonEditorService {
         'pinned_valid' => ($pinned_room_status['canonical_valid'] ?? FALSE) === TRUE,
         'error_count' => (int) ($room_status['error_count'] ?? 0),
         'warning_count' => (int) ($room_status['warning_count'] ?? 0),
+        'placed_in_dungeon' => TRUE,
+        'linked_in_storyline' => FALSE,
       ];
     }
-    $result['rooms'] = array_values($rooms);
-    $room_completion = $placements === []
-      ? 0
-      : EditorDraftStatusProjection::averageCompletionPercent(array_map(
-        static fn(array $placement): int => (int) ($room_statuses[(string) $placement['placement_id']]['completion_percent'] ?? 0),
-        $placements,
-      ));
-    $result['room_completion_percent'] = $room_completion;
-    $result['completion_percent'] = EditorDraftStatusProjection::cappedByChildCompletion(
-      (int) $result['completion_percent'],
-      $room_completion,
-    );
-    if (($flow !== NULL && $flow['state'] === 'fail')
-      || ($dependency !== NULL && $dependency['state'] === 'fail')) {
-      $result['completion_percent'] = min($result['completion_percent'], 99);
+    foreach ($story_briefs as $story) {
+      foreach (array_values(array_filter((array) ($story['rooms'] ?? []), 'is_array')) as $binding) {
+        $room_id = trim((string) ($binding['room_id'] ?? ''));
+        if ($room_id === '') {
+          continue;
+        }
+        $summary = NULL;
+        $rooms[$room_id] ??= [
+          'room_id' => $room_id,
+          'name' => trim((string) ($binding['name'] ?? $room_id)) ?: $room_id,
+          'completion_percent' => (int) ($summary['completion_percent'] ?? 0),
+          'valid' => ($summary['canonical_valid'] ?? TRUE) === TRUE,
+          'source' => (string) ($summary['source'] ?? 'storyline_binding'),
+          'draft_id' => (string) ($summary['draft_id'] ?? ''),
+          'pinned_completion_percent' => (int) ($summary['completion_percent'] ?? 0),
+          'pinned_valid' => ($summary['canonical_valid'] ?? TRUE) === TRUE,
+          'error_count' => (int) ($summary['error_count'] ?? 0),
+          'warning_count' => (int) ($summary['warning_count'] ?? 0),
+          'placed_in_dungeon' => FALSE,
+          'linked_in_storyline' => TRUE,
+        ];
+        $rooms[$room_id]['linked_in_storyline'] = TRUE;
+      }
     }
+    $result['rooms'] = array_values($rooms);
+    $result['room_completion_percent'] = $room_completion;
+    $result['own_completion_percent'] = (int) $result['completion_percent'];
+    $result['completion_capped_by_rooms'] = FALSE;
     $result['adjoining_districts'] = $this->adjoiningDistricts($dungeon);
     $result['next_steps'] = self::recommendNextAuthoringAction($result);
     return $result;

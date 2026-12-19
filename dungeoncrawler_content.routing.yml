@@ -146,6 +146,27 @@ dungeoncrawler_content.gm_storyline_institution_review:
     _user_is_logged_in: 'TRUE'
     _permission: 'edit canonical dungeoncrawler storylines'
 
+dungeoncrawler_content.gm_storyline_item_create:
+  path: '/game-master/storyline-builder/item/new'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\GmStorylineBuilderController::itemEditor'
+    _title: 'Storyline Item Create'
+  methods: [GET, POST]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+    _permission: 'edit canonical dungeoncrawler storylines'
+
+dungeoncrawler_content.gm_storyline_item_editor:
+  path: '/game-master/storyline-builder/item/{definition_id}/edit'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\GmStorylineBuilderController::itemEditor'
+    _title: 'Storyline Item Editor'
+  methods: [GET, POST]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+    _permission: 'edit canonical dungeoncrawler storylines'
+    definition_id: '(?!new$)[a-zA-Z0-9][a-zA-Z0-9_-]{0,149}'
+
 dungeoncrawler_content.gm_storyline_builder_legacy:
   path: '/admin/content/dungeoncrawler/gm-storyline-builder'
   defaults:

@@ -197,9 +197,10 @@ class QuestStructureValidatorServiceTest extends UnitTestCase {
 
   public function testRocksFixtureIsValidAndPlayableWithoutDependencies(): void {
     $result = $this->validator()->validateDraft($this->rocksDraft());
-    $this->assertTrue($result['valid'], 'Rocks fixture must validate with no errors.');
-    $this->assertSame(0, $result['error_count']);
-    $this->assertEqualsCanonicalizing(['quest_metadata_default_used', 'objective_item_quantity_unspecified'], $this->codes($result, 'warning'));
+    $this->assertFalse($result['valid'], 'Rocks fixture must now block when quest metadata defaults are implicit.');
+    $this->assertSame(1, $result['error_count']);
+    $this->assertContains('quest_metadata_default_used', $this->codes($result, 'error'));
+    $this->assertContains('objective_item_quantity_unspecified', $this->codes($result, 'warning'));
     $metadata = $this->findFinding($result, 'quest_metadata_default_used', 'process_flow.tasks.quest_metadata');
     $this->assertNotNull($metadata);
     $this->assertSame(
@@ -219,14 +220,84 @@ class QuestStructureValidatorServiceTest extends UnitTestCase {
     $this->assertSame(100, $result['completeness_percent']);
   }
 
+  public function testCollectSeriesObjectiveDetectsMissingNumberedObjectives(): void {
+    $draft = $this->baseDraft();
+    $draft['payload']['objects']['items']['generation_specs'] = [
+      ['item_id' => 'rock', 'quantity' => 7],
+      ['item_id' => 'rock-1', 'quantity' => 1],
+      ['item_id' => 'rock-2', 'quantity' => 1],
+      ['item_id' => 'rock-3', 'quantity' => 1],
+      ['item_id' => 'rock-4', 'quantity' => 1],
+      ['item_id' => 'rock-5', 'quantity' => 1],
+    ];
+    $draft['payload']['process_flow']['tasks'] = [
+      [
+        'task_id' => 'task-all',
+        'chapter_id' => 'chapter-one',
+        'scene_id' => 'scene-one',
+        'status' => 'available',
+        'goal_text' => 'Pick up all seven rocks.',
+        'quest_metadata' => [
+          'quest_type' => 'module_story',
+          'level_min' => 1,
+          'level_max' => 5,
+          'estimated_duration_minutes' => 15,
+          'rewards' => ['xp' => 10],
+          'story_impact' => ['world_state_changes' => []],
+          'prerequisites' => ['level_min' => 1, 'level_max' => 5],
+        ],
+      ],
+    ];
+    for ($i = 1; $i <= 5; $i++) {
+      $draft['payload']['process_flow']['tasks'][] = [
+        'task_id' => "task-rock-$i",
+        'chapter_id' => 'chapter-one',
+        'scene_id' => 'scene-one',
+        'status' => 'available',
+        'goal_text' => "Pick up rock $i.",
+        'quest_metadata' => [
+          'quest_type' => 'module_story',
+          'level_min' => 1,
+          'level_max' => 5,
+          'estimated_duration_minutes' => 15,
+          'rewards' => ['xp' => 1],
+          'story_impact' => ['world_state_changes' => []],
+          'prerequisites' => ['level_min' => 1, 'level_max' => 5],
+        ],
+      ];
+    }
+    $draft['payload']['process_flow']['objectives'] = [[
+      'objective_id' => 'objective-all-rocks',
+      'task_id' => 'task-all',
+      'type' => 'collect',
+      'description' => 'Pick up all seven rocks.',
+      'item' => 'rock',
+    ]];
+    for ($i = 1; $i <= 5; $i++) {
+      $draft['payload']['process_flow']['objectives'][] = [
+        'objective_id' => "objective-rock-$i",
+        'task_id' => "task-rock-$i",
+        'type' => 'collect',
+        'description' => "Pick up rock $i.",
+        'item' => "rock-$i",
+      ];
+    }
+    $result = $this->validator()->validateDraft($draft);
+    $codes = $this->codes($result);
+    $this->assertContains('objective_collect_series_incomplete', $codes);
+    $finding = $this->findFinding($result, 'objective_collect_series_incomplete');
+    $this->assertNotNull($finding);
+    $this->assertStringContainsString('collect 7', (string) $finding['message']);
+  }
+
   public function testWrapperAndRawPayloadBothValidate(): void {
     $wrapper = $this->rocksDraft();
     $raw = $wrapper['payload'];
     $validator = $this->validator();
     $from_wrapper = $validator->validateDraft($wrapper);
     $from_raw = $validator->validateDraft($raw);
-    $this->assertTrue($from_wrapper['valid']);
-    $this->assertTrue($from_raw['valid']);
+    $this->assertFalse($from_wrapper['valid']);
+    $this->assertFalse($from_raw['valid']);
     $this->assertSame($from_wrapper['bindings']['draft_payload_hash'], $from_raw['bindings']['draft_payload_hash']);
     $this->assertSame(1, $from_wrapper['bindings']['draft_revision']);
     $this->assertSame(0, $from_raw['bindings']['draft_revision']);

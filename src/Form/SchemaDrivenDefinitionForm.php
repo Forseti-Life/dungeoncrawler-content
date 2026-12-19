@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Form;
 
+use Drupal\Component\Utility\Html;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Access\CsrfRequestHeaderAccessCheck;
 use Drupal\Core\Access\CsrfTokenGenerator;
@@ -70,6 +71,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $family = (string) $family;
     $schema = $this->definitions->schemaForFamily($family);
     $destination = $this->destinationUrl();
+    $storyline_context = $this->storylineItemContextFromQuery($family);
 
     if (!$form_state->has('payload')) {
       $form_state->set('family', $family);
@@ -86,7 +88,8 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $form_state->set('expected_version', $definition_id === NULL ? NULL : $this->definitions->currentVersion($family, $definition_id));
       $form_state->set('stored_findings', $definition_id === NULL ? [] : $this->definitions->validateDefinition($family, $payload));
     }
-    $payload = $form_state->get('payload');
+    $payload = $this->applyStorylineItemContextToPayload($form_state->get('payload'), $storyline_context);
+    $form_state->set('payload', $payload);
     $stored_findings = $form_state->get('stored_findings');
     $affected = $definition_id === NULL ? [] : $this->definitions->publishedRoomsReferencing($family, $definition_id);
     $current_version = $form_state->get('expected_version');
@@ -237,11 +240,64 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         ],
       ],
     ];
+    if ($storyline_context !== []) {
+      $storyline_name = trim((string) ($storyline_context['storyline_title'] ?? $storyline_context['storyline_id'] ?? ''));
+      $storyline_description = trim((string) ($storyline_context['storyline_description'] ?? ''));
+      $reference_location = trim((string) ($storyline_context['storyline_location_h3'] ?? $storyline_context['location_h3'] ?? ''));
+      $checks = $this->storylineItemContextChecks($payload, $storyline_context);
+      $check_markup = '';
+      foreach ($checks as $check) {
+        $check_markup .= '<li><strong>'
+          . Html::escape((string) $check['label'])
+          . ':</strong> '
+          . Html::escape((string) $check['status'])
+          . ' — '
+          . Html::escape((string) $check['detail'])
+          . '</li>';
+      }
+      $form['primary']['storyline_context'] = [
+        '#type' => 'container',
+        '#attributes' => ['class' => ['dc-definition-hero__storyline-context']],
+        'heading' => [
+          '#type' => 'html_tag',
+          '#tag' => 'h3',
+          '#value' => $this->t('Storyline item context'),
+          '#attributes' => ['class' => ['dc-definition-hero__storyline-heading']],
+        ],
+        'storyline' => [
+          '#markup' => '<p><strong>' . $this->t('Storyline') . ':</strong> '
+            . Html::escape($storyline_name !== '' ? $storyline_name : (string) $this->t('Not provided'))
+            . '</p>',
+        ],
+        'storyline_description' => [
+          '#markup' => '<p><strong>' . $this->t('Storyline description') . ':</strong> '
+            . Html::escape($storyline_description !== '' ? $storyline_description : (string) $this->t('Not provided'))
+            . '</p>',
+        ],
+        'reference_location' => [
+          '#markup' => '<p><strong>' . $this->t('H3 reference location') . ':</strong> '
+            . Html::escape($reference_location !== '' ? $reference_location : (string) $this->t('Not provided'))
+            . '</p>',
+        ],
+        'checks' => [
+          '#markup' => '<ul class="dc-definition-hero__storyline-checks">' . $check_markup . '</ul>',
+        ],
+      ];
+    }
 
     $form['definition'] = $this->mapper->build($schema, $payload === [] ? NULL : $payload, 'definition');
     $form['definition']['#title'] = (string) ($schema['title'] ?? ucfirst($family));
     $form['definition']['#attributes']['class'][] = 'dc-sheet__section';
     $form['definition']['#attributes']['class'][] = 'dc-definition-form__section';
+    if ($storyline_context !== []) {
+      $this->collapseDetailsElements($form['definition']);
+      if (isset($form['stored_findings']['#open'])) {
+        $form['stored_findings']['#open'] = FALSE;
+      }
+      if (isset($form['blast_radius']['#open'])) {
+        $form['blast_radius']['#open'] = FALSE;
+      }
+    }
 
     if ($definition_id !== NULL) {
       $form['primary']['object_image'] = [
@@ -325,6 +381,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
 
     $form['actions'] = [
       '#type' => 'actions',
+      '#weight' => -80,
       '#attributes' => ['class' => ['dc-sheet__section', 'dc-definition-form__actions']],
       'save' => [
         '#type' => 'submit',
@@ -408,6 +465,17 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     }
     if ($definition_id === NULL && $payload_id !== '' && $this->definitions->currentVersion($family, $payload_id) !== NULL) {
       $form_state->setErrorByName($this->mapper->elementName('/' . $id_property) ?? 'definition', $this->t('definition_exists: a @family with id @id already exists.', ['@family' => $family, '@id' => $payload_id]));
+    }
+    if ($family === 'item' && trim((string) ($payload['storyline_id'] ?? '')) !== '') {
+      $has_placement_source = trim((string) ($payload['storyline_location_h3'] ?? '')) !== ''
+        || trim((string) ($payload['inventory_actor_id'] ?? '')) !== ''
+        || trim((string) ($payload['storage_object_id'] ?? '')) !== '';
+      if (!$has_placement_source) {
+        $form_state->setErrorByName(
+          'definition',
+          $this->t('storyline_item_location_required: set storyline_location_h3, inventory_actor_id, or storage_object_id.')
+        );
+      }
     }
   }
 
@@ -535,6 +603,153 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     }
     $request = \Drupal::request();
     return $request === NULL ? NULL : $request->query;
+  }
+
+  /**
+   * Storyline context supplied by Storyline Builder item links.
+   *
+   * @return array<string, string>
+   */
+  private function storylineItemContextFromQuery(string $family): array {
+    if ($family !== 'item') {
+      return [];
+    }
+    $query = $this->requestQuery();
+    if ($query === NULL) {
+      return [];
+    }
+    $keys = [
+      'storyline_id',
+      'storyline_title',
+      'storyline_description',
+      'quest_association',
+      'task_id',
+      'objective_id',
+      'chapter_id',
+      'scene_id',
+      'storyline_location_h3',
+      'inventory_actor_id',
+      'storage_object_id',
+      'room_id',
+      'location_h3',
+      'referring_path',
+    ];
+    $context = [];
+    foreach ($keys as $key) {
+      if (!$query->has($key)) {
+        continue;
+      }
+      $value = trim((string) $query->get($key, ''));
+      if ($value !== '') {
+        $context[$key] = $value;
+      }
+    }
+    return $context;
+  }
+
+  /**
+   * Applies storyline query context to item payload defaults.
+   */
+  private function applyStorylineItemContextToPayload(mixed $payload, array $context): array {
+    $resolved = is_array($payload) ? $payload : [];
+    if ($context === []) {
+      return $resolved;
+    }
+    foreach ([
+      'storyline_id' => 'storyline_id',
+      'quest_association' => 'quest_association',
+      'storyline_location_h3' => 'storyline_location_h3',
+      'inventory_actor_id' => 'inventory_actor_id',
+      'storage_object_id' => 'storage_object_id',
+    ] as $field => $context_key) {
+      $current = trim((string) ($resolved[$field] ?? ''));
+      $incoming = trim((string) ($context[$context_key] ?? ''));
+      if ($current === '' && $incoming !== '') {
+        $resolved[$field] = $incoming;
+      }
+    }
+    return $resolved;
+  }
+
+  /**
+   * Validation checks shown on storyline-scoped item edit sessions.
+   *
+   * @return array<int, array{label: string, status: string, detail: string}>
+   */
+  private function storylineItemContextChecks(array $payload, array $context): array {
+    $checks = [];
+    $name = trim((string) ($payload['name'] ?? ''));
+    $description = trim((string) ($payload['description'] ?? ''));
+    $storyline_id = trim((string) ($payload['storyline_id'] ?? ''));
+    $quest_association = trim((string) ($payload['quest_association'] ?? ''));
+    $storyline_location_h3 = trim((string) ($payload['storyline_location_h3'] ?? ''));
+    $inventory_actor_id = trim((string) ($payload['inventory_actor_id'] ?? ''));
+    $storage_object_id = trim((string) ($payload['storage_object_id'] ?? ''));
+    $context_storyline = trim((string) ($context['storyline_id'] ?? ''));
+    $context_quest = trim((string) ($context['quest_association'] ?? ''));
+    $context_h3 = trim((string) ($context['storyline_location_h3'] ?? $context['location_h3'] ?? ''));
+    $has_placement_source = $storyline_location_h3 !== '' || $inventory_actor_id !== '' || $storage_object_id !== '';
+
+    $checks[] = [
+      'label' => 'Name',
+      'status' => $name !== '' ? 'PASS' : 'FAIL',
+      'detail' => $name !== '' ? 'Item has a name.' : 'Item name is empty.',
+    ];
+    $checks[] = [
+      'label' => 'Description',
+      'status' => $description !== '' ? 'PASS' : 'FAIL',
+      'detail' => $description !== '' ? 'Item has a description.' : 'Item description is empty.',
+    ];
+    $checks[] = [
+      'label' => 'Storyline attachment',
+      'status' => $storyline_id !== '' && ($context_storyline === '' || $storyline_id === $context_storyline) ? 'PASS' : 'FAIL',
+      'detail' => $storyline_id === ''
+        ? 'storyline_id is empty.'
+        : ($context_storyline !== '' && $storyline_id !== $context_storyline
+          ? 'storyline_id does not match the Storyline Builder link context.'
+          : 'storyline_id is set from storyline context.'),
+    ];
+    $checks[] = [
+      'label' => 'Quest association',
+      'status' => $quest_association !== '' && ($context_quest === '' || $quest_association === $context_quest) ? 'PASS' : 'FAIL',
+      'detail' => $quest_association === ''
+        ? 'quest_association is empty.'
+        : ($context_quest !== '' && $quest_association !== $context_quest
+          ? 'quest_association does not match the Storyline Builder link context.'
+          : 'quest_association is set from storyline context.'),
+    ];
+    $checks[] = [
+      'label' => 'Placement source',
+      'status' => $has_placement_source ? 'PASS' : 'FAIL',
+      'detail' => $has_placement_source
+        ? 'Item has storyline placement via H3 location, actor inventory, or storage object.'
+        : 'Missing placement source: set storyline_location_h3, inventory_actor_id, or storage_object_id.',
+    ];
+    $checks[] = [
+      'label' => 'H3 reference location',
+      'status' => $storyline_location_h3 !== '' && ($context_h3 === '' || $storyline_location_h3 === $context_h3) ? 'PASS' : 'FAIL',
+      'detail' => $storyline_location_h3 === ''
+        ? 'storyline_location_h3 is empty.'
+        : ($context_h3 !== '' && $storyline_location_h3 !== $context_h3
+          ? 'storyline_location_h3 does not match the Storyline Builder link context.'
+          : 'storyline_location_h3 is set from storyline context.'),
+    ];
+    return $checks;
+  }
+
+  /**
+   * Recursively collapse detail sections.
+   */
+  private function collapseDetailsElements(array &$element): void {
+    foreach ($element as $key => &$child) {
+      if (!is_array($child) || (is_string($key) && $key[0] === '#')) {
+        continue;
+      }
+      if (($child['#type'] ?? NULL) === 'details') {
+        $child['#open'] = FALSE;
+      }
+      $this->collapseDetailsElements($child);
+    }
   }
 
   /**

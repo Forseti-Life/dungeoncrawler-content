@@ -6949,9 +6949,6 @@ class StorylineAuthoringDraftService {
       if (!is_array($finding)) {
         continue;
       }
-      if ((string) ($finding['code'] ?? '') === 'quest_metadata_default_used') {
-        continue;
-      }
       $path = (string) ($finding['path'] ?? '');
       if (preg_match('/^process_flow\.(?:objectives|objective_completion_criteria)\[(\d+)\]/', $path, $matches)) {
         $objective_findings[(int) $matches[1]][] = $finding;
@@ -7863,6 +7860,16 @@ class StorylineAuthoringDraftService {
     $review = isset($this->warningReview)
       ? $this->warningReview?->summary('storyline', $draft, $validation) ?? []
       : [];
+      $reviewable_warnings = isset($this->warningReview)
+        ? $this->warningReview->warnings('storyline', (string) ($draft['draft_id'] ?? ''), $validation)
+        : [];
+      $completion_review_rows = $reviewable_warnings;
+      $completion_review_fraction = $completion_review_rows === []
+        ? NULL
+        : (float) count(array_filter(
+          $completion_review_rows,
+          static fn(array $row): bool => !empty($row['accepted']),
+        )) / count($completion_review_rows);
       $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
       $process_flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
       $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
@@ -8133,7 +8140,10 @@ class StorylineAuthoringDraftService {
           $all_have($rows($objects['items']['generation_specs'] ?? []), ['item_id', 'purpose']),
           $counts['items'] > 0 && $pending_items_count === 0,
         ],
-        8 => EditorDraftStatusProjection::validationChecks(($validation['valid'] ?? FALSE) === TRUE, $review),
+        8 => EditorDraftStatusProjection::validationChecks(
+          ($validation['valid'] ?? FALSE) === TRUE,
+          $completion_review_fraction === NULL ? [] : ['warning_review_fraction' => $completion_review_fraction],
+        ),
         9 => [
           ($validation['valid'] ?? FALSE) === TRUE,
           (string) ($draft['status'] ?? '') === 'published',
@@ -8247,9 +8257,7 @@ class StorylineAuthoringDraftService {
     ];
     $result['findings'] = array_values(array_filter((array) ($validation['findings'] ?? []), 'is_array'));
     $result += $review;
-    $result['reviewable_warnings'] = isset($this->warningReview)
-      ? $this->warningReview->warnings('storyline', (string) $draft['draft_id'], $validation)
-      : [];
+    $result['reviewable_warnings'] = $reviewable_warnings;
     $result['next_steps'] = self::recommendNextAuthoringAction($result);
     return $result;
   }
@@ -8349,6 +8357,7 @@ class StorylineAuthoringDraftService {
     // Every save goes through here, the builder form included.
     $payload = self::rebindChangedIdentities($draft['payload'] ?? [], self::withInstitutionSubjectIds($payload));
     $payload = $this->migrateQuestModelPayload($payload);
+    $payload = self::normalizeSceneOrderPerChapter($payload);
     self::assertRemovedPlacesAreUnreferenced($draft['payload'] ?? [], $payload);
     $this->assertDraftPayloadValid($payload);
     $updated_at = $this->time->getRequestTime();
@@ -8398,6 +8407,45 @@ class StorylineAuthoringDraftService {
     $saved = $this->getDraft($draft_id);
     $saved['current_state'] = $this->persistedDraftStatus($draft_id);
     return $saved;
+  }
+
+  /**
+   * Keep scene order unique and contiguous inside each chapter on every save.
+   *
+   * This prevents duplicate order values from being persisted and then surfaced
+   * as validation blockers the GM cannot reliably repair from natural editing.
+   */
+  private static function normalizeSceneOrderPerChapter(array $payload): array {
+    if (!is_array($payload['process_flow'] ?? NULL)) {
+      return $payload;
+    }
+    foreach (['scenes', 'journal_entries'] as $key) {
+      if (!is_array($payload['process_flow'][$key] ?? NULL)) {
+        continue;
+      }
+      $rows = $payload['process_flow'][$key];
+      $grouped = [];
+      foreach ($rows as $index => $row) {
+        if (!is_array($row)) {
+          continue;
+        }
+        $chapter_id = trim((string) ($row['chapter_id'] ?? ''));
+        $order = $row['order'] ?? NULL;
+        $numeric_order = is_int($order)
+          ? $order
+          : (is_numeric($order) ? (int) $order : PHP_INT_MAX);
+        $grouped[$chapter_id][] = ['index' => $index, 'order' => $numeric_order];
+      }
+      foreach ($grouped as $entries) {
+        usort($entries, static fn(array $a, array $b): int => ($a['order'] <=> $b['order']) ?: ($a['index'] <=> $b['index']));
+        $next = 1;
+        foreach ($entries as $entry) {
+          $rows[$entry['index']]['order'] = $next++;
+        }
+      }
+      $payload['process_flow'][$key] = array_values($rows);
+    }
+    return $payload;
   }
 
   /**
@@ -10314,7 +10362,9 @@ class StorylineAuthoringDraftService {
             'reward' => trim((string) ($item['reward'] ?? '')),
             'purpose' => $purpose,
             'quantity' => $this->placementCount($item['quantity'] ?? NULL),
-            'room_id' => trim((string) ($item['room_id'] ?? '')) !== '' ? trim((string) ($item['room_id'] ?? '')) : NULL,
+            'storyline_location_h3' => trim((string) ($item['storyline_location_h3'] ?? '')) !== '' ? trim((string) ($item['storyline_location_h3'] ?? '')) : NULL,
+            'inventory_actor_id' => trim((string) ($item['inventory_actor_id'] ?? '')) !== '' ? trim((string) ($item['inventory_actor_id'] ?? '')) : NULL,
+            'storage_object_id' => trim((string) ($item['storage_object_id'] ?? '')) !== '' ? trim((string) ($item['storage_object_id'] ?? '')) : NULL,
           ], static fn($value): bool => $value !== NULL),
           'source_scope' => 'asset_reference',
         ];
@@ -11160,9 +11210,17 @@ class StorylineAuthoringDraftService {
       if ($quantity !== NULL && $quantity > 0) {
         $items[array_key_last($items)]['quantity'] = $quantity;
       }
-      $room_id = trim((string) ($reference['link_data']['room_id'] ?? ''));
-      if ($room_id !== '') {
-        $items[array_key_last($items)]['room_id'] = $room_id;
+      $storyline_location_h3 = trim((string) ($reference['link_data']['storyline_location_h3'] ?? ''));
+      if ($storyline_location_h3 !== '') {
+        $items[array_key_last($items)]['storyline_location_h3'] = $storyline_location_h3;
+      }
+      $inventory_actor_id = trim((string) ($reference['link_data']['inventory_actor_id'] ?? ''));
+      if ($inventory_actor_id !== '') {
+        $items[array_key_last($items)]['inventory_actor_id'] = $inventory_actor_id;
+      }
+      $storage_object_id = trim((string) ($reference['link_data']['storage_object_id'] ?? ''));
+      if ($storage_object_id !== '') {
+        $items[array_key_last($items)]['storage_object_id'] = $storage_object_id;
       }
     }
 
@@ -11231,6 +11289,9 @@ class StorylineAuthoringDraftService {
     unset($payload['process_flow']['journal_entries']);
     $payload['process_flow']['tasks'] = $task_rows;
     $payload['process_flow']['branch_choices'] = $branch_rows;
+    if (is_array($builder['quest_defaults'] ?? NULL)) {
+      $payload['process_flow']['quest_defaults'] = $builder['quest_defaults'];
+    }
     $payload['process_flow']['objectives'] = array_map(
       function (array $objective) use ($scoped_to_raw, $known_quest_ids): array {
         $objective['task_id'] = $this->rawQuestIdFromTemplate($scoped_to_raw, (string) ($objective['task_id'] ?? ''), $known_quest_ids);
@@ -11477,6 +11538,12 @@ class StorylineAuthoringDraftService {
     $template['metadata']['generated_outline']['entry_point']['introduction_path'] = $introduction_path;
     $template['metadata']['storyline_builder']['institutions'] = array_values(array_filter((array) ($payload['objects']['institutions'] ?? []), 'is_array'));
     $template['metadata']['storyline_builder']['objectives'] = array_values(array_filter((array) ($payload['process_flow']['objectives'] ?? []), 'is_array'));
+    if (is_array($payload['process_flow']['quest_defaults'] ?? NULL)) {
+      $template['metadata']['storyline_builder']['quest_defaults'] = $payload['process_flow']['quest_defaults'];
+    }
+    elseif (array_key_exists('quest_defaults', (array) $template['metadata']['storyline_builder'])) {
+      unset($template['metadata']['storyline_builder']['quest_defaults']);
+    }
     $template['metadata']['storyline_builder']['narrative_architecture'] = $this->normalizeNarrativeArchitecture(
       $payload['process_flow']['narrative_architecture'] ?? []
     );
@@ -12264,12 +12331,29 @@ class StorylineAuthoringDraftService {
       else {
         unset($reference['link_data']['quantity']);
       }
-      $room_id = trim((string) ($row['room_id'] ?? ''));
-      if ($room_id !== '') {
-        $reference['link_data']['room_id'] = $room_id;
+      $storyline_location_h3 = trim((string) ($row['storyline_location_h3'] ?? ''));
+      $inventory_actor_id = trim((string) ($row['inventory_actor_id'] ?? ''));
+      $storage_object_id = trim((string) ($row['storage_object_id'] ?? ''));
+      if ($storyline_location_h3 === '' && $inventory_actor_id === '' && $storage_object_id === '') {
+        throw new \InvalidArgumentException('storyline_draft_item_location_required');
+      }
+      if ($storyline_location_h3 !== '') {
+        $reference['link_data']['storyline_location_h3'] = $storyline_location_h3;
       }
       else {
-        unset($reference['link_data']['room_id']);
+        unset($reference['link_data']['storyline_location_h3']);
+      }
+      if ($inventory_actor_id !== '') {
+        $reference['link_data']['inventory_actor_id'] = $inventory_actor_id;
+      }
+      else {
+        unset($reference['link_data']['inventory_actor_id']);
+      }
+      if ($storage_object_id !== '') {
+        $reference['link_data']['storage_object_id'] = $storage_object_id;
+      }
+      else {
+        unset($reference['link_data']['storage_object_id']);
       }
       $asset_refs[] = $reference;
     }

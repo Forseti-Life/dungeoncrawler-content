@@ -457,7 +457,7 @@ final class StorylineQuestRecordBuilder {
     if ($raw_defaults === [] && $raw_metadata === []) {
       $this->warnings[] = [
         'code' => 'quest_metadata_default_used',
-        'severity' => 'warning',
+        'severity' => 'error',
         'task_id' => $task_id,
         'path' => 'process_flow.tasks.quest_metadata',
         'message' => "Task '{$task_id}' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",

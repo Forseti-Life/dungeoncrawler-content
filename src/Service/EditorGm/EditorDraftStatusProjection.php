@@ -164,10 +164,13 @@ final class EditorDraftStatusProjection {
       if (!in_array($state, self::CHECK_STATES, TRUE)) {
         throw new \InvalidArgumentException('validation_check_state_invalid:' . (string) ($item['id'] ?? ''));
       }
+      $counts_toward_completion = array_key_exists('counts_toward_completion', $item)
+        ? (bool) $item['counts_toward_completion']
+        : $state !== 'na';
       $item['state'] = $state;
       $item['applicable'] = $state !== 'na';
       $item['complete'] = $state === 'pass';
-      $item['counts_toward_completion'] = $state !== 'na';
+      $item['counts_toward_completion'] = $state === 'na' ? FALSE : $counts_toward_completion;
       $normalized_checklist[] = $item;
       $checks_by_id[$item['id']] = $item;
     }

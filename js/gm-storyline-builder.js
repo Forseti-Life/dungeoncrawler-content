@@ -109,9 +109,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
       });
     });
     Object.values(status?.reviewable_warnings || {}).forEach((row) => {
-      if (row?.accepted !== true || typeof row.message !== 'string') return;
+      if (typeof row?.message !== 'string') return;
       const message = row.message;
-      if (scopedFindingStep(row) !== Number(step)) return;
+      if (Number(step) !== 8 && scopedFindingStep(row) !== Number(step)) return;
       if (messages.some((entry) => String(entry.message).trim() === message.trim())) return;
       messages.push({ severity: 'warning', message, finding: row });
     });
@@ -203,11 +203,22 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           tab.removeAttribute('aria-current');
         }
         if (status) {
-          status.textContent = stage
-            ? `${Number(stage.completion_percent || 0)}% · ${complete ? 'Complete' : (step === currentStage ? 'Current' : 'In progress')}`
-            : step === 9
+          if (stage) {
+            let statusText = `${Number(stage.completion_percent || 0)}% · ${complete ? 'Complete' : (step === currentStage ? 'Current' : 'In progress')}`;
+            if (step === 8) {
+              const acceptedWarnings = Number(current.accepted_warning_count || 0);
+              const openWarnings = Number(current.open_warning_count || 0);
+              const totalWarnings = acceptedWarnings + openWarnings;
+              if (Number(current.error_count || 0) === 0 && totalWarnings > 0) {
+                statusText += ` · ${acceptedWarnings}/${totalWarnings} warnings reviewed`;
+              }
+            }
+            status.textContent = statusText;
+          } else {
+            status.textContent = step === 9
               ? (current.canonical_valid ? 'Ready to review' : 'Review pending')
               : 'Not started';
+          }
         }
       });
     }
@@ -823,6 +834,41 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
     return message ? `${label}: ${message}` : label;
   }
 
+  function parseImageGenerationTarget(rawMessage) {
+    const text = String(rawMessage || '');
+    const match = text.match(/\b(room|dungeon|institution):([A-Za-z0-9._-]+)/iu);
+    if (!match) {
+      return null;
+    }
+    return {
+      kind: String(match[1] || '').toLowerCase(),
+      objectId: String(match[2] || ''),
+    };
+  }
+
+  function imageGenerationTargetForEntry(entry) {
+    const directKind = String(entry?.entity_type || '').toLowerCase();
+    const directId = String(entry?.entity_id || '').trim();
+    if (['room', 'dungeon', 'institution'].includes(directKind) && directId !== '') {
+      return { kind: directKind, objectId: directId };
+    }
+    return parseImageGenerationTarget(entry?.message || '');
+  }
+
+  function imageGenerationTargetForFinding(finding, fallbackMessage = '') {
+    const refType = String(finding?.object_ref?.type || '').toLowerCase();
+    const refId = String(finding?.object_ref?.id || finding?.object_ref?.object_id || '').trim();
+    if (['room', 'dungeon', 'institution'].includes(refType) && refId !== '') {
+      return { kind: refType, objectId: refId };
+    }
+    const targetType = String(finding?.target_type || '').toLowerCase();
+    const targetId = String(finding?.target_id || '').trim();
+    if (['room', 'dungeon', 'institution'].includes(targetType) && targetId !== '') {
+      return { kind: targetType, objectId: targetId };
+    }
+    return parseImageGenerationTarget(finding?.message || fallbackMessage);
+  }
+
   function creativeActionItemsFromState(state, validation) {
     const hierarchy = state?.hierarchy || {};
     const items = [];
@@ -1180,6 +1226,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
         const dungeonStatusUrlTemplate = settings.dungeonStatusUrlTemplate || '';
         const actorPortraitUrlTemplate = settings.actorPortraitUrlTemplate || '';
         const objectImageUrlTemplate = settings.objectImageUrlTemplate || '';
+        const storylineObjectImageUrlTemplate = settings.storylineObjectImageUrlTemplate || '';
         const objectLabels = settings.objectLabels || {};
         const objectImagePreviewCache = new Map();
         const objectImagePreviewPromises = new Map();
@@ -1285,7 +1332,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           actor_entries: ['contact_id', 'actor_id', 'role', 'display_name', 'motivation', 'dialogue', 'knowledge', 'attitude', 'alignment', 'availability', 'chapter_id', 'scene_id', 'location_id'],
           dungeon_entries: ['dungeon_id', 'chapter_id', 'purpose', 'entrance_room'],
           room_entries: ['dungeon_id', 'chapter_id', 'scene_id', 'room_id', 'narrative'],
-          item_entries: ['item_id', 'purpose', 'acquisition', 'chapter_id', 'scene_id', 'quest_id', 'actor_id', 'prerequisite_ids', 'reward', 'quantity', 'room_id'],
+          item_entries: ['item_id', 'purpose', 'acquisition', 'chapter_id', 'scene_id', 'quest_id', 'actor_id', 'prerequisite_ids', 'reward', 'quantity', 'storyline_location_h3', 'inventory_actor_id', 'storage_object_id'],
         };
 
         const collectionIdentityFields = {
@@ -1312,6 +1359,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
         let draftTemplateId = '';
         let draftDirty = false;
         let draftMetadata = {};
+        let draftQuestDefaults = null;
         let draftCanEdit = false;
         let storylineLoading = false;
         let storylineWarningStatus = null;
@@ -1438,6 +1486,60 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           }
           return url.toString();
         };
+        const itemEditHref = (id, dependency) => {
+          const template = String(objectEditorTemplates.item || '');
+          if (!template || !id) {
+            return '';
+          }
+          let href = template.replace('{object_id}', encodeURIComponent(String(id)));
+          if (!/\/edit(?:[?#]|$)/.test(href)) {
+            href = `${href.replace(/[/?#]+$/u, '')}/edit`;
+          }
+          const url = new URL(href, window.location.origin);
+          const { action, row } = itemCreateContext(dependency);
+          const questAssociation = String(row?.quest_id || row?.quest_association || '').trim();
+          if (questAssociation) url.searchParams.set('quest_association', questAssociation);
+          const storylineId = String(wizard.querySelector('[data-field="storyline_id"]')?.value || '').trim();
+          if (storylineId) url.searchParams.set('storyline_id', storylineId);
+          const storylineTitle = String(wizard.querySelector('[data-field="storyline_title"]')?.value || '').trim();
+          if (storylineTitle) url.searchParams.set('storyline_title', storylineTitle);
+          const storylineDescription = String(wizard.querySelector('[data-field="storyline_description"]')?.value || '').trim();
+          if (storylineDescription) url.searchParams.set('storyline_description', storylineDescription);
+          const taskId = String(action?.task_id || row?.task_id || '').trim();
+          if (taskId) url.searchParams.set('task_id', taskId);
+          const objectiveId = String(action?.objective_id || row?.objective_id || '').trim();
+          if (objectiveId) url.searchParams.set('objective_id', objectiveId);
+          const referringPath = String(action?.referring_path || row?.referring_path
+            || (Array.isArray(row?.referring_paths) ? row.referring_paths[0] : '') || '').trim();
+          if (referringPath) url.searchParams.set('referring_path', referringPath);
+          const chapterId = String(row?.chapter_id || '').trim();
+          if (chapterId) url.searchParams.set('chapter_id', chapterId);
+          const sceneId = String(row?.scene_id || '').trim();
+          if (sceneId) url.searchParams.set('scene_id', sceneId);
+          const storylineLocationH3 = String(
+            row?.storyline_location_h3 || row?.location_h3 || row?.h3_index || row?.h3_reference || ''
+          ).trim();
+          if (storylineLocationH3) {
+            url.searchParams.set('storyline_location_h3', storylineLocationH3);
+            url.searchParams.set('location_h3', storylineLocationH3);
+          }
+          const inventoryActorId = String(row?.inventory_actor_id || '').trim();
+          if (inventoryActorId) url.searchParams.set('inventory_actor_id', inventoryActorId);
+          const storageObjectId = String(row?.storage_object_id || '').trim();
+          if (storageObjectId) url.searchParams.set('storage_object_id', storageObjectId);
+          if (draftId) {
+            const builderPath = window.location.pathname.startsWith('/game-master/storyline-builder')
+              ? window.location.pathname
+              : '/game-master/storyline-builder';
+            const destination = new URL(builderPath, window.location.origin);
+            destination.searchParams.set('draft_id', draftId);
+            if (objectiveId) destination.searchParams.set('objective_id', objectiveId);
+            if (taskId) destination.searchParams.set('task_id', taskId);
+            if (referringPath) destination.searchParams.set('referring_path', referringPath);
+            url.searchParams.set('destination', `${destination.pathname}${destination.search}`);
+          }
+          return url.toString();
+        };
         function refreshStorylineImagePanel() {
           const panel = wizard.querySelector('[data-storyline-image-panel]');
           if (!panel || !draftId || !objectImageUrlTemplate) return;
@@ -1476,6 +1578,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
         let assistantBusy = false;
         let conversationRestored = false;
         const linkedDungeonStatuses = new Map();
+        let storylineRoomsByDistrict = new Map();
 
         const stepLabels = {
           1: 'Title, Description, Premise',
@@ -1761,6 +1864,40 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             return '';
           }
           return template.replace('{draft_id}', encodeURIComponent(id));
+        }
+
+        function resolveStorylineImageUrl(target) {
+          if (!storylineObjectImageUrlTemplate || !draftId || !target?.kind || !target?.objectId) {
+            return '';
+          }
+          return storylineObjectImageUrlTemplate
+            .replace('{draft_id}', encodeURIComponent(draftId))
+            .replace('{kind}', encodeURIComponent(String(target.kind)))
+            .replace('{object_id}', encodeURIComponent(String(target.objectId)));
+        }
+
+        async function generateStorylineTargetImage(target) {
+          const endpoint = resolveStorylineImageUrl(target);
+          if (!endpoint) {
+            throw new Error('storyline_image_url_unavailable');
+          }
+          if (!csrfToken) {
+            csrfToken = await fetchCsrfToken();
+          }
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': csrfToken,
+            },
+            body: '{}',
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(payload?.error?.message || payload?.error?.code || `storyline_image_${response.status}`);
+          }
+          return payload?.data || {};
         }
 
         async function fetchCsrfToken() {
@@ -2812,6 +2949,17 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             section.replaceChildren();
             section.hidden = unique.length === 0;
             if (!unique.length) continue;
+            if (step === 8) {
+              const acceptedWarnings = Number(status?.accepted_warning_count || 0);
+              const openWarnings = Number(status?.open_warning_count || 0);
+              const totalWarnings = acceptedWarnings + openWarnings;
+              if (Number(status?.error_count || 0) === 0 && totalWarnings > 0) {
+                const note = document.createElement('p');
+                note.className = 'gm-storyline-wizard__section-validation-note';
+                note.textContent = `Automatic validation is ${Number(status?.stages?.find((row) => Number(row?.stage || 0) === 8)?.completion_percent || 0)}% because warning review is ${acceptedWarnings}/${totalWarnings}.`;
+                section.appendChild(note);
+              }
+            }
             const heading = document.createElement('strong');
             heading.textContent = `${unique.length} validation ${unique.length === 1 ? 'finding' : 'findings'}`;
             const list = document.createElement('ul');
@@ -2822,6 +2970,34 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               label.textContent = severity === 'error' ? 'Error: ' : 'Warning: ';
               item.append(label, document.createTextNode(String(message)));
               if (severity === 'warning') {
+                const imageTarget = imageGenerationTargetForFinding(finding, message);
+                if (imageTarget && resolveStorylineImageUrl(imageTarget)) {
+                  const generate = document.createElement('button');
+                  generate.type = 'button';
+                  generate.className = 'btn btn-secondary btn-sm';
+                  generate.textContent = 'Generate image';
+                  if (!draftCanEdit) {
+                    generate.disabled = true;
+                    generate.title = 'Open an editable draft to generate this image.';
+                  }
+                  generate.addEventListener('click', async () => {
+                    generate.disabled = true;
+                    generate.textContent = 'Generating image…';
+                    setDraftStatus(`Waiting on image provider and server generation for ${imageTarget.kind}:${imageTarget.objectId}...`);
+                    try {
+                      await generateStorylineTargetImage(imageTarget);
+                      setDraftStatus(`Generated image for ${imageTarget.kind}:${imageTarget.objectId}.`);
+                      lastDraftStatusRefreshAt = 0;
+                      await refreshCurrentDraftState();
+                    } catch (error) {
+                      setDraftStatus(`Image generation failed: ${error?.message || 'unknown error'}`);
+                    } finally {
+                      generate.disabled = !draftCanEdit;
+                      generate.textContent = 'Generate image';
+                    }
+                  });
+                  item.append(document.createTextNode(' '), generate);
+                }
                 const warning = matchReviewableWarning(status, message, finding);
                 if (warning.length) {
                   const [warningId, row] = warning;
@@ -3569,7 +3745,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               themes: [],
             });
           });
-          const taskDraftRows = listFromCollection('task_entries', collections.task_entries);
+          const taskEntries = entriesFromCollection('task_entries', collections.task_entries);
+          const taskDraftRows = taskEntries.map(({ row, item }) => withEdits(rowSource.get(row) || {}, item));
           const taskIdFor = createIdentifierAllocator(taskDraftRows.map((task) => task.task_id));
           const tasks = taskDraftRows.map((task, index) => {
             const { goal_id: goalId, goal_text: goalText, gm_notes: gmNotes, unlocks_to: leadsTo, prerequisite_mode: rejoin, ...rest } = task;
@@ -3809,11 +3986,23 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             } else if (/^[1-9]\d*$/.test(quantity)) {
               merged.quantity = Number(quantity);
             }
-            const room_id = String(merged.room_id ?? '').trim();
-            if (room_id === '') {
-              delete merged.room_id;
+            const storyline_location_h3 = String(merged.storyline_location_h3 ?? '').trim();
+            if (storyline_location_h3 === '') {
+              delete merged.storyline_location_h3;
             } else {
-              merged.room_id = room_id;
+              merged.storyline_location_h3 = storyline_location_h3;
+            }
+            const inventory_actor_id = String(merged.inventory_actor_id ?? '').trim();
+            if (inventory_actor_id === '') {
+              delete merged.inventory_actor_id;
+            } else {
+              merged.inventory_actor_id = inventory_actor_id;
+            }
+            const storage_object_id = String(merged.storage_object_id ?? '').trim();
+            if (storage_object_id === '') {
+              delete merged.storage_object_id;
+            } else {
+              merged.storage_object_id = storage_object_id;
             }
             return merged;
           });
@@ -4112,7 +4301,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             item.scene_id = remapId(sceneAliasById, item.scene_id);
             item.quest_id = remapId(taskAliasById, item.quest_id);
             item.actor_id = remapId(actorAliasById, item.actor_id);
-            item.room_id = remapId(roomAliasById, item.room_id);
+            if (item.inventory_actor_id) {
+              item.inventory_actor_id = remapId(actorAliasById, item.inventory_actor_id);
+            }
             if (Array.isArray(item.prerequisite_ids)) {
               item.prerequisite_ids = item.prerequisite_ids.map((id) => remapId(itemAliasById, id));
             }
@@ -4151,6 +4342,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               chapters,
               scenes,
               tasks,
+              ...(draftQuestDefaults && Object.keys(draftQuestDefaults).length ? { quest_defaults: draftQuestDefaults } : {}),
               branch_choices: branchChoices,
               objectives,
               conflicts: conflictDraftRows.map((conflict, index) => ({
@@ -4271,61 +4463,215 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           });
         }
 
+        function unlinkStorylineRoomBindings(districtId, roomId) {
+          const roomRows = wizard.querySelector('[data-rows="room_entries"]');
+          if (!roomRows) {
+            return 0;
+          }
+          const rows = Array.from(roomRows.querySelectorAll('.gm-storyline-wizard__row'));
+          let removed = 0;
+          rows.forEach((row) => {
+            const rowDistrict = String(row.querySelector('[data-col-field="dungeon_id"]')?.value || '').trim();
+            const rowRoom = String(row.querySelector('[data-col-field="room_id"]')?.value || '').trim();
+            if (rowDistrict === districtId && rowRoom === roomId) {
+              row.remove();
+              removed += 1;
+            }
+          });
+          if (removed > 0) {
+            refreshCollectionHeadlines(roomRows, 'room_entries');
+            markDraftDirty();
+            refreshObjectEditorLinks();
+            if (activeStep === maxStep) {
+              refreshPreview();
+            }
+          }
+          return removed;
+        }
+
         function renderSiteProgress() {
+          const roomStatusText = (room) => {
+            const warnings = Number(room?.warning_count || 0);
+            const validity = room?.valid
+              ? 'Valid'
+              : `${Number(room?.error_count || 0)} error(s)`;
+            return `${Number(room?.completion_percent || 0)}% · ${validity}${warnings > 0 ? ` · ${warnings} warning(s)` : ''}`;
+          };
+          const appendRoomRow = (list, districtId, roomId, roomName, statusText, allowActions) => {
+            const item = document.createElement('li');
+            item.className = 'gm-storyline-step__district-room';
+            item.dataset.storylineDistrictRoomId = roomId;
+            const roomLink = document.createElement('a');
+            const roomTemplate = String(objectEditorTemplates.room || '/dungeoncrawler/room-editor/{object_id}');
+            roomLink.href = roomTemplate.replace('{object_id}', encodeURIComponent(roomId));
+            roomLink.target = '_blank';
+            roomLink.rel = 'noopener';
+            roomLink.textContent = roomName || roomId || 'Unnamed room';
+            item.appendChild(roomLink);
+            const statusRow = document.createElement('small');
+            statusRow.className = 'gm-storyline-step__district-room-status';
+            statusRow.dataset.storylineDistrictRoomStatus = '';
+            statusRow.textContent = statusText;
+            item.appendChild(statusRow);
+            if (allowActions) {
+              const unlink = document.createElement('button');
+              unlink.type = 'button';
+              unlink.className = 'btn btn-secondary btn-sm';
+              unlink.dataset.storylineRoomUnlink = '';
+              unlink.textContent = 'Unlink';
+              unlink.disabled = !draftCanEdit || assistantBusy;
+              unlink.addEventListener('click', () => {
+                if (!draftCanEdit) {
+                  setDraftStatus('Open an editable working draft before unlinking rooms.');
+                  return;
+                }
+                const removed = unlinkStorylineRoomBindings(districtId, roomId);
+                if (removed > 0) {
+                  setDraftStatus(`Unlinked ${removed} room placement row(s) for ${roomId}. Unsaved changes.`);
+                } else {
+                  setDraftStatus(`No editable room placement rows found for ${roomId}.`);
+                }
+              });
+              item.appendChild(unlink);
+              const report = document.createElement('button');
+              report.type = 'button';
+              report.className = 'btn btn-secondary btn-sm';
+              report.dataset.storylineRoomReport = '';
+              report.textContent = 'Ask GM where to place';
+              report.disabled = assistantBusy;
+              report.addEventListener('click', () => {
+                const draftPrompt = `Room ${roomId} is linked in storyline step 5 and currently unplaced. Clarify exactly which district it belongs in and where it should be placed (district id, chapter/scene binding, and intended placement location).`;
+                activateStep(5);
+                if (assistantInput) {
+                  assistantInput.value = draftPrompt;
+                  assistantInput.focus();
+                } else if (navigator.clipboard?.writeText) {
+                  navigator.clipboard.writeText(draftPrompt).catch(() => {});
+                }
+                setDraftStatus('Drafted a GM clarification message. Review and send when ready.');
+                pushAssistantLog('system', 'Prepared GM clarification draft for this unplaced room. Review it in the prompt box, then press Send.');
+              });
+              item.appendChild(report);
+            }
+            list.appendChild(item);
+          };
           const renderDistrictRooms = (districtId, status, state) => {
             const list = Array.from(storylineStepTabs?.querySelectorAll('[data-storyline-district-rooms]') || [])
               .find((row) => row.dataset.storylineDistrictRooms === districtId);
             if (!list) {
               return;
             }
-            list.replaceChildren();
-            if (state === 'loading') {
-              const loading = document.createElement('li');
-              loading.textContent = 'Loading rooms…';
-              list.appendChild(loading);
-              return;
-            }
-            if (state === 'error') {
-              const failure = document.createElement('li');
-              failure.textContent = 'Room status unavailable.';
-              list.appendChild(failure);
-              return;
-            }
+            const linked = storylineRoomsByDistrict.get(districtId) || [];
             const rooms = Array.isArray(status?.rooms) ? status.rooms : [];
-            if (!rooms.length) {
+            const byId = new Map(
+              rooms
+                .map((room) => [String(room?.room_id || '').trim(), room])
+                .filter(([id]) => id !== ''),
+            );
+            const roomIsPlacedInDungeon = (room) => {
+              if (!room || typeof room !== 'object') return false;
+              if (Object.prototype.hasOwnProperty.call(room, 'placed_in_dungeon')) {
+                return room.placed_in_dungeon === true;
+              }
+              return true;
+            };
+            const canConfirmPlacement = byId.size > 0;
+            const linkedIds = new Set();
+            const placed = [];
+            const unplaced = [];
+            linked.forEach((entry) => {
+              linkedIds.add(entry.roomId);
+              if (byId.has(entry.roomId) && roomIsPlacedInDungeon(byId.get(entry.roomId))) {
+                const placedRoom = byId.get(entry.roomId);
+                placed.push({
+                  roomId: entry.roomId,
+                  roomName: String(placedRoom?.name || '').trim() || entry.roomName,
+                  statusText: roomStatusText(placedRoom),
+                });
+                return;
+              }
+              if (byId.has(entry.roomId)) {
+                const room = byId.get(entry.roomId);
+                unplaced.push({
+                  roomId: entry.roomId,
+                  roomName: String(room?.name || '').trim() || entry.roomName,
+                  statusText: `Linked in storyline · not placed in district${entry.context ? ` · ${entry.context}` : ''}${room ? ` · ${roomStatusText(room)}` : ''}.`,
+                  actionable: true,
+                });
+                return;
+              }
+              const statusText = state === 'loading'
+                ? `Linked in storyline · checking district placement status${entry.context ? ` · ${entry.context}` : ''}.`
+                : canConfirmPlacement
+                  ? `Unplaced · linked in storyline${entry.context ? ` · ${entry.context}` : ''}.`
+                  : `Linked in storyline · district placement status unavailable${entry.context ? ` · ${entry.context}` : ''}.`;
+              unplaced.push({
+                roomId: entry.roomId,
+                roomName: entry.roomName,
+                statusText,
+                actionable: canConfirmPlacement,
+              });
+            });
+            if (canConfirmPlacement) {
+              byId.forEach((room, roomId) => {
+                if (linkedIds.has(roomId)) {
+                  return;
+                }
+                if (!roomIsPlacedInDungeon(room)) {
+                  return;
+                }
+                placed.push({
+                  roomId,
+                  roomName: String(room?.name || '').trim() || roomId,
+                  statusText: `Placed in district · ${roomStatusText(room)}`,
+                });
+              });
+            }
+            list.replaceChildren();
+            if (!placed.length && !unplaced.length) {
               const empty = document.createElement('li');
-              empty.textContent = 'No rooms linked to this district.';
+              empty.textContent = state === 'error'
+                ? 'Room status unavailable.'
+                : 'No rooms linked in storyline.';
               list.appendChild(empty);
               return;
             }
-            rooms.forEach((room) => {
-              const item = document.createElement('li');
-              item.className = 'gm-storyline-step__district-room';
-              const roomId = String(room?.room_id || '').trim();
-              const roomName = String(room?.name || '').trim() || roomId || 'Unnamed room';
-              if (roomId) {
-                const roomLink = document.createElement('a');
-                const roomTemplate = String(objectEditorTemplates.room || '/dungeoncrawler/room-editor/{object_id}');
-                roomLink.href = roomTemplate.replace('{object_id}', encodeURIComponent(roomId));
-                roomLink.target = '_blank';
-                roomLink.rel = 'noopener';
-                roomLink.textContent = roomName;
-                item.appendChild(roomLink);
-              } else {
-                const label = document.createElement('span');
-                label.textContent = roomName;
-                item.appendChild(label);
-              }
-              const statusRow = document.createElement('small');
-              statusRow.className = 'gm-storyline-step__district-room-status';
-              const warnings = Number(room?.warning_count || 0);
-              const validity = room?.valid
-                ? 'Valid'
-                : `${Number(room?.error_count || 0)} error(s)`;
-              statusRow.textContent = `${Number(room?.completion_percent || 0)}% · ${validity}${warnings > 0 ? ` · ${warnings} warning(s)` : ''}`;
-              item.appendChild(statusRow);
-              list.appendChild(item);
-            });
+            const placedHeading = document.createElement('li');
+            placedHeading.className = 'gm-storyline-step__district-group-heading';
+            placedHeading.textContent = 'District rooms';
+            list.appendChild(placedHeading);
+            if (placed.length) {
+              placed.forEach((entry) => appendRoomRow(
+                list,
+                districtId,
+                entry.roomId,
+                entry.roomName,
+                entry.statusText,
+                false,
+              ));
+            } else {
+              const nonePlaced = document.createElement('li');
+              nonePlaced.textContent = 'No rooms placed in this district.';
+              list.appendChild(nonePlaced);
+            }
+            const unplacedHeading = document.createElement('li');
+            unplacedHeading.className = 'gm-storyline-step__district-group-heading';
+            unplacedHeading.textContent = 'Unplaced';
+            list.appendChild(unplacedHeading);
+            if (unplaced.length) {
+              unplaced.forEach((entry) => appendRoomRow(
+                list,
+                districtId,
+                entry.roomId,
+                entry.roomName,
+                entry.statusText,
+                entry.actionable,
+              ));
+            } else {
+              const noneUnplaced = document.createElement('li');
+              noneUnplaced.textContent = 'No unplaced rooms.';
+              list.appendChild(noneUnplaced);
+            }
           };
           storylineStepTabs?.querySelectorAll('[data-storyline-site-progress]').forEach((progress) => {
             const districtId = String(progress.dataset.storylineSiteProgress || '');
@@ -4555,6 +4901,22 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           const labelFor = (kind, id) => Object.hasOwn(objectLabels[kind] || {}, id) ? objectLabels[kind][id] : id;
           const primaryDistrictId = String(storylineWarningStatus?.primary_district_id || '')
             || String(blueprint.objects?.dungeons?.generation_specs?.find((row) => !row?.optional)?.dungeon_id || '').trim();
+          const itemContextById = new Map();
+          (blueprint.process_flow?.objectives || []).forEach((objective) => {
+            const itemId = String(objective?.item || '').trim();
+            if (!itemId || itemContextById.has(itemId)) {
+              return;
+            }
+            itemContextById.set(itemId, {
+              task_id: String(objective?.task_id || '').trim(),
+              objective_id: String(objective?.objective_id || '').trim(),
+              chapter_id: String(objective?.chapter_id || '').trim(),
+              scene_id: String(objective?.scene_id || '').trim(),
+              room_id: String(objective?.location_id || objective?.location || objective?.destination || '').trim(),
+              location_h3: String(objective?.location_h3 || objective?.h3_index || '').trim(),
+              referring_path: '',
+            });
+          });
           const objects = [
             ...(blueprint.objects?.dungeons?.generation_specs || []).map((dungeon) => {
               const id = String(dungeon.dungeon_id || '').trim();
@@ -4569,6 +4931,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               const id = String(item.item_id || '').trim();
               const purpose = String(item.purpose || item.description || '').trim();
               const name = String(item.name || '').trim() || purpose.replace(/[.\s]+$/, '').slice(0, 200);
+              const context = itemContextById.get(id) || {};
               return {
                 kind: 'item',
                 id,
@@ -4576,10 +4939,34 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 name,
                 purpose,
                 questId: String(item.quest_id || '').trim(),
+                task_id: String(context.task_id || '').trim(),
+                objective_id: String(context.objective_id || '').trim(),
+                chapter_id: String(context.chapter_id || '').trim(),
+                scene_id: String(context.scene_id || '').trim(),
+                room_id: String(context.room_id || '').trim(),
+                location_h3: String(context.location_h3 || '').trim(),
+                referring_path: String(context.referring_path || '').trim(),
               };
             }),
           ];
           const itemRows = hierarchyItemRows();
+          storylineRoomsByDistrict = new Map();
+          (blueprint.objects?.rooms?.generation_specs || []).forEach((room) => {
+            const districtId = String(room?.dungeon_id || '').trim();
+            const roomId = String(room?.room_id || '').trim();
+            if (!districtId || !roomId) {
+              return;
+            }
+            const roomName = String(room?.narrative || '').trim() || labelFor('room', roomId) || roomId;
+            const context = [room?.chapter_id, room?.scene_id]
+              .map((value) => String(value || '').trim())
+              .filter(Boolean)
+              .join(' · ');
+            storylineRoomsByDistrict.set(
+              districtId,
+              [...(storylineRoomsByDistrict.get(districtId) || []), { roomId, roomName, context }],
+            );
+          });
           const pendingItemDependency = (id) => {
             const row = itemRows.get(id);
             if (!row || itemHasCanonicalRealization(row)) return false;
@@ -4741,9 +5128,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           };
           unique.forEach((object) => {
             const item = document.createElement('li');
+            const itemRow = object.kind === 'item' ? itemRows.get(object.id) : null;
             if (object.kind === 'item' && (isDraftScopedObjectId(object.id) || pendingItemIds.has(object.id))) {
               item.className = 'editor-page__linked-entity';
-              const itemRow = itemRows.get(object.id);
               if (!itemHasCanonicalRealization(itemRow)) {
                 const dependency = pendingItemDependency(object.id);
                 const createHref = dependency
@@ -4775,6 +5162,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             const link = document.createElement('a');
             const href = object.kind === 'dungeon'
               ? dungeonEditorHref(objectEditorTemplates[object.kind], object.id)
+              : object.kind === 'item'
+                ? itemEditHref(object.id, itemRow || object)
               : String(objectEditorTemplates[object.kind]).replace('{object_id}', encodeURIComponent(object.id));
             link.href = href;
             link.target = '_blank';
@@ -4786,28 +5175,57 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               ? object.primary
                 ? `Open the required primary district, ${object.id}, in the District Editor.`
                 : `Open optional district ${object.id}; adjacent district links are not required by the storyline.`
-              : `Edit ${object.id} in the Item Editor`;
+              : (() => {
+                const context = [itemRow?.chapter_id, itemRow?.scene_id, itemRow?.quest_id]
+                  .map((value) => String(value || '').trim())
+                  .filter(Boolean)
+                  .join(' / ');
+                return context
+                  ? `Edit item ${object.id} for this storyline placement (${context}) in the Item Editor.`
+                  : `Edit item ${object.id} in the Item Editor.`;
+              })();
             link.dataset.editorShortcut = `${object.kind}:${object.id}`;
             item.appendChild(link);
             if (object.kind === 'dungeon') {
               item.className = 'editor-page__linked-entity gm-storyline-step__district';
               const districtHeading = document.createElement('strong');
               districtHeading.className = 'gm-storyline-step__district-heading';
-              districtHeading.textContent = 'District';
-              const roomsHeading = document.createElement('strong');
-              roomsHeading.className = 'gm-storyline-step__rooms-heading';
-              roomsHeading.textContent = 'Rooms';
+              districtHeading.textContent = 'District and rooms';
               const progress = document.createElement('small');
               progress.className = 'editor-page__linked-status';
               progress.dataset.storylineSiteProgress = object.id;
               const rooms = document.createElement('ul');
               rooms.className = 'gm-storyline-step__district-rooms';
               rooms.dataset.storylineDistrictRooms = object.id;
-              const loading = document.createElement('li');
-              loading.textContent = 'Loading rooms…';
-              rooms.appendChild(loading);
+              const linkedRooms = storylineRoomsByDistrict.get(object.id) || [];
+              if (!linkedRooms.length) {
+                const empty = document.createElement('li');
+                empty.textContent = 'No rooms linked in storyline.';
+                rooms.appendChild(empty);
+              } else {
+                linkedRooms.forEach((room) => {
+                  const row = document.createElement('li');
+                  row.className = 'gm-storyline-step__district-room';
+                  row.dataset.storylineDistrictRoomId = room.roomId;
+                  const roomLink = document.createElement('a');
+                  const roomTemplate = String(objectEditorTemplates.room || '/dungeoncrawler/room-editor/{object_id}');
+                  roomLink.href = roomTemplate.replace('{object_id}', encodeURIComponent(room.roomId));
+                  roomLink.target = '_blank';
+                  roomLink.rel = 'noopener';
+                  roomLink.textContent = room.roomName;
+                  row.appendChild(roomLink);
+                  const statusRow = document.createElement('small');
+                  statusRow.className = 'gm-storyline-step__district-room-status';
+                  statusRow.dataset.storylineDistrictRoomStatus = '';
+                  statusRow.textContent = room.context
+                    ? `Linked in storyline · ${room.context}`
+                    : 'Linked in storyline';
+                  row.appendChild(statusRow);
+                  rooms.appendChild(row);
+                });
+              }
               link.className = 'gm-storyline-step__district-link';
-              item.replaceChildren(districtHeading, link, progress, roomsHeading, rooms);
+              item.replaceChildren(districtHeading, link, progress, rooms);
             } else if (object.kind === 'item') {
               item.className = 'editor-page__linked-entity';
               item.append(itemValidationBadge(object.id), itemImageBadge(object.id, object.label));
@@ -4855,6 +5273,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           draftMetadata = payload.metadata && typeof payload.metadata === 'object' && !Array.isArray(payload.metadata)
             ? payload.metadata
             : {};
+          draftQuestDefaults = payload?.process_flow?.quest_defaults
+            && typeof payload.process_flow.quest_defaults === 'object'
+            && !Array.isArray(payload.process_flow.quest_defaults)
+            ? payload.process_flow.quest_defaults
+            : null;
           actorRelationships = Array.isArray(payload?.objects?.actors?.relationships) ? payload.objects.actors.relationships : [];
           savedInstitutions = Array.isArray(payload?.objects?.institutions) ? payload.objects.institutions : [];
           const setField = (key, value) => {
@@ -5705,10 +6128,59 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             const list = document.createElement('ul');
             list.className = 'gm-storyline-wizard__assistant-input-list';
             creativeTexts.forEach((value, index) => {
+              const entry = creative[index] || null;
               const line = document.createElement('li');
               line.textContent = value;
-              if (creative[index]?.route) {
-                line.dataset.route = creative[index].route;
+              if (entry?.route) {
+                line.dataset.route = entry.route;
+              }
+              if (entry?.is_image) {
+                const target = imageGenerationTargetForEntry(entry);
+                const generate = document.createElement('button');
+                generate.type = 'button';
+                generate.className = 'btn btn-secondary btn-sm';
+                generate.textContent = Drupal.t('Generate image');
+                const status = document.createElement('small');
+                status.className = 'editor-page__linked-status';
+                status.style.display = 'block';
+                status.style.marginTop = '0.25rem';
+                const unavailableReason = !draftCanEdit
+                  ? Drupal.t('Open an editable draft to generate this image.')
+                  : (!target || !resolveStorylineImageUrl(target))
+                    ? Drupal.t('Image target unavailable for this entry.')
+                    : '';
+                generate.disabled = Boolean(unavailableReason);
+                if (unavailableReason) {
+                  generate.title = unavailableReason;
+                  status.textContent = unavailableReason;
+                }
+                generate.addEventListener('click', async () => {
+                  if (!target) {
+                    status.textContent = Drupal.t('Image target unavailable for this entry.');
+                    return;
+                  }
+                  generate.disabled = true;
+                  generate.textContent = Drupal.t('Generating image…');
+                  status.textContent = Drupal.t('Waiting on image provider and server generation…');
+                  try {
+                    await generateStorylineTargetImage(target);
+                    status.textContent = Drupal.t('Image generated for @kind:@id.', {
+                      '@kind': target.kind,
+                      '@id': target.objectId,
+                    });
+                    setDraftStatus(`Generated image for ${target.kind}:${target.objectId}.`);
+                    lastDraftStatusRefreshAt = 0;
+                    await refreshCurrentDraftState();
+                  } catch (error) {
+                    status.textContent = Drupal.t('Image generation failed: @message', {
+                      '@message': String(error?.message || 'unknown error'),
+                    });
+                  } finally {
+                    generate.disabled = Boolean(unavailableReason);
+                    generate.textContent = Drupal.t('Generate image');
+                  }
+                });
+                line.append(document.createTextNode(' '), generate, status);
               }
               list.appendChild(line);
             });
@@ -6261,6 +6733,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             if (!draftId) {
               throw new Error('assistant_draft_required');
             }
+            if (!draftCanEdit) {
+              setAssistantStatus('Opening an editable working draft before continuing…');
+              await saveDraft();
+              setAssistantStatus('Waiting on the Game Master Agent to respond…');
+            }
             if (draftDirty) {
               setAssistantStatus('Saving your changes before the Game Master Agent responds…');
               await saveDraft();
@@ -6272,11 +6749,28 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             const utterance = selectedScene
               ? `${prompt}\nCurrent scene in view: ${selectedScene}. Use it when the request refers to the current scene.`
               : prompt;
-            let payload = await sendAssistantIntent({
-              type: 'natural_language',
-              utterance,
-              author_message: prompt,
-            });
+            let payload;
+            try {
+              payload = await sendAssistantIntent({
+                type: 'natural_language',
+                utterance,
+                author_message: prompt,
+              });
+            } catch (error) {
+              const message = String(error?.message || '');
+              const needsEditableDraft = message.includes('storyline_draft_not_editable')
+                || message.toLowerCase().includes('storyline draft not editable');
+              if (!needsEditableDraft) {
+                throw error;
+              }
+              setAssistantStatus('Opening the editable working draft and retrying your request…');
+              await saveDraft();
+              payload = await sendAssistantIntent({
+                type: 'natural_language',
+                utterance,
+                author_message: prompt,
+              });
+            }
             let batches = 0;
             while (payload?.data?.tool_result?.work_progress?.status === 'running') {
               const progress = payload.data.tool_result.work_progress;

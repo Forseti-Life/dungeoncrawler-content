@@ -72,9 +72,21 @@
       "type": "string",
       "description": "Storyline identifier recorded with the item."
     },
+    "storyline_location_h3": {
+      "type": "string",
+      "description": "Storyline-level H3 placement for this item instance."
+    },
+    "inventory_actor_id": {
+      "type": "string",
+      "description": "Actor identifier when this storyline item is carried in actor inventory."
+    },
+    "storage_object_id": {
+      "type": "string",
+      "description": "Storage/container object identifier when this storyline item is stored in another object."
+    },
     "room_id": {
       "type": "string",
-      "description": "Room identifier recorded with the item."
+      "description": "Legacy room identifier. Deprecated for storyline placement."
     },
     "ancestry_granted": {
       "type": "boolean",

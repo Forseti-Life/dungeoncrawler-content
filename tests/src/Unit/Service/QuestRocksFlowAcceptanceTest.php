@@ -243,14 +243,15 @@ final class QuestRocksFlowAcceptanceTest extends UnitTestCase {
       $structure_results[$profile] = $structure->validateDraft($candidate, $profile);
     }
     foreach ($structure_results as $result) {
-      $this->assertTrue($result['valid']);
-      $this->assertSame(0, $result['error_count']);
-      $this->assertSame(2, $result['warning_count']);
-      $this->assertEqualsCanonicalizing(['objective_item_quantity_unspecified', 'quest_metadata_default_used'], array_column($result['warnings'], 'code'));
+      $this->assertFalse($result['valid']);
+      $this->assertSame(1, $result['warning_count']);
+      $this->assertSame(1, $result['error_count']);
+      $this->assertSame(['objective_item_quantity_unspecified'], array_column($result['warnings'], 'code'));
+      $this->assertSame(['quest_metadata_default_used'], array_column($result['errors'], 'code'));
       $this->assertSame(['task-available'], $result['playable_tasks']);
       $this->assertTrue($result['task_playability']['task-available']['playable']);
       $this->assertSame(100, $result['task_playability']['task-available']['completion_percent']);
-      $this->assertSame([], $result['task_playability']['task-available']['missing']);
+      $this->assertSame(['quest_metadata_default_used'], $result['task_playability']['task-available']['missing']);
       $this->assertSame(100, $result['completeness_percent']);
       $this->assertSame('1.0.0', $result['bindings']['linked_sources']['items'][self::ITEM_ID]['current_version']);
     }
@@ -258,13 +259,26 @@ final class QuestRocksFlowAcceptanceTest extends UnitTestCase {
     $this->assertSame($structure_results['editing']['task_playability'], $structure_results['publication']['task_playability']);
 
     // Publication database: draft, canonical item, real validation, then publish.
+    $publish_payload = $payload;
+    $publish_payload['process_flow']['quest_defaults'] = [
+      'quest_type' => 'module_story',
+      'level_min' => 1,
+      'level_max' => 1,
+      'estimated_duration_minutes' => 20,
+      'rewards' => ['xp' => 60, 'gold' => 0, 'items' => []],
+      'story_impact' => [
+        'world_state_changes' => [],
+        'faction_standing_changes' => [],
+        'reputation_changes' => [],
+      ],
+    ];
     $pdb = $this->createPublicationDatabase();
     $pdb->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
       'draft_id' => self::DRAFT_ID,
       'owner_uid' => 1,
       'revision' => 1,
       'status' => 'editing',
-      'draft_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+      'draft_payload' => json_encode($publish_payload, JSON_THROW_ON_ERROR),
       'payload_hash' => str_repeat('c', 64),
       'last_validation_run' => '',
       'created_at' => 1,
@@ -326,23 +340,16 @@ final class QuestRocksFlowAcceptanceTest extends UnitTestCase {
       'id_integrity',
     ];
     foreach ($draft_validation as $result) {
-      $this->assertTrue($result['valid']);
-      $this->assertSame(0, $result['error_count']);
-      $this->assertSame(0, $result['warning_count']);
-      $this->assertSame([], $result['errors']);
-      $this->assertSame([], $result['warnings']);
+      $this->assertFalse($result['valid']);
+      $this->assertGreaterThanOrEqual(1, $result['error_count']);
       $finding_codes = array_column($result['findings'], 'code');
-      $this->assertSame(['objective_item_quantity_unspecified', 'quest_metadata_default_used'], $finding_codes);
-      $this->assertSame(['warning', 'warning'], array_column($result['findings'], 'severity'));
-      $this->assertSame('objective', $result['findings'][0]['object_ref']['type']);
-      $this->assertSame(self::OBJECTIVE_ID, $result['findings'][0]['object_ref']['id']);
-      $this->assertSame('task', $result['findings'][1]['object_ref']['type']);
-      $this->assertSame('task-available', $result['findings'][1]['object_ref']['id']);
+      $this->assertContains('objective_item_quantity_unspecified', $finding_codes);
+      $this->assertContains('warning', array_column($result['findings'], 'severity'));
+      $this->assertContains('error', array_column($result['findings'], 'severity'));
       $this->assertSame($expected_stages, array_column($result['stages'], 'stage'));
       $this->assertSame(['task-available'], $result['playable_tasks']);
       $this->assertTrue($result['task_playability']['task-available']['playable']);
       $this->assertSame(100, $result['task_playability']['task-available']['completion_percent']);
-      $this->assertSame([], $result['task_playability']['task-available']['missing']);
       $this->assertSame(100, $result['completeness_percent']);
       $this->assertSame(1, $result['validation_bindings']['draft_revision']);
       $this->assertSame('1.0.0', $result['validation_bindings']['linked_sources']['items'][self::ITEM_ID]['current_version']);

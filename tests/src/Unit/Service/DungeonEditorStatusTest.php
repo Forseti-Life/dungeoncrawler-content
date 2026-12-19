@@ -1189,9 +1189,11 @@ class DungeonEditorStatusTest extends TestCase {
       'Every exit is linked',
       'At least one placed room has contents',
     ], $status['missing_content']);
-    $this->assertSame([0, 0, 0, 0, 0], array_column($status['stages'], 'completion_percent'));
+    $this->assertSame([0, 0, 0, 0, 0, 0], array_column($status['stages'], 'completion_percent'));
     $this->assertSame(0, $status['completion_percent']);
     $this->assertSame(0, $status['room_completion_percent']);
+    $this->assertSame(0, $status['own_completion_percent']);
+    $this->assertFalse($status['completion_capped_by_rooms']);
     $this->assertSame(['Choose a name for this dungeon.'], $status['next_steps']);
   }
 
@@ -1293,10 +1295,12 @@ class DungeonEditorStatusTest extends TestCase {
     $status = $service->summarizeDraftState($draft, $service->validateAggregate($draft));
 
     $this->assertSame([], $status['missing_content']);
-    $this->assertSame(5, $status['current_stage']);
+    $this->assertSame(6, $status['current_stage']);
     $this->assertSame(100, $status['completion_percent']);
     $this->assertSame(100, $status['room_completion_percent']);
-    $this->assertSame(11, $status['completed_checks']);
+    $this->assertSame(100, $status['own_completion_percent']);
+    $this->assertFalse($status['completion_capped_by_rooms']);
+    $this->assertSame(12, $status['completed_checks']);
     $this->assertSame([], $status['stages'][0]['incomplete_checks']);
     $this->assertSame(1, $status['counts']['rooms_with_encounter']);
     $this->assertSame(0, $status['error_count']);
@@ -1358,8 +1362,8 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame('dependency_graph', $row['source']);
     $this->assertSame(1, $row['evidence']['references_checked']);
     $this->assertSame(0, $row['evidence']['unresolved']);
-    $this->assertSame(12, $status['completed_checks']);
-    $this->assertSame(12, $status['total_checks']);
+    $this->assertSame(13, $status['completed_checks']);
+    $this->assertSame(13, $status['total_checks']);
     $this->assertSame(100, $status['completion_percent']);
     $this->assertTrue($status['canonical_valid']);
     $this->assertSame(3, $status['stages'][1]['total_checks']);
@@ -1577,7 +1581,7 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(11, $empty['total_checks']);
     $this->assertSame(2, $empty['deferred_checks']);
     $this->assertSame(0, $empty['completion_percent']);
-    $this->assertSame([0, 0, 0, 0, 0], array_column($empty['stages'], 'completion_percent'));
+    $this->assertSame([0, 0, 0, 0, 0, 0], array_column($empty['stages'], 'completion_percent'));
     $this->assertSame(2, $empty['stages'][1]['total_checks']);
     $this->assertCount(9, $empty['missing_content']);
 
@@ -1598,15 +1602,15 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertFalse($built_row['applicable']);
     $this->assertFalse($built_row['blocks_publish']);
     $this->assertSame('na', $built['flow']['state']);
-    $this->assertSame(11, $built['completed_checks']);
-    $this->assertSame(11, $built['total_checks']);
+    $this->assertSame(12, $built['completed_checks']);
+    $this->assertSame(12, $built['total_checks']);
     $this->assertSame(2, $built['deferred_checks']);
     $this->assertSame(100, $built['completion_percent']);
     $this->assertTrue($built['canonical_valid']);
     $this->assertSame([], $built['missing_content']);
     $this->assertSame(2, $built['stages'][1]['total_checks']);
-    $this->assertSame([100, 100, 100, 100, 0], array_column($built['stages'], 'completion_percent'));
-    $this->assertSame(5, $built['current_stage']);
+    $this->assertSame([100, 100, 100, 100, 100, 0], array_column($built['stages'], 'completion_percent'));
+    $this->assertSame(6, $built['current_stage']);
   }
 
   public function testDistrictFlowPassesWhenStoryRoomsArePlaced(): void {
@@ -1637,8 +1641,8 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame('district_flow_facts', $row['source']);
     $this->assertSame('automated', $row['resolution']);
     $this->assertSame('1 flow requirement(s) resolve.', $row['detail']);
-    $this->assertSame(12, $status['completed_checks']);
-    $this->assertSame(12, $status['total_checks']);
+    $this->assertSame(13, $status['completed_checks']);
+    $this->assertSame(13, $status['total_checks']);
     $this->assertSame(1, $status['deferred_checks']);
     $this->assertSame(100, $status['completion_percent']);
     $this->assertTrue($status['canonical_valid']);
@@ -2128,7 +2132,7 @@ class DungeonEditorStatusTest extends TestCase {
           ['label' => 'Rooms placed'],
           ['label' => 'Links and entrances'],
           ['label' => 'Contents and encounters'],
-          ['label' => 'Validation'],
+          ['label' => 'Incorporated rooms'],
           ['label' => 'Published'],
         ],
       ],
@@ -2159,11 +2163,12 @@ class DungeonEditorStatusTest extends TestCase {
       'Rooms placed',
       'Links and entrances',
       'Contents and encounters',
+      'Incorporated rooms',
       'Published',
     ], $labels);
     $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame(3, $stored['rules_version']);
-    $this->assertCount(5, $stored['status']['stages']);
+    $this->assertCount(6, $stored['status']['stages']);
   }
 
   public function testStoredSnapshotIsReplacedWhenDraftPublicationStateChanges(): void {
@@ -2236,7 +2241,7 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(self::uuid(77), $stored['published_version_id']);
   }
 
-  public function testDungeonCompletionCannotExceedItsRoomCompletion(): void {
+  public function testDungeonCompletionTracksIncorporatedRoomStage(): void {
     $room = $this->room([['definition_ref' => ['family' => 'actor', 'definition_id' => 'skeleton', 'version' => '1.0.0']]]);
     $room['test_completion'] = 90;
     $service = $this->service([self::VERSION => $room]);
@@ -2247,7 +2252,10 @@ class DungeonEditorStatusTest extends TestCase {
     $status = $service->summarizeDraftState($draft, $service->validateAggregate($draft));
 
     $this->assertSame(90, $status['room_completion_percent']);
-    $this->assertSame(90, $status['completion_percent']);
+    $this->assertSame(98, $status['completion_percent']);
+    $this->assertSame(90, $status['stages'][4]['completion_percent']);
+    $this->assertFalse($status['completion_capped_by_rooms']);
+    $this->assertSame($status['completion_percent'], $status['own_completion_percent']);
   }
 
   /**
@@ -2274,7 +2282,8 @@ class DungeonEditorStatusTest extends TestCase {
     ]);
 
     $this->assertSame(99, $status['room_completion_percent']);
-    $this->assertLessThanOrEqual(99, $status['completion_percent']);
+    $this->assertSame(99, $status['stages'][4]['completion_percent']);
+    $this->assertLessThan(100, $status['completion_percent']);
   }
 
   /**
@@ -2296,6 +2305,7 @@ class DungeonEditorStatusTest extends TestCase {
     ]);
 
     $this->assertSame(90, $status['room_completion_percent']);
+    $this->assertSame(90, $status['stages'][4]['completion_percent']);
     $this->assertLessThanOrEqual(90, $status['completion_percent']);
   }
 

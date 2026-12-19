@@ -1543,14 +1543,15 @@ class RoomEditorStatusTest extends TestCase {
     $image = $checks['image:room:status_room'];
     $this->assertSame('warn', $image['state']);
     $this->assertSame('image', $image['check_type']);
-    $this->assertTrue($image['counts_toward_completion']);
+    $this->assertFalse($image['counts_toward_completion']);
     $this->assertFalse($image['blocks_publish']);
     $this->assertSame('creative', $image['resolution']);
     $this->assertSame('image_editor', $image['route']);
     $this->assertSame('generated_image_missing', $image['finding_code']);
     $this->assertSame(['state' => 'warn', 'reason' => 'generated_image_missing'], $status['image']);
-    $this->assertSame($baseline['total_checks'] + 1, $status['total_checks']);
-    $this->assertLessThan($baseline['completion_percent'], $status['completion_percent']);
+    $this->assertSame($baseline['deferred_checks'] + 1, $status['deferred_checks']);
+    $this->assertSame($baseline['total_checks'], $status['total_checks']);
+    $this->assertSame($baseline['completion_percent'], $status['completion_percent']);
     $this->assertTrue($status['canonical_valid']);
   }
 

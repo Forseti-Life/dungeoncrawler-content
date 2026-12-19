@@ -113,7 +113,7 @@ character-setup-tabs:
     - core/drupal.ajax
 
 editor-gm-chat-style:
-  version: 20261215-recommended-content-active-1
+  version: 20261219-left-tab-finding-layout-2
   css:
     theme:
       css/gm-storyline-builder.css: {}
@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261219-object-editor-cleanup-1
+  version: 20261219-storyline-item-instance-links-2
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:
@@ -312,7 +312,7 @@ hexmap-v2:
     - core/once
 
 room-editor:
-  version: 20261216-theme-check-actions-1
+  version: 20261217-status-scope-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/room-editor.js: { attributes: { type: module } }
@@ -385,7 +385,7 @@ module-explorer:
     - core/once
 
 dungeon-editor:
-  version: 20261216-publish-validation-cache-1
+  version: 20261219-room-alignment-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/dungeon-editor.js: { attributes: { type: module } }

@@ -101,6 +101,9 @@ function linkedEntity(entry, href, kind, onRevalidate) {
   const status = document.createElement('small');
   status.className = 'editor-page__linked-status';
   const linkedStatus = (row) => {
+    if (row.placed_in_dungeon === false) {
+      return `Linked in storyline · not placed in district · ${Number(row.completion_percent || 0)}%`;
+    }
     const current = row.valid
       ? `Valid · ${Number(row.completion_percent || 0)}%`
       : `${Number(row.error_count || 0)} error(s) · ${Number(row.completion_percent || 0)}%`;
@@ -339,6 +342,7 @@ export function renderEditorDraftStatus(card, status, options = {}) {
   const reviewLink = page.querySelector('[data-editor-warning-review]');
   renderWarningReview(reviewLink, status);
 
+  const statusNote = part('note');
   if (!status) {
     part('percent').textContent = '0%';
     part('progress').value = 0;
@@ -351,6 +355,10 @@ export function renderEditorDraftStatus(card, status, options = {}) {
     listItems(part('contents'), districtRooms, 'Load a room to see what is placed in it.');
     listItems(part('storylines'), [], 'No storyline uses this yet.');
     listItems(part('adjoining'), [], 'Load a district to see adjoining locations.');
+    if (statusNote) {
+      statusNote.textContent = '';
+      statusNote.hidden = true;
+    }
     return;
   }
 
@@ -358,6 +366,13 @@ export function renderEditorDraftStatus(card, status, options = {}) {
   part('percent').textContent = `${status.completion_percent}%`;
   part('progress').value = status.completion_percent;
   part('progress').textContent = `${status.completion_percent}%`;
+  if (statusNote) {
+    const hasRooms = thing === 'dungeon' && Array.isArray(status.rooms) && status.rooms.length > 0;
+    statusNote.hidden = !hasRooms;
+    statusNote.textContent = hasRooms
+      ? `Incorporated rooms average ${Number(status.room_completion_percent || 0)}% complete.`
+      : '';
+  }
   part('validity').textContent = status.canonical_valid
     ? `Valid · ${status.warning_count} warnings`
     : `${status.error_count} validation errors`;

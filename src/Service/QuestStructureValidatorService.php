@@ -1650,6 +1650,23 @@ class QuestStructureValidatorService {
             }
           }
         }
+        if ($canonical === 'collect') {
+          $expected = $this->collectSeriesExpectedCount($objective);
+          if ($expected !== NULL && $expected > 1) {
+            $series_count = $this->collectSeriesCountForBaseItem($item_id, $ctx['objective_by_id'] ?? []);
+            if ($series_count > 0 && $series_count < $expected) {
+              $this->add($findings, $this->finding(
+                'objective_collect_series_incomplete',
+                'error',
+                "$path.item",
+                "Objective '$objective_id' says to collect $expected '$item_id' item(s), but only $series_count numbered collect objective(s) reference '$item_id-*'.",
+                'objective',
+                $objective_id
+              ));
+              $missing[] = 'objective_collect_series_incomplete';
+            }
+          }
+        }
       }
     }
 
@@ -1854,7 +1871,7 @@ class QuestStructureValidatorService {
     if ($defaults === [] && $metadata === []) {
       $this->add($findings, $this->finding(
         'quest_metadata_default_used',
-        'warning',
+        'error',
         'process_flow.tasks.quest_metadata',
         "Task '$task_id' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",
         'task',
@@ -2152,6 +2169,65 @@ class QuestStructureValidatorService {
       return (int) trim($value);
     }
     return NULL;
+  }
+
+  private function collectSeriesExpectedCount(array $objective): ?int {
+    $explicit = $this->parseCount($objective['required'] ?? NULL);
+    if ($explicit !== NULL && $explicit > 1) {
+      return $explicit;
+    }
+    $text = strtolower(trim((string) ($objective['description'] ?? $objective['goal_text'] ?? '')));
+    if ($text === '') {
+      return NULL;
+    }
+    if (preg_match('/\b(?:all\s+)?(?:collect|gather|pick up)\s+(?:all\s+)?(\d+)\b/u', $text, $matches) === 1
+      || preg_match('/\ball\s+(\d+)\b/u', $text, $matches) === 1) {
+      return (int) $matches[1];
+    }
+    $word_to_number = [
+      'one' => 1,
+      'two' => 2,
+      'three' => 3,
+      'four' => 4,
+      'five' => 5,
+      'six' => 6,
+      'seven' => 7,
+      'eight' => 8,
+      'nine' => 9,
+      'ten' => 10,
+      'eleven' => 11,
+      'twelve' => 12,
+    ];
+    if (preg_match('/\b(?:all\s+)?(?:collect|gather|pick up)\s+(?:all\s+)?([a-z]+)\b/u', $text, $matches) === 1
+      || preg_match('/\ball\s+([a-z]+)\b/u', $text, $matches) === 1) {
+      $word = $matches[1];
+      return $word_to_number[$word] ?? NULL;
+    }
+    return NULL;
+  }
+
+  private function collectSeriesCountForBaseItem(string $item_id, array $objective_by_id): int {
+    $item_id = trim($item_id);
+    if ($item_id === '') {
+      return 0;
+    }
+    $pattern = '/^' . preg_quote($item_id, '/') . '-([0-9]+)$/';
+    $series = [];
+    foreach ($objective_by_id as $objective) {
+      if (!is_array($objective)) {
+        continue;
+      }
+      $type = strtolower(trim((string) ($objective['type'] ?? $objective['objective_type'] ?? '')));
+      if (!in_array($type, self::ITEM_TYPES, TRUE)) {
+        continue;
+      }
+      $objective_item = trim((string) ($objective['item'] ?? ''));
+      if ($objective_item === '' || preg_match($pattern, $objective_item, $matches) !== 1) {
+        continue;
+      }
+      $series[(int) $matches[1]] = TRUE;
+    }
+    return count($series);
   }
 
   /**

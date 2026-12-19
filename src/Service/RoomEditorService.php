@@ -1373,6 +1373,7 @@ class RoomEditorService {
             default => 'Room image target is missing.',
           },
           'blocks_publish' => $state === 'fail',
+          'counts_toward_completion' => $state !== 'warn',
           'source' => 'object_image_validation',
           'evidence' => $image_state,
           'finding_code' => match ($state) {
@@ -1402,6 +1403,7 @@ class RoomEditorService {
         'group' => 'validation',
         'detail' => $image['detail'],
         'check_type' => $image['check_type'],
+        'counts_toward_completion' => $image['counts_toward_completion'],
         'source' => $image['source'],
         'evidence' => $image['evidence'],
         'finding_code' => $image['finding_code'],

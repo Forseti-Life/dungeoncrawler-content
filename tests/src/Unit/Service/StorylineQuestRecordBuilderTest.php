@@ -1449,7 +1449,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->assertSame([
       [
         'code' => 'quest_metadata_default_used',
-        'severity' => 'warning',
+        'severity' => 'error',
         'task_id' => 'available',
         'path' => 'process_flow.tasks.quest_metadata',
         'message' => "Task 'available' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",
@@ -1682,7 +1682,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
   public function testMissingMetadataAndDefaultsEmitSeededDefaultWarning(): void {
     $expectation = [[
       'code' => 'quest_metadata_default_used',
-      'severity' => 'warning',
+      'severity' => 'error',
       'task_id' => 'seal-quest',
       'path' => 'process_flow.tasks.quest_metadata',
       'message' => "Task 'seal-quest' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",

@@ -186,6 +186,7 @@ class QuestMetadataPublicationTest extends UnitTestCase {
     $this->assertSame(['xp' => 60, 'gold' => 0, 'items' => []], $record['rewards_schema']);
     $this->assertSame('', $record['gm_notes']);
     $this->assertSame('quest_metadata_default_used', $builder->warnings()[0]['code']);
+    $this->assertSame('error', $builder->warnings()[0]['severity']);
 
     $rows = json_decode((string) file_get_contents($this->fixturePath('canonical_quest_rows.json')), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame(3, $rows['captured_rows']);

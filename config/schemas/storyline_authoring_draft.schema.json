@@ -1877,6 +1877,15 @@
             }
           ]
         },
+        "storyline_location_h3": {
+          "type": "string"
+        },
+        "inventory_actor_id": {
+          "type": "string"
+        },
+        "storage_object_id": {
+          "type": "string"
+        },
         "room_id": {
           "type": "string"
         }

@@ -773,6 +773,18 @@ TWIG,
                 ],
               )->toString(),
             ),
+            'storylineObjectImageUrlTemplate' => str_replace(
+              ['00000000-0000-4000-8000-000000000000', '/room/', 'OBJECTID'],
+              ['{draft_id}', '/{kind}/', '{object_id}'],
+              Url::fromRoute(
+                'dungeoncrawler_content.gm_storyline_object_image',
+                [
+                  'draft_id' => '00000000-0000-4000-8000-000000000000',
+                  'kind' => 'room',
+                  'object_id' => 'OBJECTID',
+                ],
+              )->toString(),
+            ),
             'objectEditors' => [
               'actor' => $this->editorUrlTemplate(
                 'dungeoncrawler_content.actor_view',
@@ -780,8 +792,8 @@ TWIG,
                 'storyline-object-placeholder'
               ),
               'item' => $this->editorUrlTemplate(
-                'dungeoncrawler_content.definition_edit',
-                ['family' => 'item', 'definition_id' => 'storyline-object-placeholder'],
+                'dungeoncrawler_content.gm_storyline_item_editor',
+                ['definition_id' => 'storyline-object-placeholder'],
                 'storyline-object-placeholder'
               ),
               'room' => $this->editorUrlTemplate(
@@ -795,12 +807,54 @@ TWIG,
                 'storyline-object-placeholder'
               ),
               'itemCreate' => $this->createUrlTemplate(
-                'dungeoncrawler_content.definition_create',
-                ['family' => 'item']
+                'dungeoncrawler_content.gm_storyline_item_create',
+                []
               ),
             ],
           ],
         ],
+    ];
+  }
+
+  /**
+   * Storyline-native item editor page with the shared storyline shell.
+   */
+  public function itemEditor(string $definition_id = ''): array {
+    $form = $definition_id === ''
+      ? $this->formBuilder()->getForm(\Drupal\dungeoncrawler_content\Form\SchemaDrivenDefinitionForm::class, 'item')
+      : $this->formBuilder()->getForm(\Drupal\dungeoncrawler_content\Form\SchemaDrivenDefinitionForm::class, 'item', $definition_id);
+
+    $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_builder')->toString();
+    $query_destination = trim((string) \Drupal::request()->query->get('destination', ''));
+    if ($query_destination !== '' && str_starts_with($query_destination, '/game-master/storyline-builder')) {
+      $back_url = $query_destination;
+    }
+
+    return [
+      '#cache' => ['max-age' => 0],
+      '#attached' => [
+        'library' => ['dungeoncrawler_content/character-setup-tabs'],
+      ],
+      'page' => [
+        '#type' => 'inline_template',
+        '#context' => [
+          'surface' => 'storyline-editor',
+          'thing' => $this->t('storyline item'),
+          'title' => $definition_id === '' ? $this->t('Storyline Item Create') : $this->t('Storyline Item Editor'),
+          'intro' => $this->t('Edit this storyline-linked item in the same editor shell as Storyline Builder.'),
+          'back_url' => $back_url,
+          'back_label' => $this->t('Back to Storyline Builder'),
+          'stages_title' => $this->t('Storyline item editing'),
+          'form' => $form,
+        ],
+        '#template' => "{% embed '@dungeoncrawler_content/editor-page-shell.html.twig' %}"
+          . '{% block stages %}<p class="editor-page__hint">{{ "This item editor is opened from Storyline Builder and carries storyline context for validation and placement."|t }}</p>{% endblock %}'
+          . '{% block state %}{% endblock %}'
+          . '{% block sidebar_links %}{% endblock %}'
+          . '{% block heading %}<h2 class="character-setup-page__panel-title">{{ title }}</h2>{% endblock %}'
+          . '{% block frame %}<div class="gm-storyline-wizard editor-page__frame">{{ form }}</div>{% endblock %}'
+          . '{% endembed %}',
+      ],
     ];
   }
 
@@ -1614,7 +1668,9 @@ HTML;
               <select class="form-select" multiple aria-label="Prerequisite items" data-col-field="prerequisite_ids" data-reference-key="prerequisite_ids" data-blank-label="— none —"></select>
               <input type="text" class="form-text" placeholder="Reward use" data-col-field="reward">
               <input type="number" min="1" step="1" class="form-number" placeholder="Quantity" aria-label="Item quantity" data-col-field="quantity">
-              <select class="form-select" aria-label="Room" data-col-field="room_id" data-reference-key="room_id" data-blank-label="— no room —"></select>
+              <input type="text" class="form-text" placeholder="Storyline H3 location" data-col-field="storyline_location_h3">
+              <select class="form-select" aria-label="Inventory actor" data-col-field="inventory_actor_id" data-reference-key="actor_id" data-blank-label="— no actor inventory —"></select>
+              <input type="text" class="form-text" placeholder="Storage object id" data-col-field="storage_object_id">
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>

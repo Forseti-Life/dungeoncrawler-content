@@ -115,6 +115,79 @@ class StorylineDraftPatchTest extends UnitTestCase {
   }
 
   /**
+   * Saving a draft resequences duplicate scene orders within each chapter.
+   */
+  public function testSaveDraftNormalizesSceneOrderPerChapter(): void {
+    [, $draft] = $this->fixture();
+    $payload = $draft['payload'];
+    $payload['process_flow']['chapters'] = [
+      ['chapter_id' => 'chapter-1', 'title' => 'Chapter 1', 'order' => 1],
+      ['chapter_id' => 'chapter-2', 'title' => 'Chapter 2', 'order' => 2],
+    ];
+    $payload['process_flow']['scenes'] = [
+      ['scene_id' => 'scene-a', 'chapter_id' => 'chapter-1', 'title' => 'A', 'summary' => 'A', 'order' => 2],
+      ['scene_id' => 'scene-b', 'chapter_id' => 'chapter-1', 'title' => 'B', 'summary' => 'B', 'order' => 2],
+      ['scene_id' => 'scene-c', 'chapter_id' => 'chapter-2', 'title' => 'C', 'summary' => 'C', 'order' => 9],
+    ];
+    $payload['process_flow']['journal_entries'] = [
+      ['scene_id' => 'scene-a', 'chapter_id' => 'chapter-1', 'title' => 'A', 'summary' => 'A', 'order' => 2],
+      ['scene_id' => 'scene-b', 'chapter_id' => 'chapter-1', 'title' => 'B', 'summary' => 'B', 'order' => 2],
+      ['scene_id' => 'scene-c', 'chapter_id' => 'chapter-2', 'title' => 'C', 'summary' => 'C', 'order' => 9],
+    ];
+
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT, owner_uid INTEGER, revision INTEGER, status TEXT, active_storyline_key TEXT, updated_at INTEGER, draft_payload TEXT, payload_hash TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_draft_revisions} (draft_id TEXT, revision INTEGER, owner_uid INTEGER, draft_payload TEXT, payload_hash TEXT, created_at INTEGER)');
+    $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+      'draft_id' => 'draft-1',
+      'owner_uid' => 1,
+      'revision' => 12,
+      'status' => 'editing',
+      'updated_at' => 1,
+      'draft_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+      'payload_hash' => '',
+    ])->execute();
+
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+
+    $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
+      ->setConstructorArgs([
+        $database,
+        $this->createMock(StorylineManagerService::class),
+        $account,
+        $this->createMock(UuidInterface::class),
+        $time,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        $this->createMock(ActorDefinitionMirror::class),
+      ])
+      ->onlyMethods(['getDraft', 'summarizeDraftStatus', 'persistedDraftStatus'])
+      ->getMock();
+    $service->method('getDraft')->willReturnCallback(static function () use ($database): array {
+      $row = $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')->fields('d')->execute()->fetchAssoc();
+      $row['payload'] = json_decode($row['draft_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+      return $row;
+    });
+    $service->method('summarizeDraftStatus')->willReturn([]);
+    $service->method('persistedDraftStatus')->willReturn([]);
+
+    $saved = $service->saveDraft('draft-1', 12, $payload);
+    $saved_scenes = $saved['payload']['process_flow']['scenes'];
+    $this->assertSame(1, $saved_scenes[0]['order']);
+    $this->assertSame(2, $saved_scenes[1]['order']);
+    $this->assertSame(1, $saved_scenes[2]['order']);
+  }
+
+  /**
    * Selects the latest edited draft when timestamps tie.
    */
   public function testLatestDraftUsesMostRecentRevisionWhenEditsShareASecond(): void {

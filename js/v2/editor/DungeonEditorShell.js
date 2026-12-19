@@ -46,7 +46,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-theme-check-actions-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261219-room-sync-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
@@ -2244,7 +2244,8 @@ export class DungeonEditorShell {
       2: '[data-dungeon-editor-room-library]',
       3: '[data-dungeon-editor-links]',
       4: '[data-dungeon-editor-contents]',
-      5: '[data-dungeon-editor-publication]',
+      5: '[data-dungeon-editor-room-library]',
+      6: '[data-dungeon-editor-publication]',
     };
     const section = this.container.querySelector(selectors[stage]);
     if (!section) {

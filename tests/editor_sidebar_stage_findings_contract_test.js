@@ -54,7 +54,7 @@ assert(
 [dungeonShell, roomShell].forEach((shell, index) => {
   const label = index === 0 ? 'DungeonEditorShell.js' : 'RoomEditorShell.js';
   assert(
-    shell.includes("import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261216-theme-check-actions-1';"),
+    shell.includes("import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261217-status-scope-1';"),
     `${label} imports the stage-aware status card.`,
   );
   assert(
@@ -90,6 +90,28 @@ assert(
   ].every((source) => dungeonShell.includes(source)),
   'Dungeon editor stage findings include readiness blockers and draft/model validation sources.',
 );
+const shellTemplate = read('templates/editor-page-shell.html.twig');
+const dungeonTemplate = read('templates/dungeon-editor.html.twig');
+const roomTemplate = read('templates/room-editor.html.twig');
+assert(
+  shellTemplate.includes('status_title|default')
+    && shellTemplate.includes('data-editor-status-scope')
+    && shellTemplate.includes('data-editor-status-note'),
+  'The shared status card supports a scoped heading, scope hint, and cap note.',
+);
+assert(
+  dungeonTemplate.includes("status_title: 'District status'|t")
+    && dungeonTemplate.includes('including an incorporated rooms completion stage.'),
+  'The district editor labels its status card as district completion with incorporated rooms.',
+);
+assert(
+  roomTemplate.includes("status_title: 'Room status'|t"),
+  'The room editor labels its status card as room completion.',
+);
+assert(
+  statusCard.includes('status.room_completion_percent'),
+  'The status card reports incorporated room completion percentage.',
+);
 assert(
   !authorTools.includes('data-dungeon-editor-validation')
     && !authorTools.includes('data-dungeon-editor-validation-list'),
@@ -112,7 +134,8 @@ assert(
   'Dungeon editor no longer renders validation outside the stages list.',
 );
 assert(
-  dungeonShell.includes("5: '[data-dungeon-editor-publication]'")
+  dungeonShell.includes("5: '[data-dungeon-editor-room-library]'")
+    && dungeonShell.includes("6: '[data-dungeon-editor-publication]'")
     && !dungeonShell.includes('_stageRow(5)')
     && !dungeonShell.includes('stage === 5'),
   'Stage 5 navigates to the publication section now that the validation stage is gone.',

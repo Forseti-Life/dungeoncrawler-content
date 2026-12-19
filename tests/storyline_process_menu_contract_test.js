@@ -102,7 +102,11 @@ assert(
   stylesheet.includes('.gm-storyline-status--menu')
     && stylesheet.includes('.character-setup-page__tab-status')
     && stylesheet.includes('.character-setup-page__tab.is-complete')
-    && stylesheet.includes('.gm-storyline-status__recommendation'),
+    && stylesheet.includes('.gm-storyline-status__recommendation')
+    && script.includes("districtHeading.textContent = 'District and rooms'")
+    && script.includes("unplacedHeading.textContent = 'Unplaced'")
+    && script.includes('data-storyline-district-rooms')
+    && stylesheet.includes('.gm-storyline-step__district-rooms'),
   'combined state summary and per-step status have distinct menu styling',
 );
 

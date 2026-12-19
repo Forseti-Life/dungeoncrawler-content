@@ -4109,6 +4109,48 @@ class StorylineManagerServiceTest extends UnitTestCase {
   /**
    * @covers ::analyzeStorylineNarrative
    */
+  public function testAnalyzeStorylineNarrativeUsesHumanQuestGoalAndDecisionLabels(): void {
+    $service = $this->buildService();
+    $storyline = $this->buildNarrativeAnalysisFixture();
+    $quest_one_id = 'task-12345678-1234-1234-1234-1234567890ab-pick-up-first-rock-a1b2c3d4';
+    $quest_two_id = 'quest-12345678-1234-1234-1234-1234567890ab-deliver-the-rock-b2c3d4e5';
+    $decision_id = 'decision-12345678-1234-1234-1234-1234567890ab-first-rock-path-a1b2c3d4';
+    $storyline['chapters'][0]['scenes'][0]['quest_ids'] = [$quest_one_id];
+    $storyline['chapters'][0]['scenes'][1]['quest_ids'] = [$quest_two_id];
+    $storyline['questline']['quest_nodes'] = [
+      [
+        'quest_id' => $quest_one_id,
+        'scene_id' => 'scene-one',
+        'goal' => ['goal_text' => 'Pick up the first rock.'],
+        'choices' => [[
+          'decision_id' => $decision_id,
+          'choice_id' => 'choice-12345678-1234-1234-1234-1234567890ab-pick-up-the-first-rock-a1b2c3d4',
+          'label' => 'Pick up the first rock',
+          'terminal' => FALSE,
+          'target_quest_id' => $quest_two_id,
+        ]],
+      ],
+      [
+        'quest_id' => $quest_two_id,
+        'scene_id' => 'scene-two',
+        'choices' => [],
+      ],
+    ];
+
+    $analysis = $service->analyzeStorylineNarrative($storyline);
+    $nodes = array_column($analysis['graph']['nodes'], 'label', 'id');
+    $decision_node_id = 'decision:' . $quest_one_id . ':' . $decision_id;
+
+    $this->assertSame('Pick up the first rock.', $nodes['quest:' . $quest_one_id]);
+    $this->assertSame('Choice: Pick up the first rock', $nodes[$decision_node_id]);
+    $this->assertStringNotContainsString($quest_one_id, $nodes['quest:' . $quest_one_id]);
+    $this->assertStringNotContainsString($decision_id, $nodes[$decision_node_id]);
+    $this->assertSame(0, preg_match('/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i', $nodes[$decision_node_id]));
+  }
+
+  /**
+   * @covers ::analyzeStorylineNarrative
+   */
   public function testAnalyzeStorylineNarrativeUsesHumanLabelsWhenNamesAreMissing(): void {
     $service = $this->buildService();
     $storyline = $this->buildNarrativeAnalysisFixture();
@@ -4157,15 +4199,268 @@ class StorylineManagerServiceTest extends UnitTestCase {
   }
 
   /**
+   * @covers ::analyzeStorylineNarrative
+   */
+  public function testAnalyzeStorylineNarrativeUsesHumanQuestAndDecisionLabels(): void {
+    $service = $this->buildService();
+    $storyline = $this->buildNarrativeAnalysisFixture();
+    $uuid = '12345678-1234-1234-1234-1234567890ab';
+    $quest_one_id = 'quest-' . $uuid . '-first-rock-a1b2c3d4';
+    $quest_two_id = 'task-' . $uuid . '-deliver-rock-a1b2c3d4';
+    $decision_one_id = 'decision-' . $uuid . '-pickup-approach-a1b2c3d4';
+    $decision_two_id = 'decision-' . $uuid . '-delivery-approach-a1b2c3d4';
+    $choice_pick_up_id = 'choice-' . $uuid . '-pick-up-the-first-rock-a1b2c3d4';
+    $choice_push_aside_id = 'choice-' . $uuid . '-push-the-rock-aside-a1b2c3d4';
+    $choice_deliver_id = 'choice-' . $uuid . '-deliver-now-a1b2c3d4';
+
+    $storyline['chapters'][0]['scenes'][0]['quest_ids'] = [$quest_one_id];
+    $storyline['chapters'][0]['scenes'][1]['quest_ids'] = [$quest_two_id];
+    $storyline['questline']['quest_nodes'] = [
+      [
+        'quest_id' => $quest_one_id,
+        'scene_id' => 'scene-one',
+        'name' => 'Pick up the first rock.',
+        'choices' => [
+          [
+            'decision_id' => $decision_one_id,
+            'choice_id' => $choice_pick_up_id,
+            'label' => 'Pick up the first rock.',
+            'terminal' => FALSE,
+            'target_quest_id' => $quest_two_id,
+          ],
+          [
+            'decision_id' => $decision_one_id,
+            'choice_id' => $choice_push_aside_id,
+            'label' => 'Push the rock aside',
+            'terminal' => FALSE,
+            'target_quest_id' => $quest_two_id,
+          ],
+        ],
+      ],
+      [
+        'quest_id' => $quest_two_id,
+        'scene_id' => 'scene-two',
+        'goal' => ['goal_text' => 'Deliver the rock safely.'],
+        'choices' => [[
+          'decision_id' => $decision_two_id,
+          'choice_id' => $choice_deliver_id,
+          'label' => '',
+          'terminal' => FALSE,
+          'target_quest_id' => $quest_one_id,
+        ]],
+      ],
+    ];
+
+    $analysis = $service->analyzeStorylineNarrative($storyline);
+    $nodes = array_column($analysis['graph']['nodes'], 'label', 'id');
+    $decision_one_node = 'decision:' . $quest_one_id . ':' . $decision_one_id;
+    $decision_two_node = 'decision:' . $quest_two_id . ':' . $decision_two_id;
+    $choice_pick_up_node = 'choice:' . $quest_one_id . ':' . $decision_one_id . ':' . $choice_pick_up_id;
+    $choice_push_aside_node = 'choice:' . $quest_one_id . ':' . $decision_one_id . ':' . $choice_push_aside_id;
+    $choice_deliver_node = 'choice:' . $quest_two_id . ':' . $decision_two_id . ':' . $choice_deliver_id;
+
+    $this->assertSame('Pick up the first rock.', $nodes['quest:' . $quest_one_id]);
+    $this->assertSame('Deliver the rock safely.', $nodes['quest:' . $quest_two_id]);
+    $this->assertSame('Choose: Pick up the first rock. / Push the rock aside', $nodes[$decision_one_node]);
+    $this->assertSame('Pick up the first rock.', $nodes[$choice_pick_up_node]);
+    $this->assertSame('Push the rock aside', $nodes[$choice_push_aside_node]);
+    $this->assertSame('Choice: Deliver now', $nodes[$decision_two_node]);
+    $this->assertSame('Deliver now', $nodes[$choice_deliver_node]);
+
+    $displayed_nodes = [
+      'quest:' . $quest_one_id,
+      'quest:' . $quest_two_id,
+      $decision_one_node,
+      $decision_two_node,
+      $choice_pick_up_node,
+      $choice_push_aside_node,
+      $choice_deliver_node,
+    ];
+    foreach ($displayed_nodes as $node_id) {
+      $label = (string) $nodes[$node_id];
+      foreach ([$uuid, $quest_one_id, $quest_two_id, $decision_one_id, $decision_two_id, $choice_pick_up_id, $choice_push_aside_id, $choice_deliver_id] as $machine_token) {
+        $this->assertStringNotContainsString($machine_token, $label, "Graph node {$node_id} leaks machine identifier {$machine_token}.");
+      }
+    }
+
+    $this->assertContains([
+      'source' => 'scene:scene-one',
+      'target' => 'quest:' . $quest_one_id,
+      'type' => 'advances',
+    ], $analysis['graph']['edges']);
+    $this->assertContains([
+      'source' => 'scene:scene-two',
+      'target' => 'quest:' . $quest_two_id,
+      'type' => 'advances',
+    ], $analysis['graph']['edges']);
+    $this->assertContains([
+      'source' => 'quest:' . $quest_one_id,
+      'target' => $decision_one_node,
+      'type' => 'presents_decision',
+    ], $analysis['graph']['edges']);
+    $this->assertContains([
+      'source' => $decision_one_node,
+      'target' => $choice_pick_up_node,
+      'type' => 'offers_choice',
+    ], $analysis['graph']['edges']);
+    $this->assertContains([
+      'source' => $decision_one_node,
+      'target' => $choice_push_aside_node,
+      'type' => 'offers_choice',
+    ], $analysis['graph']['edges']);
+    $this->assertContains([
+      'source' => $choice_pick_up_node,
+      'target' => 'quest:' . $quest_two_id,
+      'type' => 'conditional_transition',
+      'target_scene_id' => '',
+    ], $analysis['graph']['edges']);
+    $this->assertContains([
+      'source' => $decision_two_node,
+      'target' => $choice_deliver_node,
+      'type' => 'offers_choice',
+    ], $analysis['graph']['edges']);
+  }
+
+  /**
+   * @covers ::analyzeStorylineNarrative
+   */
+  public function testAnalyzeStorylineNarrativeHumanizesFallbackLabelsForMachineIds(): void {
+    $service = $this->buildService();
+    $storyline = $this->buildNarrativeAnalysisFixture();
+    $uuid = '12345678-1234-1234-1234-1234567890ab';
+    $guide_id = 'actor-' . $uuid . '-guide-a1b2c3d4';
+    $rival_id = 'actor-' . $uuid . '-rival-a1b2c3d4';
+    $chapter_id = 'chapter-' . $uuid . '-first-chapter-a1b2c3d4';
+    $scene_one_id = 'scene-' . $uuid . '-the-warning-a1b2c3d4';
+    $scene_two_id = 'scene-' . $uuid . '-the-choice-a1b2c3d4';
+    $conflict_id = 'conflict-' . $uuid . '-loyalty-conflict-a1b2c3d4';
+
+    $storyline['contacts'] = [
+      ['entity_id' => $guide_id],
+      ['entity_id' => $rival_id],
+    ];
+    $storyline['chapters'] = [[
+      'chapter_id' => $chapter_id,
+      'order' => 1,
+      'scenes' => [
+        ['scene_id' => $scene_one_id, 'order' => 1],
+        ['scene_id' => $scene_two_id, 'order' => 2],
+      ],
+    ]];
+    $storyline['metadata']['storyline_analysis']['scene_annotations'] = [
+      $scene_one_id => [
+        'character_ids' => [$guide_id, $rival_id],
+        'foreshadowing' => [[
+          'target_scene_id' => $scene_two_id,
+          'description' => 'The warning predicts the choice.',
+        ]],
+        'relationship_changes' => [[
+          'source_actor_id' => $guide_id,
+          'target_actor_id' => $rival_id,
+          'before' => 0,
+          'after' => -20,
+          'reason' => 'The rival rejects the warning.',
+        ]],
+      ],
+      $scene_two_id => [
+        'character_ids' => [$guide_id, $rival_id],
+        'foreshadowing' => [],
+        'relationship_changes' => [[
+          'source_actor_id' => $guide_id,
+          'target_actor_id' => $rival_id,
+          'before' => -20,
+          'after' => 15,
+          'reason' => 'They reconcile after the choice.',
+        ]],
+      ],
+    ];
+    $storyline['metadata']['storyline_analysis']['conflicts'] = [[
+      'conflict_id' => $conflict_id,
+      'actor_ids' => [$guide_id, $rival_id],
+      'introduced_scene_id' => $scene_one_id,
+      'escalation_scene_ids' => [],
+      'resolved_scene_id' => $scene_two_id,
+      'status' => 'resolved',
+    ]];
+
+    $analysis = $service->analyzeStorylineNarrative($storyline);
+    $nodes = array_column($analysis['graph']['nodes'], 'label', 'id');
+
+    $this->assertSame('Guide', $nodes['actor:' . $guide_id]);
+    $this->assertSame('Rival', $nodes['actor:' . $rival_id]);
+    $this->assertSame('First chapter', $nodes['chapter:' . $chapter_id]);
+    $this->assertSame('The warning', $nodes['scene:' . $scene_one_id]);
+    $this->assertSame('The choice', $nodes['scene:' . $scene_two_id]);
+    $this->assertSame('Loyalty conflict', $nodes['conflict:' . $conflict_id]);
+    $this->assertSame([
+      ['chapter_id' => $chapter_id, 'scene_id' => $scene_one_id, 'chapter_order' => 1, 'scene_order' => 1, 'title' => 'The warning'],
+      ['chapter_id' => $chapter_id, 'scene_id' => $scene_two_id, 'chapter_order' => 1, 'scene_order' => 2, 'title' => 'The choice'],
+    ], $analysis['timeline']);
+
+    foreach ($nodes as $node_id => $label) {
+      $label = (string) $label;
+      $this->assertStringNotContainsString($uuid, $label, "Graph node {$node_id} leaks a UUID in its label.");
+      $this->assertNotSame(substr($node_id, strpos($node_id, ':') + 1), $label, "Graph node {$node_id} leaks its machine identifier.");
+    }
+  }
+
+  /**
+   * @covers ::humanizeIdentifier
+   */
+  public function testHumanizeIdentifierStripsDraftAndTypePrefixesAndRemainingMachineTokens(): void {
+    $uuid = '12345678-1234-1234-1234-1234567890ab';
+    $this->assertSame('Pick up the first rock', StorylineManagerService::humanizeIdentifier('draft-quest-' . $uuid . '-pick-up-the-first-rock-a1b2c3d4'));
+    $this->assertSame('First chapter', StorylineManagerService::humanizeIdentifier('draft-first-chapter'));
+    $this->assertSame('Guide', StorylineManagerService::humanizeIdentifier('actor-' . $uuid . '-guide-a1b2c3d4'));
+    $this->assertSame('The warning', StorylineManagerService::humanizeIdentifier('scene-' . $uuid . '-the-warning-a1b2c3d4'));
+    $this->assertSame('Pick up rock', StorylineManagerService::humanizeIdentifier('pick-up-rock-deadbeef'));
+    $this->assertSame('Untitled', StorylineManagerService::humanizeIdentifier('draft-' . $uuid));
+    $this->assertSame('Untitled', StorylineManagerService::humanizeIdentifier('storyline-'));
+    $this->assertSame('Untitled', StorylineManagerService::humanizeIdentifier($uuid . '-a1b2c3d4'));
+    $this->assertSame('Untitled', StorylineManagerService::humanizeIdentifier('task-' . $uuid));
+  }
+
+  /**
    * @covers ::humanizeIdentifier
    */
   public function testHumanizeIdentifierStripsMachinePrefixesAndHashes(): void {
     $this->assertSame('Untitled', StorylineManagerService::humanizeIdentifier(''));
     $this->assertSame('Untitled', StorylineManagerService::humanizeIdentifier('12345678-1234-1234-1234-1234567890ab'));
+    $this->assertSame('Untitled', StorylineManagerService::humanizeIdentifier('draft-storyline-task-12345678-1234-1234-1234-1234567890ab-a1b2c3d4'));
     $this->assertSame('Pick up rock', StorylineManagerService::humanizeIdentifier('task-12345678-1234-1234-1234-1234567890ab-pick-up-rock-a1b2c3d4'));
+    $this->assertSame('Pick up first rock', StorylineManagerService::humanizeIdentifier('storyline-draft-quest-12345678-1234-1234-1234-1234567890ab-pick-up-first-rock-deadbeef'));
+    $this->assertSame('Secret cave', StorylineManagerService::humanizeIdentifier('scene-12345678-1234-1234-1234-1234567890ab-secret-cave-deadbeef'));
     $this->assertSame('Chapter one', StorylineManagerService::humanizeIdentifier('chapter-one'));
     $this->assertSame('Conflict loyalty', StorylineManagerService::humanizeIdentifier('conflict-loyalty'));
     $this->assertSame('Rock 1', StorylineManagerService::humanizeIdentifier('storyline_12345678-1234-1234-1234-1234567890ab-rock-1-a1b2c3d4'));
+  }
+
+  /**
+   * @covers ::analyzeStorylineNarrative
+   */
+  public function testAnalyzeStorylineNarrativeHumanizesSceneChapterAndActorFallbackLabels(): void {
+    $service = $this->buildService();
+    $storyline = [
+      'contacts' => [
+        ['entity_id' => 'storyline_actor_12345678-1234-1234-1234-1234567890ab-guide-a1b2c3d4'],
+        ['entity_id' => 'draft-actor-12345678-1234-1234-1234-1234567890ab-rival-deadbeef'],
+      ],
+      'chapters' => [[
+        'chapter_id' => 'draft-chapter-12345678-1234-1234-1234-1234567890ab-first-chapter-a1b2c3d4',
+        'scenes' => [[
+          'scene_id' => 'storyline-scene-12345678-1234-1234-1234-1234567890ab-cavern-entry-deadbeef',
+          'order' => 1,
+        ]],
+      ]],
+    ];
+
+    $analysis = $service->analyzeStorylineNarrative($storyline);
+    $nodes = array_column($analysis['graph']['nodes'], 'label', 'id');
+
+    $this->assertSame('Guide', $nodes['actor:storyline_actor_12345678-1234-1234-1234-1234567890ab-guide-a1b2c3d4']);
+    $this->assertSame('Rival', $nodes['actor:draft-actor-12345678-1234-1234-1234-1234567890ab-rival-deadbeef']);
+    $this->assertSame('First chapter', $nodes['chapter:draft-chapter-12345678-1234-1234-1234-1234567890ab-first-chapter-a1b2c3d4']);
+    $this->assertSame('Cavern entry', $nodes['scene:storyline-scene-12345678-1234-1234-1234-1234567890ab-cavern-entry-deadbeef']);
   }
 
   /**
