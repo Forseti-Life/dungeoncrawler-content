@@ -1179,6 +1179,8 @@ class StorylineAuthoringDraftService {
       }
       $payload['canonical_template'] = $template_data;
       $payload = $this->hydrateDraftRowsFromCanonicalTemplate($payload, $template_data);
+      $payload = self::normalizeStorylineItemPlacement($payload);
+      $payload = self::normalizeSceneOrderPerChapter($payload);
     }
 
     return $this->insertDraft($uid, $payload, $template_id, NULL, NULL, $template_id !== '');
@@ -2471,6 +2473,8 @@ class StorylineAuthoringDraftService {
       $payload['process_flow'] = [];
     }
     $payload = $this->migrateQuestModelPayload($payload);
+    $payload = self::normalizeStorylineItemPlacement($payload);
+    $payload = self::normalizeSceneOrderPerChapter($payload);
     $payload['process_flow']['narrative_architecture'] = $this->normalizeNarrativeArchitecture(
       $payload['process_flow']['narrative_architecture'] ?? []
     );
@@ -8354,6 +8358,7 @@ class StorylineAuthoringDraftService {
     }
     $payload = $this->normalizeStorylineActorAliases($payload);
     $payload = self::withoutEmptyActorAttributes($payload);
+    $payload = self::normalizeStorylineItemPlacement($payload);
     // Every save goes through here, the builder form included.
     $payload = self::rebindChangedIdentities($draft['payload'] ?? [], self::withInstitutionSubjectIds($payload));
     $payload = $this->migrateQuestModelPayload($payload);
@@ -8445,6 +8450,39 @@ class StorylineAuthoringDraftService {
       }
       $payload['process_flow'][$key] = array_values($rows);
     }
+    return $payload;
+  }
+
+  /**
+   * Ensures every storyline item has one placement source before validation.
+   *
+   * When older drafts only carry actor_id, that actor is the canonical
+   * storyline inventory owner unless another placement source is already set.
+   */
+  private static function normalizeStorylineItemPlacement(array $payload): array {
+    if (!is_array($payload['objects'] ?? NULL)
+      || !is_array($payload['objects']['items'] ?? NULL)
+      || !is_array($payload['objects']['items']['generation_specs'] ?? NULL)) {
+      return $payload;
+    }
+    $rows = $payload['objects']['items']['generation_specs'];
+    foreach ($rows as $index => $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      $has_h3 = trim((string) ($row['storyline_location_h3'] ?? '')) !== '';
+      $has_actor = trim((string) ($row['inventory_actor_id'] ?? '')) !== '';
+      $has_storage = trim((string) ($row['storage_object_id'] ?? '')) !== '';
+      if ($has_h3 || $has_actor || $has_storage) {
+        continue;
+      }
+      $actor_id = trim((string) ($row['actor_id'] ?? ''));
+      if ($actor_id !== '') {
+        $row['inventory_actor_id'] = $actor_id;
+        $rows[$index] = $row;
+      }
+    }
+    $payload['objects']['items']['generation_specs'] = array_values($rows);
     return $payload;
   }
 
