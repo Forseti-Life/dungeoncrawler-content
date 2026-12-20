@@ -787,7 +787,9 @@ final class SensoryPerceptionService {
         $room,
         (int) $speech['effective_range_ft']
       );
-      $speech_hexes = array_fill_keys($speech_scope['hex_keys'], TRUE);
+      $speech_hex_keys = $speech_scope['hearing_hex_keys_unblocked']
+        ?? $speech_scope['hex_keys'];
+      $speech_hexes = array_fill_keys($speech_hex_keys, TRUE);
     }
 
     foreach ($entities as $entity) {
@@ -805,10 +807,20 @@ final class SensoryPerceptionService {
       $entity_h3 = (string) (
         $entity['placement']['h3_index_res14'] ?? $entity['position_h3'] ?? ''
       );
-      $same_level = (string) ($speaker['placement']['world_id'] ?? $speaker['position_world_id'] ?? '')
-        === (string) ($entity['placement']['world_id'] ?? $entity['position_world_id'] ?? '')
-        && (int) ($speaker['placement']['level_id'] ?? $speaker['position_level_id'] ?? 0)
-        === (int) ($entity['placement']['level_id'] ?? $entity['position_level_id'] ?? 0);
+      $speaker_world = trim((string) (
+        $speaker['placement']['world_id'] ?? $speaker['position_world_id'] ?? ''
+      ));
+      $speaker_level = (int) (
+        $speaker['placement']['level_id'] ?? $speaker['position_level_id'] ?? 0
+      );
+      $entity_world = trim((string) (
+        $entity['placement']['world_id'] ?? $entity['position_world_id'] ?? ''
+      ));
+      $entity_level_raw = $entity['placement']['level_id']
+        ?? $entity['position_level_id']
+        ?? NULL;
+      $same_level = ($entity_world === '' || $entity_world === $speaker_world)
+        && ($entity_level_raw === NULL || (int) $entity_level_raw === $speaker_level);
       $native_distance_ft = $same_level && $speaker_h3 !== '' && $entity_h3 !== ''
         ? H3SpatialHelper::h3GridDistance($speaker_h3, $entity_h3) * self::HEX_FEET
         : NULL;
@@ -830,8 +842,8 @@ final class SensoryPerceptionService {
       $detected = !empty($entity['detected'])
         || !empty($entity['state']['detected'])
         || !empty($entity['state']['metadata']['detected']);
-      if ((isset($visual_hexes[$hex_key])
-        || ($native_distance_ft !== NULL && $native_distance_ft >= 0))
+      if ($same_level
+        && isset($visual_hexes[$hex_key])
         && (!$hidden || $detected)) {
         $vision = $this->resolveCheckContext(
           $speaker,
@@ -852,8 +864,10 @@ final class SensoryPerceptionService {
       }
       $audible = FALSE;
       if ($delivery === 'physical') {
-        if (isset($speech_hexes[$hex_key])
-          || ($native_distance_ft !== NULL && $native_distance_ft <= (int) $speech['effective_range_ft'])) {
+        if ($same_level
+          && (isset($speech_hexes[$hex_key])
+            || ($native_distance_ft !== NULL
+              && $native_distance_ft <= (int) $speech['effective_range_ft']))) {
           $hearing = $this->resolveCheckContext(
             $entity,
             $speaker,
@@ -883,7 +897,7 @@ final class SensoryPerceptionService {
           );
         if ($explicit_target && $requires_direct_sensory) {
           $hearing = NULL;
-          if (isset($speech_hexes[$hex_key])) {
+          if ($same_level && isset($speech_hexes[$hex_key])) {
             $hearing = $this->resolveCheckContext(
               $entity,
               $speaker,
@@ -903,7 +917,7 @@ final class SensoryPerceptionService {
         }
       }
       elseif ($delivery === 'broadcast') {
-        $audible = TRUE;
+        $audible = $same_level;
       }
       else {
         throw new \InvalidArgumentException(sprintf(
@@ -927,6 +941,29 @@ final class SensoryPerceptionService {
       }
     }
 
+    $origin_hex = $this->entityHex($speaker);
+    $speaker_world = trim((string) (
+      $speaker['placement']['world_id']
+      ?? $speaker['position_world_id']
+      ?? $speaker['world_id']
+      ?? ''
+    ));
+    $speaker_level_raw = $speaker['placement']['level_id']
+      ?? $speaker['position_level_id']
+      ?? $speaker['level_id']
+      ?? NULL;
+    $speaker_level = is_numeric($speaker_level_raw)
+      ? (int) $speaker_level_raw
+      : NULL;
+    $speaker_district = trim((string) (
+      $speaker['placement']['district_id']
+      ?? $speaker['placement']['room_id']
+      ?? $speaker['district_id']
+      ?? ''
+    ));
+    if ($speaker_district === '') {
+      $speaker_district = $location_scope_id;
+    }
     return [
       'schema_version' => 'room-chat-sensory-scope-v1',
       'delivery' => $delivery,
@@ -934,7 +971,16 @@ final class SensoryPerceptionService {
       'speaker_character_id' => $this->entityCharacterId($speaker),
       'speech_volume' => (string) $speech['volume'],
       'speech_range_ft' => (int) $speech['effective_range_ft'],
-      'origin_hex' => $this->entityHex($speaker),
+      'origin_hex' => $origin_hex,
+      'origin_world_id' => $speaker_world,
+      'origin_level_id' => $speaker_level,
+      'origin_district_id' => $speaker_district,
+      'origin_q' => is_array($origin_hex) && isset($origin_hex['q'])
+        ? (int) $origin_hex['q']
+        : NULL,
+      'origin_r' => is_array($origin_hex) && isset($origin_hex['r'])
+        ? (int) $origin_hex['r']
+        : NULL,
       'location_scope_id' => $location_scope_id,
       'audience_actor_ids' => array_keys($audience_refs),
       'audience_character_ids' => array_values(array_map(
@@ -1228,53 +1274,122 @@ final class SensoryPerceptionService {
       throw new \InvalidArgumentException('Perception scope radius must be non-negative.');
     }
     $room_hexes = [];
-    $barriers = [];
     foreach ((array) ($room['hexes'] ?? []) as $hex) {
       $key = ((int) $hex['q']) . ':' . ((int) $hex['r']);
       $room_hexes[$key] = TRUE;
     }
-    foreach ((array) ($room['obstacles'] ?? []) as $obstacle) {
-      $covered = PlacementRules::runtimeObstacleHexes($obstacle);
-      if (!PlacementRules::blocksSight($covered['definition'])) {
-        continue;
-      }
-      foreach ($covered['hexes'] as $hex) {
-        $barriers[RoomPlacementTransformer::hexKey($hex)] = TRUE;
-      }
-    }
     $origin_key = $origin['q'] . ':' . $origin['r'];
     if (!isset($room_hexes[$origin_key])) {
-      throw new \UnexpectedValueException(sprintf('Perception scope: actor hex %s is outside room %s.', $origin_key, (string) ($room['room_id'] ?? '')));
-    }
-    $max_steps = intdiv($radius_ft, self::HEX_FEET);
-    $seen = [$origin_key => 0];
-    $frontier = [$origin];
-    $directions = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
-    while ($frontier !== []) {
-      $next_frontier = [];
-      foreach ($frontier as $hex) {
-        $key = $hex['q'] . ':' . $hex['r'];
-        $steps = $seen[$key];
-        if ($steps >= $max_steps || ($key !== $origin_key && isset($barriers[$key]))) {
-          continue;
-        }
-        foreach ($directions as [$dq, $dr]) {
-          $neighbor = ['q' => $hex['q'] + $dq, 'r' => $hex['r'] + $dr];
-          $neighbor_key = $neighbor['q'] . ':' . $neighbor['r'];
-          if (isset($seen[$neighbor_key]) || !isset($room_hexes[$neighbor_key])) {
+      $origin_h3 = trim((string) ($actor['h3_index'] ?? $actor['position_h3'] ?? ''));
+      if ($origin_h3 === '' && is_array($actor['position'] ?? NULL)) {
+        $origin_h3 = trim((string) ($actor['position']['h3_index'] ?? $actor['position']['h3'] ?? ''));
+      }
+      if ($origin_h3 !== '') {
+        foreach ((array) ($room['hexes'] ?? []) as $hex) {
+          if (strtolower((string) ($hex['h3_index'] ?? $hex['h3_index_res14'] ?? '')) !== strtolower($origin_h3)) {
             continue;
           }
-          $seen[$neighbor_key] = $steps + 1;
-          $next_frontier[] = $neighbor;
+          $origin = ['q' => (int) $hex['q'], 'r' => (int) $hex['r']];
+          $origin_key = $origin['q'] . ':' . $origin['r'];
+          break;
         }
       }
-      $frontier = $next_frontier;
     }
-    $hex_keys = array_keys($seen);
+    $barriers = [];
+    foreach ((array) ($room['obstacles'] ?? []) as $obstacle) {
+      try {
+        $covered = PlacementRules::runtimeObstacleHexes($obstacle);
+        if (!PlacementRules::blocksSight($covered['definition'])) {
+          continue;
+        }
+        foreach ($covered['hexes'] as $hex) {
+          $barriers[RoomPlacementTransformer::hexKey($hex)] = TRUE;
+        }
+      }
+      catch (\Throwable $e) {
+        // Runtime objects with incomplete legacy definitions do not block sight.
+      }
+    }
+    $sight_barriers = $barriers;
+    foreach ((array) ($room['hexes'] ?? []) as $hex) {
+      $key = ((int) $hex['q']) . ':' . ((int) $hex['r']);
+      if (in_array(strtolower((string) ($hex['terrain_type'] ?? '')), ['wall', 'void'], TRUE)) {
+        $sight_barriers[$key] = TRUE;
+      }
+      foreach ((array) ($hex['objects'] ?? []) as $object) {
+        $placement = (string) ($object['definition_snapshot']['placeable']['placement_constraints']['occupancy'] ?? '');
+        $payload = (array) ($object['definition_snapshot']['payload'] ?? []);
+        $blocks = (bool) ($payload['blocks_sight'] ?? $payload['movement']['blocks_sight'] ?? FALSE);
+        if ($blocks || ($placement === 'solid' && ($payload['category'] ?? '') === 'wall')) {
+          $sight_barriers[$key] = TRUE;
+        }
+      }
+    }
+    $max_steps = intdiv($radius_ft, self::HEX_FEET);
+    $directions = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+    $flood = function (array $blocked, bool $limit_to_room) use ($origin, $origin_key, $max_steps, $directions, $room_hexes): array {
+      $seen = [$origin_key => 0];
+      $frontier = [$origin];
+      while ($frontier !== []) {
+        $next_frontier = [];
+        foreach ($frontier as $hex) {
+          $key = $hex['q'] . ':' . $hex['r'];
+          $steps = $seen[$key];
+          if ($steps >= $max_steps || ($key !== $origin_key && isset($blocked[$key]))) {
+            continue;
+          }
+          foreach ($directions as [$dq, $dr]) {
+            $neighbor = ['q' => $hex['q'] + $dq, 'r' => $hex['r'] + $dr];
+            $neighbor_key = $neighbor['q'] . ':' . $neighbor['r'];
+            if (isset($seen[$neighbor_key])) {
+              continue;
+            }
+            if ($limit_to_room && $room_hexes !== [] && !isset($room_hexes[$neighbor_key])) {
+              continue;
+            }
+            $seen[$neighbor_key] = $steps + 1;
+            $next_frontier[] = $neighbor;
+          }
+        }
+        $frontier = $next_frontier;
+      }
+      return array_keys($seen);
+    };
+    $hex_keys = $flood($sight_barriers, $room_hexes !== []);
+    $hearing_hex_keys = $flood([], $room_hexes !== []);
+    $location_ids = [];
+    try {
+      $location_ids = DistrictSurfaceLocator::locationIdsForHexKeys($room, array_values(array_intersect($hex_keys, array_keys($room_hexes))));
+    }
+    catch (\Throwable $e) {
+      try {
+        $location_ids = DistrictSurfaceLocator::roomLocationIds($room);
+      }
+      catch (\Throwable $e) {
+        $location_ids = [];
+      }
+    }
+    $profile = $this->normalizeActorProfile($actor);
+    $area_id = '';
+    $actor_ref = $this->entityRef($actor);
+    $campaign_id = (int) ($actor['campaign_id'] ?? $actor['metadata']['campaign_id'] ?? 0);
+    if ($actor_ref !== '') {
+      $area_id = sprintf('apa:%d:%s', $campaign_id, $actor_ref);
+    }
     return [
+      'schema_version' => 'actor-perception-area-v1',
+      'area_id' => $area_id,
+      'actor_ref' => $actor_ref,
       'origin' => $origin,
       'hex_keys' => $hex_keys,
-      'location_ids' => DistrictSurfaceLocator::locationIdsForHexKeys($room, $hex_keys),
+      'sight_hex_keys' => $hex_keys,
+      'hearing_hex_keys' => $hearing_hex_keys,
+      'hearing_hex_keys_unblocked' => $hearing_hex_keys,
+      'barriers' => array_keys($sight_barriers),
+      'sight_barriers' => array_keys($sight_barriers),
+      'sensory_config' => $profile,
+      'radius_ft' => $radius_ft,
+      'location_ids' => $location_ids,
     ];
   }
 
@@ -1476,6 +1591,408 @@ final class SensoryPerceptionService {
     return $feet === NULL || $feet === ''
       ? NULL
       : $this->normalizeFeet($feet);
+  }
+
+  /**
+   * Compute one actor's perception area from an authoritative origin tuple.
+   *
+   * Pure computation: callers resolve actors/origins and persist the result.
+   *
+   * @param array $actor
+   *   Runtime actor row.
+   * @param array $identity
+   *   Normalized actor identity (actor_ref, campaign_character_id, actor_type).
+   * @param array $origin
+   *   Origin tuple: world_id, level_id, h3, q, r, district_id, room_id, district.
+   * @param array $room
+   *   Room/district payload with hexes/obstacles for perceptionScope().
+   * @param array $campaign_actors_with_origins
+   *   List of ['actor' => array, 'identity' => array, 'origin' => array].
+   *
+   * @return array
+   *   Actor perception area (actor-perception-area-v1).
+   */
+  public function computeActorPerceptionArea(
+    int $campaign_id,
+    array $actor,
+    array $identity,
+    array $origin,
+    array $room,
+    array $district,
+    array $campaign_actors_with_origins = []
+  ): array {
+    $actor_ref = (string) ($identity['actor_ref'] ?? '');
+    $area_id = (string) ($identity['perception_area_id'] ?? '')
+      ?: sprintf('apa:%d:%s', $campaign_id, $actor_ref);
+    $perception_actor = $actor + [
+      'campaign_id' => $campaign_id,
+      'position_world_id' => $origin['world_id'],
+      'position_level_id' => $origin['level_id'],
+      'position_h3' => $origin['h3'],
+      'position' => ['q' => $origin['q'], 'r' => $origin['r'], 'h3_index' => $origin['h3']],
+    ];
+    $profile = $this->normalizeActorProfile($perception_actor);
+    $vision = (array) ($profile['vision'] ?? []);
+    $sight_radius = isset($vision['range_ft']) ? max(0, (int) $vision['range_ft']) : 1000000;
+    $sight = $this->perceptionScope($perception_actor, $room, $sight_radius);
+    $hearing_range = max(0, (int) ($profile['hearing']['range_ft'] ?? 25));
+    $hearing = $this->perceptionScope($perception_actor, $room, $hearing_range);
+    $scent_range = max(0, (int) ($profile['scent']['range_ft'] ?? 5));
+    $scent = $this->perceptionScope($perception_actor, $room, $scent_range);
+    $sight_keys = array_fill_keys($sight['hex_keys'], TRUE);
+    $hearing_keys = array_fill_keys($hearing['hearing_hex_keys'] ?? $hearing['hex_keys'], TRUE);
+    $scent_keys = array_fill_keys($scent['hearing_hex_keys'] ?? $scent['hex_keys'], TRUE);
+    $sensed_actors = [];
+    foreach ($campaign_actors_with_origins as $entry) {
+      $other = (array) ($entry['actor'] ?? []);
+      $other_identity = (array) ($entry['identity'] ?? []);
+      $other_origin = $entry['origin'] ?? NULL;
+      if ($other_origin === NULL || ($other_identity['actor_ref'] ?? '') === $actor_ref) {
+        continue;
+      }
+      if (($other_origin['world_id'] ?? '') !== $origin['world_id'] || (int) ($other_origin['level_id'] ?? 0) !== (int) $origin['level_id']) {
+        continue;
+      }
+      $other_key = ((int) $other_origin['q']) . ':' . ((int) $other_origin['r']);
+      $distance_ft = $this->hexDistanceFeet(
+        (int) $origin['q'],
+        (int) $origin['r'],
+        (int) $other_origin['q'],
+        (int) $other_origin['r']
+      );
+      $visible = isset($sight_keys[$other_key])
+        && ($other_origin['district_id'] ?? '') === ($origin['district_id'] ?? '')
+        && !$this->isHiddenActor($other);
+      $audible = isset($hearing_keys[$other_key]) && $distance_ft <= $hearing_range;
+      $scented = isset($scent_keys[$other_key]) && $distance_ft <= $scent_range;
+      if (!$visible && !$audible && !$scented) {
+        continue;
+      }
+      $via = [];
+      if ($visible) {
+        $via[] = 'sight';
+      }
+      if ($audible) {
+        $via[] = 'hearing';
+      }
+      if ($scented) {
+        $via[] = 'scent';
+      }
+      $sensed_actors[] = [
+        'actor_ref' => (string) ($other_identity['actor_ref'] ?? ''),
+        'campaign_character_id' => $other_identity['campaign_character_id'] ?? NULL,
+        'instance_id' => (string) ($other_identity['actor_instance_id'] ?? ''),
+        'name' => (string) ($other_identity['name'] ?? ''),
+        'actor_type' => (string) ($other_identity['actor_type'] ?? ''),
+        'world_id' => $other_origin['world_id'],
+        'level_id' => (int) $other_origin['level_id'],
+        'h3_index' => (string) ($other_origin['h3'] ?? ''),
+        'q' => (int) $other_origin['q'],
+        'r' => (int) $other_origin['r'],
+        'distance_ft' => $distance_ft,
+        'visible' => $visible,
+        'audible' => $audible,
+        'detected' => TRUE,
+        'perceived_via' => $via,
+      ];
+    }
+    $layout_hexes = (array) ($district['layout']['hexes'] ?? $origin['district']['layout']['hexes'] ?? []);
+    $sensed_objects = $this->collectSensedObjects($origin, $sight_keys, $layout_hexes);
+    $terrain_counts = $this->visibleTerrainCounts($room, $sight_keys);
+    $origin_for_narrative = $origin + ['terrain_counts' => $terrain_counts];
+    $district_name = (string) ($district['name'] ?? '');
+    $district_description = (string) ($district['description'] ?? '');
+    $environment_tags = $this->decodeJsonArray($district['environment_tags'] ?? NULL)
+      ?: (array) ($room['environment_tags'] ?? []);
+    $narrative = $this->buildPerceptionNarrative(
+      $district_name,
+      $district_description,
+      $environment_tags,
+      $sensed_actors,
+      $sensed_objects,
+      $origin_for_narrative
+    );
+    return [
+      'schema_version' => 'actor-perception-area-v1',
+      'area_id' => $area_id,
+      'actor_ref' => $actor_ref,
+      'campaign_character_id' => $identity['campaign_character_id'] ?? NULL,
+      'actor_type' => (string) ($identity['actor_type'] ?? ''),
+      'positioned' => TRUE,
+      'origin' => [
+        'world_id' => $origin['world_id'],
+        'level_id' => (int) $origin['level_id'],
+        'h3_index' => $origin['h3'],
+        'q' => (int) $origin['q'],
+        'r' => (int) $origin['r'],
+        'district_id' => $origin['district_id'],
+        'room_id' => $origin['room_id'] ?? $origin['district_id'],
+      ],
+      'world_id' => $origin['world_id'],
+      'level_id' => (int) $origin['level_id'],
+      'h3_index' => $origin['h3'],
+      'origin_q' => (int) $origin['q'],
+      'origin_r' => (int) $origin['r'],
+      'district_id' => $origin['district_id'],
+      'district_name' => $district_name,
+      'district_description' => $district_description,
+      'environment_tags' => $environment_tags,
+      'hex_keys' => $sight['hex_keys'],
+      'sight_hex_keys' => $sight['hex_keys'],
+      'hearing_hex_keys' => array_keys($hearing_keys),
+      'barriers' => $sight['barriers'],
+      'sensory_config' => $profile,
+      'sensed_actors' => $sensed_actors,
+      'sensed_objects' => $sensed_objects,
+      'perception_narrative' => $narrative,
+      'revision' => 1,
+    ];
+  }
+
+  /**
+   * Determine whether a recipient perceives an emitted perception event.
+   *
+   * @return array{deliver: bool, via: string, distance_ft: ?int}
+   */
+  public function perceptionDeliveryGate(
+    array $recipient_identity,
+    ?array $area,
+    array $emitter_identity,
+    ?array $origin,
+    array $event
+  ): array {
+    $ref = (string) ($recipient_identity['actor_ref'] ?? '');
+    $scope = (string) ($event['scope'] ?? 'physical');
+    $type = (string) ($event['type'] ?? 'chat');
+    $radius = (int) ($event['radius'] ?? 0);
+    $targets = array_values(array_map('strval', (array) ($event['targets'] ?? [])));
+    $is_self = $ref !== '' && $ref === ($emitter_identity['actor_ref'] ?? '');
+    if ($is_self) {
+      return ['deliver' => TRUE, 'via' => 'self', 'distance_ft' => 0];
+    }
+    if (($recipient_identity['actor_type'] ?? '') === 'gm' || in_array($scope, ['broadcast', 'all', 'global', 'gm_all'], TRUE)) {
+      return ['deliver' => TRUE, 'via' => 'broadcast', 'distance_ft' => NULL];
+    }
+    $character_id = $recipient_identity['campaign_character_id'] ?? NULL;
+    $is_target = in_array($ref, $targets, TRUE)
+      || ($character_id !== NULL && in_array((string) $character_id, $targets, TRUE));
+    if ($scope === 'direct') {
+      return $is_target
+        ? ['deliver' => TRUE, 'via' => 'direct', 'distance_ft' => NULL]
+        : ['deliver' => FALSE, 'via' => '', 'distance_ft' => NULL];
+    }
+    if (in_array($scope, ['party', 'encounter', 'area_change', 'area_description'], TRUE)) {
+      if (($recipient_identity['role'] ?? '') === 'player' || ($recipient_identity['actor_type'] ?? '') === 'pc') {
+        return ['deliver' => TRUE, 'via' => 'scope', 'distance_ft' => NULL];
+      }
+      if ($scope === 'area_change' && $area !== NULL && $origin !== NULL && ($area['h3_index'] ?? '') === ($origin['h3'] ?? '')) {
+        return ['deliver' => TRUE, 'via' => 'scope', 'distance_ft' => 0];
+      }
+      return ['deliver' => FALSE, 'via' => '', 'distance_ft' => NULL];
+    }
+    if ($is_target) {
+      return ['deliver' => TRUE, 'via' => 'direct', 'distance_ft' => NULL];
+    }
+    if ($origin === NULL || $area === NULL || empty($area['positioned'])) {
+      return ['deliver' => FALSE, 'via' => '', 'distance_ft' => NULL];
+    }
+    if (($origin['world_id'] ?? '') !== ($area['world_id'] ?? '') || (int) ($origin['level_id'] ?? 0) !== (int) ($area['level_id'] ?? 0)) {
+      return ['deliver' => FALSE, 'via' => '', 'distance_ft' => NULL];
+    }
+    $origin_key = ((int) ($origin['q'] ?? 0)) . ':' . ((int) ($origin['r'] ?? 0));
+    $distance_ft = $this->hexDistanceFeet(
+      (int) ($area['origin_q'] ?? 0),
+      (int) ($area['origin_r'] ?? 0),
+      (int) ($origin['q'] ?? 0),
+      (int) ($origin['r'] ?? 0)
+    );
+    $sight_keys = array_fill_keys((array) ($area['sight_hex_keys'] ?? $area['hex_keys'] ?? []), TRUE);
+    $hearing_keys = array_fill_keys((array) ($area['hearing_hex_keys'] ?? []), TRUE);
+    $sight_delivers = in_array($type, ['chat', 'action', 'noise', 'state_change', 'narrative'], TRUE)
+      && ($origin['district_id'] ?? '') === ($area['district_id'] ?? '')
+      && isset($sight_keys[$origin_key]);
+    $hearing_reach = $radius > 0 ? min($radius, 30) : 30;
+    $hearing_delivers = in_array($type, ['chat', 'noise', 'action'], TRUE)
+      && $distance_ft <= $hearing_reach
+      && ($hearing_keys === [] || isset($hearing_keys[$origin_key]));
+    if ($sight_delivers) {
+      return ['deliver' => TRUE, 'via' => 'sight', 'distance_ft' => $distance_ft];
+    }
+    if ($hearing_delivers) {
+      return ['deliver' => TRUE, 'via' => 'hearing', 'distance_ft' => $distance_ft];
+    }
+    return ['deliver' => FALSE, 'via' => '', 'distance_ft' => $distance_ft];
+  }
+
+  /**
+   * Build a sensory-grounded narrative for an actor perception area.
+   */
+  public function buildPerceptionNarrative(
+    string $district_name,
+    string $district_description,
+    array $environment_tags,
+    array $sensed_actors,
+    array $sensed_objects,
+    ?array $origin = NULL
+  ): string {
+    $parts = [];
+    $label = trim($district_name) !== '' ? trim($district_name) : 'this area';
+    $tags = array_values(array_filter(array_map(static fn ($tag): string => trim((string) $tag), $environment_tags)));
+    $parts[] = sprintf('You perceive %s%s.', $label, $tags !== [] ? ' (' . implode(', ', $tags) . ')' : '');
+    $description = trim($district_description);
+    if ($description !== '') {
+      $parts[] = $description;
+    }
+    if ($origin !== NULL && isset($origin['q'], $origin['r'])) {
+      $parts[] = sprintf('You are standing at hex %d:%d.', (int) $origin['q'], (int) $origin['r']);
+    }
+    $visible_actors = [];
+    $heard_actors = [];
+    foreach ($sensed_actors as $actor) {
+      $name = trim((string) ($actor['name'] ?? $actor['actor_ref'] ?? 'someone'));
+      if (!empty($actor['visible'])) {
+        $visible_actors[] = sprintf('%s (%d ft)', $name, (int) ($actor['distance_ft'] ?? 0));
+      }
+      elseif (!empty($actor['audible'])) {
+        $heard_actors[] = $name;
+      }
+    }
+    $parts[] = $visible_actors !== []
+      ? 'You can see ' . implode(', ', $visible_actors) . '.'
+      : 'You see no other creatures within sight.';
+    if ($heard_actors !== []) {
+      $parts[] = 'You can hear ' . implode(', ', array_unique($heard_actors)) . '.';
+    }
+    $visible_objects = [];
+    foreach ($sensed_objects as $object) {
+      $label = trim((string) ($object['name'] ?? $object['definition_id'] ?? $object['instance_id'] ?? 'object'));
+      $visible_objects[] = $label;
+    }
+    if ($visible_objects !== []) {
+      $parts[] = 'You can see nearby objects: ' . implode(', ', array_values(array_unique($visible_objects))) . '.';
+    }
+    $terrain_counts = $origin['terrain_counts'] ?? [];
+    if (is_array($terrain_counts) && $terrain_counts !== []) {
+      arsort($terrain_counts);
+      $top = [];
+      foreach (array_slice($terrain_counts, 0, 3, TRUE) as $terrain => $count) {
+        if ($terrain === '') {
+          continue;
+        }
+        $top[] = sprintf('%s (%d hexes)', $terrain, (int) $count);
+      }
+      if ($top !== []) {
+        $parts[] = 'The visible terrain includes ' . implode(', ', $top) . '.';
+      }
+    }
+    return implode(' ', $parts);
+  }
+
+  /**
+   * @return array<int, array>
+   */
+  private function collectSensedObjects(array $origin, array $sight_keys, array $layout_hexes): array {
+    $objects = [];
+    foreach ($layout_hexes as $hex) {
+      $key = ((int) ($hex['q'] ?? 0)) . ':' . ((int) ($hex['r'] ?? 0));
+      if (!isset($sight_keys[$key]) || empty($hex['objects'])) {
+        continue;
+      }
+      foreach ((array) $hex['objects'] as $object) {
+        $snapshot = (array) ($object['definition_snapshot'] ?? []);
+        $payload = (array) ($snapshot['payload'] ?? []);
+        $objects[] = [
+          'instance_id' => (string) ($object['instance_id'] ?? ''),
+          'name' => (string) ($payload['name'] ?? $object['name'] ?? $object['definition_ref']['definition_id'] ?? $object['instance_id'] ?? 'object'),
+          'family' => (string) ($object['definition_ref']['family'] ?? ''),
+          'definition_id' => (string) ($object['definition_ref']['definition_id'] ?? ''),
+          'occupancy' => (string) ($snapshot['placeable']['placement_constraints']['occupancy'] ?? ''),
+          'q' => (int) ($hex['q'] ?? 0),
+          'r' => (int) ($hex['r'] ?? 0),
+          'h3_index' => strtolower((string) ($hex['h3_index'] ?? $hex['h3_index_res14'] ?? '')),
+          'distance_ft' => $this->hexDistanceFeet((int) $origin['q'], (int) $origin['r'], (int) ($hex['q'] ?? 0), (int) ($hex['r'] ?? 0)),
+          'visible' => TRUE,
+        ];
+      }
+    }
+    return $objects;
+  }
+
+  /**
+   * @return array<string, int>
+   */
+  private function visibleTerrainCounts(array $room, array $sight_keys): array {
+    $counts = [];
+    foreach ((array) ($room['hexes'] ?? []) as $hex) {
+      $key = ((int) ($hex['q'] ?? 0)) . ':' . ((int) ($hex['r'] ?? 0));
+      if (!isset($sight_keys[$key])) {
+        continue;
+      }
+      $terrain = strtolower(trim((string) ($hex['terrain_type'] ?? '')));
+      if ($terrain === '') {
+        continue;
+      }
+      $counts[$terrain] = ($counts[$terrain] ?? 0) + 1;
+    }
+    return $counts;
+  }
+
+  private function isHiddenActor(array $actor): bool {
+    $normalized = $this->normalizeRuntimeEntity($actor);
+    $state = is_array($actor['state'] ?? NULL) ? $actor['state'] : [];
+    $metadata = is_array($actor['metadata'] ?? NULL) ? $actor['metadata'] : [];
+    $character_data = is_array($actor['character_data'] ?? NULL) ? $actor['character_data'] : [];
+    $hidden = !empty($normalized['hidden'])
+      || !empty($normalized['invisible'])
+      || !empty($state['hidden'])
+      || !empty($state['invisible'])
+      || !empty($metadata['hidden'])
+      || !empty($metadata['invisible']);
+    $condition_sources = [
+      $actor['conditions'] ?? NULL,
+      $character_data['conditions'] ?? NULL,
+      $state['conditions'] ?? NULL,
+      $state['character_data']['conditions'] ?? NULL,
+    ];
+    foreach ($condition_sources as $conditions) {
+      if (!is_array($conditions)) {
+        continue;
+      }
+      foreach ($conditions as $condition) {
+        if (!is_array($condition)) {
+          continue;
+        }
+        $name = strtolower(trim((string) ($condition['condition_type'] ?? $condition['name'] ?? '')));
+        if (in_array($name, ['hidden', 'invisible'], TRUE)) {
+          $hidden = TRUE;
+          break 2;
+        }
+      }
+    }
+    if (!$hidden) {
+      return FALSE;
+    }
+    $detected = !empty($normalized['detected'])
+      || !empty($state['detected'])
+      || !empty($metadata['detected']);
+    return !$detected;
+  }
+
+  private function hexDistanceFeet(int $q1, int $r1, int $q2, int $r2): int {
+    $dq = $q2 - $q1;
+    $dr = $r2 - $r1;
+    return max(abs($dq), abs($dr), abs($dq + $dr)) * self::HEX_FEET;
+  }
+
+  private function decodeJsonArray(mixed $value): array {
+    if (is_array($value)) {
+      return $value;
+    }
+    if (!is_string($value) || trim($value) === '') {
+      return [];
+    }
+    $decoded = json_decode($value, TRUE);
+    return is_array($decoded) ? $decoded : [];
   }
 
 }

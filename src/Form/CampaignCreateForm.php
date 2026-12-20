@@ -23,7 +23,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class CampaignCreateForm extends FormBase {
 
   private const DEFAULT_STORYLINE_TEMPLATE_ID = 'introduction-to-game-mechanics';
-  private const NORTHPOLE_STORYLINE_TEMPLATE_ID = 'storyline-d832b442-90ba-4921-8206-27557536286b';
+  private const PICKUP_ROCKS_STORYLINE_TEMPLATE_ID = 'storyline';
 
   protected Connection $database;
   protected UuidInterface $uuid;
@@ -86,8 +86,8 @@ class CampaignCreateForm extends FormBase {
    */
   public function buildForm(array $form, FormStateInterface $form_state) {
     $form['#attributes']['class'][] = 'dc-character-form';
-    $northpole = $this->storylineManager->getTemplate(self::NORTHPOLE_STORYLINE_TEMPLATE_ID);
-    $has_northpole = $northpole !== NULL && !$this->storylineManager->isTemplateArchived($northpole);
+    $pickup_rocks = $this->storylineManager->getTemplate(self::PICKUP_ROCKS_STORYLINE_TEMPLATE_ID);
+    $has_pickup_rocks = $pickup_rocks !== NULL && !$this->storylineManager->isTemplateArchived($pickup_rocks);
     $selected_theme = (string) ($form_state->getValue('theme') ?: 'classic_dungeon');
     $suggested_name = (string) ($form_state->getValue('name') ?: $this->campaignNameGenerator->generate($selected_theme));
     $form['name'] = [
@@ -102,8 +102,8 @@ class CampaignCreateForm extends FormBase {
     $options = [
       'classic_dungeon' => $this->t('Introduction to Game Mechanics (The Gilded Tavern)'),
     ];
-    if ($has_northpole) {
-      $options['northpole'] = $this->t('NorthPole');
+    if ($has_pickup_rocks) {
+      $options['pickup_rocks'] = $this->t('Pickup Rocks');
     }
     $form['theme'] = [
       '#type' => 'select',
@@ -139,7 +139,7 @@ class CampaignCreateForm extends FormBase {
    */
   public function validateForm(array &$form, FormStateInterface $form_state) {
     $theme = (string) $form_state->getValue('theme');
-    if (!in_array($theme, ['northpole', 'classic_dungeon'], TRUE)) {
+    if (!in_array($theme, ['pickup_rocks', 'classic_dungeon'], TRUE)) {
       $form_state->setErrorByName('theme', $this->t('Select a valid start location.'));
     }
     if ($form_state->getErrors() === []) {
@@ -205,9 +205,10 @@ class CampaignCreateForm extends FormBase {
   }
 
   private function storylineTemplateIdForTheme(string $theme): string {
-    return $theme === 'northpole'
-      ? self::NORTHPOLE_STORYLINE_TEMPLATE_ID
-      : self::DEFAULT_STORYLINE_TEMPLATE_ID;
+    return match ($theme) {
+      'pickup_rocks' => self::PICKUP_ROCKS_STORYLINE_TEMPLATE_ID,
+      default => self::DEFAULT_STORYLINE_TEMPLATE_ID,
+    };
   }
 
   private function campaignSourceForTheme(string $theme): array {
@@ -233,7 +234,7 @@ class CampaignCreateForm extends FormBase {
    */
   private function resolveStarterLaunchLocationLabel(string $theme): string {
     return match (strtolower(trim($theme))) {
-      'northpole' => (string) $this->t('NorthPole'),
+      'pickup_rocks' => (string) $this->t('Pickup Rocks'),
       default => (string) $this->t('The Gilded Tavern'),
     };
   }

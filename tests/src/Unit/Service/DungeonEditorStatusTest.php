@@ -1650,6 +1650,37 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(3, $status['stages'][1]['complete_checks']);
   }
 
+  public function testDistrictFlowPassesWhenStorylineNamesNoRooms(): void {
+    $stories = $this->storylineService([$this->storylineBrief([], '')]);
+    $object = [
+      'definition_ref' => [
+        'family' => 'actor',
+        'definition_id' => 'skeleton',
+        'version' => '1.0.0',
+      ],
+    ];
+    $service = $this->service([self::VERSION => $this->room([$object])], [], NULL, $stories);
+    $draft = $this->draft(
+      ['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead', 'kind' => 'district'],
+      [$this->placement(1, self::VERSION, 0, TRUE)],
+    );
+
+    $status = $service->summarizeDraftState($draft, $this->cleanValidation());
+
+    $this->assertSame('pass', $status['flow']['state']);
+    $this->assertSame(0, $status['flow']['counts']['required_rooms']);
+    $row = $this->validationCheck($status, 'flow:district:status-fixture');
+    $this->assertSame('pass', $row['state']);
+    $this->assertTrue($row['applicable']);
+    $this->assertFalse($row['blocks_publish']);
+    $this->assertNull($row['finding_code']);
+    $this->assertSame('No storyline rooms are required for this district.', $row['detail']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['canonical_valid']);
+    $this->assertSame(3, $status['stages'][1]['total_checks']);
+    $this->assertSame(3, $status['stages'][1]['complete_checks']);
+  }
+
   public function testDistrictFlowFailsWhenRequiredStoryRoomIsMissing(): void {
     $stories = $this->storylineService([$this->storylineBrief(['crypt', 'tower'], 'crypt')]);
     $service = $this->service([self::VERSION => $this->room([])], [], NULL, $stories);
@@ -2167,7 +2198,7 @@ class DungeonEditorStatusTest extends TestCase {
       'Published',
     ], $labels);
     $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
-    $this->assertSame(3, $stored['rules_version']);
+    $this->assertSame(4, $stored['rules_version']);
     $this->assertCount(6, $stored['status']['stages']);
   }
 
@@ -2192,7 +2223,7 @@ class DungeonEditorStatusTest extends TestCase {
     $draft['published_version_id'] = self::uuid(77);
     $hash = str_repeat('c', 64);
     $stale = [
-      'rules_version' => 3,
+      'rules_version' => 4,
       'revision' => 4,
       'profile' => 'editing',
       'payload_hash' => $hash,
@@ -2239,6 +2270,32 @@ class DungeonEditorStatusTest extends TestCase {
     $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame('published', $stored['draft_status']);
     $this->assertSame(self::uuid(77), $stored['published_version_id']);
+  }
+
+  public function testDistrictSurfaceIdentityIgnoresStorylineItemOverlay(): void {
+    $service = $this->service([]);
+    $draft = $this->draft(['kind' => 'district'], []);
+    $method = new \ReflectionMethod($service, 'districtSurfaceId');
+    $method->setAccessible(TRUE);
+    $baseline = $method->invoke($service, $draft['dungeon']);
+
+    $overlay = $draft['dungeon'];
+    $overlay['metadata']['storyline_item_locations'] = ['892a107289bffff' => ['rock']];
+    $overlay['metadata']['storyline_item_draft_id'] = self::uuid(101);
+    $overlay['metadata']['compiled_surface'] = [
+      'surface_id' => 'stale-surface-id',
+      'hexes' => [['h3_index_res14' => '892a107289bffff', 'storyline_item_ids' => ['rock']]],
+    ];
+    $this->assertSame($baseline, $method->invoke($service, $overlay));
+
+    $overlay['metadata']['storyline_item_locations']['892a107289bffff'][] = 'rock-1';
+    $this->assertSame($baseline, $method->invoke($service, $overlay));
+
+    $geometry = $draft['dungeon'];
+    $geometry['metadata']['district_hex_overrides'] = [
+      self::uuid(1) => ['892a107289bffff' => ['terrain_type' => 'water']],
+    ];
+    $this->assertNotSame($baseline, $method->invoke($service, $geometry));
   }
 
   public function testDungeonCompletionTracksIncorporatedRoomStage(): void {

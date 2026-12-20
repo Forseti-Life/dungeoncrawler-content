@@ -20,6 +20,32 @@ use Drupal\Tests\UnitTestCase;
  */
 final class PublishedDistrictCopyServiceTest extends UnitTestCase {
 
+  public function testNormalizeDistrictRuntimeBackfillsIdentityAndGroupLocations(): void {
+    $service = new PublishedDistrictCopyService(
+      $this->createMock(Connection::class),
+      $this->createMock(CanonicalRoomProjectionService::class),
+      $this->createMock(QueueFactory::class),
+      $this->createMock(InventoryManagementService::class),
+      $this->createMock(ConnectorDefinitionService::class),
+    );
+    $runtime = $service->normalizeDistrictRuntime([
+      'surface_id' => 'surface-1',
+      'district_id' => 'district-runtime-1',
+      'metadata' => ['district_surface' => ['groups' => [
+        ['group_id' => 'placement-a'],
+        ['group_id' => 'placement-b', 'location_id' => 'existing-room'],
+      ]]],
+    ], [
+      'placement-a' => 'authored-room-a',
+      'placement-b' => 'authored-room-b',
+    ], 'new-dungeon-source-1');
+
+    self::assertSame('district-runtime-1', $runtime['room_id']);
+    self::assertSame('new-dungeon-source-1', $runtime['source_room_id']);
+    self::assertSame('authored-room-a', $runtime['metadata']['district_surface']['groups'][0]['location_id']);
+    self::assertSame('existing-room', $runtime['metadata']['district_surface']['groups'][1]['location_id']);
+  }
+
   public function testExistingDistrictCopyRetainsItsPublishedSource(): void {
     $database = $this->createMock(Connection::class);
     $transaction = new class {
@@ -225,6 +251,116 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
     $this->assertSame('eldric', $package['map_data']['district']['hexes'][0]['objects'][0]['instance_id']);
     $published_package = $service->buildPackage($published);
     $this->assertSame($surface['hexes'], $published_package['room_row']['layout_data']['hexes']);
+  }
+
+  public function testDistrictPackageUsesConfiguredStartLocationAndDefaultsToEntry(): void {
+    $service = new PublishedDistrictCopyService(
+      $this->createMock(Connection::class),
+      $this->createMock(CanonicalRoomProjectionService::class),
+      $this->createMock(QueueFactory::class),
+      $this->createMock(InventoryManagementService::class),
+      $this->createMock(ConnectorDefinitionService::class),
+    );
+    $entry = H3SpatialHelper::latLngToH3Index(40.0, -75.0, 14);
+    $cells = H3SpatialHelper::districtTacticalCells($entry);
+    $alternative = $cells[0] === $entry ? $cells[1] : $cells[0];
+    $district = H3SpatialHelper::h3CellParent($entry, 10);
+    $surface = [
+      'schema_version' => 'district-surface-v1',
+      'surface_id' => 'district-surface',
+      'district_id' => 'district-a',
+      'entrance_group_id' => 'ground',
+      'hexes' => [
+        ['q' => 0, 'r' => 0, 'h3_index_res14' => $entry, 'objects' => []],
+        ['q' => 1, 'r' => 0, 'h3_index_res14' => $alternative, 'objects' => []],
+      ],
+      'groups' => [[
+        'group_id' => 'ground',
+        'entry_hex' => ['q' => 0, 'r' => 0],
+      ]],
+      'metadata' => ['tags' => ['district']],
+    ];
+    $published = [
+      'source' => ['dungeon_id' => 'district-a', 'version_id' => 'version-a'],
+      'version_row' => ['version' => '1.0.0'],
+      'aggregate' => [
+        'kind' => 'district',
+        'dungeon_id' => 'district-a',
+        'name' => 'District A',
+        'description' => '',
+        'schema_version' => '1.0.0',
+        'depth' => 0,
+        'metadata' => [
+          'world_id' => 'World A',
+          'level_id' => -1,
+          'compiled_surface' => $surface,
+        ],
+        'room_placements' => [[
+          'placement_id' => 'surface',
+          'room_id' => 'district-a',
+          'is_level_entrance' => TRUE,
+        ]],
+      ],
+    ];
+
+    $default_package = $service->buildPackage($published);
+    $this->assertSame([
+      'world_id' => 'World A',
+      'level_id' => -1,
+      'district_id' => $district,
+      'tactical_hex_id' => $entry,
+    ], $default_package['start_location']);
+
+    $configured = $published;
+    $configured['aggregate']['metadata']['district_start_location'] = [
+      'world_id' => 'World A',
+      'level_id' => -1,
+      'district_id' => $district,
+      'tactical_hex_id' => $alternative,
+    ];
+    $configured_package = $service->buildPackage($configured);
+    $this->assertSame($configured['aggregate']['metadata']['district_start_location'], $configured_package['start_location']);
+    $this->assertSame($configured_package['start_location'], $configured_package['map_data']['district']['metadata']['district_start_location']);
+  }
+
+  public function testDistrictStartLocationRejectsHexOutsideSurface(): void {
+    $database = $this->createMock(Connection::class);
+    $database->expects(self::never())->method('insert');
+    $service = new PublishedDistrictCopyService(
+      $database,
+      $this->createMock(CanonicalRoomProjectionService::class),
+      $this->createMock(QueueFactory::class),
+      $this->createMock(InventoryManagementService::class),
+      $this->createMock(ConnectorDefinitionService::class),
+    );
+    $entry = H3SpatialHelper::latLngToH3Index(40.0, -75.0, 14);
+    $cells = H3SpatialHelper::districtTacticalCells($entry);
+    $outside = $cells[0] === $entry ? $cells[1] : $cells[0];
+    $district = H3SpatialHelper::h3CellParent($entry, 10);
+    $surface = [
+      'entrance_group_id' => 'ground',
+      'hexes' => [
+        ['q' => 0, 'r' => 0, 'h3_index_res14' => $entry],
+      ],
+      'groups' => [[
+        'group_id' => 'ground',
+        'entry_hex' => ['q' => 0, 'r' => 0],
+      ]],
+    ];
+    $package = [
+      'entry_h3_index_res14' => $entry,
+      'start_location' => [
+        'world_id' => 'World A',
+        'level_id' => 0,
+        'district_id' => $district,
+        'tactical_hex_id' => $outside,
+      ],
+    ];
+    $method = new \ReflectionMethod($service, 'copySurfaceH3Rows');
+    $method->setAccessible(TRUE);
+    $this->expectException(\RuntimeException::class);
+    $this->expectExceptionMessage('published_district_copy_start_location_invalid');
+    $method->invoke($service, 'runtime', 'room', $package, $surface, FALSE, 100);
   }
 
   public function testCopyIdentityIsScopedWithoutChangingNativeH3(): void {

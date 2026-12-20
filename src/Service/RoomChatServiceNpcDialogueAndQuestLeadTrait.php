@@ -2489,20 +2489,54 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
       return [];
     }
 
+    $room_node = NULL;
+    foreach ((array) ($dungeon_data['rooms'] ?? []) as $candidate) {
+      if (!is_array($candidate)) {
+        continue;
+      }
+      $candidate_id = (string) ($candidate['room_id'] ?? $candidate['id'] ?? '');
+      if ($candidate_id === $room_id) {
+        $room_node = $candidate;
+        break;
+      }
+    }
     $room_h3 = [];
-    $room_node = is_array($dungeon_data['rooms'][$room_id] ?? NULL)
-      ? $dungeon_data['rooms'][$room_id]
-      : NULL;
     foreach ((array) ($room_node['hexes'] ?? []) as $hex) {
       $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
       if ($h3 !== '') {
         $room_h3[$h3] = TRUE;
       }
     }
-    $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['name', 'role', 'instance_id', 'position_h3'])
+    $dungeon_ids = array_values(array_unique(array_filter([
+      (string) ($room_node['dungeon_id'] ?? ''),
+      $room_id,
+    ], static fn(string $value): bool => $value !== '')));
+    $map = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['world_id', 'level_id'])
       ->condition('campaign_id', $campaign_id)
-      ->condition('type', 'npc');
+      ->condition('dungeon_id', $dungeon_ids, 'IN')
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($map) || !isset($map['level_id'])) {
+      return [];
+    }
+    $world_id = trim((string) ($map['world_id'] ?? ''));
+    $level_id = (int) $map['level_id'];
+    $query = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', [
+        'name',
+        'role',
+        'instance_id',
+        'position_h3',
+        'position_world_id',
+        'position_level_id',
+      ])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('type', 'npc')
+      ->condition('position_world_id', $world_id)
+      ->condition('position_level_id', $level_id)
+      ->condition('position_h3', '', '<>');
     if ($room_h3 !== []) {
       $query->condition('position_h3', array_keys($room_h3), 'IN');
     }

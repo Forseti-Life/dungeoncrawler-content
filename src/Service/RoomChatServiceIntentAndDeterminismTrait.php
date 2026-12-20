@@ -1554,7 +1554,8 @@ trait RoomChatServiceIntentAndDeterminismTrait {
       is_array($dungeon_data['rooms'][$room_index]['chat'] ?? NULL)
         ? $dungeon_data['rooms'][$room_index]['chat']
         : [],
-      $entity_ref
+      $entity_ref,
+      $campaign_id
     );
     $recent = array_slice($chat, -4);
     $history_lines = [];

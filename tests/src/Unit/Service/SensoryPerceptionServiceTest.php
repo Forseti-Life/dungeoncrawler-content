@@ -695,4 +695,172 @@ class SensoryPerceptionServiceTest extends UnitTestCase {
     $this->assertFalse($results[0]['state_changed']);
   }
 
+
+  public function testActorPerceptionAreaBlocksSightBehindWallButStillHears(): void {
+    $service = new SensoryPerceptionService();
+    $hexes = [];
+    for ($q = 0; $q <= 4; $q++) {
+      $hexes[] = [
+        'q' => $q,
+        'r' => 0,
+        'terrain_type' => $q === 2 ? 'wall' : 'forest',
+      ];
+    }
+    $room = [
+      'room_id' => 'district-1',
+      'hexes' => $hexes,
+      'obstacles' => [],
+    ];
+    $district = [
+      'room_id' => 'district-1',
+      'name' => 'Rocks',
+      'description' => 'A quiet forest.',
+      'environment_tags' => ['forest'],
+      'layout' => ['hexes' => $hexes],
+    ];
+    $actor = [
+      'campaign_character_id' => 10,
+      'position_world_id' => 'Forseti',
+      'position_level_id' => 0,
+      'position_h3' => 'h3-origin',
+      'position' => ['q' => 0, 'r' => 0, 'h3_index' => 'h3-origin'],
+      'state' => ['metadata' => []],
+    ];
+    $identity = [
+      'campaign_character_id' => 10,
+      'actor_ref' => 'pc-1',
+      'actor_instance_id' => 'pc-1',
+      'actor_type' => 'pc',
+      'role' => 'player',
+      'name' => 'Burasco',
+      'perception_area_id' => 'apa:10:pc-1',
+    ];
+    $origin = [
+      'world_id' => 'Forseti',
+      'level_id' => 0,
+      'h3' => 'h3-origin',
+      'q' => 0,
+      'r' => 0,
+      'district_id' => 'district-1',
+      'room_id' => 'district-1',
+    ];
+    $other_actor = [
+      'campaign_character_id' => 11,
+      'state' => ['metadata' => []],
+    ];
+    $other_identity = [
+      'campaign_character_id' => 11,
+      'actor_ref' => 'npc-goblin',
+      'actor_instance_id' => 'npc-goblin',
+      'actor_type' => 'npc',
+      'role' => 'npc',
+      'name' => 'Goblin',
+      'perception_area_id' => 'apa:10:npc-goblin',
+    ];
+    $other_origin = $origin + ['q' => 3, 'r' => 0, 'h3' => 'h3-goblin'];
+    $other_origin['q'] = 3;
+    $other_origin['h3'] = 'h3-goblin';
+
+    $area = $service->computeActorPerceptionArea(
+      10,
+      $actor,
+      $identity,
+      $origin,
+      $room,
+      $district,
+      [['actor' => $other_actor, 'identity' => $other_identity, 'origin' => $other_origin]]
+    );
+
+    $this->assertSame('apa:10:pc-1', $area['area_id']);
+    $this->assertNotContains('3:0', $area['sight_hex_keys']);
+    $this->assertContains('2:0', $area['sight_hex_keys']);
+    $this->assertContains('3:0', $area['hearing_hex_keys']);
+    $this->assertCount(1, $area['sensed_actors']);
+    $this->assertFalse($area['sensed_actors'][0]['visible']);
+    $this->assertTrue($area['sensed_actors'][0]['audible']);
+    $this->assertContains('hearing', $area['sensed_actors'][0]['perceived_via']);
+    $this->assertStringContainsString('You can hear Goblin.', $area['perception_narrative']);
+    $this->assertStringNotContainsString('You can see Goblin', $area['perception_narrative']);
+  }
+
+  public function testPerceptionDeliveryGateHonorsSightHearingAndScopes(): void {
+    $service = new SensoryPerceptionService();
+    $emitter_identity = ['actor_ref' => 'pc-1', 'actor_type' => 'pc', 'role' => 'player'];
+    $origin = ['world_id' => 'Forseti', 'level_id' => 0, 'q' => 0, 'r' => 0, 'district_id' => 'd1'];
+    $recipient = ['actor_ref' => 'pc-2', 'actor_type' => 'pc', 'role' => 'player'];
+    $behind_wall = [
+      'positioned' => TRUE,
+      'world_id' => 'Forseti',
+      'level_id' => 0,
+      'district_id' => 'd1',
+      'origin_q' => 2,
+      'origin_r' => 0,
+      'sight_hex_keys' => ['2:0', '3:0'],
+      'hearing_hex_keys' => ['2:0', '1:0', '0:0', '3:0'],
+    ];
+
+    $seen = $service->perceptionDeliveryGate(
+      $recipient,
+      array_merge($behind_wall, ['origin_q' => 1, 'sight_hex_keys' => ['1:0', '0:0'], 'hearing_hex_keys' => ['1:0', '0:0']]),
+      $emitter_identity,
+      $origin,
+      ['scope' => 'physical', 'type' => 'chat', 'radius' => 30, 'targets' => []]
+    );
+    $heard = $service->perceptionDeliveryGate(
+      $recipient,
+      $behind_wall,
+      $emitter_identity,
+      $origin,
+      ['scope' => 'physical', 'type' => 'chat', 'radius' => 30, 'targets' => []]
+    );
+    $narrative_blocked = $service->perceptionDeliveryGate(
+      $recipient,
+      $behind_wall,
+      $emitter_identity,
+      $origin,
+      ['scope' => 'physical', 'type' => 'narrative', 'radius' => 30, 'targets' => []]
+    );
+    $direct_other = $service->perceptionDeliveryGate(
+      $recipient,
+      $behind_wall,
+      $emitter_identity,
+      $origin,
+      ['scope' => 'direct', 'type' => 'chat', 'radius' => 30, 'targets' => ['pc-3']]
+    );
+    $direct_target = $service->perceptionDeliveryGate(
+      $recipient,
+      $behind_wall,
+      $emitter_identity,
+      $origin,
+      ['scope' => 'direct', 'type' => 'chat', 'radius' => 30, 'targets' => ['pc-2']]
+    );
+    $party = $service->perceptionDeliveryGate(
+      $recipient,
+      NULL,
+      $emitter_identity,
+      $origin,
+      ['scope' => 'party', 'type' => 'narrative', 'radius' => 0, 'targets' => []]
+    );
+    $gm = $service->perceptionDeliveryGate(
+      ['actor_ref' => 'gm:5', 'actor_type' => 'gm', 'role' => 'gm'],
+      NULL,
+      $emitter_identity,
+      $origin,
+      ['scope' => 'physical', 'type' => 'narrative', 'radius' => 0, 'targets' => []]
+    );
+
+    $this->assertTrue($seen['deliver']);
+    $this->assertSame('sight', $seen['via']);
+    $this->assertTrue($heard['deliver']);
+    $this->assertSame('hearing', $heard['via']);
+    $this->assertFalse($narrative_blocked['deliver']);
+    $this->assertFalse($direct_other['deliver']);
+    $this->assertTrue($direct_target['deliver']);
+    $this->assertSame('direct', $direct_target['via']);
+    $this->assertTrue($party['deliver']);
+    $this->assertSame('scope', $party['via']);
+    $this->assertTrue($gm['deliver']);
+    $this->assertSame('broadcast', $gm['via']);
+  }
+
 }

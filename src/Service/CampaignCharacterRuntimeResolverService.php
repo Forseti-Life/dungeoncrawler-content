@@ -947,6 +947,32 @@ class CampaignCharacterRuntimeResolverService {
     if (($campaign['profile']['content_profile_id'] ?? NULL) === 'forest-cave-generated-v1') {
       return $this->generatedCampaignArrival($campaign_id, $campaign, $existing_row);
     }
+    $resolver = new NativeRoomPositionResolver($this->database);
+    if (is_array($existing_row)) {
+      $resolved = $this->resolveStartTupleLocation(
+        $campaign_id,
+        $resolver,
+        (string) ($existing_row['position_world_id'] ?? ''),
+        $existing_row['position_level_id'] ?? NULL,
+        (string) ($existing_row['position_h3'] ?? ''),
+      );
+      if ($resolved !== NULL) {
+        return $resolved;
+      }
+    }
+    $start_location = is_array($campaign['profile']['launch_policy']['start_location'] ?? NULL)
+      ? $campaign['profile']['launch_policy']['start_location']
+      : [];
+    $resolved = $this->resolveStartTupleLocation(
+      $campaign_id,
+      $resolver,
+      (string) ($start_location['world_id'] ?? ''),
+      $start_location['level_id'] ?? NULL,
+      (string) ($start_location['tactical_hex_id'] ?? ''),
+    );
+    if ($resolved !== NULL) {
+      return $resolved;
+    }
     $position_h3 = '';
     if ($position_h3 === '') {
       $maps = $this->database->select('dc_campaign_maps', 'm')
@@ -972,7 +998,7 @@ class CampaignCharacterRuntimeResolverService {
     if ($position_h3 === '') {
       throw new \RuntimeException(sprintf('Unable to resolve canonical H3 placement for campaign %d.', $campaign_id));
     }
-    $native = (new NativeRoomPositionResolver($this->database))->findTuple(
+    $native = $resolver->findTuple(
       $campaign_id,
       'Forseti',
       0,
@@ -995,6 +1021,78 @@ class CampaignCharacterRuntimeResolverService {
       'position_world_id' => (string) $map['world_id'],
       'position_level_id' => (int) $map['level_id'],
     ];
+  }
+
+  /**
+   * Resolve a world/level/tactical-hex tuple through the native position resolver.
+   *
+   * @return array{position_h3:string,position_world_id:string,position_level_id:int}|null
+   *   Normalized location fields, or NULL when the tuple is not resolvable.
+   */
+  private function resolveStartTupleLocation(int $campaign_id, NativeRoomPositionResolver $resolver, string $world_id, mixed $level_id, string $h3): ?array {
+    $world_id = trim($world_id);
+    $h3 = strtolower(trim($h3));
+    if ($world_id === '' || (!is_int($level_id) && !(is_string($level_id) && preg_match('/^-?\d+$/D', $level_id)))) {
+      return NULL;
+    }
+    if (!preg_match('/^[0-9a-f]{15}$/D', $h3)) {
+      return NULL;
+    }
+    $level = (int) $level_id;
+    $tuple = $resolver->findTuple($campaign_id, $world_id, $level, $h3);
+    if (!is_array($tuple)) {
+      return NULL;
+    }
+    if (!$this->tupleIsValidWalkableLocation($campaign_id, $world_id, $level, $h3, (string) ($tuple['room_id'] ?? ''))) {
+      return NULL;
+    }
+    return [
+      'position_h3' => $h3,
+      'position_world_id' => $world_id,
+      'position_level_id' => $level,
+    ];
+  }
+
+  /**
+   * Validate a resolved start tuple against district layer metadata and terrain.
+   */
+  private function tupleIsValidWalkableLocation(int $campaign_id, string $world_id, int $level, string $h3, string $room_id): bool {
+    if ($campaign_id <= 0 || $room_id === '') {
+      return FALSE;
+    }
+    $row = $this->database->select('dc_campaign_districts', 'd')
+      ->fields('d', ['layout_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      return FALSE;
+    }
+    $layout = json_decode((string) ($row['layout_data'] ?? '{}'), TRUE);
+    if (!is_array($layout)) {
+      return FALSE;
+    }
+    if (array_key_exists('world_id', $layout) && trim((string) $layout['world_id']) !== $world_id) {
+      return FALSE;
+    }
+    if (array_key_exists('level_id', $layout) && (int) $layout['level_id'] !== $level) {
+      return FALSE;
+    }
+    $impassable = ['void', 'wall', 'solid_rock', 'chasm', 'pit', 'noplatform', 'open_air'];
+    foreach ((is_array($layout['hexes'] ?? NULL) ? $layout['hexes'] : []) as $hex) {
+      if (!is_array($hex)) {
+        continue;
+      }
+      $hex_h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
+      if ($hex_h3 !== $h3) {
+        continue;
+      }
+      $terrain = strtolower(trim((string) ($hex['terrain_type'] ?? '')));
+      return $terrain === '' || !in_array($terrain, $impassable, TRUE);
+    }
+    return FALSE;
   }
 
   /**

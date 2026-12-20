@@ -116,6 +116,11 @@
           <p class="room-editor__hint dungeon-editor__howto">
             {{ 'Left-drag rooms to move. Left-drag ground to edit hexes. Right-drag to pan. Right-click a hex to edit it.'|t }}
           </p>
+          {% if placement_item_id and placement_mode == 'storyline_location_h3' %}
+          <p class="room-editor__hint dungeon-editor__placement-target" role="status">
+            {{ 'Place item @item_id through the District Editor, then use the resulting R14 H3 identifier in the Storyline Item Editor.'|t({'@item_id': placement_item_id}) }}
+          </p>
+          {% endif %}
 
           <div class="room-editor__status" data-dungeon-editor-status role="status" aria-live="polite">
             {{ 'Loading canonical District Editor...'|t }}

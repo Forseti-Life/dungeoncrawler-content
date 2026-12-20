@@ -1082,8 +1082,15 @@ trait EncounterNavigationTransitionCoordinatorTrait {
       }
 
       // Create encounter in the combat_encounters table.
+      $encounter_map_id = trim((string) (
+        $dungeon_data['dungeon_id']
+        ?? $dungeon_data['hex_map']['map_id']
+        ?? $dungeon_data['map_id']
+        ?? ''
+      ));
       $encounter_id = $this->combatEngine->createEncounter($campaign_id, $room_id, $participants, [
         'room_id' => $room_id,
+        'map_id' => $encounter_map_id,
       ]);
       if (!$encounter_id) {
         throw new \RuntimeException('Combat engine did not return an encounter id.');

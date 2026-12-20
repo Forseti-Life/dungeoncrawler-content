@@ -13,6 +13,7 @@ use Drupal\dungeoncrawler_content\Service\DungeonAggregateException;
 use Drupal\dungeoncrawler_content\Service\DungeonCommandPayloadException;
 use Drupal\dungeoncrawler_content\Service\DungeonCommandRejectedException;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\Container;
 
@@ -733,6 +734,82 @@ class DungeonEditorShellContractTest extends TestCase {
       $this->assertContains($type, DungeonEditorService::SUPPORTED_COMMANDS, 'Shell issues an unsupported command: ' . $type);
     }
     $this->assertSame([], array_diff($enum, DungeonEditorService::SUPPORTED_COMMANDS), 'Every command in the frozen enum is now executable.');
+  }
+
+  public function testStorylineStartLocationCommandStoresDistrictTuple(): void {
+    $version = self::uuid(1);
+    $service = $this->service([$version => $this->room('plaza', [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]])]);
+    $dungeon = $this->aggregate([$this->placement(1, 'plaza', $version, ['q' => 0, 'r' => 0], 0, TRUE)]);
+    $dungeon['kind'] = 'district';
+    $origin = ['latitude' => 39.95520271050027, 'longitude' => -75.16547528147959];
+    $dungeon['metadata']['h3_origin'] = $origin;
+
+    $after = $this->transition($service, $dungeon, 'set_storyline_start_location', [
+      'placement_id' => self::uuid(1),
+      'q' => 1,
+      'r' => 0,
+    ]);
+    $expected_h3 = H3SpatialHelper::projectDungeonLevelCell('contract-fixture', 1, 0, 'district', $origin)['h3_index'];
+    $district_id = H3SpatialHelper::h3CellParent(
+      H3SpatialHelper::latLngToH3Index($origin['latitude'], $origin['longitude'], H3SpatialHelper::TACTICAL_RESOLUTION),
+      H3SpatialHelper::DISTRICT_RESOLUTION,
+    );
+    $this->assertSame([
+      'world_id' => 'Forseti',
+      'level_id' => 0,
+      'district_id' => $district_id,
+      'tactical_hex_id' => $expected_h3,
+    ], $after['metadata']['district_start_location']);
+
+    $draft = $this->draft($after) + ['dungeon_id' => 'contract-fixture', 'status' => 'active'];
+    $model = (new \ReflectionMethod($service, 'describeDraft'))->invoke($service, $draft, []);
+    $this->assertSame([
+      'world_id' => 'Forseti',
+      'level_id' => 0,
+      'district_id' => $district_id,
+      'tactical_hex_id' => $expected_h3,
+      'q' => 1,
+      'r' => 0,
+    ], $model['start_location']);
+  }
+
+  public function testStorylineStartLocationCommandRejectsInvalidTargets(): void {
+    $version = self::uuid(1);
+    $service = $this->service([$version => $this->room('plaza', [['q' => 0, 'r' => 0]])]);
+    $base = $this->aggregate([$this->placement(1, 'plaza', $version, ['q' => 0, 'r' => 0], 0, TRUE)]);
+
+    try {
+      $this->transition($service, $base, 'set_storyline_start_location', [
+        'placement_id' => self::uuid(1), 'q' => 0, 'r' => 0,
+      ]);
+      $this->fail('Non-district drafts must reject a campaign start location.');
+    }
+    catch (DungeonCommandPayloadException $exception) {
+      $this->assertSame('dungeon_command_payload_invalid', $exception->getMessage());
+    }
+
+    $district = $base;
+    $district['kind'] = 'district';
+    try {
+      $this->transition($service, $district, 'set_storyline_start_location', [
+        'placement_id' => self::uuid(1), 'q' => 0, 'r' => 0,
+      ]);
+      $this->fail('District drafts require metadata.h3_origin.');
+    }
+    catch (DungeonCommandPayloadException $exception) {
+      $this->assertSame('district_h3_origin_missing', $exception->getMessage());
+    }
+
+    $district['metadata']['h3_origin'] = ['latitude' => 39.95520271050027, 'longitude' => -75.16547528147959];
+    try {
+      $this->transition($service, $district, 'set_storyline_start_location', [
+        'placement_id' => self::uuid(1), 'q' => 5, 'r' => 5,
+      ]);
+      $this->fail('Unknown local hexes must be rejected.');
+    }
+    catch (DungeonCommandPayloadException $exception) {
+      $this->assertSame('district_hex_not_found', $exception->getMessage());
+    }
   }
 
   /**

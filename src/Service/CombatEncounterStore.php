@@ -31,6 +31,11 @@ class CombatEncounterStore {
     if ($participants === []) {
       throw new \InvalidArgumentException('Cannot create encounter without participants.');
     }
+    $map_id = trim((string) $map_id);
+    if ($map_id === '' && $campaign_id !== NULL && $room_id !== NULL && trim($room_id) !== '') {
+      $map_id = $this->resolveAuthoritativeMapId($campaign_id, trim($room_id));
+    }
+    $map_id = $map_id !== '' ? $map_id : NULL;
 
     $txn = $this->database->startTransaction();
     $now = time();
@@ -84,6 +89,41 @@ class CombatEncounterStore {
       $txn->rollBack();
       throw $e;
     }
+  }
+
+  /**
+   * Derive the authoritative campaign map identity that owns a room.
+   */
+  protected function resolveAuthoritativeMapId(int $campaign_id, string $room_id): ?string {
+    $direct = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['dungeon_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('dungeon_id', $room_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
+    if (is_string($direct) && trim($direct) !== '') {
+      return trim($direct);
+    }
+
+    $maps = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['dungeon_id', 'dungeon_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->execute();
+    foreach ($maps as $map) {
+      $payload = json_decode((string) ($map->dungeon_data ?? ''), TRUE);
+      if (!is_array($payload)) {
+        continue;
+      }
+      $room_ids = is_array($payload['room_ids'] ?? NULL) ? $payload['room_ids'] : [];
+      if (in_array($room_id, $room_ids, TRUE) || array_key_exists($room_id, $room_ids)) {
+        $map_id = trim((string) ($map->dungeon_id ?? ''));
+        if ($map_id !== '') {
+          return $map_id;
+        }
+      }
+    }
+    return NULL;
   }
 
   /**

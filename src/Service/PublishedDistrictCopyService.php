@@ -92,6 +92,8 @@ final class PublishedDistrictCopyService {
       'rotation_steps' => 0,
     ];
     $runtime = $surface;
+    $runtime['room_id'] = $surface_id;
+    $runtime['source_room_id'] = $source_dungeon_id;
     $runtime['district_id'] = $surface_id;
     $runtime['source_dungeon_id'] = $source_dungeon_id;
     $runtime['source_version_id'] = $source_version_id;
@@ -104,10 +106,35 @@ final class PublishedDistrictCopyService {
       : 0;
     $runtime['metadata'] = is_array($surface['metadata'] ?? NULL) ? $surface['metadata'] : [];
     $runtime['metadata']['campaign_source']['h3_normalization'] = H3SpatialHelper::NATIVE_H3_LEVEL_SPACE;
+    $entry_hex = $this->entryHex($surface);
+    $start_location = $this->startLocation($aggregate, $entry_hex);
+    $runtime['metadata']['district_start_location'] = $start_location;
+    $placement_room_ids = [];
+    foreach ((array) ($aggregate['room_placements'] ?? []) as $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $placement_id = trim((string) ($placement['placement_id'] ?? ''));
+      $placement_room_id = trim((string) ($placement['location_id'] ?? $placement['room_id'] ?? ''));
+      if ($placement_id !== '' && $placement_room_id !== '') {
+        $placement_room_ids[$placement_id] = $placement_room_id;
+      }
+    }
+    $groups = [];
+    foreach ((array) ($surface['groups'] ?? []) as $group) {
+      if (!is_array($group)) {
+        continue;
+      }
+      $group_id = trim((string) ($group['group_id'] ?? ''));
+      if (trim((string) ($group['location_id'] ?? '')) === '' && $group_id !== '') {
+        $group['location_id'] = $placement_room_ids[$group_id] ?? $group_id;
+      }
+      $groups[] = $group;
+    }
     $runtime['metadata']['district_surface'] = [
       'schema_version' => (string) ($surface['schema_version'] ?? ''),
       'entrance_group_id' => (string) ($surface['entrance_group_id'] ?? ''),
-      'groups' => array_values((array) ($surface['groups'] ?? [])),
+      'groups' => $groups,
     ];
     if ($campaign_generated) {
       $runtime['metadata']['campaign_source']['canonical_scope'] = 'campaign_generated';
@@ -119,7 +146,6 @@ final class PublishedDistrictCopyService {
       ],
     ];
 
-    $entry_hex = $this->entryHex($surface);
     $map_data = [
       'schema_version' => '1.0.0',
       'source_schema_version' => (string) ($aggregate['schema_version'] ?? ''),
@@ -168,6 +194,7 @@ final class PublishedDistrictCopyService {
       'theme' => $this->theme($aggregate),
       'world_id' => is_string($aggregate['metadata']['world_id'] ?? NULL) ? $aggregate['metadata']['world_id'] : NULL,
       'level_id' => is_int($aggregate['metadata']['level_id'] ?? NULL) ? $aggregate['metadata']['level_id'] : NULL,
+      'start_location' => $start_location,
       'map_context_id' => is_string($aggregate['metadata']['map_context_id'] ?? NULL) ? $aggregate['metadata']['map_context_id'] : NULL,
       'published' => [
         'source' => (array) ($published['source'] ?? []),
@@ -219,6 +246,103 @@ final class PublishedDistrictCopyService {
   }
 
   /**
+   * Normalizes district room identity and surface group locations on a package.
+   *
+   * @param array<string,mixed> $package
+   *   Stored trusted package payload.
+   *
+   * @return array<string,mixed>
+   *   Normalized package payload.
+   */
+  public function normalizePackageIdentity(array $package): array {
+    $placement_room_ids = $this->placementRoomIdsFromPackage($package);
+    $source_dungeon_id = trim((string) ($package['source_dungeon_id'] ?? ''));
+    if (is_array($package['room_row']['layout_data'] ?? NULL)) {
+      $package['room_row']['layout_data'] = $this->normalizeDistrictRuntime(
+        $package['room_row']['layout_data'],
+        $placement_room_ids,
+        $source_dungeon_id,
+      );
+    }
+    if (is_array($package['map_data']['district'] ?? NULL)) {
+      $package['map_data']['district'] = $this->normalizeDistrictRuntime(
+        $package['map_data']['district'],
+        $placement_room_ids,
+        $source_dungeon_id,
+      );
+    }
+    return $package;
+  }
+
+  /**
+   * Normalizes a runtime district payload's room identity and group locations.
+   *
+   * @param array<string,mixed> $runtime
+   *   Runtime district payload.
+   * @param array<string,string> $placement_room_ids
+   *   Placement ID to authored room ID map.
+   *
+   * @return array<string,mixed>
+   *   Normalized runtime district payload.
+   */
+  public function normalizeDistrictRuntime(array $runtime, array $placement_room_ids = [], string $default_source_room_id = ''): array {
+    $surface_id = trim((string) ($runtime['surface_id'] ?? ''));
+    $district_id = trim((string) ($runtime['district_id'] ?? ''));
+    $room_id = trim((string) ($runtime['room_id'] ?? ''));
+    if ($room_id === '') {
+      $room_id = $district_id !== '' ? $district_id : $surface_id;
+    }
+    if ($room_id !== '') {
+      $runtime['room_id'] = $room_id;
+    }
+    $source_room_id = trim((string) ($runtime['source_room_id'] ?? $runtime['source_dungeon_id'] ?? ''));
+    if ($source_room_id === '') {
+      $source_room_id = $default_source_room_id;
+    }
+    if ($source_room_id !== '') {
+      $runtime['source_room_id'] = $source_room_id;
+    }
+    if (is_array($runtime['metadata']['district_surface']['groups'] ?? NULL)) {
+      $groups = [];
+      foreach ($runtime['metadata']['district_surface']['groups'] as $group) {
+        if (is_array($group)) {
+          $group_id = trim((string) ($group['group_id'] ?? ''));
+          if (trim((string) ($group['location_id'] ?? '')) === '' && $group_id !== '') {
+            $group['location_id'] = $placement_room_ids[$group_id] ?? $group_id;
+          }
+        }
+        $groups[] = $group;
+      }
+      $runtime['metadata']['district_surface']['groups'] = $groups;
+    }
+    return $runtime;
+  }
+
+  /**
+   * Extracts placement ID to authored room ID mappings from a package.
+   *
+   * @param array<string,mixed> $package
+   *   Stored trusted package payload.
+   *
+   * @return array<string,string>
+   *   Placement ID to authored room ID map.
+   */
+  public function placementRoomIdsFromPackage(array $package): array {
+    $map = [];
+    foreach ((array) ($package['published']['aggregate']['room_placements'] ?? []) as $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $placement_id = trim((string) ($placement['placement_id'] ?? ''));
+      $room_id = trim((string) ($placement['location_id'] ?? $placement['room_id'] ?? ''));
+      if ($placement_id !== '' && $room_id !== '') {
+        $map[$placement_id] = $room_id;
+      }
+    }
+    return $map;
+  }
+
+  /**
    * Load a trusted package, or indicate that the source is not a district.
    *
    * @return array<string,mixed>|null
@@ -256,7 +380,7 @@ final class PublishedDistrictCopyService {
       $published['source'] = array_replace($published['source'], $source);
       $published['source']['version_id'] = $version_id;
       $package['published'] = $published;
-      return $package;
+      return $this->normalizePackageIdentity($package);
     }
 
     $version = $this->database->select('dungeoncrawler_content_dungeon_versions', 'v')
@@ -333,10 +457,11 @@ final class PublishedDistrictCopyService {
           $package['world_id'], $package['level_id'],
         ));
       }
+      $existing_version_id = trim((string) ($existing_payload['district']['source_version_id'] ?? ''));
       return [
         'runtime_dungeon_id' => $runtime_dungeon_id,
         'district_id' => $surface_id,
-        'source_version_id' => (string) $package['source_version_id'],
+        'source_version_id' => $existing_version_id !== '' ? $existing_version_id : (string) $package['source_version_id'],
         'copied' => FALSE,
       ];
     }
@@ -349,6 +474,8 @@ final class PublishedDistrictCopyService {
     $map_data['level_id'] = $runtime_dungeon_id;
     $map_data['hex_map']['map_id'] = $runtime_dungeon_id;
     $district['district_id'] = $surface_id;
+    $district['room_id'] = $surface_id;
+    $district['source_room_id'] = $source_dungeon_id;
     $district['campaign_id'] = $campaign_id;
     $district['world_id'] = $package['world_id'];
     $district['level_id'] = $package['level_id'];
@@ -431,6 +558,15 @@ final class PublishedDistrictCopyService {
   private function copySurfaceH3Rows(string $runtime_id, string $room_id, array $package, array $surface, bool $generated, int $timestamp): void {
     $entry = (string) $package['entry_h3_index_res14'];
     $district_h3 = H3SpatialHelper::h3CellParent($entry, 10);
+    $start = is_array($package['start_location'] ?? NULL) ? $package['start_location'] : NULL;
+    $start_h3 = $start !== NULL ? strtolower(trim((string) ($start['tactical_hex_id'] ?? ''))) : '';
+    if ($start !== NULL && ($start_h3 === ''
+      || !preg_match('/^[0-9a-f]{15}$/D', $start_h3)
+      || H3SpatialHelper::h3CellResolution($start_h3) !== 14
+      || H3SpatialHelper::h3CellParent($start_h3, 10) !== $district_h3
+      || strtolower(trim((string) ($start['district_id'] ?? ''))) !== $district_h3)) {
+      throw new \RuntimeException('published_district_copy_start_location_invalid');
+    }
     $expected = $generated ? array_fill_keys(H3SpatialHelper::districtTacticalCells($entry), TRUE) : NULL;
     $seen = [];
     $coordinates = [];
@@ -470,6 +606,9 @@ final class PublishedDistrictCopyService {
     }
     if ($entry_hex === NULL || ($expected !== NULL && count($seen) !== count($expected))) {
       throw new \RuntimeException('published_district_copy_h3_footprint_invalid');
+    }
+    if ($start !== NULL && !isset($seen[$start_h3])) {
+      throw new \RuntimeException('published_district_copy_start_location_invalid');
     }
     $this->database->insert('dungeoncrawler_content_h3_room_anchors')->fields([
       'dungeon_id' => $runtime_id,
@@ -522,11 +661,33 @@ final class PublishedDistrictCopyService {
     int $campaign_id,
     string $source_dungeon_id,
   ): int {
-    $items = $this->buildAdjacentCopyItems($campaign_id, $source_dungeon_id);
-    foreach ($items as $item) {
-      $this->processAdjacentDistrictCopy($item);
+    $visited = [];
+    $this->materializeDistrictAdjacency($campaign_id, trim($source_dungeon_id), $visited);
+    return count($visited);
+  }
+
+  /**
+   * Recursively materialize connected district copies without queueing.
+   *
+   * @param array<string,bool> $visited
+   *   Deterministic copy-item keys already materialized.
+   */
+  private function materializeDistrictAdjacency(
+    int $campaign_id,
+    string $source_dungeon_id,
+    array &$visited,
+  ): void {
+    foreach ($this->buildAdjacentCopyItems($campaign_id, $source_dungeon_id) as $key => $item) {
+      if (isset($visited[$key])) {
+        continue;
+      }
+      $visited[$key] = TRUE;
+      $this->processAdjacentDistrictCopy($item, FALSE);
+      $target_source = trim((string) ($item['target_source_dungeon_id'] ?? ''));
+      if ($target_source !== '') {
+        $this->materializeDistrictAdjacency($campaign_id, $target_source, $visited);
+      }
     }
-    return count($items);
   }
 
   /**
@@ -684,7 +845,7 @@ final class PublishedDistrictCopyService {
   /**
    * Process one queued adjacent district copy.
    */
-  public function processAdjacentDistrictCopy(array $item): void {
+  public function processAdjacentDistrictCopy(array $item, bool $queue_neighbors = TRUE): void {
     $campaign_id = (int) ($item['campaign_id'] ?? 0);
     $copied_source = trim((string) ($item['copied_source_dungeon_id'] ?? ''));
     $target_source = trim((string) ($item['target_source_dungeon_id'] ?? ''));
@@ -818,7 +979,9 @@ final class PublishedDistrictCopyService {
         ])
         ->execute();
     }
-    $this->queueAdjacentDistrictCopies($campaign_id, $target_source);
+    if ($queue_neighbors) {
+      $this->queueAdjacentDistrictCopies($campaign_id, $target_source);
+    }
   }
 
   /**
@@ -880,6 +1043,52 @@ final class PublishedDistrictCopyService {
       break;
     }
     throw new \RuntimeException('published_district_copy_entry_hex_invalid');
+  }
+
+  /**
+   * Resolve the district start location tuple, defaulting to the entry hex.
+   *
+   * @return array{world_id:string,level_id:int,district_id:string,tactical_hex_id:string}
+   *   World, level, R10 district H3, and R14 tactical hex tuple.
+   */
+  private function startLocation(array $aggregate, array $entry_hex): array {
+    $entry_h3 = strtolower(trim((string) $entry_hex['h3_index_res14']));
+    $district_id = H3SpatialHelper::h3CellParent($entry_h3, 10);
+    $world_id = is_string($aggregate['metadata']['world_id'] ?? NULL) ? trim($aggregate['metadata']['world_id']) : '';
+    $level_id = is_int($aggregate['metadata']['level_id'] ?? NULL) ? $aggregate['metadata']['level_id'] : 0;
+    $configured = $aggregate['metadata']['district_start_location'] ?? NULL;
+    if ($configured !== NULL) {
+      if (!is_array($configured)) {
+        throw new \RuntimeException('published_district_copy_start_location_invalid');
+      }
+      $configured_world = is_string($configured['world_id'] ?? NULL) ? trim($configured['world_id']) : '';
+      $configured_level = $configured['level_id'] ?? NULL;
+      $configured_district = strtolower(trim((string) ($configured['district_id'] ?? '')));
+      $configured_h3 = strtolower(trim((string) ($configured['tactical_hex_id'] ?? '')));
+      $has_world = is_string($aggregate['metadata']['world_id'] ?? NULL) && $world_id !== '';
+      $has_level = is_int($aggregate['metadata']['level_id'] ?? NULL);
+      if (!preg_match('/^[0-9a-f]{15}$/D', $configured_h3)
+        || H3SpatialHelper::h3CellResolution($configured_h3) !== 14
+        || $configured_district !== $district_id
+        || H3SpatialHelper::h3CellParent($configured_h3, 10) !== $district_id
+        || !is_int($configured_level)
+        || ($has_world && $configured_world !== $world_id)
+        || ($has_level && $configured_level !== $level_id)) {
+        throw new \RuntimeException('published_district_copy_start_location_invalid');
+      }
+      return [
+        'world_id' => $configured_world,
+        'level_id' => $configured_level,
+        'district_id' => $configured_district,
+        'tactical_hex_id' => $configured_h3,
+      ];
+    }
+    return [
+      'world_id' => $world_id,
+      'level_id' => $level_id,
+      'district_id' => $district_id,
+      'tactical_hex_id' => $entry_h3,
+    ];
   }
 
   /**

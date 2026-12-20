@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261219-storyline-item-instance-links-2
+  version: 20261221-item-location-validation-1
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:
@@ -403,7 +403,7 @@ dungeon-editor:
     - core/once
 
 definition-editor:
-  version: 20261221-storyline-item-hex-map-1
+  version: 20261221-item-location-validation-1
   js:
     js/definition-editor.js: { attributes: { type: module } }
     js/storyline-item-placement.js: { attributes: { type: module } }

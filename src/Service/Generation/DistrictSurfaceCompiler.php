@@ -125,8 +125,19 @@ final class DistrictSurfaceCompiler {
       if ($district_ground !== NULL && $entry !== $district_ground) {
         continue;
       }
+      $location_id = trim((string) ($placement['location_id'] ?? ''));
+      if ($location_id === '') {
+        $location_id = trim((string) ($room['location_id'] ?? ''));
+      }
+      if ($location_id === '') {
+        $location_id = trim((string) ($room['room_id'] ?? $placement['room_id'] ?? ''));
+      }
+      if ($location_id === '') {
+        $location_id = $group_id;
+      }
       $groups[$group_id] = [
         'group_id' => $group_id,
+        'location_id' => $location_id,
         'label' => trim((string) ($placement['label'] ?? '')) !== '' ? (string) $placement['label'] : (string) ($room['name'] ?? ''),
         'name' => (string) ($room['name'] ?? ''),
         'description' => (string) ($room['description'] ?? ''),

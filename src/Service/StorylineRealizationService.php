@@ -637,12 +637,24 @@ class StorylineRealizationService {
 
     foreach ($specs as $spec) {
       $canonical_location_id = trim((string) ($spec['canonical_location_id'] ?? ''));
+      $source_location_id = $canonical_location_id;
       if ($canonical_location_id !== '' && isset($room_mappings[$canonical_location_id])) {
         $spec['canonical_location_id'] = (string) $room_mappings[$canonical_location_id];
       }
       $fields = $this->normalizeStorylineNpcFields($campaign_id, $spec);
       if ($fields === NULL) {
         continue;
+      }
+      $position = NULL;
+      if (trim((string) ($fields['location_ref'] ?? '')) !== '') {
+        $position = $this->resolveStorylineNpcPosition(
+          $campaign_id,
+          (string) $fields['location_ref'],
+          $source_location_id
+        );
+        if ($position !== NULL) {
+          $fields += $position;
+        }
       }
 
       $entity_ref = (string) $fields['entity_ref'];
@@ -687,6 +699,11 @@ class StorylineRealizationService {
           $source_match = $source_actor !== NULL && (int) $source_actor['id'] === (int) $existing['id'];
         }
         if (in_array($existing['type'] ?? '', ['npc', 'pc'], TRUE)) {
+          if (($existing['type'] ?? '') === 'npc'
+            && trim((string) ($existing['position_h3'] ?? '')) === ''
+            && $position !== NULL) {
+            $this->repairUnpositionedStorylineNpcPlacement($existing, $fields);
+          }
           if ($principal !== NULL) {
             [$details, $additional_attributes] = $this->collectStorylineContactAdditions(
               $storyline_data, $entity_ref
@@ -712,7 +729,7 @@ class StorylineRealizationService {
       }
 
       if (($principal !== NULL || isset($direct_refs[$entity_ref]))
-        && $canonical_location_id !== '' && !isset($room_mappings[$canonical_location_id])) {
+        && $canonical_location_id !== '' && !isset($room_mappings[$canonical_location_id]) && $position === NULL) {
         throw new \DomainException('storyline_actor_location_mapping_missing:' . $entity_ref . ':' . $canonical_location_id);
       }
       $library_actor = $this->loadStorylineLibraryActor($entity_ref);
@@ -1662,6 +1679,256 @@ class StorylineRealizationService {
   }
 
   /**
+   * Resolve an H3 placement for a storyline actor from its campaign district copy.
+   *
+   * @return array<string, mixed>|null
+   */
+  protected function resolveStorylineNpcPosition(int $campaign_id, string $runtime_room_id, string $source_location_id): ?array {
+    $runtime_room_id = trim($runtime_room_id);
+    $source_location_id = trim($source_location_id);
+    if ($campaign_id <= 0 || ($runtime_room_id === '' && $source_location_id === '') || !$this->database->schema()->tableExists('dc_campaign_districts')
+      || !$this->database->schema()->fieldExists('dc_campaign_districts', 'layout_data')) {
+      return NULL;
+    }
+    $rows = $this->database->select('dc_campaign_districts', 'd')
+      ->fields('d', ['room_id', 'layout_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $district = NULL;
+    $layout = NULL;
+    $best_score = -1;
+    $ambiguous = FALSE;
+    foreach ($rows as $row) {
+      $row_room_id = trim((string) ($row['room_id'] ?? ''));
+      $row_layout = json_decode((string) ($row['layout_data'] ?? ''), TRUE);
+      if (!is_array($row_layout)) {
+        continue;
+      }
+      $row_metadata = is_array($row_layout['metadata'] ?? NULL) ? $row_layout['metadata'] : [];
+      $score = 0;
+      $surface_groups = $row_metadata['district_surface']['groups'] ?? NULL;
+      if (is_array($surface_groups)) {
+        foreach ($surface_groups as $group) {
+          if (!is_array($group)) {
+            continue;
+          }
+          $group_location = trim((string) ($group['location_id'] ?? $group['room_id'] ?? ''));
+          if ($group_location === '') {
+            continue;
+          }
+          if ($source_location_id !== '' && $group_location === $source_location_id) {
+            $score = max($score, 100);
+          }
+          if ($runtime_room_id !== '' && $group_location === $runtime_room_id) {
+            $score = max($score, 95);
+          }
+        }
+      }
+      if ($row_room_id !== '' && $runtime_room_id !== '' && $row_room_id === $runtime_room_id) {
+        $score = max($score, 90);
+      }
+      if ($row_room_id !== '' && $source_location_id !== '' && $row_room_id === $source_location_id) {
+        $score = max($score, 85);
+      }
+      if ($score === 0) {
+        continue;
+      }
+      if ($score > $best_score) {
+        $best_score = $score;
+        $district = $row;
+        $layout = $row_layout;
+        $ambiguous = FALSE;
+      }
+      elseif ($score === $best_score && $district !== NULL && (string) ($district['room_id'] ?? '') !== $row_room_id) {
+        $ambiguous = TRUE;
+      }
+    }
+    if ($district === NULL || $layout === NULL || $ambiguous || !is_array($layout['hexes'] ?? NULL) || $layout['hexes'] === []) {
+      return NULL;
+    }
+    $metadata = is_array($layout['metadata'] ?? NULL) ? $layout['metadata'] : [];
+    if (($metadata['campaign_source']['h3_normalization'] ?? '') !== 'native_h3_level_space') {
+      return NULL;
+    }
+    $world_id = trim((string) ($layout['world_id'] ?? $metadata['world_id'] ?? ''));
+    if ($world_id === '') {
+      return NULL;
+    }
+    $level_raw = $layout['level_id'] ?? $metadata['level_id'] ?? 0;
+    $level_id = is_numeric($level_raw) ? (int) $level_raw : 0;
+
+    $hexes_by_qr = [];
+    $hexes_by_h3 = [];
+    foreach ($layout['hexes'] as $hex) {
+      if (!is_array($hex)) {
+        continue;
+      }
+      $q = $hex['q'] ?? NULL;
+      $r = $hex['r'] ?? NULL;
+      if (!is_numeric($q) || !is_numeric($r)) {
+        continue;
+      }
+      $hexes_by_qr[(int) $q . ',' . (int) $r] = $hex;
+      $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
+      if ($h3 !== '') {
+        $hexes_by_h3[$h3] = $hex;
+      }
+    }
+    if ($hexes_by_qr === []) {
+      return NULL;
+    }
+
+    $candidates = [];
+    $surface_groups = $metadata['district_surface']['groups'] ?? NULL;
+    if (is_array($surface_groups)) {
+      foreach ($surface_groups as $group) {
+        if (!is_array($group)) {
+          continue;
+        }
+        $group_location = trim((string) ($group['location_id'] ?? $group['room_id'] ?? ''));
+        if ($group_location !== $source_location_id && $group_location !== $runtime_room_id) {
+          continue;
+        }
+        if (is_array($group['entry_hex'] ?? NULL)) {
+          $candidates[] = $group['entry_hex'];
+        }
+      }
+    }
+    foreach ((array) ($layout['groups'] ?? []) as $group) {
+      if (is_array($group) && is_array($group['entry_hex'] ?? NULL)) {
+        $candidates[] = $group['entry_hex'];
+      }
+    }
+    $ports = is_array($layout['entry_ports'] ?? NULL) ? $layout['entry_ports'] : [];
+    usort($ports, static function ($a, $b): int {
+      return ((int) ($b['is_default'] ?? 0)) <=> ((int) ($a['is_default'] ?? 0));
+    });
+    foreach ($ports as $port) {
+      if (is_array($port) && is_array($port['hex'] ?? NULL)) {
+        $candidates[] = $port['hex'];
+      }
+    }
+
+    $blocked_terrain = ['wall', 'void', 'empty'];
+    $chosen = NULL;
+    foreach ($candidates as $candidate) {
+      $q = $candidate['q'] ?? NULL;
+      $r = $candidate['r'] ?? NULL;
+      if (!is_numeric($q) || !is_numeric($r)) {
+        continue;
+      }
+      $hex = $hexes_by_qr[(int) $q . ',' . (int) $r] ?? NULL;
+      if ($hex === NULL) {
+        continue;
+      }
+      $terrain = strtolower(trim((string) ($hex['terrain_type'] ?? '')));
+      if (in_array($terrain, $blocked_terrain, TRUE)) {
+        continue;
+      }
+      $chosen = $hex;
+      break;
+    }
+    if ($chosen === NULL) {
+      $start_h3 = strtolower(trim((string) ($metadata['district_start_location']['tactical_hex_id'] ?? '')));
+      if ($start_h3 !== '' && isset($hexes_by_h3[$start_h3])) {
+        $hex = $hexes_by_h3[$start_h3];
+        if (!in_array(strtolower(trim((string) ($hex['terrain_type'] ?? ''))), $blocked_terrain, TRUE)) {
+          $chosen = $hex;
+        }
+      }
+    }
+    if ($chosen === NULL) {
+      foreach ($hexes_by_qr as $hex) {
+        if (!in_array(strtolower(trim((string) ($hex['terrain_type'] ?? ''))), $blocked_terrain, TRUE)) {
+          $chosen = $hex;
+          break;
+        }
+      }
+    }
+    if ($chosen === NULL) {
+      return NULL;
+    }
+    $h3 = strtolower(trim((string) ($chosen['h3_index_res14'] ?? $chosen['h3_index'] ?? '')));
+    if ($h3 === '') {
+      return NULL;
+    }
+    $position_room_id = trim((string) ($district['room_id'] ?? ''));
+    if ($position_room_id === '') {
+      $position_room_id = $runtime_room_id;
+    }
+    return [
+      'position_h3' => $h3,
+      'position_world_id' => $world_id,
+      'position_level_id' => $level_id,
+      'position_q' => (int) $chosen['q'],
+      'position_r' => (int) $chosen['r'],
+      'position_room_id' => $position_room_id,
+    ];
+  }
+
+  /**
+   * Backfill a missing H3 placement on an existing, unpositioned storyline NPC.
+   *
+   * @param array<string, mixed> $existing
+   * @param array<string, mixed> $fields
+   */
+  protected function repairUnpositionedStorylineNpcPlacement(array $existing, array $fields): void {
+    $character_id = (int) ($existing['id'] ?? 0);
+    $campaign_id = (int) ($existing['campaign_id'] ?? 0);
+    $h3 = strtolower(trim((string) ($fields['position_h3'] ?? '')));
+    if ($character_id <= 0 || $campaign_id <= 0 || $h3 === '') {
+      return;
+    }
+    $state = json_decode((string) ($existing['state_data'] ?? '{}'), TRUE);
+    if (!is_array($state)) {
+      $state = [];
+    }
+    $state = $this->applyStorylineNpcPlacementState($state, $fields);
+    $this->database->update('dc_campaign_characters')
+      ->fields([
+        'position_h3' => $h3,
+        'position_world_id' => trim((string) ($fields['position_world_id'] ?? '')),
+        'position_level_id' => (int) ($fields['position_level_id'] ?? 0),
+        'state_data' => json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+      ])
+      ->condition('id', $character_id)
+      ->condition('campaign_id', $campaign_id)
+      ->condition('position_h3', '')
+      ->execute();
+  }
+
+  /**
+   * Attach placement hints to an actor state payload.
+   *
+   * @param array<string, mixed> $state
+   * @param array<string, mixed> $fields
+   *
+   * @return array<string, mixed>
+   */
+  protected function applyStorylineNpcPlacementState(array $state, array $fields): array {
+    $room_id = trim((string) ($fields['position_room_id'] ?? ''));
+    if ($room_id === '') {
+      $room_id = trim((string) ($fields['location_ref'] ?? ''));
+    }
+    $h3 = strtolower(trim((string) ($fields['position_h3'] ?? '')));
+    $placement = [
+      'world_id' => (string) ($fields['position_world_id'] ?? ''),
+      'level_id' => (int) ($fields['position_level_id'] ?? 0),
+      'h3_index' => $h3,
+      'room_id' => $room_id,
+      'district_id' => $room_id,
+    ];
+    if (isset($fields['position_q']) && isset($fields['position_r'])) {
+      $placement['q'] = (int) $fields['position_q'];
+      $placement['r'] = (int) $fields['position_r'];
+    }
+    $state['placement'] = $placement;
+    $state['_spawn'] = $placement;
+    return $state;
+  }
+
+  /**
    * Normalize storyline-generated NPC fields for canonical actor persistence.
    */
   public function normalizeStorylineNpcFields(int $campaign_id, array $spec): ?array {
@@ -1820,6 +2087,9 @@ class StorylineRealizationService {
     $state = $this->validateStorylineActorSourceData($entity_ref, $library);
     $state['content_id'] = (string) $fields['entity_ref'];
     $state['source_canonical_actor_id'] = $entity_ref;
+    if (trim((string) ($fields['position_h3'] ?? '')) !== '') {
+      $state = $this->applyStorylineNpcPlacementState($state, $fields);
+    }
     $runtime['state_data'] = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     $runtime['character_id'] = (int) $library['id'];
     $runtime['source_character_id'] = (int) $library['id'] ?: NULL;
@@ -1881,6 +2151,9 @@ class StorylineRealizationService {
       'lore_notes' => (string) ($fields['lore_notes'] ?? ''),
       'dialogue_notes' => (string) ($fields['dialogue_notes'] ?? ''),
     ];
+    if (trim((string) ($fields['position_h3'] ?? '')) !== '') {
+      $state_data = $this->applyStorylineNpcPlacementState($state_data, $fields);
+    }
 
     $character_data = $existing_character_data;
     $character_data['name'] = (string) ($fields['name'] ?? $fields['entity_ref'] ?? '');

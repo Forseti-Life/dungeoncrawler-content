@@ -1981,6 +1981,40 @@ class CharacterStateService {
     if ($positionH3 === '') {
       throw new \InvalidArgumentException('Campaign actor state requires placement.h3_index_res14.');
     }
+    $placement = is_array($persisted_state['placement'] ?? NULL) ? $persisted_state['placement'] : [];
+    $positionWorldId = trim((string) (
+      $placement['world_id']
+      ?? $position['world_id']
+      ?? $campaign_row['position_world_id']
+      ?? ''
+    ));
+    $positionLevelId = array_key_exists('level_id', $placement)
+      ? (int) $placement['level_id']
+      : (array_key_exists('level_id', $position)
+        ? (int) $position['level_id']
+        : (int) ($campaign_row['position_level_id'] ?? 0));
+
+    if ($campaign_row && (int) ($campaign_row['campaign_id'] ?? 0) > 0 && $positionWorldId !== '') {
+      $tuple = (new NativeRoomPositionResolver($this->database))->findTuple(
+        (int) $campaign_row['campaign_id'],
+        $positionWorldId,
+        $positionLevelId,
+        $positionH3,
+      );
+      if (!is_array($tuple)) {
+        throw new \InvalidArgumentException('Campaign actor placement H3 does not resolve on the actor world/level.');
+      }
+      if ((is_array($persisted_state['placement'] ?? NULL) || is_array($persisted_state['position'] ?? NULL))) {
+        $persisted_state['placement'] = array_replace(
+          is_array($persisted_state['placement'] ?? NULL) ? $persisted_state['placement'] : [],
+          [
+            'h3_index_res14' => $positionH3,
+            'world_id' => $positionWorldId,
+            'level_id' => $positionLevelId,
+          ],
+        );
+      }
+    }
 
     if ($campaign_row) {
       // Campaign-scoped runtime record
@@ -2000,6 +2034,8 @@ class CharacterStateService {
           'armor_class' => $armorClass,
           'experience_points' => $experiencePoints,
           'position_h3' => $positionH3,
+          'position_world_id' => $positionWorldId,
+          'position_level_id' => $positionLevelId,
           'changed' => $now,
         ])
         ->condition('id', $campaign_row['id'])
@@ -2022,6 +2058,8 @@ class CharacterStateService {
           'armor_class' => $armorClass,
           'experience_points' => $experiencePoints,
           'position_h3' => $positionH3,
+          'position_world_id' => $positionWorldId,
+          'position_level_id' => $positionLevelId,
           'character_data' => json_encode($character_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
           'changed' => $now,
         ])
@@ -2036,6 +2074,10 @@ class CharacterStateService {
       );
 
       unset($transaction);
+      $this->notifyPerceptionLifecycle(
+        (int) $campaign_row['campaign_id'],
+        trim((string) ($campaign_row['instance_id'] ?? '')) ?: ('actor-' . (int) $character_id),
+      );
       return;
     }
 
@@ -2960,4 +3002,26 @@ class CharacterStateService {
     return CharacterRulesCatalog::getAncestryTraits($ancestry_machine_id);
   }
 
+
+  /**
+   * Refresh actor perception areas after authoritative actor state placement.
+   */
+  protected function notifyPerceptionLifecycle(int $campaign_id, string $actor_ref): void {
+    if ($campaign_id <= 0 || !\Drupal::hasService('dungeoncrawler_content.actor_perception_lifecycle')) {
+      return;
+    }
+    try {
+      \Drupal::service('dungeoncrawler_content.actor_perception_lifecycle')->handlePositionChanged($campaign_id, [
+        'moved_actor_ref' => $actor_ref,
+        'reason' => 'character_state_placement',
+      ]);
+    }
+    catch (\Throwable $error) {
+      if (\Drupal::hasService('logger.factory')) {
+        \Drupal::logger('dungeoncrawler_perception')->warning('Perception lifecycle refresh failed after actor state update: @message', [
+          '@message' => $error->getMessage(),
+        ]);
+      }
+    }
+  }
 }

@@ -3222,6 +3222,10 @@ class StorylineDraftPatchTest extends UnitTestCase {
         ];
       }
 
+      public function setOwnerStatus(array $status): void {
+        $this->owner_status = $status;
+      }
+
       protected function dungeonHierarchyStatus(string $dungeon_id): array {
         return $this->owner_status;
       }
@@ -3246,7 +3250,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
         'entity_type' => 'district',
         'entity_id' => 'district-central',
         'completion_percent' => 25,
-        'message' => 'District "district-central" is not validation-clean and is 25% complete.',
+        'message' => 'Primary district "district-central" is the required storyline site, but it is only 25% complete. Open it in the District Editor and finish its required authoring. Adjacent districts are optional links.',
         'route' => 'dungeon_editor',
       ],
     ], $findings);
@@ -3261,6 +3265,24 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('storyline-draft-status-v1', $state['schema_version']);
     $this->assertSame($findings[0], $state['hierarchy']['findings'][0]);
     $this->assertSame('storyline_district_invalid', $state['hierarchy']['findings'][1]['code']);
+
+    $service->setOwnerStatus([
+      'valid' => FALSE,
+      'completion_percent' => 100,
+      'findings' => [$owner_finding],
+    ]);
+    $full_validation = $service->validateDraft('storyline-draft');
+    $full_stage = array_values(array_filter(
+      $full_validation['stages'],
+      static fn(array $candidate): bool => ($candidate['stage'] ?? '') === 'district_room_validation',
+    ))[0];
+    $invalid = array_values(array_filter(
+      $full_stage['findings'],
+      static fn(array $candidate): bool => ($candidate['code'] ?? '') === 'storyline_district_invalid',
+    ))[0];
+    $this->assertSame(100, $invalid['completion_percent']);
+    $this->assertStringContainsString('100% complete but not validation-clean', $invalid['message']);
+    $this->assertStringNotContainsString('only 100%', $invalid['message']);
   }
 
   /**

@@ -177,6 +177,34 @@
   margin: 0.5rem 0 0;
   padding: 0.55rem 0.75rem;
   border-left: 3px solid var(--accent-strong, #38bdf8);
+}
+
+.definition-editor .dc-placement-readonly {
+  margin: 0.35rem 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--panel-border, rgba(148, 163, 184, 0.24));
+  border-radius: var(--radius-sm, 4px);
+  background: var(--panel-bg, rgba(15, 23, 42, 0.35));
+  color: var(--text-bright, #f8fafc);
+}
+
+.definition-editor .dc-placement-readonly--h3 span {
+  display: block;
+  margin: 0.35rem 0 0.55rem;
+  color: var(--muted, #94a3b8);
+}
+
+.definition-editor .dc-item-location-section {
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--panel-border, rgba(148, 163, 184, 0.24));
+  border-radius: var(--radius-md, 6px);
+  background: var(--panel-bg, rgba(15, 23, 42, 0.35));
+}
+
+.definition-editor .dc-item-location-section h2 {
+  margin: 0 0 0.4rem;
+  font-size: 1.05rem;
   border-radius: var(--radius-md, 6px);
   background: rgba(56, 189, 248, 0.1);
   color: var(--text, #e2e8f0);

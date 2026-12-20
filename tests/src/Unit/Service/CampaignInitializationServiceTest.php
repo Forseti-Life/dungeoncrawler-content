@@ -763,6 +763,56 @@ class CampaignInitializationServiceTest extends UnitTestCase {
   }
 
   /**
+   * @covers ::buildPublishedDungeonCampaignProfile
+   */
+  public function testPublishedDungeonProfileIncludesStartLocationTuple(): void {
+    $service = (new \ReflectionClass(CampaignInitializationService::class))
+      ->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod(CampaignInitializationService::class, 'buildPublishedDungeonCampaignProfile');
+    $method->setAccessible(TRUE);
+    $entry_parent = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellParent('8e2a134892cba6f', 10);
+
+    $published = [
+      'source' => ['dungeon_id' => 'district-a', 'version_id' => 'version-a'],
+      'version_row' => ['version' => '1.0.0'],
+      'entry_h3_index_res14' => '8e2a134892cba6f',
+      'aggregate' => [
+        'name' => 'District A',
+        'description' => '',
+        'metadata' => ['world_id' => 'Forseti', 'level_id' => -1, 'tags' => []],
+      ],
+      'entrance_placement' => [
+        'placement_id' => 'placement-a',
+        'room_id' => 'district-a',
+        'tags' => [],
+      ],
+    ];
+
+    $profile = $method->invoke($service, $published, 'runtime-a');
+    $this->assertSame([
+      'world_id' => 'Forseti',
+      'level_id' => -1,
+      'district_id' => $entry_parent,
+      'tactical_hex_id' => '8e2a134892cba6f',
+    ], $profile['launch_policy']['start_location']);
+
+    $configured = $published;
+    $configured['aggregate']['metadata']['district_start_location'] = [
+      'world_id' => 'Forseti',
+      'level_id' => 2,
+      'district_id' => $entry_parent,
+      'tactical_hex_id' => '8e2a134892cba6f',
+    ];
+    $profile = $method->invoke($service, $configured, 'runtime-a');
+    $this->assertSame($configured['aggregate']['metadata']['district_start_location'], $profile['launch_policy']['start_location']);
+
+    $without_world = $published;
+    unset($without_world['aggregate']['metadata']['world_id']);
+    $profile = $method->invoke($service, $without_world, 'runtime-a');
+    $this->assertArrayNotHasKey('start_location', $profile['launch_policy']);
+  }
+
+  /**
    * @covers \Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService::buildRuntimeRoom
    */
   public function testPublishedDungeonRoomInstantiationPreservesMetadataInsideLayoutData(): void {

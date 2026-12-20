@@ -692,7 +692,8 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
         $npc_observation = $this->buildRoomObservationFromChat(
           $this->filterRoomChatForActor(
             $room_chat,
-            (string) ($npc['entity_ref'] ?? '')
+            (string) ($npc['entity_ref'] ?? ''),
+            $campaign_id
           )
         );
       }

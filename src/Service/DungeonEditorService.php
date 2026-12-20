@@ -54,6 +54,8 @@ class DungeonEditorService {
   public const SUPPORTED_COMMANDS = [
     'set_dungeon_metadata',
     'set_district_hex_properties',
+    'set_storyline_start_location',
+    'set_storyline_item_location',
     'place_room',
     'move_room_placement',
     'move_room_placements',
@@ -74,7 +76,7 @@ class DungeonEditorService {
   public const STREET_EDGE_MARGIN = 3;
 
   /** Bumped when retired findings or the stage layout invalidate cached validation runs. */
-  private const VALIDATION_RULES_VERSION = 3;
+  private const VALIDATION_RULES_VERSION = 4;
 
   private const METADATA_KEYS = ['name', 'description', 'depth', 'theme', 'kind', 'metadata'];
   private const PLACEMENT_METADATA_KEYS = ['label', 'tags', 'is_level_entrance'];
@@ -1232,99 +1234,17 @@ class DungeonEditorService {
   }
 
   /**
-   * Lists tactical R14 hex cells of a district grouped by room.
-   *
-   * Rooms larger than the per-room limit are returned with a summary count and
-   * a truncated, deterministic sample so selectors remain usable.
+   * Lists storyline items and their current placement for the District Editor.
    */
-  public function districtTacticalCells(string $dungeon_id, int $per_room_limit = 400, bool $include_geometry = FALSE): array {
-    $dungeon_id = trim($dungeon_id);
-    if ($dungeon_id === '') {
-      throw new \InvalidArgumentException('district_tactical_cells_invalid');
-    }
-    $per_room_limit = max(1, $per_room_limit);
-    $anchor_query = $this->database->select('dungeoncrawler_content_h3_room_anchors', 'a');
-    $anchor_query->fields('a', ['room_id', 'h3_index', 'reference_q', 'reference_r'])
-      ->condition('a.dungeon_id', $dungeon_id)
-      ->condition('a.h3_resolution', H3SpatialHelper::TACTICAL_RESOLUTION);
-    $anchors = [];
-    foreach ($anchor_query->execute() as $row) {
-      $anchors[(string) $row->room_id] = [
-        'h3_anchor' => (string) $row->h3_index,
-        'reference_q' => (int) $row->reference_q,
-        'reference_r' => (int) $row->reference_r,
+  public function storylineItemPlacementCatalog(string $draft_id): array {
+    if ($this->storylines === NULL) {
+      return [
+        'draft_id' => $draft_id,
+        'revision' => 0,
+        'items' => [],
       ];
     }
-    $room_names = [];
-    $room_query = $this->database->select('dungeoncrawler_content_rooms', 'r');
-    $room_query->fields('r', ['room_id', 'name'])
-      ->condition('r.room_id', array_keys($anchors) ?: [''], 'IN');
-    foreach ($room_query->execute() as $row) {
-      $room_names[(string) $row->room_id] = (string) $row->name;
-    }
-    $cell_query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
-    $cell_query->fields('c', ['room_id', 'h3_index', 'source_q', 'source_r'])
-      ->condition('c.dungeon_id', $dungeon_id)
-      ->condition('c.cell_role', 'room_hex')
-      ->condition('c.h3_resolution', H3SpatialHelper::TACTICAL_RESOLUTION)
-      ->orderBy('c.room_id')
-      ->orderBy('c.source_q')
-      ->orderBy('c.source_r');
-    $rooms = [];
-    foreach ($cell_query->execute() as $row) {
-      $room_id = (string) $row->room_id;
-      $anchor = $anchors[$room_id] ?? ['h3_anchor' => '', 'reference_q' => 0, 'reference_r' => 0];
-      if (!isset($rooms[$room_id])) {
-        $rooms[$room_id] = [
-          'room_id' => $room_id,
-          'room_name' => $room_names[$room_id] ?? $room_id,
-          'h3_anchor' => $anchor['h3_anchor'],
-          'reference_q' => $anchor['reference_q'],
-          'reference_r' => $anchor['reference_r'],
-          'cell_count' => 0,
-          'truncated' => FALSE,
-          'cells' => [],
-        ];
-      }
-      $rooms[$room_id]['cell_count']++;
-      if (count($rooms[$room_id]['cells']) >= $per_room_limit) {
-        $rooms[$room_id]['truncated'] = TRUE;
-        continue;
-      }
-      $cell = [
-        'h3_index' => (string) $row->h3_index,
-        'q' => (int) $row->source_q - $anchor['reference_q'],
-        'r' => (int) $row->source_r - $anchor['reference_r'],
-      ];
-      if ($include_geometry) {
-        $cell['center'] = H3SpatialHelper::h3CellCenter($cell['h3_index']);
-        $cell['boundary'] = H3SpatialHelper::h3CellBoundary($cell['h3_index']);
-      }
-      $rooms[$room_id]['cells'][] = $cell;
-    }
-    $total = array_sum(array_column($rooms, 'cell_count'));
-    return [
-      'dungeon_id' => $dungeon_id,
-      'rooms' => array_values($rooms),
-      'cell_count' => $total,
-    ];
-  }
-
-  /**
-   * Finds the district owning a tactical cell, if any.
-   */
-  public function findDistrictForH3Cell(string $h3_index): ?string {
-    $h3_index = strtolower(trim($h3_index));
-    if ($h3_index === '') {
-      return NULL;
-    }
-    $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
-    $query->fields('c', ['dungeon_id'])
-      ->condition('c.h3_index', $h3_index)
-      ->condition('c.h3_resolution', H3SpatialHelper::TACTICAL_RESOLUTION)
-      ->range(0, 1);
-    $dungeon_id = $query->execute()->fetchField();
-    return is_string($dungeon_id) && $dungeon_id !== '' ? $dungeon_id : NULL;
+    return $this->storylines->storylineItemPlacementCatalog($draft_id);
   }
 
   /**
@@ -2014,6 +1934,78 @@ class DungeonEditorService {
     }
     $this->reportLoadProgress(TRUE);
 
+    $storyline_items = [];
+    $storyline_draft_id = trim((string) ($dungeon['metadata']['storyline_item_draft_id'] ?? ''));
+    $storyline_locations = $dungeon['metadata']['storyline_item_locations'] ?? [];
+    $district_origin = H3SpatialHelper::districtOrigin($dungeon) ?? [
+      'latitude' => 0.0,
+      'longitude' => 0.0,
+    ];
+    $origin_index = H3SpatialHelper::latLngToH3Index(
+      (float) $district_origin['latitude'],
+      (float) $district_origin['longitude'],
+      H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    if ($storyline_draft_id !== '' && is_array($storyline_locations) && $this->storylines !== NULL) {
+      $catalog = $this->storylines->storylineItemPlacementCatalog($storyline_draft_id);
+      $names = [];
+      foreach ((array) ($catalog['items'] ?? []) as $catalog_item) {
+        if (!is_array($catalog_item)) {
+          continue;
+        }
+        $catalog_item_id = trim((string) ($catalog_item['item_id'] ?? ''));
+        if ($catalog_item_id !== '') {
+          $names[$catalog_item_id] = trim((string) ($catalog_item['name'] ?? $catalog_item_id)) ?: $catalog_item_id;
+        }
+      }
+      foreach ($storyline_locations as $h3_index => $item_ids) {
+        $h3_index = strtolower(trim((string) $h3_index));
+        if ($h3_index === '' || !is_array($item_ids)) {
+          throw new \UnexpectedValueException('district_storyline_item_location_invalid');
+        }
+        $offset = H3SpatialHelper::h3CellOffset($origin_index, $h3_index);
+        foreach ((array) $item_ids as $item_id) {
+          $item_id = trim((string) $item_id);
+          if ($item_id === '') {
+            continue;
+          }
+          $storyline_items[] = [
+            'item_id' => $item_id,
+            'name' => $names[$item_id] ?? $item_id,
+            'h3_index' => $h3_index,
+            'q' => (int) $offset['q'],
+            'r' => (int) $offset['r'],
+          ];
+        }
+      }
+    }
+
+    $start_location = NULL;
+    $configured_start = $dungeon['metadata']['district_start_location'] ?? NULL;
+    if (($dungeon['kind'] ?? 'dungeon') === 'district' && is_array($configured_start)) {
+      $start_h3 = strtolower(trim((string) ($configured_start['tactical_hex_id'] ?? '')));
+      if ($start_h3 !== '') {
+        $start_q = NULL;
+        $start_r = NULL;
+        try {
+          $start_offset = H3SpatialHelper::h3CellOffset($origin_index, $start_h3);
+          $start_q = (int) $start_offset['q'];
+          $start_r = (int) $start_offset['r'];
+        }
+        catch (\Throwable) {
+          // Offset projection is presentational; the tuple remains authoritative.
+        }
+        $start_location = [
+          'world_id' => trim((string) ($configured_start['world_id'] ?? '')),
+          'level_id' => is_int($configured_start['level_id'] ?? NULL) ? $configured_start['level_id'] : NULL,
+          'district_id' => strtolower(trim((string) ($configured_start['district_id'] ?? ''))),
+          'tactical_hex_id' => $start_h3,
+          'q' => $start_q,
+          'r' => $start_r,
+        ];
+      }
+    }
+
     return [
       'schema_version' => 'dungeon-editor-read-model-v1',
       'draft_id' => $draft['draft_id'],
@@ -2030,6 +2022,8 @@ class DungeonEditorService {
       'placements' => $placements,
       'port_links' => $dungeon['port_links'] ?? [],
       'regions' => $dungeon['regions'] ?? [],
+      'storyline_items' => $storyline_items,
+      'start_location' => $start_location,
       'occupancy' => $occupancy,
       'validation' => $validation,
     ];
@@ -3263,45 +3257,37 @@ class DungeonEditorService {
       $counts['dangling_exits'] = $dangling_exits;
       $counts['unresolved_references'] = $unresolved_count;
       $reasons = [];
-      if ($counts['required_rooms'] === 0) {
+      if ($missing_entrances > 0) {
+        $reasons[] = sprintf('%d required entrance room(s) are not placed', $missing_entrances);
+      }
+      if ($missing_rooms > 0) {
+        $reasons[] = sprintf('%d required room(s) are not placed', $missing_rooms);
+      }
+      if ($unresolved_count > 0) {
+        $reasons[] = sprintf('%d flow reference(s) do not resolve', $unresolved_count);
+      }
+      if ($unreachable_rooms > 0) {
+        $reasons[] = sprintf('%d required room(s) are unreachable from the entrance', $unreachable_rooms);
+      }
+      if ($dangling_exits > 0) {
+        $reasons[] = sprintf('%d exit(s) needed by the flow are not linked', $dangling_exits);
+      }
+      if ($reasons !== []) {
         $state = 'fail';
-        $finding_code = 'story_room_not_placed';
-        $reasons[] = 'The storyline uses this district but names no room';
+        $finding_code = match (TRUE) {
+          $missing_entrances > 0 => 'story_entrance_not_placed',
+          $missing_rooms > 0 => 'story_room_not_placed',
+          $unresolved_count > 0 => 'graph_dangling_reference',
+          $unreachable_rooms > 0 => 'placement_unreachable',
+          default => 'exit_port_dangling',
+        };
+        $detail = sprintf('%d process-flow issue(s): %s.', count($reasons), implode('; ', $reasons));
       }
       else {
-        if ($missing_entrances > 0) {
-          $reasons[] = sprintf('%d required entrance room(s) are not placed', $missing_entrances);
-        }
-        if ($missing_rooms > 0) {
-          $reasons[] = sprintf('%d required room(s) are not placed', $missing_rooms);
-        }
-        if ($unresolved_count > 0) {
-          $reasons[] = sprintf('%d flow reference(s) do not resolve', $unresolved_count);
-        }
-        if ($unreachable_rooms > 0) {
-          $reasons[] = sprintf('%d required room(s) are unreachable from the entrance', $unreachable_rooms);
-        }
-        if ($dangling_exits > 0) {
-          $reasons[] = sprintf('%d exit(s) needed by the flow are not linked', $dangling_exits);
-        }
-        if ($reasons !== []) {
-          $state = 'fail';
-          $finding_code = match (TRUE) {
-            $missing_entrances > 0 => 'story_entrance_not_placed',
-            $missing_rooms > 0 => 'story_room_not_placed',
-            $unresolved_count > 0 => 'graph_dangling_reference',
-            $unreachable_rooms > 0 => 'placement_unreachable',
-            default => 'exit_port_dangling',
-          };
-          $detail = sprintf('%d process-flow issue(s): %s.', count($reasons), implode('; ', $reasons));
-        }
-        else {
-          $state = 'pass';
-          $detail = sprintf('%d flow requirement(s) resolve.', $counts['required_rooms']);
-        }
-      }
-      if ($state === 'fail' && $detail === 'No storyline process flow uses this district yet.') {
-        $detail = sprintf('%d process-flow issue(s): %s.', count($reasons), implode('; ', $reasons));
+        $state = 'pass';
+        $detail = $counts['required_rooms'] === 0
+          ? 'No storyline rooms are required for this district.'
+          : sprintf('%d flow requirement(s) resolve.', $counts['required_rooms']);
       }
     }
     $route = $state === 'fail'
@@ -3697,6 +3683,30 @@ class DungeonEditorService {
       if (($dungeon['kind'] ?? 'dungeon') === 'district') {
         $this->assertDistrictPublicationIdentity($dungeon);
         $dungeon['metadata']['compiled_surface'] = $this->compileDistrictSurface($dungeon);
+        $storyline_locations = $dungeon['metadata']['storyline_item_locations'] ?? [];
+        if (is_array($storyline_locations)
+          && is_array($dungeon['metadata']['compiled_surface']['hexes'] ?? NULL)) {
+          foreach ($dungeon['metadata']['compiled_surface']['hexes'] as &$surface_hex) {
+            if (!is_array($surface_hex)) {
+              continue;
+            }
+            $h3 = strtolower(trim((string) (
+              $surface_hex['h3_index_res14']
+              ?? $surface_hex['h3_index']
+              ?? ''
+            )));
+            $item_ids = is_array($storyline_locations[$h3] ?? NULL)
+              ? array_values(array_unique(array_map('strval', $storyline_locations[$h3])))
+              : [];
+            if ($item_ids === []) {
+              unset($surface_hex['storyline_item_ids']);
+            }
+            else {
+              $surface_hex['storyline_item_ids'] = $item_ids;
+            }
+          }
+          unset($surface_hex);
+        }
       }
       $encoded = $this->encodeDungeon($dungeon);
       $hash = hash('sha256', $encoded);
@@ -4157,6 +4167,212 @@ class DungeonEditorService {
             $dungeon[$key] = $value;
           }
         }
+        break;
+
+      case 'set_storyline_item_location':
+        $storyline_draft_id = trim((string) ($payload['storyline_draft_id'] ?? ''));
+        $item_id = trim((string) ($payload['item_id'] ?? ''));
+        $placement_id = trim((string) ($payload['placement_id'] ?? ''));
+        $q = $payload['q'] ?? NULL;
+        $r = $payload['r'] ?? NULL;
+        $storyline_revision = $payload['storyline_revision'] ?? NULL;
+        if ($storyline_draft_id === '' || $item_id === '' || $placement_id === ''
+          || !is_int($q) || !is_int($r) || !is_int($storyline_revision) || $storyline_revision < 0) {
+          throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
+            $this->payloadFinding('/', 'Storyline item placement requires a storyline draft, item, placement, integer q/r and storyline revision.'),
+          ]);
+        }
+        $placement = NULL;
+        foreach ((array) ($dungeon['room_placements'] ?? []) as $candidate) {
+          if (($candidate['placement_id'] ?? NULL) === $placement_id) {
+            $placement = $candidate;
+            break;
+          }
+        }
+        $room = is_array($placement)
+          ? $this->resolvePlacementVersion((string) ($placement['version_id'] ?? ''), (string) ($placement['room_id'] ?? ''))
+          : NULL;
+        $hex_found = FALSE;
+        foreach ((array) ($room['hexes'] ?? []) as $hex) {
+          if ((int) ($hex['q'] ?? PHP_INT_MAX) === $q && (int) ($hex['r'] ?? PHP_INT_MAX) === $r) {
+            $hex_found = TRUE;
+            break;
+          }
+        }
+        if (!$hex_found) {
+          throw new DungeonCommandPayloadException('district_hex_not_found', [
+            $this->payloadFinding('/hex', 'The selected local hex does not exist in the placement room.'),
+          ]);
+        }
+        $level = RoomPlacementTransformer::toLevel(['q' => $q, 'r' => $r], $placement);
+        $origin = H3SpatialHelper::districtOrigin($dungeon);
+        $projected = H3SpatialHelper::projectDungeonLevelCell(
+          (string) $dungeon['dungeon_id'],
+          (int) $level['q'],
+          (int) $level['r'],
+          (string) ($dungeon['kind'] ?? 'district'),
+          $origin,
+        );
+        $h3_index = strtolower(trim((string) $projected['h3_index']));
+        if ($h3_index === '') {
+          throw new DungeonCommandPayloadException('district_storyline_item_h3_missing');
+        }
+        if ($this->storylines === NULL) {
+          throw new DungeonCommandPayloadException('storyline_item_authority_unavailable');
+        }
+        $district_attached = FALSE;
+        foreach ((array) $this->storylineParents((string) $dungeon['dungeon_id']) as $parent) {
+          if ((string) ($parent['draft_id'] ?? '') === $storyline_draft_id) {
+            $district_attached = TRUE;
+            break;
+          }
+        }
+        if (!$district_attached) {
+          throw new DungeonCommandPayloadException('dungeon_storyline_attachment_missing');
+        }
+        $this->storylines->setStorylineItemLocation(
+          $storyline_draft_id,
+          $storyline_revision,
+          $item_id,
+          $h3_index,
+        );
+        $locations = $dungeon['metadata']['storyline_item_locations'] ?? [];
+        if (!is_array($locations)) {
+          throw new DungeonCommandPayloadException('dungeon_storyline_item_locations_invalid');
+        }
+        foreach ($locations as $existing_h3 => $item_ids) {
+          if (!is_array($item_ids)) {
+            throw new DungeonCommandPayloadException('dungeon_storyline_item_locations_invalid');
+          }
+          $locations[$existing_h3] = array_values(array_filter(
+            $item_ids,
+            static fn(mixed $existing_id): bool => trim((string) $existing_id) !== $item_id,
+          ));
+          if ($locations[$existing_h3] === []) {
+            unset($locations[$existing_h3]);
+          }
+        }
+        $locations[$h3_index] = array_values(array_unique(array_merge(
+          is_array($locations[$h3_index] ?? NULL) ? $locations[$h3_index] : [],
+          [$item_id],
+        )));
+        $dungeon['metadata']['storyline_item_locations'] = $locations;
+        $dungeon['metadata']['storyline_item_draft_id'] = $storyline_draft_id;
+        $compiled_surface = $dungeon['metadata']['compiled_surface'] ?? NULL;
+        if (is_array($compiled_surface) && is_array($compiled_surface['hexes'] ?? NULL)) {
+          foreach ($compiled_surface['hexes'] as &$surface_hex) {
+            if (!is_array($surface_hex)) {
+              continue;
+            }
+            $surface_h3 = strtolower(trim((string) (
+              $surface_hex['h3_index_res14']
+              ?? $surface_hex['h3_index']
+              ?? ''
+            )));
+            $item_ids = is_array($surface_hex['storyline_item_ids'] ?? NULL)
+              ? $surface_hex['storyline_item_ids']
+              : [];
+            $item_ids = array_values(array_filter(
+              $item_ids,
+              static fn(mixed $existing_id): bool => trim((string) $existing_id) !== $item_id,
+            ));
+            if ($surface_h3 === $h3_index) {
+              $item_ids = array_values(array_unique(array_merge($item_ids, [$item_id])));
+            }
+            if ($item_ids === []) {
+              unset($surface_hex['storyline_item_ids']);
+            }
+            else {
+              $surface_hex['storyline_item_ids'] = $item_ids;
+            }
+          }
+          unset($surface_hex);
+          $dungeon['metadata']['compiled_surface'] = $compiled_surface;
+        }
+        break;
+
+      case 'set_storyline_start_location':
+        if (($dungeon['kind'] ?? 'dungeon') !== 'district') {
+          throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
+            $this->payloadFinding('/', 'Only district drafts accept a campaign start location.'),
+          ]);
+        }
+        $placement_id = trim((string) ($payload['placement_id'] ?? ''));
+        $q = $payload['q'] ?? NULL;
+        $r = $payload['r'] ?? NULL;
+        if ($placement_id === '' || !is_int($q) || !is_int($r)) {
+          throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
+            $this->payloadFinding('/', 'Start location requires placement_id and integer q/r.'),
+          ]);
+        }
+        $placement = NULL;
+        foreach ((array) ($dungeon['room_placements'] ?? []) as $candidate) {
+          if (($candidate['placement_id'] ?? NULL) === $placement_id) {
+            $placement = $candidate;
+            break;
+          }
+        }
+        $room = is_array($placement)
+          ? $this->resolvePlacementVersion((string) ($placement['version_id'] ?? ''), (string) ($placement['room_id'] ?? ''))
+          : NULL;
+        $hex_found = FALSE;
+        foreach ((array) ($room['hexes'] ?? []) as $hex) {
+          if ((int) ($hex['q'] ?? PHP_INT_MAX) === $q && (int) ($hex['r'] ?? PHP_INT_MAX) === $r) {
+            $hex_found = TRUE;
+            break;
+          }
+        }
+        if (!$hex_found) {
+          throw new DungeonCommandPayloadException('district_hex_not_found', [
+            $this->payloadFinding('/hex', 'The selected local hex does not exist in the placement room.'),
+          ]);
+        }
+        $origin = H3SpatialHelper::districtOrigin($dungeon);
+        if ($origin === NULL) {
+          throw new DungeonCommandPayloadException('district_h3_origin_missing', [
+            $this->payloadFinding('/', 'The district must define metadata.h3_origin before setting a start location.'),
+          ]);
+        }
+        $level = RoomPlacementTransformer::toLevel(['q' => $q, 'r' => $r], $placement);
+        $projected = H3SpatialHelper::projectDungeonLevelCell(
+          (string) $dungeon['dungeon_id'],
+          (int) $level['q'],
+          (int) $level['r'],
+          'district',
+          $origin,
+        );
+        $h3_index = strtolower(trim((string) $projected['h3_index']));
+        if (!preg_match('/^[0-9a-f]{15}$/D', $h3_index)
+          || H3SpatialHelper::h3CellResolution($h3_index) !== H3SpatialHelper::TACTICAL_RESOLUTION) {
+          throw new DungeonCommandPayloadException('district_start_location_h3_invalid', [
+            $this->payloadFinding('/hex', 'The selected hex did not resolve to an H3 R14 cell.'),
+          ]);
+        }
+        $origin_anchor = H3SpatialHelper::latLngToH3Index(
+          (float) $origin['latitude'],
+          (float) $origin['longitude'],
+          H3SpatialHelper::TACTICAL_RESOLUTION,
+        );
+        $canonical_district = H3SpatialHelper::h3CellParent($origin_anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
+        $district_id = H3SpatialHelper::h3CellParent($h3_index, H3SpatialHelper::DISTRICT_RESOLUTION);
+        if ($district_id !== $canonical_district) {
+          throw new DungeonCommandPayloadException('district_start_location_parent_mismatch', [
+            $this->payloadFinding('/hex', 'The selected hex does not belong to this district.'),
+          ]);
+        }
+        $world_id = trim((string) ($dungeon['metadata']['world_id'] ?? ''));
+        $level_id = $dungeon['metadata']['level_id'] ?? NULL;
+        if ($world_id === '' || !is_int($level_id)) {
+          throw new DungeonCommandPayloadException('district_start_location_identity_missing', [
+            $this->payloadFinding('/', 'The district must define metadata.world_id and an integer metadata.level_id.'),
+          ]);
+        }
+        $dungeon['metadata']['district_start_location'] = [
+          'world_id' => $world_id,
+          'level_id' => $level_id,
+          'district_id' => $district_id,
+          'tactical_hex_id' => $h3_index,
+        ];
         break;
 
       case 'set_district_hex_properties':
@@ -5626,7 +5842,13 @@ class DungeonEditorService {
   }
 
   private function districtSurfaceId(array $dungeon): string {
-    unset($dungeon['metadata']['compiled_surface']);
+    // Storyline item placements are hex overlays, not district geometry, so they never change the published surface identity.
+    unset(
+      $dungeon['metadata']['compiled_surface'],
+      $dungeon['metadata']['storyline_item_locations'],
+      $dungeon['metadata']['storyline_item_draft_id'],
+      $dungeon['metadata']['district_start_location'],
+    );
     return DistrictSurfaceCompiler::stableUuid('district-surface:' . $dungeon['dungeon_id'] . ':' . $this->encodeDungeon($dungeon));
   }
 

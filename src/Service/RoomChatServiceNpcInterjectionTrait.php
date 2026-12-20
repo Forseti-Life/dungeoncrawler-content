@@ -577,7 +577,8 @@ trait RoomChatServiceNpcInterjectionTrait {
       : [];
     $scoped_chat = $this->filterRoomChatForActor(
       $chat,
-      (string) ($npc['entity_ref'] ?? '')
+      (string) ($npc['entity_ref'] ?? ''),
+      $campaign_id
     );
     $resolved_attitude = $this->resolveActorDispositionAttitude(
       $campaign_id,
@@ -790,7 +791,8 @@ PROMPT;
       $npc_message,
       $dungeon_data,
       $room_id,
-      $speaker_ref
+      $speaker_ref,
+      $campaign_id
     );
     $this->recordDebugStage('npc.interjection_build_chat_message', $stage_started_at, [
       'npc_entity' => $speaker_ref,
@@ -867,7 +869,8 @@ PROMPT;
           0,
           -1
         ),
-        $speaker_ref
+        $speaker_ref,
+        $campaign_id
       )
     );
     $this->recordDebugStage('npc.interjection_build_room_observation', $stage_started_at, [

@@ -2316,6 +2316,36 @@ class CampaignCharacterRuntimeSyncService {
       ->condition('id', $record_id)
       ->condition('campaign_id', $campaign_id)
       ->execute();
+    $this->notifyPerceptionLifecycle($campaign_id, $record_id);
+  }
+
+  /**
+   * Refresh actor perception areas after a placement change.
+   */
+  protected function notifyPerceptionLifecycle(int $campaign_id, int $record_id): void {
+    if ($campaign_id <= 0 || !\Drupal::hasService('dungeoncrawler_content.actor_perception_lifecycle')) {
+      return;
+    }
+    try {
+      $actor_ref = (string) ($this->database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['instance_id'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('id', $record_id)
+        ->range(0, 1)
+        ->execute()
+        ->fetchField() ?: ('actor-' . $record_id));
+      \Drupal::service('dungeoncrawler_content.actor_perception_lifecycle')->handlePositionChanged($campaign_id, [
+        'moved_actor_ref' => $actor_ref,
+        'reason' => 'runtime_placement',
+      ]);
+    }
+    catch (\Throwable $error) {
+      if (\Drupal::hasService('logger.factory')) {
+        \Drupal::logger('dungeoncrawler_perception')->warning('Perception lifecycle refresh failed after placement: @message', [
+          '@message' => $error->getMessage(),
+        ]);
+      }
+    }
   }
 
   /**

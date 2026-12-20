@@ -9,7 +9,8 @@ trait RoomChatServiceSensoryScopeTrait {
 
   public function filterNormalizedChatMessagesForCharacter(
     array $messages,
-    int $character_id
+    int $character_id,
+    int $campaign_id = 0
   ): array {
     if ($character_id <= 0) {
       throw new \InvalidArgumentException(
@@ -18,16 +19,22 @@ trait RoomChatServiceSensoryScopeTrait {
     }
     return array_values(array_filter(
       $messages,
-      function (mixed $message) use ($character_id): bool {
+      function (mixed $message) use ($character_id, $campaign_id): bool {
         if (!is_array($message)) {
           return FALSE;
         }
         $metadata = is_array($message['metadata'] ?? NULL)
           ? $message['metadata']
           : [];
-        return $this->sensoryPerception->canReadRoomChat(
-          ['sensory_scope' => $metadata['sensory_scope'] ?? NULL],
+        $scope = $message['sensory_scope']
+          ?? ($metadata['sensory_scope'] ?? NULL);
+        $normalized = $message;
+        $normalized['sensory_scope'] = $scope;
+        return $this->roomChatMessageReachesActor(
+          $normalized,
+          (array) ($message['dungeon_data'] ?? []),
           '',
+          $campaign_id,
           $character_id
         );
       }
@@ -235,7 +242,8 @@ trait RoomChatServiceSensoryScopeTrait {
     array $message,
     array $dungeon_data,
     string $room_id,
-    ?string $actor_ref = NULL
+    ?string $actor_ref = NULL,
+    int $campaign_id = 0
   ): array {
     if (in_array(
       strtolower((string) ($message['type'] ?? '')),
@@ -245,7 +253,8 @@ trait RoomChatServiceSensoryScopeTrait {
       return $this->decorateBroadcastMessageWithSensoryScope(
         $message,
         $dungeon_data,
-        $room_id
+        $room_id,
+        $campaign_id
       );
     }
     $message['sensory_scope'] = $this->captureMessageSensoryScope(
@@ -263,13 +272,14 @@ trait RoomChatServiceSensoryScopeTrait {
         'utterance' => (string) ($message['message'] ?? ''),
       ]
     );
-    return $message;
+    return $this->decoratePerceptionRoomAudience($message, $campaign_id);
   }
 
   protected function decorateBroadcastMessageWithSensoryScope(
     array $message,
     array $dungeon_data,
-    string $room_id
+    string $room_id,
+    int $campaign_id = 0
   ): array {
     $room = $this->findRoomChatRoom($dungeon_data, $room_id);
     $character_ids = [];
@@ -310,37 +320,123 @@ trait RoomChatServiceSensoryScopeTrait {
       'visible_actor_ids' => array_values(array_unique($actor_ids)),
       'visible_entity_ids' => [],
     ];
+    return $this->decoratePerceptionRoomAudience($message, $campaign_id);
+  }
+
+  /**
+   * Bind message audience to actors whose perception room receives it.
+   */
+  protected function decoratePerceptionRoomAudience(
+    array $message,
+    int $campaign_id
+  ): array {
+    $repository = $this->roomChatPerceptionRepository();
+    $scope = $message['sensory_scope'] ?? NULL;
+    if ($campaign_id <= 0
+      || $repository === NULL
+      || !is_array($scope)
+      || ($scope['schema_version'] ?? '') !== 'room-chat-sensory-scope-v1'
+      || ($scope['delivery'] ?? '') === 'broadcast') {
+      return $message;
+    }
+    $delivery = strtolower(trim((string) ($scope['delivery'] ?? 'physical')));
+    $actor_ids = [];
+    $character_ids = [];
+    foreach ($repository->listCampaignActors($campaign_id) as $actor) {
+      $identity = $repository->actorIdentity($actor);
+      $actor_ref = trim((string) ($identity['actor_ref'] ?? ''));
+      if ($actor_ref === '') {
+        continue;
+      }
+      $character_id = isset($identity['campaign_character_id'])
+        && is_numeric($identity['campaign_character_id'])
+        ? (int) $identity['campaign_character_id']
+        : NULL;
+      if ((string) ($identity['actor_type'] ?? '') === 'gm') {
+        $actor_ids[] = $actor_ref;
+        if ($character_id !== NULL) {
+          $character_ids[] = $character_id;
+        }
+        continue;
+      }
+      try {
+        $reaches = $this->roomChatMessageReachesActor(
+          $message,
+          [],
+          $actor_ref,
+          $campaign_id,
+          $character_id
+        );
+      }
+      catch (\Throwable $exception) {
+        return $message;
+      }
+      if ($reaches) {
+        $actor_ids[] = $actor_ref;
+        if ($character_id !== NULL) {
+          $character_ids[] = $character_id;
+        }
+      }
+    }
+    if ($actor_ids === []) {
+      return $message;
+    }
+    $message['sensory_scope']['audience_actor_ids'] = array_values(array_unique($actor_ids));
+    $message['sensory_scope']['audience_character_ids'] = array_values(array_unique($character_ids));
+    if ($delivery !== 'direct') {
+      $message['sensory_scope']['visible_actor_ids'] = array_values(array_unique($actor_ids));
+    }
     return $message;
   }
 
   protected function filterRoomChatForObserver(
     array $chat,
     array $dungeon_data,
-    int $character_id
+    int $character_id,
+    int $campaign_id = 0
   ): array {
-    $actor = $this->resolveRoomChatActor($dungeon_data, $character_id);
-    $actor_ref = trim((string) (
-      $actor['entity_instance_id']
-      ?? $actor['instance_id']
-      ?? $actor['entity_id']
-      ?? ''
-    ));
+    $actor_ref = '';
+    try {
+      $actor = $this->resolveRoomChatActor($dungeon_data, $character_id);
+      $actor_ref = trim((string) (
+        $actor['entity_instance_id']
+        ?? $actor['instance_id']
+        ?? $actor['entity_id']
+        ?? ''
+      ));
+    }
+    catch (\OutOfBoundsException $e) {
+      if ($campaign_id <= 0 || !$this->roomChatPerceptionRepository()) {
+        throw $e;
+      }
+      $row = $this->roomChatPerceptionRepository()->resolveActor(
+        $campaign_id,
+        (string) $character_id
+      );
+      if ($row === NULL) {
+        throw $e;
+      }
+      $actor_ref = (string) $row['actor_ref'];
+    }
     return array_values(array_filter(
       $chat,
       fn(mixed $message): bool => is_array($message)
         && empty($message['internal_log'])
         && empty($message['turn_prompt'])
-        && $this->sensoryPerception->canReadRoomChat(
-            $message,
-            $actor_ref,
-            $character_id
-          )
+        && $this->roomChatMessageReachesActor(
+          $message,
+          $dungeon_data,
+          $actor_ref,
+          $campaign_id,
+          $character_id
+        )
     ));
   }
 
   protected function filterRoomChatForActor(
     array $chat,
-    string $actor_ref
+    string $actor_ref,
+    int $campaign_id = 0
   ): array {
     $actor_ref = trim($actor_ref);
     if ($actor_ref === '') {
@@ -353,17 +449,227 @@ trait RoomChatServiceSensoryScopeTrait {
       fn(mixed $message): bool => is_array($message)
         && empty($message['internal_log'])
         && empty($message['turn_prompt'])
-        && $this->sensoryPerception->canReadRoomChat(
-            $message,
-            $actor_ref
-          )
+        && $this->roomChatMessageReachesActor(
+          $message,
+          [],
+          $actor_ref,
+          $campaign_id
+        )
     ));
+  }
+
+  protected function roomChatPerceptionRepository(): ?ActorPerceptionRepository {
+    $repository = $this->actorPerception ?? NULL;
+    return $repository instanceof ActorPerceptionRepository ? $repository : NULL;
+  }
+
+  /**
+   * Determine whether one actor's perception area admits a chat message.
+   */
+  protected function roomChatMessageReachesActor(
+    array $message,
+    array $dungeon_data,
+    string $actor_ref,
+    int $campaign_id = 0,
+    ?int $character_id = NULL
+  ): bool {
+    $scope = $message['sensory_scope'] ?? NULL;
+    if (!is_array($scope)
+      || ($scope['schema_version'] ?? '') !== 'room-chat-sensory-scope-v1') {
+      throw new \UnexpectedValueException('room_chat_sensory_scope_missing');
+    }
+    $repository = $this->roomChatPerceptionRepository();
+    $actor_ref = trim($actor_ref);
+    $delivery = strtolower(trim((string) ($scope['delivery'] ?? 'physical')));
+    $can_read = fn(): bool => $this->sensoryPerception->canReadRoomChat(
+      ['sensory_scope' => $scope],
+      $actor_ref,
+      $character_id
+    );
+    if ($campaign_id <= 0 || $repository === NULL) {
+      return $can_read();
+    }
+    $recipient = NULL;
+    if ($character_id !== NULL && $character_id > 0) {
+      $recipient = $repository->resolveActor($campaign_id, (string) $character_id);
+    }
+    if ($recipient === NULL && $actor_ref !== '') {
+      $recipient = $repository->resolveActor($campaign_id, $actor_ref);
+    }
+    if ($recipient === NULL) {
+      return $can_read();
+    }
+    $recipient_identity = $repository->actorIdentity($recipient);
+    $speaker_ref = trim((string) ($scope['speaker_ref'] ?? ''));
+    if ($speaker_ref !== ''
+      && ($speaker_ref === $recipient_identity['actor_ref']
+        || $speaker_ref === $actor_ref)) {
+      return TRUE;
+    }
+    if ($delivery === 'broadcast') {
+      if (($recipient_identity['actor_type'] ?? '') === 'gm') {
+        return TRUE;
+      }
+      $room_id = trim((string) ($scope['location_scope_id'] ?? ''));
+      $district = $room_id !== ''
+        ? $repository->getDistrict($campaign_id, $room_id)
+        : NULL;
+      if ($district === NULL) {
+        return $can_read();
+      }
+      $layout = is_array($district['layout'] ?? NULL)
+        ? $district['layout']
+        : [];
+      $metadata = is_array($layout['metadata'] ?? NULL)
+        ? $layout['metadata']
+        : [];
+      $room_world = trim((string) ($layout['world_id'] ?? $metadata['world_id'] ?? ''));
+      $room_level_raw = $layout['level_id'] ?? $metadata['level_id'] ?? NULL;
+      if ($room_world === '' && !is_numeric($room_level_raw)) {
+        return $can_read();
+      }
+      $area = $repository->getPerceptionArea($campaign_id, $recipient);
+      if (empty($area['positioned'])) {
+        return FALSE;
+      }
+      if ($room_world !== ''
+        && strcasecmp((string) ($area['world_id'] ?? ''), $room_world) !== 0) {
+        return FALSE;
+      }
+      if (is_numeric($room_level_raw)
+        && (int) ($area['level_id'] ?? 0) !== (int) $room_level_raw) {
+        return FALSE;
+      }
+      $room_district = (string) ($district['room_id'] ?? $room_id);
+      $area_district = (string) ($area['district_id'] ?? '');
+      return $room_district === ''
+        || $area_district === ''
+        || $area_district === $room_district;
+    }
+    $emitter = $speaker_ref !== ''
+      ? $repository->resolveActor($campaign_id, $speaker_ref)
+      : NULL;
+    $emitter_identity = $emitter !== NULL
+      ? $repository->actorIdentity($emitter)
+      : [
+        'campaign_id' => $campaign_id,
+        'actor_ref' => $speaker_ref,
+        'actor_type' => 'npc',
+        'role' => 'npc',
+        'campaign_character_id' => isset($scope['speaker_character_id'])
+          && is_numeric($scope['speaker_character_id'])
+          ? (int) $scope['speaker_character_id']
+          : NULL,
+      ];
+    $origin = NULL;
+    $emitter_tuple = $emitter !== NULL
+      ? $repository->resolveOriginTuple($campaign_id, $emitter)
+      : NULL;
+    if (is_array($emitter_tuple)) {
+      $origin = [
+        'world_id' => (string) ($emitter_tuple['world_id'] ?? ''),
+        'level_id' => (int) ($emitter_tuple['level_id'] ?? 0),
+        'h3_index' => (string) ($emitter_tuple['h3'] ?? ''),
+        'district_id' => (string) ($emitter_tuple['district_id'] ?? ''),
+        'q' => $emitter_tuple['q'] ?? NULL,
+        'r' => $emitter_tuple['r'] ?? NULL,
+      ];
+    }
+    $origin_hex = is_array($scope['origin_hex'] ?? NULL)
+      ? $scope['origin_hex']
+      : NULL;
+    $scope_world = trim((string) ($scope['origin_world_id'] ?? ''));
+    $scope_level = $scope['origin_level_id'] ?? NULL;
+    $scope_district = trim((string) ($scope['origin_district_id'] ?? ''));
+    if ($origin === NULL) {
+      $scope_q = $scope['origin_q'] ?? ($origin_hex['q'] ?? NULL);
+      $scope_r = $scope['origin_r'] ?? ($origin_hex['r'] ?? NULL);
+      if (is_numeric($scope_q) && is_numeric($scope_r)) {
+        $origin = [
+          'world_id' => $scope_world,
+          'level_id' => is_numeric($scope_level) ? (int) $scope_level : NULL,
+          'district_id' => $scope_district,
+          'q' => (int) $scope_q,
+          'r' => (int) $scope_r,
+        ];
+      }
+    }
+    if ($origin !== NULL) {
+      $scope_q = $scope['origin_q'] ?? ($origin_hex['q'] ?? NULL);
+      $scope_r = $scope['origin_r'] ?? ($origin_hex['r'] ?? NULL);
+      if (is_numeric($scope_q) && is_numeric($scope_r)) {
+        $origin['q'] = (int) $scope_q;
+        $origin['r'] = (int) $scope_r;
+      }
+      if (trim((string) ($origin['world_id'] ?? '')) === '' && $scope_world !== '') {
+        $origin['world_id'] = $scope_world;
+      }
+      if (($origin['level_id'] ?? NULL) === NULL && is_numeric($scope_level)) {
+        $origin['level_id'] = (int) $scope_level;
+      }
+      if (trim((string) ($origin['district_id'] ?? '')) === '' && $scope_district !== '') {
+        $origin['district_id'] = $scope_district;
+      }
+    }
+    if ($origin === NULL || !is_numeric($origin['q'] ?? NULL) || !is_numeric($origin['r'] ?? NULL)) {
+      return $can_read();
+    }
+    if (!is_numeric($origin['level_id'] ?? NULL)
+      || trim((string) ($origin['world_id'] ?? '')) === ''
+      || trim((string) ($origin['district_id'] ?? '')) === '') {
+      $room_id = trim((string) ($scope['location_scope_id'] ?? ''));
+      $district = $room_id !== ''
+        ? $repository->getDistrict($campaign_id, $room_id)
+        : NULL;
+      if ($district === NULL) {
+        return $can_read();
+      }
+      $layout = is_array($district['layout'] ?? NULL) ? $district['layout'] : [];
+      $metadata = is_array($layout['metadata'] ?? NULL) ? $layout['metadata'] : [];
+      if (trim((string) ($origin['world_id'] ?? '')) === '') {
+        $origin['world_id'] = trim((string) ($layout['world_id'] ?? $metadata['world_id'] ?? ''));
+      }
+      if (!is_numeric($origin['level_id'] ?? NULL)) {
+        $level = $layout['level_id'] ?? $metadata['level_id'] ?? NULL;
+        $origin['level_id'] = is_numeric($level) ? (int) $level : NULL;
+      }
+      if (trim((string) ($origin['district_id'] ?? '')) === '') {
+        $origin['district_id'] = (string) ($district['room_id'] ?? $room_id);
+      }
+      if (trim((string) ($origin['world_id'] ?? '')) === ''
+        || !is_numeric($origin['level_id'] ?? NULL)) {
+        return $can_read();
+      }
+    }
+    $area = $repository->getPerceptionArea($campaign_id, $recipient);
+    $scope_kind = $delivery === 'direct' ? 'direct' : 'physical';
+    $targets = [];
+    if ($scope_kind === 'direct') {
+      $targets = array_values(array_unique(array_merge(
+        array_map('strval', (array) ($scope['audience_actor_ids'] ?? [])),
+        array_map('strval', (array) ($scope['audience_character_ids'] ?? []))
+      )));
+    }
+    $result = $this->sensoryPerception->perceptionDeliveryGate(
+      $recipient_identity,
+      is_array($area) ? $area : NULL,
+      $emitter_identity,
+      $origin,
+      [
+        'scope' => $scope_kind,
+        'type' => 'chat',
+        'radius' => (int) ($scope['speech_range_ft'] ?? 0),
+        'targets' => $targets,
+      ]
+    );
+    return !empty($result['deliver']);
   }
 
   protected function scopeRoomDungeonForObserver(
     array $dungeon_data,
     string $room_id,
-    int $character_id
+    int $character_id,
+    int $campaign_id = 0
   ): array {
     $observer = $this->resolveRoomChatActor($dungeon_data, $character_id);
     $room = $this->findRoomChatRoom($dungeon_data, $room_id);
@@ -409,7 +715,8 @@ trait RoomChatServiceSensoryScopeTrait {
       $scoped['rooms'][$index]['chat'] = $this->filterRoomChatForObserver(
         is_array($candidate['chat'] ?? NULL) ? $candidate['chat'] : [],
         $dungeon_data,
-        $character_id
+        $character_id,
+        $campaign_id
       );
     }
     return $scoped;
@@ -417,7 +724,8 @@ trait RoomChatServiceSensoryScopeTrait {
 
   protected function scopeRoomNpcsByMessage(
     array $room_npcs,
-    array $message
+    array $message,
+    int $campaign_id = 0
   ): array {
     $scope = $message['sensory_scope'] ?? NULL;
     if (!is_array($scope)
@@ -428,14 +736,33 @@ trait RoomChatServiceSensoryScopeTrait {
       array_map('strval', (array) ($scope['audience_actor_ids'] ?? [])),
       TRUE
     );
-    if (($scope['delivery'] ?? '') === 'broadcast') {
+    $repository = $this->roomChatPerceptionRepository();
+    if (($scope['delivery'] ?? '') === 'broadcast'
+      && ($campaign_id <= 0 || $repository === NULL)) {
       return $room_npcs;
     }
     return array_values(array_filter(
       $room_npcs,
-      fn(mixed $npc): bool => is_array($npc)
-        && isset($audience[(string) ($npc['entity_ref'] ?? '')])
-        && $this->roomNpcCanSpeak($npc)
+      function (mixed $npc) use ($audience, $scope, $message, $campaign_id, $repository): bool {
+        if (!is_array($npc) || !$this->roomNpcCanSpeak($npc)) {
+          return FALSE;
+        }
+        $ref = (string) ($npc['entity_ref'] ?? '');
+        if (($scope['delivery'] ?? '') === 'broadcast') {
+          try {
+            return $this->roomChatMessageReachesActor(
+              $message,
+              [],
+              $ref,
+              $campaign_id
+            );
+          }
+          catch (\Throwable $exception) {
+            return TRUE;
+          }
+        }
+        return isset($audience[$ref]);
+      }
     ));
   }
 
@@ -486,6 +813,13 @@ trait RoomChatServiceSensoryScopeTrait {
     ));
     if ($district_id !== '' && $district_id === $room_id) {
       $district['location_scope_id'] = $district_id;
+      if (trim((string) ($district['room_id'] ?? '')) === '') {
+        $district['room_id'] = $district_id;
+      }
+      $source_room_id = trim((string) ($district['source_room_id'] ?? $district['source_dungeon_id'] ?? ''));
+      if ($source_room_id !== '') {
+        $district['source_room_id'] = $source_room_id;
+      }
       return $district;
     }
     foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {

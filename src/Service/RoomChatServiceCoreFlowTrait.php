@@ -32,7 +32,8 @@ trait RoomChatServiceCoreFlowTrait {
           $this->filterRoomChatForObserver(
             $dungeon_data['rooms'][$room_index]['chat'],
             $dungeon_data,
-            $character_id
+            $character_id,
+            (int) $campaign_id
           );
       }
     }
@@ -79,7 +80,8 @@ trait RoomChatServiceCoreFlowTrait {
       ? $this->scopeRoomDungeonForObserver(
         $dungeon_data,
         $room_id,
-        $character_id
+        $character_id,
+        (int) $campaign_id
       )
       : $dungeon_data;
     $room_npcs = $this->gatherRoomNpcsWithProfiles(
@@ -649,7 +651,9 @@ trait RoomChatServiceCoreFlowTrait {
     $new_message = $this->decorateMessageWithSensoryScope(
       $new_message,
       $dungeon_data,
-      $room_id
+      $room_id,
+      NULL,
+      $campaign_id
     );
 
     $stage_started_at = hrtime(true);

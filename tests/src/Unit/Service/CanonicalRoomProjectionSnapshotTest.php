@@ -555,6 +555,58 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
   }
 
   /**
+   * Trusted-copy district payloads use the compiled district as their room.
+   */
+  public function testDungeonStatePersistenceNormalizesDistrictPayloadMembership(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $payload = [
+      'campaign_id' => 1,
+      'dungeon_id' => '8a2a134892cffff:398f70b782e317d95a88b933d02df91649d205d1ccafc8a72d9e6f196b109240',
+      'district' => [
+        'district_id' => '8a2a134892cffff:398f70b782e317d95a88b933d02df91649d205d1ccafc8a72d9e6f196b109240',
+        'hexes' => [['h3_index_res14' => '8e2a134892cba6f']],
+      ],
+      'game_state' => ['phase' => 'encounter'],
+    ];
+    $db->insert('dc_campaign_maps')->fields([
+      'id' => 1,
+      'campaign_id' => 1,
+      'dungeon_id' => $payload['dungeon_id'],
+      'dungeon_data' => json_encode($payload, JSON_THROW_ON_ERROR),
+    ])->execute();
+    $service = new DungeonPayloadStatePersistenceService($db, $this->createMock(RuntimeGraphAssemblerService::class));
+    $this->assertTrue($service->mutateStateByRowId(1, 1, static function (array $current): array {
+      $current['game_state']['encounter_context'] = ['mode' => 'room_scene', 'room_id' => $current['district']['district_id']];
+      return $current;
+    }));
+    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_maps}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame([$payload['district']['district_id']], $saved['room_ids']);
+    $this->assertSame([], $saved['connection_ids']);
+    $this->assertSame($payload['district']['district_id'], $saved['game_state']['encounter_context']['room_id']);
+    $this->assertSame($payload['district']['hexes'], $saved['district']['hexes']);
+  }
+
+  /**
+   * Payloads without rooms or a compiled district still fail the membership contract.
+   */
+  public function testDungeonStatePersistenceRejectsPayloadWithoutRoomAuthority(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $db->insert('dc_campaign_maps')->fields([
+      'id' => 1,
+      'campaign_id' => 1,
+      'dungeon_id' => 'dungeon',
+      'dungeon_data' => '{}',
+    ])->execute();
+    $service = new DungeonPayloadStatePersistenceService($db, $this->createMock(RuntimeGraphAssemblerService::class));
+    $this->expectExceptionMessage('Dungeon payload state persistence contract violation: room_ids cannot be empty.');
+    $service->mutateStateByRowId(1, 1, static fn(array $current): array => $current);
+  }
+
+  /**
    * Dungeon state changes retain numeric types in embedded room references.
    */
   public function testDungeonStatePersistencePreservesSnapshotNumberTypes(): void {

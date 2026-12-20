@@ -8,6 +8,7 @@ use Drupal\Core\Database\Transaction;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Access\CampaignAccessCheck;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\ActorPerceptionLifecycleService;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\HazardService;
@@ -43,6 +44,8 @@ class CampaignEntityController extends ControllerBase {
     RoomStateService $room_state,
     private ?ActorCommandProcessor $actorCommands = NULL,
     private ?\Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue $forestCaveDistrictQueue = NULL,
+    private ?ActorPerceptionLifecycleService $actorPerceptionLifecycle = NULL,
+    private ?\Drupal\dungeoncrawler_content\Service\RuntimeBootstrapService $runtimeBootstrap = NULL,
   ) {
     $this->database = $database;
     $this->campaignAccessCheck = $campaign_access_check;
@@ -67,6 +70,12 @@ class CampaignEntityController extends ControllerBase {
       $container->get('dungeoncrawler_content.actor_command_processor'),
       $container->has('dungeoncrawler_content.forest_cave_district_queue')
         ? $container->get('dungeoncrawler_content.forest_cave_district_queue')
+        : NULL,
+      $container->has('dungeoncrawler_content.actor_perception_lifecycle')
+        ? $container->get('dungeoncrawler_content.actor_perception_lifecycle')
+        : NULL,
+      $container->has('dungeoncrawler_content.runtime_bootstrap')
+        ? $container->get('dungeoncrawler_content.runtime_bootstrap')
         : NULL,
     );
   }
@@ -572,6 +581,55 @@ class CampaignEntityController extends ControllerBase {
       }
       unset($move_transaction);
       $mark('persist');
+      $perception_sync = NULL;
+      if ($this->actorPerceptionLifecycle !== NULL) {
+        try {
+          $sync = $this->actorPerceptionLifecycle->handlePositionChanged($campaign_id, [
+            'moved_actor_ref' => $instance_id,
+            'reason' => 'movement',
+          ]);
+          $perception_sync = [
+            'changed_actor_refs' => array_keys((array) ($sync['changed'] ?? [])),
+            'encounters' => (array) ($sync['encounters'] ?? []),
+          ];
+        }
+        catch (\Throwable $perception_error) {
+          $movement_log('warning', 'Perception sync failed after move: @move_id campaign=@campaign_id actor=@actor_id error=@error', [
+            'move_id' => (string) ($move_context['move_id'] ?? ''),
+            'error' => $perception_error->getMessage(),
+          ]);
+        }
+      }
+      if (
+        $this->runtimeBootstrap !== NULL
+        && $target_h3 !== NULL
+        && (($entity['type'] ?? '') === 'pc')
+      ) {
+        try {
+          $destination_tuple = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver($this->database))
+            ->findTuple(
+              $campaign_id,
+              (string) ($native_position['world_id'] ?? ''),
+              (int) ($native_position['level_id'] ?? 0),
+              strtolower((string) $target_h3),
+            );
+          $runtime_state = $this->runtimeStateStore->loadGameState($campaign_id);
+          $active_room_id = trim((string) (($runtime_state['active_room_id'] ?? '') ?: ($runtime_state['encounter_context']['room_id'] ?? '')));
+          if (
+            is_array($destination_tuple)
+            && trim((string) ($destination_tuple['room_id'] ?? '')) !== ''
+            && trim((string) $destination_tuple['room_id']) !== $active_room_id
+          ) {
+            $this->runtimeBootstrap->ensureRuntimeReady($campaign_id, (int) $entity['id']);
+          }
+        }
+        catch (\Throwable $district_error) {
+          $movement_log('warning', 'Active district rebind failed after move: @move_id campaign=@campaign_id actor=@actor_id error=@error', [
+            'move_id' => (string) ($move_context['move_id'] ?? ''),
+            'error' => $district_error->getMessage(),
+          ]);
+        }
+      }
       $movement_log(
         'notice',
         'Move accepted: @move_id campaign=@campaign_id actor=@actor_id start=@start_h3 target=@target_h3 path_steps=@path_steps timings=@timings',
@@ -591,6 +649,7 @@ class CampaignEntityController extends ControllerBase {
           'levelId' => (int) ($native_position['level_id'] ?? 0),
           'path' => $response_path,
           'stageTimingsMs' => $timings,
+          'perceptionSync' => $perception_sync,
         ],
       ]);
     }

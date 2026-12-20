@@ -282,6 +282,78 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $this->assertSame(8, (int) $db->select('dc_campaign_characters', 'c')->fields('c', ['position_q'])->condition('id', 40)->execute()->fetchField());
   }
 
+  public function testRuntimeLocationHonorsProfileTupleAndExistingRowTuple(): void {
+    $db = $this->database();
+    $db->query('ALTER TABLE {dc_campaigns} ADD COLUMN campaign_data TEXT');
+    $db->query('CREATE TABLE {dc_campaign_maps} (dungeon_id TEXT, campaign_id INTEGER, world_id TEXT, level_id INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, source_q INTEGER, source_r INTEGER, h3_index TEXT, h3_resolution INTEGER, cell_role TEXT)');
+    $start_hex = '8e2a134892cba6f';
+    $override_hex = '8e2a134892cbb00';
+    $db->insert('dc_campaign_maps')->fields([
+      'dungeon_id' => 'district-start', 'campaign_id' => 4, 'world_id' => 'Forseti', 'level_id' => -1,
+    ])->execute();
+    $db->insert('dc_campaign_maps')->fields([
+      'dungeon_id' => 'district-zero', 'campaign_id' => 4, 'world_id' => 'Forseti', 'level_id' => 0,
+    ])->execute();
+    $db->insert('dungeoncrawler_content_h3_room_cells')->fields([
+      'dungeon_id' => 'district-start', 'room_id' => 'surface', 'source_q' => -23,
+      'source_r' => 18, 'h3_index' => $start_hex, 'h3_resolution' => 14, 'cell_role' => 'room_hex',
+    ])->execute();
+    $db->insert('dungeoncrawler_content_h3_room_cells')->fields([
+      'dungeon_id' => 'district-zero', 'room_id' => 'surface', 'source_q' => 1,
+      'source_r' => 2, 'h3_index' => $override_hex, 'h3_resolution' => 14, 'cell_role' => 'room_hex',
+    ])->execute();
+    $db->update('dc_campaigns')->fields([
+      'campaign_data' => json_encode([
+        'profile' => [
+          'content_profile_id' => 'published-dungeon-v1',
+          'launch_policy' => ['start_location' => [
+            'world_id' => 'Forseti',
+            'level_id' => -1,
+            'district_id' => '8a2a134892cffff',
+            'tactical_hex_id' => $start_hex,
+          ]],
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ])->condition('id', 4)->execute();
+    $resolver = new CampaignCharacterRuntimeResolverService(
+      $db, $this->createMock(CharacterRepository::class),
+      $this->createMock(InstitutionMembershipService::class),
+      $this->createMock(FollowerSubsystemService::class),
+      $this->createMock(\Drupal\Component\Datetime\TimeInterface::class),
+      $this->createMock(CampaignMembershipService::class),
+    );
+    $method = new \ReflectionMethod($resolver, 'resolveRuntimeLocationFields');
+    $method->setAccessible(TRUE);
+    $selected = (object) ['id' => 40, 'campaign_id' => 4];
+
+    $this->assertSame([
+      'position_h3' => $start_hex,
+      'position_world_id' => 'Forseti',
+      'position_level_id' => -1,
+    ], $method->invoke($resolver, 4, NULL, $selected));
+
+    $this->assertSame([
+      'position_h3' => $override_hex,
+      'position_world_id' => 'Forseti',
+      'position_level_id' => 0,
+    ], $method->invoke($resolver, 4, [
+      'position_world_id' => 'Forseti',
+      'position_level_id' => '0',
+      'position_h3' => $override_hex,
+    ], $selected));
+
+    $this->assertSame([
+      'position_h3' => $start_hex,
+      'position_world_id' => 'Forseti',
+      'position_level_id' => -1,
+    ], $method->invoke($resolver, 4, [
+      'position_world_id' => 'Forseti',
+      'position_level_id' => 'not-a-level',
+      'position_h3' => $override_hex,
+    ], $selected));
+  }
+
   public function testLibraryPcCreatesOneCampaignActorThroughAuthority(): void {
     $db = $this->database();
     $db->query('ALTER TABLE {dc_campaigns} ADD COLUMN status TEXT');

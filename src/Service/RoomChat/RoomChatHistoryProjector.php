@@ -246,10 +246,18 @@ final class RoomChatHistoryProjector {
       if (!is_array($group) || trim((string) ($group['group_id'] ?? '')) !== $group_id) {
         continue;
       }
+      $group_name = trim((string) ($group['name'] ?? $group['label'] ?? ''));
+      $group_description = trim((string) ($group['description'] ?? ''));
+      $is_starter_placeholder = str_starts_with(
+        strtolower($group_description),
+        'a new district starter'
+      );
+      $room_name = trim((string) ($room['name'] ?? ''));
+      $room_description = trim((string) ($room['description'] ?? ''));
       return array_replace($room, [
-        'name' => trim((string) ($group['name'] ?? $group['label'] ?? '')),
-        'description' => trim((string) ($group['description'] ?? '')),
-        'room_type' => trim((string) ($group['room_type'] ?? '')),
+        'name' => !$is_starter_placeholder ? $group_name : ($room_name !== '' ? $room_name : $group_name),
+        'description' => !$is_starter_placeholder ? $group_description : ($room_description !== '' ? $room_description : $group_description),
+        'room_type' => trim((string) ($room['room_type'] ?? '')) !== '' ? (string) $room['room_type'] : trim((string) ($group['room_type'] ?? '')),
       ]);
     }
     return $room;

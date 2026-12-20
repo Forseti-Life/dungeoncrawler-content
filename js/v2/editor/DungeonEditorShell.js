@@ -31,7 +31,7 @@
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
 import { HexCanvas } from '../canvas/HexCanvas.js?v=20261215-room-objects-map-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261215-room-objects-map-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261220-storyline-item-map-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -383,7 +383,11 @@ export class DungeonEditorShell {
         this._redoStack = [];
       }
       this.draft = result.draft;
-      this._setModel(result.model);
+      this._setModel(result.model, {
+        preserveViewport: type === 'set_district_hex_properties'
+          || type === 'set_storyline_start_location'
+          || type === 'set_storyline_item_location',
+      });
       this._setStatus(`${type.replace(/_/g, ' ')} applied - revision ${result.result_revision}.`, 'info');
       return result;
     } catch (err) {
@@ -1467,6 +1471,86 @@ export class DungeonEditorShell {
     });
     lightingLabel.appendChild(lighting);
 
+    const itemLabel = makeEl('label', 'dungeon-editor__hex-menu-field');
+    itemLabel.appendChild(makeEl('span', null, 'Storyline item'));
+    const itemSelect = document.createElement('select');
+    const unplaced = document.createElement('option');
+    unplaced.value = '';
+    unplaced.textContent = '(Unplaced)';
+    itemSelect.appendChild(unplaced);
+
+    const targetAxial = targets[0]?.axial || { q: Number(q), r: Number(r) };
+    const projectedItemIds = new Set(
+      (Array.isArray(this.model?.storyline_items) ? this.model.storyline_items : [])
+        .filter((item) => Number(item?.q) === Number(targetAxial.q)
+          && Number(item?.r) === Number(targetAxial.r))
+        .map((item) => String(item?.item_id || '').trim())
+        .filter(Boolean),
+    );
+    const projectedTargetItems = (Array.isArray(this.model?.storyline_items) ? this.model.storyline_items : [])
+      .filter((item) => projectedItemIds.has(String(item?.item_id || '').trim()));
+    const targetH3 = String(projectedTargetItems[0]?.h3_index || '').toLowerCase();
+    const storylineCatalog = this.settings.storylineItems || {};
+    const storylineItems = (Array.isArray(storylineCatalog.items) ? storylineCatalog.items : [])
+      .slice()
+      .sort((a, b) => {
+        const aUnplaced = String(a?.placement_label || '(Unplaced)').trim() === '(Unplaced)';
+        const bUnplaced = String(b?.placement_label || '(Unplaced)').trim() === '(Unplaced)';
+        if (aUnplaced !== bUnplaced) return aUnplaced ? -1 : 1;
+        return String(a?.name || a?.item_id || '').localeCompare(String(b?.name || b?.item_id || ''));
+      });
+    storylineItems.forEach((item) => {
+      const itemId = String(item.item_id || '').trim();
+      if (!itemId) return;
+      const name = String(item.name || itemId).trim();
+      const placement = String(item.placement_label || '(Unplaced)').trim();
+      const option = document.createElement('option');
+      option.value = itemId;
+      option.textContent = `${name} — ${placement}`;
+      if (projectedItemIds.has(itemId)) {
+        option.selected = true;
+      }
+      itemSelect.appendChild(option);
+    });
+    itemSelect.dataset.initialItemId = itemSelect.value;
+    itemLabel.appendChild(itemSelect);
+    if (targetH3) {
+      itemLabel.appendChild(makeEl('small', 'dungeon-editor__hex-menu-note', `R14 H3: ${targetH3}`));
+    }
+
+    let startLocationLabel = null;
+    let startLocationToggle = null;
+    let startLocationAlready = false;
+    if (this.model?.kind === 'district') {
+      const targetAxialForStart = targets[0]?.axial || { q: local.q, r: local.r };
+      const currentStart = this.model?.start_location || null;
+      startLocationAlready = Boolean(currentStart
+        && Number(currentStart.q) === Number(targetAxialForStart.q)
+        && Number(currentStart.r) === Number(targetAxialForStart.r));
+      startLocationLabel = makeEl('label', 'dungeon-editor__hex-menu-field');
+      const caption = makeEl('span', null, 'Campaign start location');
+      startLocationLabel.appendChild(caption);
+      if (targets.length === 1) {
+        startLocationToggle = document.createElement('input');
+        startLocationToggle.type = 'checkbox';
+        startLocationToggle.checked = startLocationAlready;
+        startLocationToggle.disabled = startLocationAlready;
+        startLocationLabel.appendChild(startLocationToggle);
+        if (startLocationAlready) {
+          startLocationLabel.appendChild(makeEl('small', 'dungeon-editor__hex-menu-note',
+            'This hex is the current campaign start location.'));
+        }
+        else if (currentStart?.tactical_hex_id) {
+          startLocationLabel.appendChild(makeEl('small', 'dungeon-editor__hex-menu-note',
+            `Current: ${currentStart.tactical_hex_id}`));
+        }
+      }
+      else {
+        startLocationLabel.appendChild(makeEl('small', 'dungeon-editor__hex-menu-note',
+          'Select a single hex to set the campaign start location.'));
+      }
+    }
+
     const note = makeEl('small', 'dungeon-editor__hex-menu-note',
       'Edits stay in this district draft and are applied when the district is published.');
     const actions = makeEl('div', 'dungeon-editor__hex-menu-actions');
@@ -1476,13 +1560,89 @@ export class DungeonEditorShell {
     const save = makeEl('button', 'btn btn-primary btn-sm', 'Save hex');
     save.type = 'submit';
     actions.append(cancel, save);
-    form.append(terrainLabel, elevationLabel, lightingLabel, note, actions);
+    form.append(terrainLabel, elevationLabel, lightingLabel, itemLabel);
+    if (startLocationLabel) {
+      form.append(startLocationLabel);
+    }
+    form.append(note, actions);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const elevationValue = Number(elevation.value);
       if (!Number.isInteger(elevationValue) || elevationValue < -20 || elevationValue > 20) {
         this._setStatus('Elevation must be a whole number from -20 to 20.', 'error');
         return;
+      }
+      let itemPlacementChanged = false;
+      if (startLocationToggle && startLocationToggle.checked && !startLocationAlready) {
+        const target = targets[0];
+        save.disabled = true;
+        save.textContent = 'Saving…';
+        this._setStatus('Setting the campaign start location…', 'info');
+        const result = await this.applyCommand('set_storyline_start_location', {
+          placement_id: target.placement.placement_id,
+          q: target.local.q,
+          r: target.local.r,
+        });
+        if (!result) {
+          save.disabled = false;
+          save.textContent = 'Save hex';
+          return;
+        }
+        this._setStatus('Campaign start location set.', 'success');
+      }
+      const selectedItemId = String(itemSelect.value || '').trim();
+      const initialItemId = String(itemSelect.dataset.initialItemId || '').trim();
+      if (selectedItemId !== initialItemId) {
+        if (!selectedItemId) {
+          this._setStatus('The (Unplaced) option cannot clear or remove an item placement here.', 'error');
+          return;
+        }
+        const storylineCatalog = this.settings.storylineItems || {};
+        const storylineDraftId = String(this.settings.selectedStorylineDraftId || '').trim();
+        const storylineRevision = Number(storylineCatalog.revision || 0);
+        if (!storylineDraftId) {
+          this._setStatus('A storyline draft is required to place items.', 'error');
+          return;
+        }
+        const target = targets[0];
+        save.disabled = true;
+        save.textContent = 'Saving…';
+        this._setStatus('Saving storyline item placement to the district and storyline drafts…', 'info');
+        const result = await this.applyCommand('set_storyline_item_location', {
+          storyline_draft_id: storylineDraftId,
+          storyline_revision: storylineRevision,
+          item_id: selectedItemId,
+          placement_id: target.placement.placement_id,
+          q: target.local.q,
+          r: target.local.r,
+        });
+        if (!result) {
+          save.disabled = false;
+          save.textContent = 'Save hex';
+          return;
+        }
+        itemPlacementChanged = true;
+        this._setStatus('Saved storyline item placement to the district and storyline drafts.', 'success');
+        const placedItem = (Array.isArray(result?.model?.storyline_items) ? result.model.storyline_items : [])
+          .find((item) => String(item?.item_id || '').trim() === selectedItemId);
+        const targetH3 = String(placedItem?.h3_index || '').toLowerCase();
+        const localItems = Array.isArray(storylineCatalog.items) ? storylineCatalog.items : [];
+        localItems.forEach((item) => {
+          if (!item || typeof item !== 'object') return;
+          const itemId = String(item.item_id || '').trim();
+          if (itemId === selectedItemId) {
+            item.storyline_location_h3 = targetH3 || null;
+            item.inventory_actor_id = null;
+            item.storage_object_id = null;
+            item.placement_label = targetH3 ? `Hex — ${targetH3}` : '(Unplaced)';
+          }
+          else if (itemId && String(item.storyline_location_h3 || '').toLowerCase() === targetH3) {
+            item.storyline_location_h3 = null;
+            item.placement_label = '(Unplaced)';
+          }
+        });
+        storylineCatalog.revision = Number(storylineCatalog.revision || 0) + 1;
+        this.settings.storylineItems = storylineCatalog;
       }
       const changes = {
         terrain_type: terrain.value,
@@ -1507,7 +1667,10 @@ export class DungeonEditorShell {
       });
       if (pending.length === 0) {
         this._closeHexMenu();
-        this._setStatus('No hex properties changed.', 'info');
+        const startChanged = Boolean(startLocationToggle && startLocationToggle.checked && !startLocationAlready);
+        this._setStatus(startChanged
+          ? 'Campaign start location set.'
+          : (itemPlacementChanged ? 'Storyline item placement applied.' : 'No hex properties changed.'), 'info');
         return;
       }
       this._hexSaveTrace('selection-submit', {
@@ -2157,7 +2320,7 @@ export class DungeonEditorShell {
     }
   }
 
-  _setModel(model) {
+  _setModel(model, { preserveViewport = false } = {}) {
     this.model = model;
     if (this.selectedPlacementId && !model.placements.some((p) => p.placement_id === this.selectedPlacementId)) {
       this.selectedPlacementId = null;
@@ -2186,7 +2349,9 @@ export class DungeonEditorShell {
       this._dom.recenterBtn.disabled = false;
     }
     this._emitMap();
-    this._fitMapToView();
+    if (!preserveViewport) {
+      this._fitMapToView();
+    }
     this._renderMetadataForm();
     this._renderPlacementList();
     this._renderContentsList();
@@ -3685,7 +3850,14 @@ export class DungeonEditorShell {
     if (background) {
       const applied = envelope.tool_result?.final_revision;
       if (Number.isInteger(applied) && !dryRun && applied !== this.model?.revision) {
-        await this.refresh();
+        this.model.revision = applied;
+        if (this.draft) {
+          this.draft.revision = applied;
+        }
+        if (this._dom.revision) {
+          const hexCount = Object.keys(this.model?.occupancy || {}).length;
+          this._dom.revision.textContent = `rev ${applied} · ${hexCount.toLocaleString()} hexes · ${this.model.placements.length} rooms · ${(this.model.port_links || []).length} links`;
+        }
       }
       return envelope;
     }

@@ -34,7 +34,8 @@ trait RoomChatServiceChannelAndSessionTrait {
       if (is_array($party_tail)) {
         $room_npcs = $this->scopeRoomNpcsByMessage(
           $room_npcs,
-          $party_tail
+          $party_tail,
+          $campaign_id
         );
       }
       $addressed_party_npc = $this->resolveDirectlyAddressedNpc($room_npcs, $party_msg, FALSE);
@@ -221,7 +222,8 @@ trait RoomChatServiceChannelAndSessionTrait {
         $npc_message,
         $dungeon_data,
         $room_id,
-        (string) ($npc_ref ?: $target_entity)
+        (string) ($npc_ref ?: $target_entity),
+        $campaign_id
       );
     }
     else {
@@ -541,7 +543,8 @@ trait RoomChatServiceChannelAndSessionTrait {
       $system_msg = $this->decorateBroadcastMessageWithSensoryScope(
         $system_msg,
         $dungeon_data,
-        $room_id
+        $room_id,
+        $campaign_id
       );
       $dungeon_data['rooms'][$room_index]['chat'][] = $system_msg;
 
@@ -1245,7 +1248,8 @@ trait RoomChatServiceChannelAndSessionTrait {
     if (is_array($latest_player_message) && $character_id !== NULL) {
       $room_npcs = $this->scopeRoomNpcsByMessage(
         $room_npcs,
-        $latest_player_message
+        $latest_player_message,
+        $campaign_id
       );
     }
     $turn_log_key = uniqid('room_turn_', TRUE);

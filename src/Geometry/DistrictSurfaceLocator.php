@@ -21,7 +21,11 @@ final class DistrictSurfaceLocator {
    */
   public static function roomLocationIds(array $room): array {
     $ids = [];
-    foreach (['room_id', 'source_room_id'] as $field) {
+    $fields = ['room_id', 'source_room_id'];
+    if (self::isDistrictSurface($room)) {
+      $fields = array_merge($fields, ['district_id', 'source_dungeon_id']);
+    }
+    foreach ($fields as $field) {
       $id = trim((string) ($room[$field] ?? ''));
       if ($id !== '') {
         $ids[] = $id;
@@ -55,6 +59,9 @@ final class DistrictSurfaceLocator {
     foreach ((array) ($room['metadata']['district_surface']['groups'] ?? []) as $group) {
       $group_id = trim((string) ($group['group_id'] ?? ''));
       $location_id = trim((string) ($group['location_id'] ?? ''));
+      if ($location_id === '' && $group_id !== '') {
+        $location_id = $group_id;
+      }
       if ($group_id === '' || $location_id === '') {
         throw new \UnexpectedValueException(sprintf('District surface %s has a group without group_id/location_id.', $room_id));
       }

@@ -3546,6 +3546,29 @@ class QuestGeneratorService {
       $primary_dungeon_id = $chapter_id;
     }
 
+    $primary_district_id = trim((string) (
+      $entry_point['primary_district_id']
+      ?? ($outline['entry_dungeon']['district_id'] ?? '')
+    ));
+    if ($primary_district_id === '') {
+      foreach ($asset_references as $reference) {
+        $asset_type = trim((string) ($reference['asset_type'] ?? ''));
+        $asset_id = trim((string) ($reference['asset_id'] ?? ''));
+        if (!in_array($asset_type, ['dungeon', 'district'], TRUE) || $asset_id === '') {
+          continue;
+        }
+        $matches_chapter = $chapter_id === '' || trim((string) ($reference['chapter_id'] ?? '')) === $chapter_id;
+        $matches_scene = $scene_id === '' || trim((string) ($reference['scene_id'] ?? '')) === $scene_id || trim((string) ($reference['scene_id'] ?? '')) === '';
+        if ($matches_chapter && $matches_scene) {
+          $primary_district_id = $asset_id;
+          break;
+        }
+      }
+    }
+    if ($primary_district_id === '') {
+      $primary_district_id = $primary_dungeon_id;
+    }
+
     $primary_quest_giver_id = trim((string) ($entry_point['primary_quest_giver_id'] ?? $quest_giver_contact['entity_id'] ?? ''));
     $primary_quest_giver_name = trim((string) ($entry_point['primary_quest_giver_name'] ?? $quest_giver_contact['display_name'] ?? ''));
     $broker_id = trim((string) ($entry_point['broker_id'] ?? $broker_contact['entity_id'] ?? ''));
@@ -3563,6 +3586,7 @@ class QuestGeneratorService {
     $outline['entry_point'] = [
       'primary_quest_giver_id' => $primary_quest_giver_id,
       'primary_quest_giver_name' => $primary_quest_giver_name,
+      'primary_district_id' => $primary_district_id,
       'primary_dungeon_id' => $primary_dungeon_id,
       'primary_chapter_id' => $chapter_id,
       'primary_scene_id' => $scene_id,

@@ -141,6 +141,69 @@ export function projectDungeonMap(model, {
     }
   });
 
+  (model?.storyline_items || []).forEach((item) => {
+    const q = Number(item?.q);
+    const r = Number(item?.r);
+    if (!Number.isInteger(q) || !Number.isInteger(r)) {
+      throw new Error(`storyline_item_map_position_invalid:${item?.item_id || '?'}`);
+    }
+    const itemId = String(item?.item_id || '').trim();
+    if (!itemId) {
+      throw new Error('storyline_item_map_identity_missing');
+    }
+    let elevation = 0;
+    for (const placement of projectedPlacements.values()) {
+      const hex = placement.localHexes.find((candidate) => (
+        Number(candidate.q) === q && Number(candidate.r) === r
+      ));
+      if (hex) {
+        elevation = Number(hex.elevation_ft || 0);
+        break;
+      }
+    }
+    const name = String(item?.name || itemId).trim() || itemId;
+    objects.push({
+      placementId: null,
+      instanceId: `storyline-item:${itemId}`,
+      family: 'item',
+      definitionId: itemId,
+      name,
+      facing: 0,
+      q,
+      r,
+      elevation_ft: elevation,
+      hexes: [{ q, r, elevation_ft: elevation }],
+    });
+  });
+
+  const start = model?.start_location || null;
+  if (start && Number.isInteger(Number(start.q)) && Number.isInteger(Number(start.r))) {
+    const q = Number(start.q);
+    const r = Number(start.r);
+    let elevation = 0;
+    for (const placement of projectedPlacements.values()) {
+      const hex = placement.localHexes.find((candidate) => (
+        Number(candidate.q) === q && Number(candidate.r) === r
+      ));
+      if (hex) {
+        elevation = Number(hex.elevation_ft || 0);
+        break;
+      }
+    }
+    objects.push({
+      placementId: null,
+      instanceId: 'district-start-location',
+      family: 'start',
+      definitionId: String(start.district_id || 'district-start-location'),
+      name: 'Campaign start location',
+      facing: 0,
+      q,
+      r,
+      elevation_ft: elevation,
+      hexes: [{ q, r, elevation_ft: elevation }],
+    });
+  }
+
   const links = (model?.port_links || []).map((link) => {
     const from = portIndex.get(`${link.from.placement_id}:${link.from.port_id}`);
     const to = portIndex.get(`${link.to.placement_id}:${link.to.port_id}`);

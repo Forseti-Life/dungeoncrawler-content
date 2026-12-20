@@ -18,7 +18,8 @@ trait RoomChatServiceGmPipelineTrait {
       ? $this->scopeRoomDungeonForObserver(
         $dungeon_data,
         $room_id,
-        $character_id
+        $character_id,
+        (int) $campaign_id
       )
       : $dungeon_data;
     $prompt_room_meta = $this->findRoomChatRoom(
@@ -53,7 +54,8 @@ trait RoomChatServiceGmPipelineTrait {
               $callback_room_id,
               $callback_dungeon_data
             ),
-            $latest_player_scope_message
+            $latest_player_scope_message,
+            $callback_campaign_id
           )
           : $this->gatherRoomNpcsWithProfiles(
             $callback_campaign_id,

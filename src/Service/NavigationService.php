@@ -1262,6 +1262,7 @@ class NavigationService {
         'campaign_id' => is_numeric($payload['campaign_id'] ?? NULL) ? (int) $payload['campaign_id'] : 0,
         'quest_summary' => is_array($payload['quest_summary'] ?? NULL) ? $payload['quest_summary'] : [],
         'active_quests' => is_array($payload['active_quests'] ?? NULL) ? array_values($payload['active_quests']) : [],
+        'room_identity_aliases' => $this->collectRoomIdentityAliases($payload),
       ];
     }
 
@@ -1280,7 +1281,65 @@ class NavigationService {
       'campaign_id' => is_numeric($payload['campaign_id'] ?? NULL) ? (int) $payload['campaign_id'] : 0,
       'quest_summary' => is_array($payload['quest_summary'] ?? NULL) ? $payload['quest_summary'] : [],
       'active_quests' => is_array($payload['active_quests'] ?? NULL) ? array_values($payload['active_quests']) : [],
+      'room_identity_aliases' => $this->collectRoomIdentityAliases($payload),
     ];
+  }
+
+  /**
+   * Collect room/district identifiers that all denote the current map.
+   *
+   * District payloads omit a rooms[] table; their identity lives on the
+   * district block and district_surface groups instead.
+   *
+   * @return array<int, string>
+   *   Unique non-empty identifiers.
+   */
+  protected function collectRoomIdentityAliases(array $payload): array {
+    $aliases = [];
+    $add = static function (mixed $value) use (&$aliases): void {
+      if (!is_scalar($value)) {
+        return;
+      }
+      $identifier = trim((string) $value);
+      if ($identifier !== '') {
+        $aliases[$identifier] = TRUE;
+      }
+    };
+
+    if (is_array($payload['room_identity_aliases'] ?? NULL)) {
+      foreach ($payload['room_identity_aliases'] as $alias) {
+        $add($alias);
+      }
+    }
+    $add($payload['active_room_id'] ?? NULL);
+    $add($payload['current_room_id'] ?? NULL);
+    foreach ((array) ($payload['room_ids'] ?? []) as $room_id) {
+      $add($room_id);
+    }
+
+    $district = is_array($payload['district'] ?? NULL) ? $payload['district'] : NULL;
+    if ($district !== NULL) {
+      $add($payload['dungeon_id'] ?? NULL);
+      $add($district['room_id'] ?? NULL);
+      $add($district['district_id'] ?? NULL);
+      $add($district['source_room_id'] ?? NULL);
+      $add($district['source_dungeon_id'] ?? NULL);
+      foreach ((array) ($district['room_ids'] ?? []) as $room_id) {
+        $add($room_id);
+      }
+      $groups = $district['metadata']['district_surface']['groups']
+        ?? $payload['metadata']['district_surface']['groups']
+        ?? [];
+      foreach ((array) $groups as $group) {
+        if (!is_array($group)) {
+          continue;
+        }
+        $add($group['location_id'] ?? NULL);
+        $add($group['room_id'] ?? NULL);
+      }
+    }
+
+    return array_keys($aliases);
   }
 
   /**
@@ -1507,6 +1566,17 @@ class NavigationService {
       $destination_identifier = (string) ($quest_ref['destination'] ?? '');
       $quest_id = (string) ($quest_ref['quest_id'] ?? '');
       if ($destination_identifier === '' || $quest_id === '') {
+        continue;
+      }
+
+      // District payloads have no rooms[] table, so a quest targeting the
+      // current district/room (via runtime slug, canonical room id, or
+      // surface-group alias) must short-circuit before room resolution.
+      $self_identifiers = array_fill_keys(
+        array_merge([$room_id], (array) ($dungeon_data['room_identity_aliases'] ?? [])),
+        TRUE
+      );
+      if (isset($self_identifiers[$destination_identifier])) {
         continue;
       }
 

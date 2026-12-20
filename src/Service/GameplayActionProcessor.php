@@ -3257,14 +3257,49 @@ ENTRY_NARRATION_RULES;
     }, $inventory['npcs']);
 
     // 3. Runtime entity instances from dc_campaign_characters (NPC/hazard/trap records).
+    // Actors are located by their tuple position (world+level+H3) against the
+    // room's indexed cells; legacy location_type/location_ref columns do not exist.
     try {
-      $entity_rows = $this->database->select('dc_campaign_characters', 'e')
-        ->fields('e', ['id', 'name', 'type', 'state_data', 'character_data'])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('location_type', 'room')
-        ->condition('location_ref', $db_room_id)
+      $room_tuple_keys = [];
+      $cell_rows = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+        ->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = c.dungeon_id')
+        ->fields('c', ['h3_index'])
+        ->fields('d', ['world_id', 'level_id'])
+        ->condition('d.campaign_id', $campaign_id)
+        ->condition('c.room_id', $db_room_id)
+        ->condition('c.h3_resolution', 14)
+        ->condition('c.cell_role', 'room_hex')
         ->execute()
         ->fetchAll();
+      foreach ($cell_rows as $cell) {
+        $room_tuple_keys[strtolower(trim((string) $cell->world_id)) . '|' . (int) $cell->level_id . '|' . strtolower(trim((string) $cell->h3_index))] = TRUE;
+      }
+
+      $entity_rows = [];
+      if ($room_tuple_keys !== []) {
+        $candidates = $this->database->select('dc_campaign_characters', 'e')
+          ->fields('e', ['id', 'name', 'type', 'state_data', 'character_data', 'position_h3', 'position_world_id', 'position_level_id'])
+          ->condition('campaign_id', $campaign_id)
+          ->condition('is_active', 1)
+          ->execute()
+          ->fetchAll();
+        foreach ($candidates as $candidate) {
+          $state = json_decode($candidate->state_data ?? '{}', TRUE) ?: [];
+          $placement_room = (string) ($state['placement']['room_id'] ?? ($state['_spawn']['room_id'] ?? ''));
+          $h3 = strtolower(trim((string) ($candidate->position_h3 ?? '')));
+          if ($h3 !== '') {
+            $world = strtolower(trim((string) ($candidate->position_world_id ?? '')));
+            $level = (int) ($candidate->position_level_id ?? 0);
+            if (isset($room_tuple_keys[$world . '|' . $level . '|' . $h3])) {
+              $entity_rows[] = $candidate;
+              continue;
+            }
+          }
+          if ($placement_room !== '' && $placement_room === $db_room_id) {
+            $entity_rows[] = $candidate;
+          }
+        }
+      }
 
       foreach ($entity_rows as $row) {
         $estate = json_decode($row->state_data ?? '{}', TRUE) ?: [];

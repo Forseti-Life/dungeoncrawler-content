@@ -89,8 +89,12 @@ class RuntimeBootstrapService {
       ]);
       return;
     }
+    $actor_tuple = $this->resolveRuntimeActorTuple($campaign_id, $runtime_row);
+    $needs_actor_district_rebind = $phase === self::INIT_PHASE_RUNTIME_READY
+      && is_array($actor_tuple)
+      && $this->runtimeActiveRoomId($campaign_id) !== trim((string) ($actor_tuple['room_id'] ?? ''));
     if (
-      $phase === self::INIT_PHASE_STRUCTURAL_READY
+      ($phase === self::INIT_PHASE_STRUCTURAL_READY || $needs_actor_district_rebind)
       && ($campaign_data['init']['context']['source_kind'] ?? NULL) === 'published_district_copy'
     ) {
       $this->ensureTrustedCopyRuntimeReady(
@@ -127,12 +131,21 @@ class RuntimeBootstrapService {
       ?? $existing_runtime_state['encounter_context']['room_id']
       ?? ''
     ));
+    $actor_room_id = is_array($actor_tuple) ? trim((string) ($actor_tuple['room_id'] ?? '')) : '';
     if (is_array($existing_runtime_state)) {
       $dungeon_data['game_state'] = $existing_runtime_state;
       if ($runtime_active_room_id !== '') {
         $dungeon_data['active_room_id'] = $runtime_active_room_id;
         $dungeon_data['current_room_id'] = $runtime_active_room_id;
       }
+    }
+    if ($actor_room_id !== '' && $actor_room_id !== $runtime_active_room_id) {
+      $dungeon_data['active_room_id'] = $actor_room_id;
+      $dungeon_data['current_room_id'] = $actor_room_id;
+      if (is_array($dungeon_data['game_state'] ?? NULL)) {
+        $dungeon_data['game_state'] = $this->reconcileGameStateActiveRoom($dungeon_data['game_state'], $actor_room_id);
+      }
+      $runtime_active_room_id = $actor_room_id;
     }
     // REQ (2026-08-31 RCA, campaign 916): merge durably-persisted room
     // gameplay_state (e.g. encounter_triggered) into the snapshot rooms the
@@ -168,7 +181,7 @@ class RuntimeBootstrapService {
         $active_room_id = $runtime_active_room_id;
       }
       if ($active_room_id === '') {
-        $active_room_id = $this->resolveRuntimeRowRoomId((int) ($runtime_row['campaign_id'] ?? $campaign_id), $runtime_row);
+        $active_room_id = $actor_room_id !== '' ? $actor_room_id : $this->resolveRuntimeRowRoomId((int) ($runtime_row['campaign_id'] ?? $campaign_id), $runtime_row);
       }
       if ($active_room_id === '') {
         $rooms = is_array($dungeon_data['rooms'] ?? NULL) ? $dungeon_data['rooms'] : [];
@@ -292,6 +305,14 @@ class RuntimeBootstrapService {
       ));
     }
     $dungeon_data['campaign_id'] = $campaign_id;
+    $dungeon_data['active_room_id'] = $district_id;
+    $dungeon_data['current_room_id'] = $district_id;
+    $existing_runtime_state = $this->campaignRuntimeStateStore->loadGameState($campaign_id);
+    if (is_array($existing_runtime_state)) {
+      $dungeon_data['game_state'] = $this->reconcileGameStateActiveRoom($existing_runtime_state, $district_id);
+    } else if (is_array($dungeon_data['game_state'] ?? NULL)) {
+      $dungeon_data['game_state'] = $this->reconcileGameStateActiveRoom($dungeon_data['game_state'], $district_id);
+    }
     $dungeon_data = $this->campaignCharacterRuntimeSync->syncDistrictActorProjection(
       $dungeon_data,
       $campaign_id,
@@ -310,6 +331,8 @@ class RuntimeBootstrapService {
       (int) ($dungeon['id'] ?? 0),
       static function (array $payload) use ($dungeon_data): array {
         $payload['game_state'] = $dungeon_data['game_state'];
+        $payload['active_room_id'] = $dungeon_data['active_room_id'];
+        $payload['current_room_id'] = $dungeon_data['current_room_id'];
         return $payload;
       },
     );
@@ -789,6 +812,71 @@ class RuntimeBootstrapService {
     return $campaign;
   }
 
+  private function resolveRuntimeActorTuple(int $campaign_id, array $runtime_row): ?array {
+    $h3 = strtolower(trim((string) ($runtime_row['position_h3'] ?? '')));
+    $world_id = trim((string) ($runtime_row['position_world_id'] ?? ''));
+    if ($campaign_id <= 0 || $h3 === '' || $world_id === '') {
+      return NULL;
+    }
+    return (new NativeRoomPositionResolver($this->database))->findTuple(
+      $campaign_id,
+      $world_id,
+      (int) ($runtime_row['position_level_id'] ?? 0),
+      $h3,
+    );
+  }
+
+  private function runtimeActiveRoomId(int $campaign_id): string {
+    $runtime_state = $this->campaignRuntimeStateStore->loadGameState($campaign_id);
+    if (!is_array($runtime_state)) {
+      return '';
+    }
+    return trim((string) (
+      $runtime_state['active_room_id']
+      ?? $runtime_state['encounter_context']['room_id']
+      ?? ''
+    ));
+  }
+
+  private function reconcileGameStateActiveRoom(array $state, string $active_room_id): array {
+    $active_room_id = trim($active_room_id);
+    if ($active_room_id === '') {
+      return $state;
+    }
+    $state['encounter_context'] = is_array($state['encounter_context'] ?? NULL) ? $state['encounter_context'] : [];
+    $context_room_id = trim((string) ($state['encounter_context']['room_id'] ?? ''));
+    if ($context_room_id !== '' && $context_room_id !== $active_room_id) {
+      $encounter_id = (int) ($state['encounter_id'] ?? 0);
+      if (
+        $encounter_id > 0
+        || is_numeric($state['round'] ?? NULL)
+        || !empty($state['turn'])
+        || !empty($state['initiative_order'])
+      ) {
+        $state['last_encounter'] = [
+          'encounter_id' => $encounter_id,
+          'final_round' => (int) ($state['round'] ?? 0),
+          'ended_at' => gmdate('c'),
+        ];
+      }
+      $state['encounter_id'] = NULL;
+      $state['round'] = NULL;
+      $state['turn'] = NULL;
+      $state['initiative_order'] = NULL;
+      $state['phase'] = 'encounter';
+      $state['encounter_context']['mode'] = 'room_scene';
+      $state['initial_room_entry_room_id'] = NULL;
+      $state['initial_room_entry_completed_at'] = NULL;
+      $state['state_version'] = max(1, (int) ($state['state_version'] ?? 1)) + 1;
+    }
+    $state['encounter_context']['room_id'] = $active_room_id;
+    $state['active_room_id'] = $active_room_id;
+    if (array_key_exists('current_room_id', $state)) {
+      $state['current_room_id'] = $active_room_id;
+    }
+    return $state;
+  }
+
   private function resolveRuntimeRowRoomId(int $campaign_id, array $row): string {
     $h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
     if ($campaign_id <= 0 || $h3 === '') {
@@ -881,6 +969,11 @@ class RuntimeBootstrapService {
   }
 
   protected function loadAuthoritativeDungeonRowForBootstrap(int $campaign_id, array $campaign_data, array $runtime_row): array {
+    $actor_tuple = $this->resolveRuntimeActorTuple($campaign_id, $runtime_row);
+    $actor_dungeon_id = is_array($actor_tuple) ? trim((string) ($actor_tuple['dungeon_id'] ?? '')) : '';
+    if ($actor_dungeon_id !== '') {
+      return $this->loadLatestDungeonRowByDungeonId($campaign_id, $actor_dungeon_id);
+    }
     $init = is_array($campaign_data['init'] ?? NULL) ? $campaign_data['init'] : [];
     $context = is_array($init['context'] ?? NULL) ? $init['context'] : [];
     $runtime_dungeon_id = trim((string) ($init['runtime_dungeon_id'] ?? $context['runtime_dungeon_id'] ?? ''));

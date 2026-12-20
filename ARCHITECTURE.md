@@ -295,6 +295,22 @@ The two historical published module dungeons contain only a generated entry room
   materializes the entire fixed tactical footprint as blocking `wall` terrain.
   There are no automatic stairs or elevation changes; the author opens paths
   and adds transitions later.
+  When a District Editor is scoped to a storyline draft, right-clicking a
+  canonical hex opens the existing hex properties form with a `Storyline item`
+  dropdown. The dropdown lists attached items with their current Hex H3,
+  Actor, Container, or `(Unplaced)` state. Saving a selected item writes only
+  `storyline_location_h3` at that R14 H3, clears actor/container placement
+  fields for the item, and adds the item identifier to the district draft's
+  `metadata.storyline_item_locations` hex reference. Normal terrain, elevation,
+  lighting, room, and publication controls remain unchanged. The canonical
+  read model projects each storyline item H3 back into the district map as an
+  existing item token; district and item hex references are not copied payload.
+  Successful hex and storyline-item saves update the server-confirmed revision
+  without reloading or recentering the District Editor map. A failed save may
+  reconcile from the server to restore authoritative state.
+  Legacy `actor_id` is a storyline role/association, never an implicit item
+  inventory placement. New and migrated items remain `(Unplaced)` until the
+  author explicitly assigns an H3 hex, carrying actor, or storage container.
   The Storyline Builder runs as a question-response session over its existing
   `current_state.missing_content` and validation error/warning sources. The
   saved order begins with premise and description, then advances one item at

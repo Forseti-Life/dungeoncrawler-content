@@ -579,15 +579,6 @@ dungeoncrawler_content.district_locations:
   requirements:
     _user_is_logged_in: 'TRUE'
 
-dungeoncrawler_content.district_tactical_cells:
-  path: '/api/dungeon-editor/districts/{dungeon_id}/tactical-cells'
-  defaults:
-    _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::districtTacticalCells'
-  methods: [GET]
-  requirements:
-    _user_is_logged_in: 'TRUE'
-    dungeon_id: '[a-z0-9][a-z0-9_-]{0,99}'
-
 dungeoncrawler_content.district_relocation_preview:
   path: '/api/dungeon-editor/district-relocation-preview'
   defaults:

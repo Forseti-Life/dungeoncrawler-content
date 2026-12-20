@@ -2978,6 +2978,67 @@ class QuestGeneratorServiceTest extends UnitTestCase {
   }
 
   /**
+   * Management normalization must preserve the primary district entry anchor.
+   */
+  public function testManagementEntryPointNormalizationPreservesPrimaryDistrict(): void {
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    $service = new class(
+      $this->createMock(Connection::class),
+      $logger_factory,
+      $this->createMock(NumberGenerationService::class),
+      $this->createMock(StateValidationService::class),
+    ) extends QuestGeneratorService {
+      public function normalizeEntryPoint(array $storyline_data): array {
+        return $this->normalizeManagementStorylineEntryPoint($storyline_data);
+      }
+    };
+
+    $base = [
+      'chapters' => [['chapter_id' => 'chapter-1', 'scenes' => [['scene_id' => 'scene-1']]]],
+      'contacts' => [],
+      'asset_references' => [],
+    ];
+    $with_entry_point = $service->normalizeEntryPoint($base + [
+      'metadata' => ['generated_outline' => [
+        'entry_point' => ['primary_district_id' => 'district-entry'],
+        'entry_dungeon' => ['district_id' => 'district-outline'],
+      ]],
+    ]);
+    $this->assertSame(
+      'district-entry',
+      $with_entry_point['metadata']['generated_outline']['entry_point']['primary_district_id']
+    );
+
+    $from_outline = $service->normalizeEntryPoint($base + [
+      'metadata' => ['generated_outline' => [
+        'entry_point' => ['primary_chapter_id' => 'chapter-1', 'primary_scene_id' => 'scene-1'],
+        'entry_dungeon' => ['district_id' => 'district-outline'],
+      ]],
+    ]);
+    $this->assertSame(
+      'district-outline',
+      $from_outline['metadata']['generated_outline']['entry_point']['primary_district_id']
+    );
+
+    $from_assets = $service->normalizeEntryPoint(array_replace($base, [
+      'asset_references' => [[
+        'asset_type' => 'district',
+        'asset_id' => 'district-asset',
+        'chapter_id' => 'chapter-1',
+        'scene_id' => 'scene-1',
+      ]],
+      'metadata' => ['generated_outline' => [
+        'entry_point' => ['primary_chapter_id' => 'chapter-1', 'primary_scene_id' => 'scene-1'],
+      ]],
+    ]));
+    $this->assertSame(
+      'district-asset',
+      $from_assets['metadata']['generated_outline']['entry_point']['primary_district_id']
+    );
+  }
+
+  /**
    * Verifies location-scoped destination validation fails when no dungeon matches.
    */
   public function testGetDungeonDataForContextFailsWhenLocationMissingFromCampaignDungeons(): void {

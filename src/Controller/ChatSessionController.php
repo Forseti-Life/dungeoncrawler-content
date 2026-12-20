@@ -155,7 +155,8 @@ class ChatSessionController extends ControllerBase {
       $messages = $this->chatService
         ->filterNormalizedChatMessagesForCharacter(
           $messages,
-          $character_id
+          $character_id,
+          (int) $campaign_id
         );
 
       return new JsonResponse([

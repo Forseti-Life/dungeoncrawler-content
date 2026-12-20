@@ -188,6 +188,14 @@ class DungeonPayloadStatePersistenceService {
         }
       }
     }
+    $district_id = trim((string) (
+      $payload['district']['district_id']
+      ?? $payload['district_id']
+      ?? ''
+    ));
+    if ($district_id !== '') {
+      $room_ids[$district_id] = TRUE;
+    }
 
     $connection_ids = [];
     foreach ((array) ($payload['connection_ids'] ?? []) as $connection_id) {

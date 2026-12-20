@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
+use Drupal\dungeoncrawler_content\Service\ActorPerceptionRepository;
 use Drupal\dungeoncrawler_content\Service\RoomChatService;
 use Drupal\dungeoncrawler_content\Service\SensoryPerceptionService;
 use Drupal\dungeoncrawler_content\Service\ChatChannelManager;
@@ -317,6 +318,253 @@ class RoomChatSensoryScopeTest extends UnitTestCase {
       [$npc],
       $scope->invoke($service, [$npc], $message)
     );
+  }
+
+  public function testPerceptionRoomDeliveryGateBoundsChatByLevelRangeAndWalls(): void {
+    [$service, $sensory] = $this->service();
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->schema()->createTable('dc_campaign_characters', [
+      'fields' => [
+        'id' => ['type' => 'serial', 'not null' => TRUE],
+        'campaign_id' => ['type' => 'int', 'not null' => TRUE],
+        'is_active' => ['type' => 'int', 'not null' => TRUE, 'default' => 1],
+        'instance_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+        'type' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+        'role' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+        'name' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+        'state_data' => ['type' => 'text', 'not null' => FALSE],
+        'position_world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+        'position_level_id' => ['type' => 'int', 'not null' => FALSE],
+        'position_h3' => ['type' => 'varchar', 'length' => 64, 'not null' => FALSE],
+        'source_character_id' => ['type' => 'int', 'not null' => FALSE],
+      ],
+    ]);
+    $database->schema()->createTable('dc_actor_perception_areas', [
+      'fields' => [
+        'id' => ['type' => 'serial', 'not null' => TRUE],
+        'campaign_id' => ['type' => 'int', 'not null' => TRUE],
+        'perception_area_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+        'actor_ref' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+        'campaign_character_id' => ['type' => 'int', 'not null' => FALSE],
+        'actor_type' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+        'h3_index' => ['type' => 'varchar', 'length' => 64, 'not null' => FALSE],
+        'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+        'level_id' => ['type' => 'int', 'not null' => FALSE],
+        'origin_q' => ['type' => 'int', 'not null' => FALSE],
+        'origin_r' => ['type' => 'int', 'not null' => FALSE],
+        'district_id' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+        'district_name' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+        'district_description' => ['type' => 'text', 'not null' => FALSE],
+        'hex_keys' => ['type' => 'text', 'not null' => FALSE],
+        'sensed_actors' => ['type' => 'text', 'not null' => FALSE],
+        'sensed_objects' => ['type' => 'text', 'not null' => FALSE],
+        'perception_narrative' => ['type' => 'text', 'not null' => FALSE],
+        'sensory_config' => ['type' => 'text', 'not null' => FALSE],
+        'state_data' => ['type' => 'text', 'not null' => FALSE],
+        'revision' => ['type' => 'int', 'not null' => TRUE, 'default' => 1],
+      ],
+    ]);
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 10,
+      'campaign_id' => 7,
+      'is_active' => 1,
+      'instance_id' => 'pc-10',
+      'type' => 'pc',
+      'role' => 'player',
+      'name' => 'Burasco',
+      'state_data' => '{}',
+      'position_h3' => 'h3-recipient',
+    ])->execute();
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 20,
+      'campaign_id' => 7,
+      'is_active' => 1,
+      'instance_id' => 'npc-20',
+      'type' => 'npc',
+      'role' => 'npc',
+      'name' => 'Kobold',
+      'state_data' => '{}',
+      'position_h3' => '',
+    ])->execute();
+    $database->insert('dc_actor_perception_areas')->fields([
+      'campaign_id' => 7,
+      'perception_area_id' => 'apa:7:pc-10',
+      'actor_ref' => 'pc-10',
+      'campaign_character_id' => 10,
+      'actor_type' => 'pc',
+      'h3_index' => 'h3-recipient',
+      'world_id' => 'Forseti',
+      'level_id' => 0,
+      'origin_q' => 0,
+      'origin_r' => 0,
+      'district_id' => 'district-a',
+      'district_name' => 'Rocks',
+      'hex_keys' => json_encode(['0:0']),
+      'sensed_actors' => '[]',
+      'sensed_objects' => '[]',
+      'sensory_config' => '{}',
+      'state_data' => json_encode(['hearing_hex_keys' => ['0:0']]),
+      'revision' => 1,
+    ])->execute();
+
+    (new \ReflectionProperty(RoomChatService::class, 'actorPerception'))
+      ->setValue($service, new ActorPerceptionRepository($database, $sensory));
+
+    $message = [
+      'sensory_scope' => [
+        'schema_version' => 'room-chat-sensory-scope-v1',
+        'delivery' => 'physical',
+        'speaker_ref' => 'npc-20',
+        'speech_range_ft' => 25,
+        'origin_hex' => ['q' => 20, 'r' => 0],
+        'origin_world_id' => 'Forseti',
+        'origin_level_id' => 0,
+        'origin_district_id' => 'district-a',
+        'location_scope_id' => 'district-a',
+        'audience_actor_ids' => [],
+        'audience_character_ids' => [],
+      ],
+    ];
+    $reaches = new \ReflectionMethod($service, 'roomChatMessageReachesActor');
+
+    // Out of range and outside sight (blocked wall) is dropped.
+    $this->assertFalse($reaches->invoke($service, $message, [], 'pc-10', 7, 10));
+
+    // Within hearing range on the same level is delivered.
+    $message['sensory_scope']['origin_hex']['q'] = 1;
+    $database->update('dc_actor_perception_areas')
+      ->fields(['state_data' => json_encode(['hearing_hex_keys' => ['0:0', '1:0']])])
+      ->condition('actor_ref', 'pc-10')
+      ->execute();
+    $this->assertTrue($reaches->invoke($service, $message, [], 'pc-10', 7, 10));
+
+    // Same coordinate on another level is never delivered.
+    $database->update('dc_actor_perception_areas')
+      ->fields(['level_id' => -1])
+      ->condition('actor_ref', 'pc-10')
+      ->execute();
+    $this->assertFalse($reaches->invoke($service, $message, [], 'pc-10', 7, 10));
+  }
+
+  public function testDecorateAudienceIncludesOnlyActorsWhosePerceptionAdmitsMessage(): void {
+    [$service, $sensory] = $this->service();
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->schema()->createTable('dc_campaign_characters', [
+      'fields' => [
+        'id' => ['type' => 'serial', 'not null' => TRUE],
+        'campaign_id' => ['type' => 'int', 'not null' => TRUE],
+        'is_active' => ['type' => 'int', 'not null' => TRUE, 'default' => 1],
+        'instance_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+        'type' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+        'role' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+        'name' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+        'state_data' => ['type' => 'text', 'not null' => FALSE],
+        'position_world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+        'position_level_id' => ['type' => 'int', 'not null' => FALSE],
+        'position_h3' => ['type' => 'varchar', 'length' => 64, 'not null' => FALSE],
+        'source_character_id' => ['type' => 'int', 'not null' => FALSE],
+      ],
+    ]);
+    $database->schema()->createTable('dc_actor_perception_areas', [
+      'fields' => [
+        'id' => ['type' => 'serial', 'not null' => TRUE],
+        'campaign_id' => ['type' => 'int', 'not null' => TRUE],
+        'perception_area_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+        'actor_ref' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+        'campaign_character_id' => ['type' => 'int', 'not null' => FALSE],
+        'actor_type' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+        'h3_index' => ['type' => 'varchar', 'length' => 64, 'not null' => FALSE],
+        'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+        'level_id' => ['type' => 'int', 'not null' => FALSE],
+        'origin_q' => ['type' => 'int', 'not null' => FALSE],
+        'origin_r' => ['type' => 'int', 'not null' => FALSE],
+        'district_id' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+        'district_name' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+        'district_description' => ['type' => 'text', 'not null' => FALSE],
+        'hex_keys' => ['type' => 'text', 'not null' => FALSE],
+        'sensed_actors' => ['type' => 'text', 'not null' => FALSE],
+        'sensed_objects' => ['type' => 'text', 'not null' => FALSE],
+        'perception_narrative' => ['type' => 'text', 'not null' => FALSE],
+        'sensory_config' => ['type' => 'text', 'not null' => FALSE],
+        'state_data' => ['type' => 'text', 'not null' => FALSE],
+        'revision' => ['type' => 'int', 'not null' => TRUE, 'default' => 1],
+      ],
+    ]);
+    foreach ([
+      [10, 'pc-10', 0],
+      [11, 'pc-11', -1],
+    ] as [$id, $ref, $level]) {
+      $database->insert('dc_campaign_characters')->fields([
+        'id' => $id,
+        'campaign_id' => 7,
+        'is_active' => 1,
+        'instance_id' => $ref,
+        'type' => 'pc',
+        'role' => 'player',
+        'name' => 'PC ' . $id,
+        'state_data' => '{}',
+        'position_world_id' => 'Forseti',
+        'position_level_id' => $level,
+        'position_h3' => 'h3-' . $id,
+      ])->execute();
+      $database->insert('dc_actor_perception_areas')->fields([
+        'campaign_id' => 7,
+        'perception_area_id' => 'apa:7:' . $ref,
+        'actor_ref' => $ref,
+        'campaign_character_id' => $id,
+        'actor_type' => 'pc',
+        'h3_index' => 'h3-' . $id,
+        'world_id' => 'Forseti',
+        'level_id' => $level,
+        'origin_q' => 0,
+        'origin_r' => 0,
+        'district_id' => 'district-a',
+        'district_name' => 'Rocks',
+        'hex_keys' => json_encode(['0:0', '1:0']),
+        'sensed_actors' => '[]',
+        'sensed_objects' => '[]',
+        'sensory_config' => '{}',
+        'state_data' => json_encode(['hearing_hex_keys' => ['0:0', '1:0']]),
+        'revision' => 1,
+      ])->execute();
+    }
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 20,
+      'campaign_id' => 7,
+      'is_active' => 1,
+      'instance_id' => 'npc-20',
+      'type' => 'npc',
+      'role' => 'npc',
+      'name' => 'Kobold',
+      'state_data' => '{}',
+      'position_h3' => '',
+    ])->execute();
+    (new \ReflectionProperty(RoomChatService::class, 'actorPerception'))
+      ->setValue($service, new ActorPerceptionRepository($database, $sensory));
+
+    $decorate = new \ReflectionMethod($service, 'decoratePerceptionRoomAudience');
+    $message = [
+      'sensory_scope' => [
+        'schema_version' => 'room-chat-sensory-scope-v1',
+        'delivery' => 'physical',
+        'speaker_ref' => 'npc-20',
+        'speech_range_ft' => 25,
+        'origin_hex' => ['q' => 1, 'r' => 0],
+        'origin_world_id' => 'Forseti',
+        'origin_level_id' => 0,
+        'origin_district_id' => 'district-a',
+        'location_scope_id' => 'district-a',
+        'audience_actor_ids' => [],
+        'audience_character_ids' => [],
+      ],
+    ];
+    $decorated = $decorate->invoke($service, $message, 7);
+    $audience = $decorated['sensory_scope']['audience_actor_ids'];
+    $this->assertContains('pc-10', $audience);
+    $this->assertContains('npc-20', $audience);
+    $this->assertNotContains('pc-11', $audience);
   }
 
   private function service(): array {

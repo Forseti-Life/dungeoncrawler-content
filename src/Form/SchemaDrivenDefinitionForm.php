@@ -17,6 +17,7 @@ use Drupal\dungeoncrawler_content\Service\Definition\DefinitionValidationExcepti
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Render\DefinitionEditorPage;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -111,6 +112,13 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $form_state->set('stored_findings', $definition_id === NULL ? [] : $this->definitions->validateDefinition($family, $payload));
     }
     $payload = self::applyStorylineItemContextToPayload($form_state->get('payload'), $storyline_context);
+    if ($storyline_item_surface && $family === 'item' && is_string($definition_id)) {
+      $payload = self::applyStorylineItemDraftLocationToPayload(
+        $payload,
+        $this->resolvedStorylineDraft,
+        $definition_id,
+      );
+    }
     $form_state->set('payload', $payload);
     $stored_findings = $form_state->get('stored_findings');
     $affected = $definition_id === NULL ? [] : $this->definitions->publishedRoomsReferencing($family, $definition_id);
@@ -959,6 +967,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     }
     $destination = $query->has('destination') ? (string) $query->get('destination', '') : '';
     if ($destination !== '') {
+      $destination = self::decodeQueryValue($destination);
       $parts = parse_url($destination);
       $nested = $parts['query'] ?? '';
       if ($nested !== '') {
@@ -1011,6 +1020,38 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       if ($current === '' && $incoming !== '') {
         $resolved[$field] = $incoming;
       }
+    }
+    return $resolved;
+  }
+
+  /**
+   * Overlay the active storyline draft's placement fields onto an item payload.
+   */
+  public static function applyStorylineItemDraftLocationToPayload(
+    mixed $payload,
+    ?array $draft,
+    string $item_id,
+  ): array {
+    $resolved = is_array($payload) ? $payload : [];
+    $item_id = trim($item_id);
+    if (!is_array($draft) || $item_id === '') {
+      return $resolved;
+    }
+    foreach ((array) ($draft['objects']['items']['generation_specs'] ?? []) as $row) {
+      if (!is_array($row) || trim((string) ($row['item_id'] ?? '')) !== $item_id) {
+        continue;
+      }
+      foreach ([
+        'storyline_location_h3',
+        'inventory_actor_id',
+        'storage_object_id',
+      ] as $field) {
+        $value = trim((string) ($row[$field] ?? ''));
+        if ($value !== '') {
+          $resolved[$field] = $value;
+        }
+      }
+      return $resolved;
     }
     return $resolved;
   }
@@ -1306,7 +1347,19 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $current_container = trim((string) ($payload['storage_object_id'] ?? $context['storage_object_id'] ?? ''));
     }
 
-    $attached_district_ids = $this->storylineAttachedDistrictIds($draft);
+    $attached_district_ids = NULL;
+    if (is_array($draft) && is_array($draft['objects']['dungeons']['generation_specs'] ?? NULL)) {
+      $direct_ids = [];
+      foreach ($draft['objects']['dungeons']['generation_specs'] as $spec) {
+        if (is_array($spec)) {
+          $district_id = trim((string) ($spec['dungeon_id'] ?? ''));
+          if ($district_id !== '') {
+            $direct_ids[$district_id] = TRUE;
+          }
+        }
+      }
+      $attached_district_ids = array_keys($direct_ids);
+    }
     $districts = $this->placementDistrictOptions($attached_district_ids);
     $district_filtered = $attached_district_ids !== NULL;
     $selected_district = trim((string) ($submitted['placement_district'] ?? ''));
@@ -1314,153 +1367,89 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $selected_district = '';
     }
     if ($selected_district === '' && $current_h3 !== '' && $this->dungeonEditor !== NULL) {
-      try {
-        $derived = (string) ($this->dungeonEditor->findDistrictForH3Cell($current_h3) ?? '');
-        if (isset($districts[$derived])) {
-          $selected_district = $derived;
+      $district_parent = H3SpatialHelper::h3CellParent(
+        strtolower(trim($current_h3)),
+        H3SpatialHelper::DISTRICT_RESOLUTION,
+      );
+      foreach ($this->dungeonEditor->districtLocationCatalog() as $district_row) {
+        $district_id = trim((string) ($district_row['dungeon_id'] ?? ''));
+        $district_h3 = trim((string) ($district_row['h3_cell'] ?? ''));
+        if ($district_id !== '' && isset($districts[$district_id])
+          && $district_h3 === $district_parent) {
+          $selected_district = $district_id;
+          break;
         }
       }
-      catch (\Throwable) {
-        $selected_district = '';
-      }
-    }
-    if ($selected_district === '' && count($districts) === 1) {
-      $selected_district = (string) array_key_first($districts);
     }
 
-    $h3_options = $this->placementH3Options($selected_district, $current_h3);
     $actors = $this->draftActorOptions($draft, $current_actor);
     $containers = $this->draftContainerOptions($draft, $current_container);
 
+    $district_query = [
+      'storyline_draft_id' => trim((string) ($context['draft_id'] ?? $context['storyline_draft_id'] ?? '')),
+      'item_id' => trim((string) ($payload['item_id'] ?? '')),
+      'placement_mode' => 'storyline_location_h3',
+    ];
+    $district_query = array_filter($district_query, static fn($value) => is_string($value) && $value !== '');
     $district_edit_url = $selected_district !== ''
-      ? Url::fromRoute('dungeoncrawler_content.dungeon_editor_edit', ['dungeon_id' => $selected_district])->toString()
-      : Url::fromRoute('dungeoncrawler_content.dungeon_editor')->toString();
+      ? Url::fromRoute('dungeoncrawler_content.dungeon_editor_edit', ['dungeon_id' => $selected_district], ['query' => $district_query])->toString()
+      : Url::fromRoute('dungeoncrawler_content.dungeon_editor', [], ['query' => $district_query])->toString();
     $actors_url = Url::fromRoute('dungeoncrawler_content.analysis_explorer_actors')->toString();
     $items_url = Url::fromRoute('dungeoncrawler_content.analysis_explorer_items')->toString();
 
     $definition['placement_rule'] = [
       '#type' => 'html_tag',
       '#tag' => 'p',
-      '#value' => $this->t('Choose exactly one location identifier. Selecting one clears the other two; validation fails if none or more than one is set.'),
+      '#value' => $this->t('Exactly one location field may be set: H3 tactical hex, carrying actor, or storage container.'),
       '#attributes' => [
         'id' => 'edit-location-placement',
         'class' => ['dc-placement-rule'],
       ],
+      '#prefix' => '<section class="dc-item-location-section"><h2>Item location</h2>',
     ];
 
-    $district_empty_option = $districts !== []
-      ? $this->t('- Select district -')
-      : ($district_filtered ? $this->t('- No districts attached to this storyline -') : $this->t('- No districts available -'));
-    $district_help = $district_filtered
-      ? $this->t('Only districts attached to this storyline are listed. Pick a district to load its R14 tactical hexes.')
-      : $this->t('Pick a district to load its R14 tactical hexes.');
-    $definition['placement_district'] = [
-      '#type' => 'select',
-      '#title' => $this->t('District (tactical hex selector)'),
-      '#options' => $districts,
-      '#empty_option' => $district_empty_option,
-      '#empty_value' => '',
-      '#default_value' => isset($districts[$selected_district]) ? $selected_district : '',
-      '#description' => Markup::create(
-        Html::escape((string) $district_help) . ' '
-        . '<a href="' . Html::escape($district_edit_url) . '">' . Html::escape((string) $this->t('Open District Editor')) . '</a>'
-      ),
-      '#attributes' => [
-        'data-placement-district' => '',
-        'data-tactical-cells-url-template' => str_replace('/district-id/', '/__DISTRICT__/', Url::fromRoute('dungeoncrawler_content.district_tactical_cells', ['dungeon_id' => 'district-id'])->toString()),
-      ],
-    ];
-
-    $h3_description = 'Select district, then click a tactical hex on the district map to place the item.';
+    $district_name = $selected_district !== '' && isset($districts[$selected_district])
+      ? $districts[$selected_district]
+      : ($district_filtered ? (string) $this->t('No district attached') : (string) $this->t('District not selected'));
+    $district_h3 = '';
     if ($selected_district !== '' && $this->dungeonEditor !== NULL) {
-      try {
-        $cells = $this->dungeonEditor->districtTacticalCells($selected_district);
-        $truncated = FALSE;
-        foreach ($cells['rooms'] ?? [] as $room) {
-          if (!empty($room['truncated'])) {
-            $truncated = TRUE;
-          }
+      foreach ($this->dungeonEditor->districtLocationCatalog() as $district_row) {
+        if (trim((string) ($district_row['dungeon_id'] ?? '')) === $selected_district) {
+          $district_h3 = trim((string) ($district_row['h3_cell'] ?? $district_row['h3_anchor'] ?? ''));
+          break;
         }
-        if ($truncated) {
-          $h3_description .= ' Some large rooms are sampled; counts are shown per room.';
-        }
-      }
-      catch (\Throwable) {
-        // Keep the generic hint when cell lookup fails.
       }
     }
-
-    $cells_url_template = str_replace('/district-id/', '/__DISTRICT__/', Url::fromRoute('dungeoncrawler_content.district_tactical_cells', ['dungeon_id' => 'district-id'])->toString());
-    $definition['storyline_location_h3'] = [
-      '#type' => 'select',
-      '#title' => $this->t('Tactical hex location (R14)'),
-      '#options' => $h3_options,
-      '#empty_option' => $this->t('- Select tactical hex location -'),
-      '#empty_value' => '',
-      '#default_value' => $current_h3,
-      '#description' => Markup::create(
-        Html::escape((string) $this->t($h3_description)) . ' '
-        . '<a href="' . Html::escape($district_edit_url) . '">' . Html::escape((string) $this->t('Manage district hexes')) . '</a>'
+    $h3_display = $current_h3 !== ''
+      ? 'H3 Tactical Hex (R14): ' . $current_h3
+      : 'H3 Tactical Hex (R14): (Unplaced)';
+    $district_display = 'H3 District (R10): ' . $district_name;
+    if ($district_h3 !== '') {
+      $district_display .= ' — ' . $district_h3;
+    }
+    $definition['placement_district'] = [
+      '#type' => 'html_tag',
+      '#tag' => 'p',
+      '#value' => Markup::create(
+        '<strong>' . Html::escape((string) $district_display) . '</strong>'
       ),
       '#attributes' => [
-        'data-placement-h3' => '',
-        'data-placement-selected-district' => $selected_district,
-        'data-tactical-cells-url-template' => $cells_url_template,
+        'class' => ['dc-placement-readonly', 'dc-placement-readonly--district'],
+        'data-placement-district-readonly' => '',
       ],
     ];
-    $map_status = $current_h3 !== ''
-      ? (string) $this->t('Selected tactical hex: @hex', ['@hex' => $current_h3])
-      : ($selected_district === ''
-        ? (string) $this->t('Select a district above to load its tactical hex map.')
-        : (string) $this->t('Click a hex on the map to select it.'));
-    $definition['storyline_location_h3_picker'] = [
-      '#type' => 'fieldset',
-      '#title' => $this->t('Tactical hex location (R14)'),
+
+    $definition['storyline_location_h3'] = [
+      '#type' => 'html_tag',
+      '#tag' => 'p',
+      '#value' => Markup::create(
+        '<strong>' . Html::escape((string) $h3_display) . '</strong><br>'
+        . '<span>' . Html::escape((string) $this->t('In order to change this item’s tactical hex location, open the District Editor and use the right-click menu on a hex.')) . '</span><br>'
+        . '<a class="btn btn-secondary btn-sm" href="' . Html::escape($district_edit_url) . '">' . Html::escape((string) $this->t('Open District Editor')) . '</a>'
+      ),
       '#attributes' => [
-        'class' => ['dc-placement-map-fieldset'],
-        'data-placement-map' => '',
-        'data-tactical-cells-url-template' => $cells_url_template,
-        'hidden' => 'hidden',
-      ],
-      'help' => [
-        '#type' => 'html_tag',
-        '#tag' => 'p',
-        '#value' => Markup::create(
-          Html::escape((string) $this->t($h3_description)) . ' '
-          . '<a href="' . Html::escape($district_edit_url) . '">' . Html::escape((string) $this->t('Manage district hexes')) . '</a>'
-        ),
-        '#attributes' => [
-          'class' => ['description', 'dc-placement-map__help'],
-        ],
-      ],
-      'status' => [
-        '#type' => 'html_tag',
-        '#tag' => 'p',
-        '#value' => $map_status,
-        '#attributes' => [
-          'class' => ['dc-placement-map__status'],
-          'data-placement-map-status' => '',
-          'aria-live' => 'polite',
-        ],
-      ],
-      'canvas' => [
-        '#type' => 'html_tag',
-        '#tag' => 'div',
-        '#value' => '',
-        '#attributes' => [
-          'class' => ['dc-placement-map__canvas'],
-          'data-placement-map-canvas' => '',
-        ],
-      ],
-      'clear' => [
-        '#type' => 'html_tag',
-        '#tag' => 'button',
-        '#value' => $this->t('Clear tactical hex selection'),
-        '#attributes' => [
-          'type' => 'button',
-          'class' => ['btn', 'btn-secondary', 'btn-sm'],
-          'data-placement-map-clear' => '',
-        ],
+        'class' => ['dc-placement-readonly', 'dc-placement-readonly--h3'],
+        'data-placement-h3-readonly' => '',
       ],
     ];
 
@@ -1493,6 +1482,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         . '<a href="' . Html::escape($items_url) . '">' . Html::escape((string) $this->t('Browse items')) . '</a>'
       ),
       '#attributes' => ['data-placement-container' => ''],
+      '#suffix' => '</section>',
     ];
 
     $this->orderStorylineItemPlacementControls($definition);
@@ -1506,7 +1496,6 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       'placement_rule',
       'placement_district',
       'storyline_location_h3',
-      'storyline_location_h3_picker',
       'inventory_actor_id',
       'storage_object_id',
     ];
@@ -1652,48 +1641,6 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       return [];
     }
     return $options;
-  }
-
-  private function placementH3Options(string $district_id, string $current): array {
-    $options = [];
-    if ($district_id !== '' && $this->dungeonEditor !== NULL) {
-      try {
-        $data = $this->dungeonEditor->districtTacticalCells($district_id);
-        foreach ($data['rooms'] ?? [] as $room) {
-          $room_label = trim((string) ($room['room_name'] ?? '')) ?: (string) ($room['room_id'] ?? 'Room');
-          $total = (int) ($room['cell_count'] ?? 0);
-          $group = $room_label . ($total > 0 ? ' (' . $total . ' hexes' . (!empty($room['truncated']) ? ', sample' : '') . ')' : '');
-          foreach ($room['cells'] ?? [] as $cell) {
-            $h3 = trim((string) ($cell['h3_index'] ?? ''));
-            if ($h3 === '') {
-              continue;
-            }
-            $options[$group][$h3] = 'H3 R14 q' . (int) ($cell['q'] ?? 0) . ' r' . (int) ($cell['r'] ?? 0) . ' — ' . $h3;
-          }
-        }
-      }
-      catch (\Throwable) {
-        $options = [];
-      }
-    }
-    if ($current !== '' && !$this->optionExists($options, $current)) {
-      $options[(string) $this->t('Current value')][$current] = 'H3 R14 ' . $current;
-    }
-    return $options;
-  }
-
-  private function optionExists(array $options, string $needle): bool {
-    foreach ($options as $key => $value) {
-      if (is_array($value)) {
-        if ($this->optionExists($value, $needle)) {
-          return TRUE;
-        }
-      }
-      elseif ((string) $key === $needle) {
-        return TRUE;
-      }
-    }
-    return FALSE;
   }
 
   private function draftActorOptions(?array $draft, string $current): array {

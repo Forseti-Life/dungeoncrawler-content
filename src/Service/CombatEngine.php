@@ -130,7 +130,8 @@ class CombatEngine {
    */
   public function createEncounter($campaign_id, $encounter_name, array $participants, array $settings = []) {
     $room_id = $settings['room_id'] ?? (is_string($encounter_name) ? $encounter_name : NULL);
-    return $this->store->createEncounter($campaign_id, $room_id, $participants);
+    $map_id = trim((string) ($settings['map_id'] ?? $settings['dungeon_id'] ?? ''));
+    return $this->store->createEncounter($campaign_id, $room_id, $participants, $map_id !== '' ? $map_id : NULL);
   }
 
   /**

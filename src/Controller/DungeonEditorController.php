@@ -68,6 +68,8 @@ class DungeonEditorController extends ControllerBase {
     $back_url = Url::fromRoute('dungeoncrawler_content.dungeon_management')->toString();
     $back_label = 'Back to Dungeon Manager';
     $selected_storyline_draft_id = trim((string) $request->query->get('storyline_draft_id', ''));
+    $placement_item_id = trim((string) $request->query->get('item_id', ''));
+    $placement_mode = trim((string) $request->query->get('placement_mode', ''));
     $active_storyline_draft_id = $selected_storyline_draft_id;
     if ($dungeon_id !== NULL) {
       $storylines = $this->dungeonEditor->storylineParents($dungeon_id);
@@ -81,10 +83,23 @@ class DungeonEditorController extends ControllerBase {
       }
       if (count($parent) === 1) {
         $active_storyline_draft_id = (string) $parent[0]['draft_id'];
-        $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], [
-          'query' => ['draft_id' => (string) $parent[0]['draft_id']],
-        ])->toString();
-        $back_label = 'Back to Storyline Editor';
+        if ($placement_item_id !== '') {
+          $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_item_editor', [
+            'definition_id' => $placement_item_id,
+          ], [
+            'query' => [
+              'draft_id' => (string) $parent[0]['draft_id'],
+              'storyline_draft_id' => (string) $parent[0]['draft_id'],
+            ],
+          ])->toString();
+          $back_label = 'Back to Storyline Item Editor';
+        }
+        else {
+          $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], [
+            'query' => ['draft_id' => (string) $parent[0]['draft_id']],
+          ])->toString();
+          $back_label = 'Back to Storyline Editor';
+        }
       }
     }
     if ($request->query->get('return_to') === 'world') {
@@ -98,6 +113,9 @@ class DungeonEditorController extends ControllerBase {
       ])->toString();
       $back_label = 'Back to World Editor';
     }
+    $storyline_items = $active_storyline_draft_id !== ''
+      ? $this->dungeonEditor->storylineItemPlacementCatalog($active_storyline_draft_id)
+      : ['draft_id' => '', 'revision' => 0, 'items' => []];
     return [
       '#theme' => 'dungeon_editor',
       // Carries a session-bound CSRF token, so it must never be cached.
@@ -108,6 +126,8 @@ class DungeonEditorController extends ControllerBase {
       '#story_scoped' => $active_storyline_draft_id !== '',
       '#back_url' => $back_url,
       '#back_label' => $back_label,
+      '#placement_item_id' => $placement_item_id,
+      '#placement_mode' => $placement_mode,
       '#attached' => [
         'library' => ['dungeoncrawler_content/dungeon-editor'],
         'drupalSettings' => [
@@ -116,6 +136,9 @@ class DungeonEditorController extends ControllerBase {
               'dungeons' => $dungeons,
               'selectedDungeonId' => $dungeon_id,
               'selectedStorylineDraftId' => $active_storyline_draft_id,
+              'storylineItems' => $storyline_items,
+              'placementItemId' => $placement_item_id,
+              'placementMode' => $placement_mode,
               'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
               'urls' => [
                 'create' => Url::fromRoute('dungeoncrawler_content.dungeon_editor_draft_create')->toString(),
@@ -414,21 +437,6 @@ class DungeonEditorController extends ControllerBase {
           'tactical_parent' => $tactical_parent,
         ],
       ]);
-      $response->headers->set('Cache-Control', 'private, no-store');
-      return $response;
-    }
-    catch (\Throwable $exception) {
-      return $this->errorResponse($exception);
-    }
-  }
-
-  /**
-   * Lists R14 tactical hex cells of a district grouped by room.
-   */
-  public function districtTacticalCells(string $dungeon_id, Request $request): JsonResponse {
-    try {
-      $include_geometry = $request->query->get('geometry') === '1';
-      $response = new JsonResponse(['data' => $this->dungeonEditor->districtTacticalCells($dungeon_id, 400, $include_geometry)]);
       $response->headers->set('Cache-Control', 'private, no-store');
       return $response;
     }

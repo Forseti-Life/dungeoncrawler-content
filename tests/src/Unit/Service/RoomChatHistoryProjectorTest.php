@@ -53,6 +53,38 @@ class RoomChatHistoryProjectorTest extends UnitTestCase {
     $this->assertStringNotContainsString('Generic district surface.', $intro);
   }
 
+  public function testNarratorIntroIgnoresStarterPlaceholderGroup(): void {
+    $projector = new RoomChatHistoryProjector();
+    $intro = $projector->buildRoomSceneNarratorIntroForDungeon([
+      'entities' => [[
+        'entity_type' => 'player_character',
+        'placement' => ['h3_index_res14' => 'actor-cell'],
+      ]],
+      'rooms' => [[
+        'room_id' => 'district',
+        'name' => 'Rocks',
+        'description' => 'This is a forest.',
+        'hexes' => [['h3_index_res14' => 'actor-cell', 'group_id' => 'ground']],
+        'metadata' => [
+          'district_surface' => [
+            'entrance_group_id' => 'ground',
+            'groups' => [[
+              'group_id' => 'ground',
+              'name' => 'District Ground',
+              'description' => 'A new district starter with every tactical hex set as wall.',
+              'room_type' => 'district',
+            ]],
+          ],
+        ],
+      ]],
+    ], 'district');
+
+    $this->assertStringContainsString('Rocks', $intro);
+    $this->assertStringContainsString('This is a forest.', $intro);
+    $this->assertStringNotContainsString('District Ground', $intro);
+    $this->assertStringNotContainsString('A new district starter', $intro);
+  }
+
   /**
    * @covers ::projectHistory
    */

@@ -642,7 +642,7 @@ class CampaignInitializationService {
     $campaign_theme = trim((string) ($package['theme'] ?? 'authored'));
     $campaign_name = trim($name) !== '' ? trim($name) : (string) ($package['name'] ?? '');
     $published['source'] = array_replace((array) ($published['source'] ?? []), $source);
-    $campaign_profile = $this->buildPublishedDungeonCampaignProfile($published, '');
+    $campaign_profile = $this->buildPublishedDungeonCampaignProfile($published, '', is_array($package['start_location'] ?? NULL) ? $package['start_location'] : []);
     $module_quest = $this->resolvePublishedModuleQuest($published);
     $transaction = $this->database->startTransaction('campaign_init_trusted_district_copy');
     try {
@@ -652,7 +652,7 @@ class CampaignInitializationService {
         throw new \RuntimeException('Campaign record creation failed.');
       }
       $runtime_dungeon_id = $this->publishedDistrictCopy->runtimeDistrictId($package, $campaign_id);
-      $campaign_profile = $this->buildPublishedDungeonCampaignProfile($published, $runtime_dungeon_id);
+      $campaign_profile = $this->buildPublishedDungeonCampaignProfile($published, $runtime_dungeon_id, is_array($package['start_location'] ?? NULL) ? $package['start_location'] : []);
       $campaign_profile['starter_runtime_room_id'] = $runtime_dungeon_id;
       $campaign_profile['launch_policy']['default_active_room_id'] = $runtime_dungeon_id;
       $campaign_profile['narrative_hub_policy']['primary_room_id'] = $runtime_dungeon_id;
@@ -726,6 +726,7 @@ class CampaignInitializationService {
           (string) $package['source_dungeon_id'],
           $runtime_dungeon_id,
           [$package['source_dungeon_id'] => $runtime_dungeon_id],
+          is_array($package['start_location'] ?? NULL) ? $package['start_location'] : [],
         );
         $this->logTrustedCopyStage($operation_uuid, $campaign_id, $phase, $stage_started_at);
       }
@@ -809,6 +810,7 @@ class CampaignInitializationService {
     string $source_dungeon_id,
     string $runtime_dungeon_id,
     array $district_mappings,
+    array $start_location = [],
   ): void {
     if ($this->storylineManager === NULL) {
       throw new \RuntimeException('Starting a storyline requires the storyline manager.');
@@ -818,10 +820,29 @@ class CampaignInitializationService {
       throw new \RuntimeException('The starting storyline is unavailable.');
     }
     $data = $template['template_data'] ?? NULL;
-    if (!is_array($data)
-      || StorylineRealizationService::primaryEntryDungeonId($data) !== $source_dungeon_id
-      || ($data['metadata']['generated_outline']['entry_point']['primary_location_id'] ?? NULL) !== $source_dungeon_id) {
-      throw new \RuntimeException('The starting storyline entry does not match the district entrance.');
+    if (!is_array($data)) {
+      throw new \RuntimeException('The starting storyline is incomplete.');
+    }
+    if (trim((string) ($start_location['tactical_hex_id'] ?? '')) === '') {
+      $anchors = [];
+      foreach ([$runtime_dungeon_id, $source_dungeon_id] as $candidate_dungeon_id) {
+        if ($candidate_dungeon_id === '') {
+          continue;
+        }
+        $anchors = $this->database->select('dungeoncrawler_content_h3_room_anchors', 'a')
+          ->fields('a', ['h3_index'])
+          ->condition('dungeon_id', $candidate_dungeon_id)
+          ->condition('h3_resolution', 14)
+          ->range(0, 2)
+          ->execute()
+          ->fetchCol();
+        if ($anchors !== []) {
+          break;
+        }
+      }
+      if (count($anchors) !== 1 || trim((string) $anchors[0]) === '') {
+        throw new \RuntimeException('The starting storyline district entry hex location is missing.');
+      }
     }
     $storyline = $this->storylineManager->instantiateStorylineTemplate($campaign_id, $template_id, [
       'status' => 'available',
@@ -1516,10 +1537,11 @@ class CampaignInitializationService {
   /**
    * Build the launch profile for an authored dungeon campaign.
    */
-  private function buildPublishedDungeonCampaignProfile(array $published, string $runtime_dungeon_id): array {
+  private function buildPublishedDungeonCampaignProfile(array $published, string $runtime_dungeon_id, array $start_location = []): array {
     $aggregate = $published['aggregate'];
     $entrance = $published['entrance_placement'];
     $entrance_room_id = (string) $entrance['placement_id'];
+    $published_start_location = $this->resolvePublishedStartLocation($published, $start_location);
     return [
       'content_profile_id' => 'published-dungeon-v1',
       'starter_profile_id' => 'published-dungeon-v1',
@@ -1551,7 +1573,63 @@ class CampaignInitializationService {
         'default_active_dungeon_id' => $runtime_dungeon_id,
         'default_active_room_id' => $entrance_room_id,
         'runtime_fallback_mode' => 'campaign_profile_only',
-      ],
+      ] + ($published_start_location !== NULL ? ['start_location' => $published_start_location] : []),
+    ];
+  }
+
+  /**
+   * Resolve the published district start location tuple for a launch profile.
+   *
+   * @return array{world_id:string,level_id:int,district_id:string,tactical_hex_id:string}|null
+   *   Start location tuple, or NULL when the source has no world/level/tactical hex.
+   */
+  private function resolvePublishedStartLocation(array $published, array $start_location = []): ?array {
+    $aggregate = is_array($published['aggregate'] ?? NULL) ? $published['aggregate'] : [];
+    $metadata = is_array($aggregate['metadata'] ?? NULL) ? $aggregate['metadata'] : [];
+    if ($start_location === [] && is_array($metadata['district_start_location'] ?? NULL)) {
+      $start_location = $metadata['district_start_location'];
+    }
+    $world_id = is_string($start_location['world_id'] ?? NULL)
+      ? trim($start_location['world_id'])
+      : (is_string($metadata['world_id'] ?? NULL) ? trim($metadata['world_id']) : '');
+    $level_id = is_int($start_location['level_id'] ?? NULL)
+      ? $start_location['level_id']
+      : (is_int($metadata['level_id'] ?? NULL) ? $metadata['level_id'] : NULL);
+    $tactical_hex_id = strtolower(trim((string) ($start_location['tactical_hex_id'] ?? '')));
+    if ($tactical_hex_id === '') {
+      $tactical_hex_id = strtolower(trim((string) ($published['entry_h3_index_res14'] ?? '')));
+    }
+    if ($tactical_hex_id === '') {
+      $surface = is_array($metadata['compiled_surface'] ?? NULL) ? $metadata['compiled_surface'] : [];
+      $entrance_group_id = trim((string) ($surface['entrance_group_id'] ?? ''));
+      foreach ((array) ($surface['groups'] ?? []) as $group) {
+        if (!is_array($group) || (string) ($group['group_id'] ?? '') !== $entrance_group_id) {
+          continue;
+        }
+        $entry = is_array($group['entry_hex'] ?? NULL) ? $group['entry_hex'] : [];
+        foreach ((array) ($surface['hexes'] ?? []) as $hex) {
+          if (is_array($hex)
+            && (int) ($hex['q'] ?? -999999) === (int) ($entry['q'] ?? -999998)
+            && (int) ($hex['r'] ?? -999999) === (int) ($entry['r'] ?? -999998)) {
+            $tactical_hex_id = strtolower(trim((string) ($hex['h3_index_res14'] ?? '')));
+            break 2;
+          }
+        }
+        break;
+      }
+    }
+    if ($world_id === '' || !is_int($level_id) || $tactical_hex_id === '') {
+      return NULL;
+    }
+    $district_id = strtolower(trim((string) ($start_location['district_id'] ?? '')));
+    if ($district_id === '') {
+      $district_id = H3SpatialHelper::h3CellParent($tactical_hex_id, 10);
+    }
+    return [
+      'world_id' => $world_id,
+      'level_id' => $level_id,
+      'district_id' => $district_id,
+      'tactical_hex_id' => $tactical_hex_id,
     ];
   }
 
@@ -3921,6 +3999,7 @@ class CampaignInitializationService {
     }
 
     $contents_data = is_array($starter_room['contents_data'] ?? NULL) ? $starter_room['contents_data'] : [];
+    $starter_layer_identity = $this->resolveCampaignRoomLayerIdentity($campaign_id, $runtime_room_id, $runtime_room_payload);
 
     $this->resolveMapGeneratorService()->persistCanonicalCampaignRoom(
       $campaign_id,
@@ -4097,8 +4176,8 @@ class CampaignInitializationService {
           'armor_class' => $npc_ac,
           'experience_points' => 0,
           'position_h3' => $npc_position_h3,
-          'position_world_id' => (string) ($published['aggregate']['metadata']['world_id'] ?? 'Forseti'),
-          'position_level_id' => (int) ($published['aggregate']['metadata']['level_id'] ?? 0),
+          'position_world_id' => $starter_layer_identity['world_id'],
+          'position_level_id' => $starter_layer_identity['level_id'],
           'instance_id' => $instance_id,
           'type' => 'npc',
           'lifecycle_state' => 'campaign_npc',
@@ -4221,37 +4300,45 @@ class CampaignInitializationService {
       throw new \RuntimeException('Campaign room contract violation: campaign_id and room_id are required for runtime dungeon room lookup.');
     }
 
-    $dungeon_row = $this->database->select('dc_campaign_maps', 'd')
-      ->fields('d', ['dungeon_data'])
+    $rows = $this->database->select('dc_campaign_maps', 'd')
+      ->fields('d', ['id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
       ->orderBy('id', 'DESC')
-      ->range(0, 1)
       ->execute()
-      ->fetchAssoc();
-    if (!is_array($dungeon_row)) {
+      ->fetchAllAssoc('id');
+    if ($rows === []) {
       throw new \RuntimeException(sprintf(
         'Campaign room contract violation: campaign %d has no dungeon_data row.',
         $campaign_id
       ));
     }
 
-    $dungeon_data = json_decode((string) ($dungeon_row['dungeon_data'] ?? '{}'), TRUE);
-    if (!is_array($dungeon_data)) {
-      throw new \RuntimeException(sprintf(
-        'Campaign room contract violation: campaign %d dungeon_data is invalid JSON.',
-        $campaign_id
-      ));
-    }
-
-    $rooms = is_array($dungeon_data['rooms'] ?? NULL) ? $dungeon_data['rooms'] : [];
-    foreach ($rooms as $room) {
-      if (!is_array($room)) {
+    $district_fallback = NULL;
+    foreach ($rows as $dungeon_row) {
+      $dungeon_data = json_decode((string) ($dungeon_row->dungeon_data ?? '{}'), TRUE);
+      if (!is_array($dungeon_data)) {
         continue;
       }
-      if (trim((string) ($room['room_id'] ?? '')) === $room_id) {
-        return $room;
+      $rooms = is_array($dungeon_data['rooms'] ?? NULL) ? $dungeon_data['rooms'] : [];
+      foreach ($rooms as $key => $room) {
+        if (!is_array($room)) {
+          continue;
+        }
+        $candidate_id = trim((string) ($room['room_id'] ?? (is_string($key) ? $key : '')));
+        if ($candidate_id === $room_id) {
+          return $room;
+        }
       }
+      $district = is_array($dungeon_data['district'] ?? NULL) ? $dungeon_data['district'] : NULL;
+      if ($district !== NULL
+        && (trim((string) ($district['room_id'] ?? '')) === $room_id
+          || trim((string) ($district['district_id'] ?? '')) === $room_id)) {
+        $district_fallback = $district;
+      }
+    }
+    if (is_array($district_fallback)) {
+      return $district_fallback;
     }
 
     throw new \RuntimeException(sprintf(
@@ -4259,6 +4346,60 @@ class CampaignInitializationService {
       $room_id,
       $campaign_id
     ));
+  }
+
+  /**
+   * Resolve the world/level layer identity for a campaign room.
+   *
+   * @return array{world_id:string,level_id:int}
+   *   Layer identity with safe defaults when metadata is unavailable.
+   */
+  private function resolveCampaignRoomLayerIdentity(int $campaign_id, string $room_id, array $room_payload = []): array {
+    foreach ([
+      $room_payload['world_id'] ?? NULL,
+      $room_payload['metadata']['world_id'] ?? NULL,
+      $room_payload['metadata']['canonical_metadata']['world_id'] ?? NULL,
+    ] as $candidate) {
+      if (is_string($candidate) && trim($candidate) !== '') {
+        $world_id = trim($candidate);
+        break;
+      }
+    }
+    if (!isset($world_id) && $campaign_id > 0 && trim($room_id) !== '') {
+      $row = $this->database->select('dc_campaign_districts', 'd')
+        ->fields('d', ['layout_data'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('room_id', trim($room_id))
+        ->range(0, 1)
+        ->execute()
+        ->fetchAssoc();
+      if (is_array($row)) {
+        $layout = json_decode((string) ($row['layout_data'] ?? '{}'), TRUE);
+        if (is_array($layout) && isset($layout['world_id']) && trim((string) $layout['world_id']) !== '') {
+          $world_id = trim((string) $layout['world_id']);
+        }
+        if (is_array($layout) && isset($layout['level_id']) && (is_int($layout['level_id']) || preg_match('/^-?\d+$/D', (string) $layout['level_id']))) {
+          $level_id = (int) $layout['level_id'];
+        }
+      }
+    }
+    if (!isset($world_id)) {
+      $world_id = 'Forseti';
+    }
+    foreach ([
+      $room_payload['level_id'] ?? NULL,
+      $room_payload['metadata']['level_id'] ?? NULL,
+      $room_payload['metadata']['canonical_metadata']['level_id'] ?? NULL,
+    ] as $candidate) {
+      if (is_int($candidate) || (is_string($candidate) && preg_match('/^-?\d+$/D', $candidate))) {
+        $level_id = (int) $candidate;
+        break;
+      }
+    }
+    if (!isset($level_id)) {
+      $level_id = 0;
+    }
+    return ['world_id' => $world_id, 'level_id' => $level_id];
   }
 
   /**

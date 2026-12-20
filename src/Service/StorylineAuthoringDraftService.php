@@ -1420,6 +1420,121 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Lists the items attached to one storyline draft and their placement state.
+   */
+  public function storylineItemPlacementCatalog(string $draft_id): array {
+    $draft = $this->getDraftForViewing($draft_id);
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $items = [];
+    foreach ((array) ($payload['objects']['items']['generation_specs'] ?? []) as $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      $item_id = trim((string) ($row['item_id'] ?? ''));
+      if ($item_id === '') {
+        continue;
+      }
+      $h3 = trim((string) ($row['storyline_location_h3'] ?? ''));
+      $actor_id = trim((string) ($row['inventory_actor_id'] ?? ''));
+      $container_id = trim((string) ($row['storage_object_id'] ?? ''));
+      $legacy_actor_id = trim((string) ($row['actor_id'] ?? ''));
+      if ($h3 === '' && $container_id === '' && $actor_id !== ''
+        && $actor_id === $legacy_actor_id) {
+        $actor_id = '';
+      }
+      $location_count = (int) ($h3 !== '') + (int) ($actor_id !== '') + (int) ($container_id !== '');
+      if ($location_count > 1) {
+        throw new \DomainException('storyline_item_location_ambiguous:' . $item_id);
+      }
+      $name = trim((string) ($row['name'] ?? $row['display_name'] ?? $row['title'] ?? ''));
+      $placement_label = '(Unplaced)';
+      if ($h3 !== '') {
+        $placement_label = 'Hex — ' . $h3;
+      }
+      elseif ($actor_id !== '') {
+        $placement_label = 'Actor — ' . $actor_id;
+      }
+      elseif ($container_id !== '') {
+        $placement_label = 'Container — ' . $container_id;
+      }
+      $items[] = [
+        'item_id' => $item_id,
+        'name' => $name !== '' ? $name : $item_id,
+        'storyline_location_h3' => $h3 !== '' ? $h3 : NULL,
+        'inventory_actor_id' => $actor_id !== '' ? $actor_id : NULL,
+        'storage_object_id' => $container_id !== '' ? $container_id : NULL,
+        'placement_label' => $placement_label,
+      ];
+    }
+    usort($items, static function(array $a, array $b): int {
+      $a_unplaced = $a['placement_label'] === '(Unplaced)';
+      $b_unplaced = $b['placement_label'] === '(Unplaced)';
+      if ($a_unplaced !== $b_unplaced) {
+        return $a_unplaced ? -1 : 1;
+      }
+      return strcasecmp($a['name'], $b['name']);
+    });
+    return [
+      'draft_id' => (string) ($draft['draft_id'] ?? $draft_id),
+      'revision' => (int) ($draft['revision'] ?? 0),
+      'items' => $items,
+    ];
+  }
+
+  /**
+   * Sets or clears an item's hex/actor/container placement in the active draft.
+   */
+  public function setStorylineItemLocation(
+    string $draft_id,
+    int $expected_revision,
+    string $item_id,
+    ?string $h3_index,
+  ): array {
+    $draft = $this->getDraft($draft_id);
+    if (($draft['status'] ?? '') !== 'editing') {
+      throw new \DomainException('storyline_draft_not_editable');
+    }
+    if ($expected_revision !== (int) ($draft['revision'] ?? 0)) {
+      throw new \DomainException('storyline_draft_revision_conflict');
+    }
+    $item_id = trim($item_id);
+    $h3_index = $h3_index === NULL ? NULL : strtolower(trim($h3_index));
+    if ($item_id === '' || ($h3_index !== NULL && $h3_index === '')) {
+      throw new \InvalidArgumentException('storyline_item_location_payload_invalid');
+    }
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $found = FALSE;
+    $rows = &$payload['objects']['items']['generation_specs'];
+    if (!is_array($rows)) {
+      throw new \OutOfBoundsException('storyline_item_not_found:' . $item_id);
+    }
+    foreach ($rows as &$row) {
+      if (!is_array($row) || trim((string) ($row['item_id'] ?? '')) !== $item_id) {
+        continue;
+      }
+      $found = TRUE;
+      unset($row['inventory_actor_id'], $row['storage_object_id']);
+      if ($h3_index === NULL) {
+        unset($row['storyline_location_h3']);
+      }
+      else {
+        $row['storyline_location_h3'] = $h3_index;
+      }
+    }
+    unset($row);
+    if (!$found) {
+      throw new \OutOfBoundsException('storyline_item_not_found:' . $item_id);
+    }
+
+    $saved = $this->saveDraft($draft_id, $expected_revision, $payload);
+    return [
+      'draft' => $saved,
+      'item_id' => $item_id,
+      'storyline_location_h3' => $h3_index,
+    ];
+  }
+
+  /**
    * Finds the most recently edited draft derived from one canonical template.
    */
   public function findLatestDraftForTemplate(string $template_id, bool $editable_only = FALSE, bool $include_current_state = TRUE): ?array {
@@ -3365,6 +3480,23 @@ class StorylineAuthoringDraftService {
         'quest_association' => $quest_id,
       ];
       $overlay = SchemaDrivenDefinitionForm::applyStorylineItemContextToPayload($item_payload, $context);
+      foreach ((array) ($payload['objects']['items']['generation_specs'] ?? []) as $draft_item) {
+        if (!is_array($draft_item)
+          || trim((string) ($draft_item['item_id'] ?? '')) !== $item_id) {
+          continue;
+        }
+        foreach ([
+          'storyline_location_h3',
+          'inventory_actor_id',
+          'storage_object_id',
+        ] as $location_field) {
+          $location = trim((string) ($draft_item[$location_field] ?? ''));
+          if ($location !== '') {
+            $overlay[$location_field] = $location;
+          }
+        }
+        break;
+      }
       $status = SchemaDrivenDefinitionForm::storylineContextStatus(
         $overlay,
         is_array($stored_findings) ? $stored_findings : [],
@@ -6362,17 +6494,24 @@ class StorylineAuthoringDraftService {
       if ($required && ($status['valid'] ?? FALSE) !== TRUE) {
         $this->appendDistrictOwnerFindings($findings, $status, $id);
         $district_name = trim((string) ($status['name'] ?? '')) ?: $id;
+        $completion_percent = (int) $status['completion_percent'];
         $findings[] = [
           'severity' => 'error',
           'code' => 'storyline_district_invalid',
           'entity_type' => 'district',
           'entity_id' => $id,
-          'completion_percent' => (int) $status['completion_percent'],
-          'message' => sprintf(
-            'Primary district "%s" is the required storyline site, but it is only %d%% complete. Open it in the District Editor and finish its required authoring. Adjacent districts are optional links.',
-            $district_name,
-            (int) $status['completion_percent'],
-          ),
+          'completion_percent' => $completion_percent,
+          'message' => $completion_percent >= 100
+            ? sprintf(
+              'Primary district "%s" is the required storyline site. It is %d%% complete but not validation-clean; open it in the District Editor and resolve its validation errors. Adjacent districts are optional links.',
+              $district_name,
+              $completion_percent,
+            )
+            : sprintf(
+              'Primary district "%s" is the required storyline site, but it is only %d%% complete. Open it in the District Editor and finish its required authoring. Adjacent districts are optional links.',
+              $district_name,
+              $completion_percent,
+            ),
         ];
       }
     }
@@ -8580,6 +8719,7 @@ class StorylineAuthoringDraftService {
           'draft_payload' => $payload_json,
           'active_storyline_key' => self::activeStorylineKey($payload),
           'payload_hash' => $payload_hash,
+          'last_validation_run' => NULL,
         ])
         ->condition('draft_id', $draft_id)
         ->condition('owner_uid', (int) $draft['owner_uid'])
@@ -8656,10 +8796,10 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Ensures every storyline item has one placement source before validation.
+   * Removes legacy actor-only placement defaults.
    *
-   * When older drafts only carry actor_id, that actor is the canonical
-   * storyline inventory owner unless another placement source is already set.
+   * `actor_id` is a storyline role/association, not an item placement. It must
+   * never implicitly populate inventory_actor_id.
    */
   private static function normalizeStorylineItemPlacement(array $payload): array {
     if (!is_array($payload['objects'] ?? NULL)
@@ -8675,12 +8815,10 @@ class StorylineAuthoringDraftService {
       $has_h3 = trim((string) ($row['storyline_location_h3'] ?? '')) !== '';
       $has_actor = trim((string) ($row['inventory_actor_id'] ?? '')) !== '';
       $has_storage = trim((string) ($row['storage_object_id'] ?? '')) !== '';
-      if ($has_h3 || $has_actor || $has_storage) {
-        continue;
-      }
       $actor_id = trim((string) ($row['actor_id'] ?? ''));
-      if ($actor_id !== '') {
-        $row['inventory_actor_id'] = $actor_id;
+      if (!$has_h3 && !$has_storage && $has_actor && $actor_id !== ''
+        && trim((string) $row['inventory_actor_id']) === $actor_id) {
+        unset($row['inventory_actor_id']);
         $rows[$index] = $row;
       }
     }
@@ -12574,9 +12712,6 @@ class StorylineAuthoringDraftService {
       $storyline_location_h3 = trim((string) ($row['storyline_location_h3'] ?? ''));
       $inventory_actor_id = trim((string) ($row['inventory_actor_id'] ?? ''));
       $storage_object_id = trim((string) ($row['storage_object_id'] ?? ''));
-      if ($storyline_location_h3 === '' && $inventory_actor_id === '' && $storage_object_id === '') {
-        throw new \InvalidArgumentException('storyline_draft_item_location_required');
-      }
       if ($storyline_location_h3 !== '') {
         $reference['link_data']['storyline_location_h3'] = $storyline_location_h3;
       }

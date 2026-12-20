@@ -1389,6 +1389,21 @@ services:
       - '@dungeoncrawler_content.combat_effect_modifier'
       - '@dungeoncrawler_content.effect_lifecycle'
 
+  dungeoncrawler_content.actor_perception:
+    class: Drupal\dungeoncrawler_content\Service\ActorPerceptionRepository
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.sensory_perception'
+      - '@dungeoncrawler_content.native_room_position_resolver'
+
+  dungeoncrawler_content.actor_perception_lifecycle:
+    class: Drupal\dungeoncrawler_content\Service\ActorPerceptionLifecycleService
+    arguments:
+      - '@dungeoncrawler_content.actor_perception'
+      - '@dungeoncrawler_content.combat_entry_service'
+      - '@dungeoncrawler_content.aggression_policy_service'
+      - '@dungeoncrawler_content.campaign_runtime_state_store'
+
   dungeoncrawler_content.encounter_ai_provider.stub:
     class: Drupal\dungeoncrawler_content\Service\StubEncounterAiProvider
 
@@ -2371,6 +2386,7 @@ services:
       - '@?dungeoncrawler_content.runtime_graph_assembler'
       - '@?dungeoncrawler_content.actor_narrative_context_service'
       - '@dungeoncrawler_content.sensory_perception'
+      - '@?dungeoncrawler_content.actor_perception'
 
   dungeoncrawler_content.campaign_initialization:
     class: Drupal\dungeoncrawler_content\Service\CampaignInitializationService

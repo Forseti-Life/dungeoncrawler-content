@@ -46,8 +46,14 @@ class GmTurnCoordinatorService {
     GmTurnCoordinatorCallbacks $callbacks
   ): array {
     $recent = array_slice($chat, -3);
-    $latest_chat_entry = end($chat);
-    $latest_player_message = is_array($latest_chat_entry) ? trim((string) ($latest_chat_entry['message'] ?? '')) : '';
+    $latest_player_message = '';
+    for ($index = count($chat) - 1; $index >= 0; $index--) {
+      if (is_array($chat[$index] ?? NULL)
+        && strtolower((string) ($chat[$index]['type'] ?? '')) === 'player') {
+        $latest_player_message = trim((string) ($chat[$index]['message'] ?? ''));
+        break;
+      }
+    }
     $latest_player_message = $this->stripEncounterTranscriptPrefix($latest_player_message);
     $history_lines = [];
     foreach ($recent as $msg) {

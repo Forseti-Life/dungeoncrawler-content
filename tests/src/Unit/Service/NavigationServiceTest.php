@@ -5,6 +5,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
 use Drupal\Tests\UnitTestCase;
+use Psr\Log\NullLogger;
 
 /**
  * Covers formalized navigation capability resolution.
@@ -795,6 +796,62 @@ class NavigationServiceTest extends UnitTestCase {
     $this->assertCount(1, $quest_caps);
     $this->assertSame('aca99b77-e480-4d34-bd28-0314dce5cd7f', (string) ($quest_caps[0]['target_room_id'] ?? ''));
     $this->assertSame(['quest-1'], (array) ($quest_caps[0]['quest_ids'] ?? []));
+  }
+
+  /**
+   * District payloads skip active quest destinations equal to the current room.
+   */
+  public function testBuildNavigationCapabilitiesWithQuestTargetsSkipsCurrentDistrictDestination(): void {
+    $district_room_id = '8a2a134892cffff:27c8cceaa61ccf22309567810146bad552eb3181217a737d088c9adc1f29b89f';
+    $connector_service = $this->getMockBuilder(ConnectorDefinitionService::class)
+      ->disableOriginalConstructor()
+      ->onlyMethods(['loadCanonicalConnectorsForDungeon', 'loadCampaignConnectorsForDungeon'])
+      ->getMock();
+    $connector_service->method('loadCanonicalConnectorsForDungeon')->willReturn([]);
+    $connector_service->method('loadCampaignConnectorsForDungeon')->willReturn([]);
+    $service = new NavigationService(NULL, $connector_service, new NullLogger());
+
+    foreach ([$district_room_id, 'new-room-57011505', 'new-dungeon-9e418a48'] as $destination) {
+      $dungeon = [
+        'dungeon_id' => $district_room_id,
+        'active_room_id' => $district_room_id,
+        'district' => [
+          'district_id' => $district_room_id,
+          'room_id' => $district_room_id,
+          'source_room_id' => 'new-dungeon-9e418a48',
+          'name' => 'Rocks',
+          'hexes' => [],
+          'metadata' => [
+            'district_surface' => [
+              'groups' => [
+                ['location_id' => 'new-room-57011505'],
+              ],
+            ],
+          ],
+        ],
+        'hex_map' => ['map_id' => $district_room_id],
+        'quest_summary' => [
+          'active' => [
+            [
+              'quest_id' => 'pick-up-the-first-rock',
+              'status' => 'active',
+              'objectives' => [
+                ['destination' => $destination],
+              ],
+            ],
+          ],
+        ],
+      ];
+
+      $capabilities = $service->buildNavigationCapabilitiesWithQuestTargets(
+        $dungeon,
+        $district_room_id,
+        []
+      );
+
+      $quest_caps = array_filter($capabilities, static fn(array $capability): bool => !empty($capability['quest_reference']));
+      $this->assertSame([], $quest_caps, 'Self destination alias must not create a synthetic exit: ' . $destination);
+    }
   }
 
   /**

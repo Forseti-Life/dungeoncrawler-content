@@ -4654,6 +4654,8 @@ function dungeoncrawler_content_schema() {
   $schema += _dungeoncrawler_content_canonical_catalog_schema();
 
   $schema['dc_actor_received_information'] = _dungeoncrawler_content_actor_received_information_schema();
+  $schema['dc_actor_perception_events'] = _dungeoncrawler_content_actor_perception_events_schema();
+  $schema['dc_actor_perception_areas'] = _dungeoncrawler_content_actor_perception_areas_schema();
   $schema['dungeoncrawler_content_definition_lifecycle'] = dungeoncrawler_content_definition_lifecycle_schema();
   return $schema;
 }
@@ -9272,4 +9274,215 @@ function dungeoncrawler_content_update_10295(): string {
     $status_counts['repaired'],
     $status_counts['failed']
   );
+}
+
+/**
+ * Backfills district runtime room identity and surface group locations.
+ */
+function dungeoncrawler_content_update_10296(): string {
+  $database = \Drupal::database();
+  $service = \Drupal::service('dungeoncrawler_content.published_district_copy');
+  $placement_maps = [];
+  $package_count = 0;
+  $rows = $database->select('dungeoncrawler_content_district_copy_packages', 'p')
+    ->fields('p', ['version_id', 'package_payload'])
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+  foreach ($rows as $row) {
+    $package = json_decode((string) $row['package_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $version_id = trim((string) $row['version_id']);
+    if ($version_id !== '') {
+      $placement_maps[$version_id] = $service->placementRoomIdsFromPackage($package);
+    }
+    $normalized = $service->normalizePackageIdentity($package);
+    $encoded = json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    if ($encoded !== (string) $row['package_payload']) {
+      $database->update('dungeoncrawler_content_district_copy_packages')
+        ->fields(['package_payload' => $encoded])
+        ->condition('version_id', $row['version_id'])
+        ->execute();
+    }
+    $package_count++;
+  }
+
+  $map_count = 0;
+  $maps = $database->select('dc_campaign_maps', 'm')
+    ->fields('m', ['id', 'source_dungeon_id', 'dungeon_data'])
+    ->condition('dungeon_data', '', '<>')
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+  foreach ($maps as $row) {
+    $data = json_decode((string) $row['dungeon_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($data['district'] ?? NULL)) {
+      continue;
+    }
+    $version_id = trim((string) ($data['district']['source_version_id'] ?? ''));
+    $source_dungeon_id = trim((string) ($data['district']['source_dungeon_id'] ?? $data['source_dungeon_id'] ?? $row['source_dungeon_id'] ?? ''));
+    $data['district'] = $service->normalizeDistrictRuntime(
+      $data['district'],
+      (array) ($placement_maps[$version_id] ?? []),
+      $source_dungeon_id,
+    );
+    $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    if ($encoded !== (string) $row['dungeon_data']) {
+      $database->update('dc_campaign_maps')
+        ->fields(['dungeon_data' => $encoded])
+        ->condition('id', $row['id'])
+        ->execute();
+      $map_count++;
+    }
+  }
+
+  $district_count = 0;
+  $districts = $database->select('dc_campaign_districts', 'd')
+    ->fields('d', ['room_id', 'layout_data'])
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+  foreach ($districts as $row) {
+    $layout = json_decode((string) $row['layout_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($layout)) {
+      continue;
+    }
+    $version_id = trim((string) ($layout['metadata']['campaign_source']['source_version_id'] ?? $layout['source_version_id'] ?? ''));
+    $source_dungeon_id = trim((string) ($layout['source_dungeon_id'] ?? ''));
+    $normalized = $service->normalizeDistrictRuntime(
+      $layout,
+      (array) ($placement_maps[$version_id] ?? []),
+      $source_dungeon_id,
+    );
+    $encoded = json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    if ($encoded !== (string) $row['layout_data']) {
+      $database->update('dc_campaign_districts')
+        ->fields(['layout_data' => $encoded])
+        ->condition('room_id', $row['room_id'])
+        ->execute();
+      $district_count++;
+    }
+  }
+
+  return sprintf(
+    'Normalized %d district copy packages, repaired %d campaign maps and %d campaign districts.',
+    $package_count,
+    $map_count,
+    $district_count
+  );
+}
+
+
+/**
+ * Unified per-actor perception event and delivery timeline storage.
+ *
+ * Absorbs received storyline information semantics (nullable storyline fields)
+ * alongside chat, action, noise, system, state-change, and narrative events.
+ */
+function _dungeoncrawler_content_actor_perception_events_schema(): array {
+  return [
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'event_id' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'perception_type' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'chat'],
+      'source_type' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'actor'],
+      'source_id' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE, 'default' => ''],
+      'emitter_actor_ref' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE, 'default' => ''],
+      'emitter_campaign_character_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
+      'origin_world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+      'origin_level_id' => ['type' => 'int', 'not null' => FALSE],
+      'origin_h3' => ['type' => 'varchar', 'length' => 32, 'not null' => FALSE],
+      'origin_q' => ['type' => 'int', 'not null' => FALSE],
+      'origin_r' => ['type' => 'int', 'not null' => FALSE],
+      'origin_district_id' => ['type' => 'varchar', 'length' => 191, 'not null' => FALSE],
+      'origin_room_id' => ['type' => 'varchar', 'length' => 191, 'not null' => FALSE],
+      'channel' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'room'],
+      'emission_radius_ft' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'delivery_scope' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'physical'],
+      'payload' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'recipient_actor_ref' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE, 'default' => ''],
+      'recipient_campaign_character_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
+      'recipient_perception_area_id' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE, 'default' => ''],
+      'perceived_via' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'self'],
+      'distance_ft' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
+      'sensed_snapshot' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'delivery_status' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'delivered'],
+      'visibility' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'actor_private'],
+      'world_time' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'storyline_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'template_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'template_version' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'template_contract_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE, 'default' => ''],
+      'contact_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'created_at' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['id'],
+    'indexes' => [
+      'recipient_timeline' => ['campaign_id', 'recipient_campaign_character_id', 'id'],
+      'area_timeline' => ['campaign_id', 'recipient_perception_area_id', 'id'],
+      'event_lookup' => ['campaign_id', 'event_id'],
+      'origin_lookup' => ['campaign_id', 'emitter_actor_ref'],
+      'storyline' => ['campaign_id', 'storyline_id'],
+    ],
+  ];
+}
+
+/**
+ * Canonical live actor perception area state, one row per actor.
+ */
+function _dungeoncrawler_content_actor_perception_areas_schema(): array {
+  return [
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'actor_ref' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE],
+      'campaign_character_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
+      'actor_instance_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'actor_type' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'pc'],
+      'perception_area_id' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE],
+      'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'level_id' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'h3_index' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => ''],
+      'origin_q' => ['type' => 'int', 'not null' => FALSE],
+      'origin_r' => ['type' => 'int', 'not null' => FALSE],
+      'district_id' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE, 'default' => ''],
+      'district_name' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+      'district_description' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'sensory_config' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'hex_keys' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'sensed_actors' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'sensed_objects' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'perception_narrative' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'revision' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 1],
+      'state_data' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'created_at' => ['type' => 'int', 'not null' => TRUE],
+      'updated_at' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['id'],
+    'unique keys' => [
+      'campaign_actor' => ['campaign_id', 'actor_ref'],
+    ],
+    'indexes' => [
+      'campaign_area' => ['campaign_id', 'perception_area_id'],
+      'campaign_character' => ['campaign_id', 'campaign_character_id'],
+    ],
+  ];
+}
+
+/**
+ * Installs per-actor perception areas and unified perception event storage.
+ *
+ * No backfill or migration of existing room chat is performed by design.
+ */
+function dungeoncrawler_content_update_10297(): string {
+  $schema = \Drupal::database()->schema();
+  $created = [];
+  if (!$schema->tableExists('dc_actor_perception_events')) {
+    $schema->createTable('dc_actor_perception_events', _dungeoncrawler_content_actor_perception_events_schema());
+    $created[] = 'dc_actor_perception_events';
+  }
+  if (!$schema->tableExists('dc_actor_perception_areas')) {
+    $schema->createTable('dc_actor_perception_areas', _dungeoncrawler_content_actor_perception_areas_schema());
+    $created[] = 'dc_actor_perception_areas';
+  }
+  return $created === []
+    ? 'Per-actor perception storage already present.'
+    : 'Installed per-actor perception storage: ' . implode(', ', $created) . '.';
 }
