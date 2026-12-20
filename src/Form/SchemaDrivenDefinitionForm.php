@@ -1371,7 +1371,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       ],
     ];
 
-    $h3_description = 'Select district, then tactical hex location (R14).';
+    $h3_description = 'Select district, then click a tactical hex on the district map to place the item.';
     if ($selected_district !== '' && $this->dungeonEditor !== NULL) {
       try {
         $cells = $this->dungeonEditor->districtTacticalCells($selected_district);
@@ -1390,6 +1390,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       }
     }
 
+    $cells_url_template = str_replace('/district-id/', '/__DISTRICT__/', Url::fromRoute('dungeoncrawler_content.district_tactical_cells', ['dungeon_id' => 'district-id'])->toString());
     $definition['storyline_location_h3'] = [
       '#type' => 'select',
       '#title' => $this->t('Tactical hex location (R14)'),
@@ -1404,6 +1405,62 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       '#attributes' => [
         'data-placement-h3' => '',
         'data-placement-selected-district' => $selected_district,
+        'data-tactical-cells-url-template' => $cells_url_template,
+      ],
+    ];
+    $map_status = $current_h3 !== ''
+      ? (string) $this->t('Selected tactical hex: @hex', ['@hex' => $current_h3])
+      : ($selected_district === ''
+        ? (string) $this->t('Select a district above to load its tactical hex map.')
+        : (string) $this->t('Click a hex on the map to select it.'));
+    $definition['storyline_location_h3_picker'] = [
+      '#type' => 'fieldset',
+      '#title' => $this->t('Tactical hex location (R14)'),
+      '#attributes' => [
+        'class' => ['dc-placement-map-fieldset'],
+        'data-placement-map' => '',
+        'data-tactical-cells-url-template' => $cells_url_template,
+        'hidden' => 'hidden',
+      ],
+      'help' => [
+        '#type' => 'html_tag',
+        '#tag' => 'p',
+        '#value' => Markup::create(
+          Html::escape((string) $this->t($h3_description)) . ' '
+          . '<a href="' . Html::escape($district_edit_url) . '">' . Html::escape((string) $this->t('Manage district hexes')) . '</a>'
+        ),
+        '#attributes' => [
+          'class' => ['description', 'dc-placement-map__help'],
+        ],
+      ],
+      'status' => [
+        '#type' => 'html_tag',
+        '#tag' => 'p',
+        '#value' => $map_status,
+        '#attributes' => [
+          'class' => ['dc-placement-map__status'],
+          'data-placement-map-status' => '',
+          'aria-live' => 'polite',
+        ],
+      ],
+      'canvas' => [
+        '#type' => 'html_tag',
+        '#tag' => 'div',
+        '#value' => '',
+        '#attributes' => [
+          'class' => ['dc-placement-map__canvas'],
+          'data-placement-map-canvas' => '',
+        ],
+      ],
+      'clear' => [
+        '#type' => 'html_tag',
+        '#tag' => 'button',
+        '#value' => $this->t('Clear tactical hex selection'),
+        '#attributes' => [
+          'type' => 'button',
+          'class' => ['btn', 'btn-secondary', 'btn-sm'],
+          'data-placement-map-clear' => '',
+        ],
       ],
     ];
 
@@ -1449,6 +1506,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       'placement_rule',
       'placement_district',
       'storyline_location_h3',
+      'storyline_location_h3_picker',
       'inventory_actor_id',
       'storage_object_id',
     ];

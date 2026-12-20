@@ -267,3 +267,73 @@
   border-radius: var(--radius-md, 6px);
   box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.16);
 }
+
+/* Storyline item tactical hex picker */
+.definition-editor .dc-definition-form .dc-placement-map-fieldset {
+  margin-top: 0.5rem;
+}
+
+.definition-editor .dc-definition-form .dc-placement-map-fieldset > legend {
+  font-weight: 600;
+  color: var(--text-bright, #f8fafc);
+}
+
+.definition-editor .dc-definition-form .dc-placement-map__help {
+  margin: 0 0 0.6rem;
+  color: var(--muted, #94a3b8);
+  font-size: 0.9rem;
+}
+
+.definition-editor .dc-definition-form .dc-placement-map__help a {
+  color: var(--accent-strong, #38bdf8);
+}
+
+.definition-editor .dc-definition-form .dc-placement-map__status {
+  margin: 0 0 0.5rem;
+  color: var(--text-bright, #f8fafc);
+  font-size: 0.9rem;
+}
+
+.definition-editor .dc-definition-form .dc-placement-map__canvas {
+  max-width: 48rem;
+}
+
+.definition-editor .dc-definition-form .dc-placement-map__canvas .district-world-map {
+  width: 100%;
+  max-width: 48rem;
+  height: min(60vw, 32rem);
+  margin: 0 0 0.75rem;
+  border-radius: var(--radius-md, 6px);
+  border-color: var(--panel-border, rgba(148, 163, 184, 0.24));
+}
+
+.definition-editor .dc-definition-form .dc-placement-map__canvas .district-world-map__controls {
+  margin: 0 0 0.5rem;
+}
+
+.definition-editor .dc-definition-form .dc-placement-map__canvas .district-world-map__controls button {
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--panel-border, rgba(148, 163, 184, 0.24));
+  border-radius: var(--radius-sm, 4px);
+  background: var(--overlay-white-04, rgba(255, 255, 255, 0.06));
+  color: var(--text, #e2e8f0);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.definition-editor .dc-definition-form .dc-placement-map__canvas .district-world-map__controls button:hover,
+.definition-editor .dc-definition-form .dc-placement-map__canvas .district-world-map__controls button:focus-visible {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: var(--accent-strong, #38bdf8);
+}
+
+.definition-editor .dc-definition-form .dc-placement-map__canvas .district-world-map__scale {
+  right: 0.75rem;
+  bottom: 0.75rem;
+}
+
+.definition-editor .dc-definition-form [data-placement-map-clear] {
+  border: 1px solid var(--panel-border, rgba(148, 163, 184, 0.24));
+  background: var(--overlay-white-04, rgba(255, 255, 255, 0.06));
+  color: var(--text, #e2e8f0);
+}

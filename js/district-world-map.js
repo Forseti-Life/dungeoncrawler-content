@@ -40,7 +40,9 @@ export function projectDistrictGeometry(geometry, origin = geometry[0]?.center) 
     return [x * scale, y * scale];
   };
   return geometry.map((cell) => ({
+    ...cell,
     h3_cell: cell.h3_cell,
+    source: cell,
     vertices: cell.boundary.map((point) => project(point.latitude_radians, point.longitude_radians)),
     center: project(cell.center.latitude * Math.PI / 180, cell.center.longitude * Math.PI / 180),
   }));
@@ -82,7 +84,7 @@ export function districtMapFit(bounds, focus, viewport, minZoom, maxZoom) {
 /**
  * Bind district data to the existing shared editor canvas.
  */
-export function renderDistrictMap(container, { geometry, exploreGeometry = [], districtGroups, selected, hovered = '', resolution = 10, storylineDistrictIds = [], fitSelection = false, onSelect, onExplore, onExploreCancel }) {
+export function renderDistrictMap(container, { geometry, exploreGeometry = [], districtGroups = [], selected, hovered = '', resolution = 10, storylineDistrictIds = [], fitSelection = false, onSelect, onExplore = () => {}, onExploreCancel = () => {}, showCellList = true, hostLabel = 'H3 map', cellListSummary = 'Select a cell by H3 index', cellListLabel = 'Select a district cell', cellLabel = null, cellFill = null }) {
   if (!geometry.length) return;
   let state = maps.get(container);
   if (!state) {
@@ -97,17 +99,22 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
     controls.setAttribute('aria-label', 'District map navigation');
     const host = document.createElement('div');
     host.className = 'district-world-map';
-    host.setAttribute('aria-label', 'H3 map');
-    const cellList = document.createElement('details');
-    cellList.className = 'district-world-map__cell-list';
-    const summary = document.createElement('summary');
-    summary.textContent = 'Select a cell by H3 index';
-    const cells = document.createElement('div');
-    cells.className = 'district-world-map__cells';
-    cells.setAttribute('role', 'group');
-    cells.setAttribute('aria-label', 'Select a district cell');
-    cellList.append(summary, cells);
-    container.append(controls, host, cellList);
+    host.setAttribute('aria-label', hostLabel);
+    let cells = null;
+    if (showCellList) {
+      const cellList = document.createElement('details');
+      cellList.className = 'district-world-map__cell-list';
+      const summary = document.createElement('summary');
+      summary.textContent = cellListSummary;
+      cells = document.createElement('div');
+      cells.className = 'district-world-map__cells';
+      cells.setAttribute('role', 'group');
+      cells.setAttribute('aria-label', cellListLabel);
+      cellList.append(summary, cells);
+      container.append(controls, host, cellList);
+    } else {
+      container.append(controls, host);
+    }
     const bus = new GameEventBus();
     const canvas = new HexCanvas(host, bus, {
       gridWidth: 0, gridHeight: 0, minZoom: 0.1, maxZoom: 8, backgroundColor: 0xe8f2f7,
@@ -213,34 +220,40 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
   const radius = Math.max(...focus.vertices.map(([x, y]) => Math.hypot(x - focus.center[0], y - focus.center[1]))) * factor;
   state.canvas.config.maxZoom = Math.max(8, 100 / radius);
   const geometryKey = geometry.map((cell) => cell.h3_cell).join(':');
-  const focused = state.cells.contains(document.activeElement)
+  const focused = state.cells?.contains(document.activeElement)
     ? document.activeElement.getAttribute('data-h3-cell') : null;
-  state.cells.replaceChildren();
+  state.cells?.replaceChildren();
   const drawable = projected.map((cell) => {
     const occupants = districtGroups.filter((district) => district.h3_cell === cell.h3_cell);
     const occupancy = occupants.length ? [...new Set(occupants.map((district) => `${district.name} (${district.map_context_id || 'no context'})${storylineDistrictIds.includes(district.dungeon_id) ? ' (linked)' : ''}`))].join(', ')
       : 'no visible district; availability checked on creation';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = `district-world-map__cell${resolution <= 10 && occupants.length ? ' is-occupied' : ''}${cell.h3_cell === selected ? ' is-selected' : ''}`;
-    button.setAttribute('data-h3-cell', cell.h3_cell);
-    button.setAttribute('aria-pressed', String(cell.h3_cell === selected));
-    button.textContent = `${cell.h3_cell}: ${occupancy}`;
-    button.addEventListener('click', () => state.onSelect(cell.h3_cell));
-    state.cells.append(button);
+    const isSelected = cell.h3_cell === selected;
+    if (state.cells) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `district-world-map__cell${resolution <= 10 && occupants.length ? ' is-occupied' : ''}${isSelected ? ' is-selected' : ''}`;
+      button.setAttribute('data-h3-cell', cell.h3_cell);
+      button.setAttribute('aria-pressed', String(isSelected));
+      button.textContent = cellLabel ? cellLabel(cell.source, { occupants, selected: isSelected, resolution }) : `${cell.h3_cell}: ${occupancy}`;
+      button.addEventListener('click', () => state.onSelect(cell.h3_cell));
+      state.cells.append(button);
+    }
+    const fillColor = cellFill
+      ? cellFill(cell.source, { occupants, selected: isSelected, resolution })
+      : (resolution <= 10 ? (occupants.length ? 0xffffff : 0x263445) : 0xcbd5e1);
     return {
       id: cell.h3_cell,
       center: cell.center.map((value) => value * factor),
       vertices: cell.vertices.map(([x, y]) => [x * factor, y * factor]),
-      fillColor: resolution <= 10 ? (occupants.length ? 0xffffff : 0x263445) : 0xcbd5e1,
+      fillColor,
       roomHex: null,
-      selected: cell.h3_cell === selected,
+      selected: isSelected,
       hovered: cell.h3_cell === hovered,
     };
   });
   state.polygons = drawable.map((cell) => cell.vertices);
   state.canvas.setGeographicCells(drawable);
-  if (focused) {
+  if (focused && state.cells) {
     Array.from(state.cells.children).find((cell) => cell.getAttribute('data-h3-cell') === focused)?.focus();
   }
   if (geometryKey !== state.geometryKey || fitSelection) {

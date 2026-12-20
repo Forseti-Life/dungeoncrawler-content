@@ -425,9 +425,10 @@ class DungeonEditorController extends ControllerBase {
   /**
    * Lists R14 tactical hex cells of a district grouped by room.
    */
-  public function districtTacticalCells(string $dungeon_id): JsonResponse {
+  public function districtTacticalCells(string $dungeon_id, Request $request): JsonResponse {
     try {
-      $response = new JsonResponse(['data' => $this->dungeonEditor->districtTacticalCells($dungeon_id)]);
+      $include_geometry = $request->query->get('geometry') === '1';
+      $response = new JsonResponse(['data' => $this->dungeonEditor->districtTacticalCells($dungeon_id, 400, $include_geometry)]);
       $response->headers->set('Cache-Control', 'private, no-store');
       return $response;
     }

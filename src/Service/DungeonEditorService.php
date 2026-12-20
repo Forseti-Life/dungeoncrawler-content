@@ -1237,7 +1237,7 @@ class DungeonEditorService {
    * Rooms larger than the per-room limit are returned with a summary count and
    * a truncated, deterministic sample so selectors remain usable.
    */
-  public function districtTacticalCells(string $dungeon_id, int $per_room_limit = 400): array {
+  public function districtTacticalCells(string $dungeon_id, int $per_room_limit = 400, bool $include_geometry = FALSE): array {
     $dungeon_id = trim($dungeon_id);
     if ($dungeon_id === '') {
       throw new \InvalidArgumentException('district_tactical_cells_invalid');
@@ -1291,11 +1291,16 @@ class DungeonEditorService {
         $rooms[$room_id]['truncated'] = TRUE;
         continue;
       }
-      $rooms[$room_id]['cells'][] = [
+      $cell = [
         'h3_index' => (string) $row->h3_index,
         'q' => (int) $row->source_q - $anchor['reference_q'],
         'r' => (int) $row->source_r - $anchor['reference_r'],
       ];
+      if ($include_geometry) {
+        $cell['center'] = H3SpatialHelper::h3CellCenter($cell['h3_index']);
+        $cell['boundary'] = H3SpatialHelper::h3CellBoundary($cell['h3_index']);
+      }
+      $rooms[$room_id]['cells'][] = $cell;
     }
     $total = array_sum(array_column($rooms, 'cell_count'));
     return [
