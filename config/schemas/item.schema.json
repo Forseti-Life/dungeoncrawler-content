@@ -17,14 +17,14 @@
       "type": "string", 
       "minLength": 1,
       "maxLength": 100,
-      "pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*$",
+      "pattern": "^[a-z0-9]+(?:(?:-|_)[a-z0-9]+)*$",
       "description": "Unique item identifier slug used by the canonical item library."
     },
     "content_id": {
       "type": "string",
       "minLength": 1,
       "maxLength": 100,
-      "pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*$",
+      "pattern": "^[a-z0-9]+(?:(?:-|_)[a-z0-9]+)*$",
       "description": "Canonical registry identifier; when present it must match item_id."
     },
     "name": { 
