@@ -1313,6 +1313,8 @@ class NavigationService {
     }
     $add($payload['active_room_id'] ?? NULL);
     $add($payload['current_room_id'] ?? NULL);
+    $add($payload['map_id'] ?? NULL);
+    $add($payload['hex_map']['map_id'] ?? NULL);
     foreach ((array) ($payload['room_ids'] ?? []) as $room_id) {
       $add($room_id);
     }
@@ -1585,6 +1587,12 @@ class NavigationService {
         $target_room = $this->resolveCanonicalQuestDestinationRoom($destination_identifier);
       }
       if (!$target_room) {
+        $target_room = $this->resolveCampaignMapQuestDestinationRoom(
+          $destination_identifier,
+          (int) ($dungeon_data['campaign_id'] ?? 0)
+        );
+      }
+      if (!$target_room) {
         throw new \InvalidArgumentException(sprintf(
           'Quest destination contract violation: quest "%s" references "%s", but no matching room_id/name exists in dungeon_data.rooms or canonical room library.',
           $quest_id,
@@ -1734,7 +1742,7 @@ class NavigationService {
    */
   protected function resolveCanonicalQuestDestinationRoom(string $identifier): ?array {
     $identifier = trim($identifier);
-    if ($identifier === '') {
+    if ($identifier === '' || !\Drupal::hasContainer()) {
       return NULL;
     }
 
@@ -1761,6 +1769,46 @@ class NavigationService {
       'room_id' => $room_id,
       'source_room_id' => trim((string) ($row['source_room_id'] ?? '')),
       'name' => trim((string) ($row['name'] ?? $room_id)),
+    ];
+  }
+
+  /**
+   * Resolve quest destination from campaign-owned map records.
+   *
+   * Campaign maps copied from templates have a dungeon_id that is not
+   * guaranteed to exist in the canonical room library. A quest may target
+   * another level/map of the same campaign, which is still a valid
+   * destination.
+   */
+  protected function resolveCampaignMapQuestDestinationRoom(string $identifier, int $campaign_id): ?array {
+    $identifier = trim($identifier);
+    if ($identifier === '' || $campaign_id <= 0 || !\Drupal::hasContainer()) {
+      return NULL;
+    }
+
+    $query = \Drupal::database()->select('dc_campaign_maps', 'm')
+      ->fields('m', ['dungeon_id', 'source_dungeon_id', 'name'])
+      ->condition('campaign_id', $campaign_id)
+      ->range(0, 1)
+      ->orderBy('id', 'DESC');
+    $or = $query->orConditionGroup()
+      ->condition('dungeon_id', $identifier)
+      ->condition('source_dungeon_id', $identifier);
+
+    $row = $query->condition($or)->execute()->fetchAssoc();
+    if (!is_array($row)) {
+      return NULL;
+    }
+
+    $dungeon_id = trim((string) ($row['dungeon_id'] ?? ''));
+    if ($dungeon_id === '') {
+      return NULL;
+    }
+
+    return [
+      'room_id' => $dungeon_id,
+      'source_room_id' => trim((string) ($row['source_dungeon_id'] ?? '')),
+      'name' => trim((string) ($row['name'] ?? $dungeon_id)),
     ];
   }
 

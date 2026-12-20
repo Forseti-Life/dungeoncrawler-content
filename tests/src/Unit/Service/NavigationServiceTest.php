@@ -846,12 +846,97 @@ class NavigationServiceTest extends UnitTestCase {
       $capabilities = $service->buildNavigationCapabilitiesWithQuestTargets(
         $dungeon,
         $district_room_id,
-        []
+        NULL
       );
 
       $quest_caps = array_filter($capabilities, static fn(array $capability): bool => !empty($capability['quest_reference']));
       $this->assertSame([], $quest_caps, 'Self destination alias must not create a synthetic exit: ' . $destination);
     }
+
+    $level_room_id = '8a2a134892cffff:013d40250f4eb5f0ecd7d46fbeac8942ae682a7c14df8b5e7284f3648d06cd00';
+    $multi_level_dungeon = [
+      'dungeon_id' => $level_room_id,
+      'map_id' => $district_room_id,
+      'active_room_id' => $level_room_id,
+      'rooms' => [
+        ['room_id' => $level_room_id, 'name' => 'Rocks Lower Level -1'],
+      ],
+      'hex_map' => ['map_id' => $district_room_id],
+      'quest_summary' => [
+        'active' => [
+          [
+            'quest_id' => 'pick-up-the-first-rock',
+            'status' => 'active',
+            'objectives' => [
+              ['destination' => $district_room_id],
+            ],
+          ],
+        ],
+      ],
+    ];
+    $capabilities = $service->buildNavigationCapabilitiesWithQuestTargets(
+      $multi_level_dungeon,
+      $level_room_id,
+      NULL
+    );
+    $quest_caps = array_filter($capabilities, static fn(array $capability): bool => !empty($capability['quest_reference']));
+    $this->assertSame([], $quest_caps, 'Quest targeting the requested map must not create a synthetic exit from a lower-level room.');
+  }
+
+  /**
+   * Quest destinations may resolve to another map in the same campaign.
+   */
+  public function testBuildNavigationCapabilitiesWithQuestTargetsResolvesCampaignMapDestination(): void {
+    $connector_service = $this->getMockBuilder(ConnectorDefinitionService::class)
+      ->disableOriginalConstructor()
+      ->onlyMethods(['loadCanonicalConnectorsForDungeon', 'loadCampaignConnectorsForDungeon'])
+      ->getMock();
+    $connector_service->method('loadCanonicalConnectorsForDungeon')->willReturn([]);
+    $connector_service->method('loadCampaignConnectorsForDungeon')->willReturn([]);
+
+    $service = new class(NULL, $connector_service, new NullLogger()) extends NavigationService {
+      protected function resolveCampaignMapQuestDestinationRoom(string $identifier, int $campaign_id): ?array {
+        if ($campaign_id !== 1478 || $identifier !== 'campaign-map-target') {
+          return NULL;
+        }
+        return [
+          'room_id' => 'campaign-map-target',
+          'source_room_id' => 'new-dungeon-9e418a48',
+          'name' => 'Rocks',
+        ];
+      }
+    };
+
+    $dungeon = [
+      'campaign_id' => 1478,
+      'dungeon_id' => 'campaign-map-current',
+      'active_room_id' => 'campaign-map-current',
+      'rooms' => [
+        ['room_id' => 'campaign-map-current', 'name' => 'Rocks Lower Level -1'],
+      ],
+      'quest_summary' => [
+        'active' => [
+          [
+            'quest_id' => 'pick-up-the-first-rock',
+            'status' => 'active',
+            'objectives' => [
+              ['destination' => 'campaign-map-target'],
+            ],
+          ],
+        ],
+      ],
+    ];
+
+    $capabilities = $service->buildNavigationCapabilitiesWithQuestTargets(
+      $dungeon,
+      'campaign-map-current',
+      NULL
+    );
+
+    $quest_caps = array_values(array_filter($capabilities, static fn(array $capability): bool => !empty($capability['quest_reference'])));
+    $this->assertCount(1, $quest_caps);
+    $this->assertSame('campaign-map-target', (string) ($quest_caps[0]['target_room_id'] ?? ''));
+    $this->assertSame(['pick-up-the-first-rock'], (array) ($quest_caps[0]['quest_ids'] ?? []));
   }
 
   /**
@@ -874,9 +959,17 @@ class NavigationServiceTest extends UnitTestCase {
       ],
     ];
 
+    $connector_service = $this->getMockBuilder(ConnectorDefinitionService::class)
+      ->disableOriginalConstructor()
+      ->onlyMethods(['loadCanonicalConnectorsForDungeon', 'loadCampaignConnectorsForDungeon'])
+      ->getMock();
+    $connector_service->method('loadCanonicalConnectorsForDungeon')->willReturn([]);
+    $connector_service->method('loadCampaignConnectorsForDungeon')->willReturn([]);
+    $service = new NavigationService(NULL, $connector_service, new NullLogger());
+
     $this->expectException(\InvalidArgumentException::class);
     $this->expectExceptionMessage('Quest destination contract violation');
-    $this->service->buildNavigationCapabilitiesWithQuestTargets(
+    $service->buildNavigationCapabilitiesWithQuestTargets(
       $dungeon,
       'start',
       $active_quests
