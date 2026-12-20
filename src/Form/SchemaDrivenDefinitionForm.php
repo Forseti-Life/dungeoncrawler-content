@@ -69,6 +69,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
 
   public function buildForm(array $form, FormStateInterface $form_state, ?string $family = NULL, ?string $definition_id = NULL): array {
     $family = (string) $family;
+    $storyline_item_surface = $this->isStorylineItemEditorSurface($family);
     $schema = $this->definitions->schemaForFamily($family);
     $destination = $this->destinationUrl();
     $storyline_context = $this->storylineItemContextFromQuery($family);
@@ -107,48 +108,52 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $label = $definition_id === NULL
       ? (string) $this->t('New @family', ['@family' => $family])
       : (string) (($payload['name'] ?? $payload['display_name'] ?? $payload['label'] ?? '') ?: $definition_id);
-    $page = DefinitionEditorPage::wrap(
-      $this->definitions,
-      $label,
-      $family,
-      [
-        ['label' => $this->t('Family'), 'value' => ucfirst($family)],
-        ['label' => $this->t('Version'), 'value' => $current_version === NULL ? (string) $this->t('not saved yet') : (string) $current_version],
-        ['label' => $this->t('Schema'), 'value' => $definition_id === NULL ? '—' : ($stored_findings === [] ? (string) $this->t('conforms') : (string) $this->formatPlural(count($stored_findings), '1 finding', '@count findings'))],
-        ['label' => $this->t('Used by published rooms'), 'value' => (string) count($affected)],
-      ],
-      NULL,
-      array_slice(array_map(static fn(array $f): string => $f['pointer'] . ': ' . $f['message'], $stored_findings), 0, 5),
-      [[
-        'label' => $destination !== NULL
-          ? $this->t('Back to Storyline Builder')
-          : $this->t('Back to @family list', ['@family' => $family]),
-        'url' => $destination !== NULL
-          ? $destination->toString()
-          : Url::fromRoute('dungeoncrawler_content.definition_family', ['family' => $family])->toString(),
-      ]],
-    );
-    // Markup, not a string: the page holds the agent's form controls.
-    $form['#prefix'] = Markup::create($page['prefix']);
-    $form['#suffix'] = Markup::create($page['suffix']);
+    if (!$storyline_item_surface) {
+      $page = DefinitionEditorPage::wrap(
+        $this->definitions,
+        $label,
+        $family,
+        [
+          ['label' => $this->t('Family'), 'value' => ucfirst($family)],
+          ['label' => $this->t('Version'), 'value' => $current_version === NULL ? (string) $this->t('not saved yet') : (string) $current_version],
+          ['label' => $this->t('Schema'), 'value' => $definition_id === NULL ? '—' : ($stored_findings === [] ? (string) $this->t('conforms') : (string) $this->formatPlural(count($stored_findings), '1 finding', '@count findings'))],
+          ['label' => $this->t('Used by published rooms'), 'value' => (string) count($affected)],
+        ],
+        NULL,
+        array_slice(array_map(static fn(array $f): string => $f['pointer'] . ': ' . $f['message'], $stored_findings), 0, 5),
+        [[
+          'label' => $destination !== NULL
+            ? $this->t('Back to Storyline Builder')
+            : $this->t('Back to @family list', ['@family' => $family]),
+          'url' => $destination !== NULL
+            ? $destination->toString()
+            : Url::fromRoute('dungeoncrawler_content.definition_family', ['family' => $family])->toString(),
+        ]],
+      );
+      // Markup, not a string: the page holds the agent's form controls.
+      $form['#prefix'] = Markup::create($page['prefix']);
+      $form['#suffix'] = Markup::create($page['suffix']);
+    }
 
     $form['#attributes']['class'][] = 'dc-definition-form';
     $form['#attributes']['class'][] = 'dc-sheet';
-    $form['meta'] = [
-      '#type' => 'container',
-      '#attributes' => ['class' => ['dc-definition-form__meta', 'dc-sheet__section']],
-      'family' => ['#markup' => '<p><strong>' . $this->t('Family') . ':</strong> ' . $family . '</p>'],
-      'schema' => ['#markup' => '<p><strong>' . $this->t('Schema') . ':</strong> ' . CanonicalDefinitionService::SCHEMA_FILES[$family] . '</p>'],
-      'version' => $current_version === NULL ? [] : ['#markup' => '<p><strong>' . $this->t('Version') . ':</strong> ' . $current_version . '</p>'],
-      'back' => [
-        '#type' => 'link',
-        '#title' => $destination !== NULL
-          ? $this->t('Back to Storyline Builder')
-          : $this->t('Back to @family list', ['@family' => $family]),
-        '#url' => $destination ?? Url::fromRoute('dungeoncrawler_content.definition_family', ['family' => $family]),
-        '#attributes' => ['class' => ['dc-btn', 'dc-btn-secondary', 'dc-btn--sm']],
-      ],
-    ];
+    if (!$storyline_item_surface) {
+      $form['meta'] = [
+        '#type' => 'container',
+        '#attributes' => ['class' => ['dc-definition-form__meta', 'dc-sheet__section']],
+        'family' => ['#markup' => '<p><strong>' . $this->t('Family') . ':</strong> ' . $family . '</p>'],
+        'schema' => ['#markup' => '<p><strong>' . $this->t('Schema') . ':</strong> ' . CanonicalDefinitionService::SCHEMA_FILES[$family] . '</p>'],
+        'version' => $current_version === NULL ? [] : ['#markup' => '<p><strong>' . $this->t('Version') . ':</strong> ' . $current_version . '</p>'],
+        'back' => [
+          '#type' => 'link',
+          '#title' => $destination !== NULL
+            ? $this->t('Back to Storyline Builder')
+            : $this->t('Back to @family list', ['@family' => $family]),
+          '#url' => $destination ?? Url::fromRoute('dungeoncrawler_content.definition_family', ['family' => $family]),
+          '#attributes' => ['class' => ['dc-btn', 'dc-btn-secondary', 'dc-btn--sm']],
+        ],
+      ];
+    }
 
     $discard_pointers = array_values(array_unique(array_column(
       array_filter($stored_findings, static fn(array $f): bool => $f['code'] === 'additional_property'),
@@ -491,6 +496,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
 
   public function submitForm(array &$form, FormStateInterface $form_state): void {
     $family = $form_state->get('family');
+    $storyline_item_surface = $this->isStorylineItemEditorSurface((string) $family);
     $definition_id = $form_state->get('definition_id');
     try {
       $result = $this->definitions->saveDefinition($family, $definition_id, $form_state->get('payload'), $form_state->get('expected_version'));
@@ -526,7 +532,25 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $form_state->setRedirectUrl($destination);
       return;
     }
+    if ($storyline_item_surface && $family === 'item') {
+      $form_state->setRedirect('dungeoncrawler_content.gm_storyline_item_editor', ['definition_id' => $result['definition_id']]);
+      return;
+    }
     $form_state->setRedirect('dungeoncrawler_content.definition_edit', ['family' => $family, 'definition_id' => $result['definition_id']]);
+  }
+
+  /**
+   * Whether the current request is the dedicated storyline item editor surface.
+   */
+  private function isStorylineItemEditorSurface(string $family): bool {
+    if ($family !== 'item' || !\Drupal::hasContainer()) {
+      return FALSE;
+    }
+    $route = (string) (\Drupal::request()->attributes->get('_route') ?? '');
+    return in_array($route, [
+      'dungeoncrawler_content.gm_storyline_item_create',
+      'dungeoncrawler_content.gm_storyline_item_editor',
+    ], TRUE);
   }
 
   /**
