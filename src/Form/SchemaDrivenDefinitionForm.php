@@ -337,6 +337,9 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $form['definition']['#title'] = (string) ($schema['title'] ?? ucfirst($family));
     $form['definition']['#attributes']['class'][] = 'dc-sheet__section';
     $form['definition']['#attributes']['class'][] = 'dc-definition-form__section';
+    if ($storyline_item_surface && $family === 'item') {
+      $this->organizeStorylineItemDefinitionForm($form['definition']);
+    }
     if ($storyline_context !== []) {
       $this->collapseDetailsElements($form['definition']);
       if (isset($form['stored_findings']['#open'])) {
@@ -828,6 +831,62 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       }
       $this->collapseDetailsElements($child);
     }
+  }
+
+  /**
+   * Keep required storyline item fields first; collapse optional metadata.
+   */
+  private function organizeStorylineItemDefinitionForm(array &$definition): void {
+    $required_first = [
+      'item_id',
+      'name',
+      'description',
+      'item_type',
+      'level',
+      'rarity',
+      'storyline_id',
+      'quest_association',
+      'storyline_location_h3',
+      'inventory_actor_id',
+      'storage_object_id',
+    ];
+
+    $meta = [];
+    $field_nodes = [];
+    foreach ($definition as $key => $value) {
+      if (is_string($key) && $key !== '' && $key[0] === '#') {
+        $meta[$key] = $value;
+        continue;
+      }
+      if (is_array($value)) {
+        $field_nodes[$key] = $value;
+      }
+    }
+    if ($field_nodes === []) {
+      return;
+    }
+
+    $ordered_required = [];
+    foreach ($required_first as $key) {
+      if (array_key_exists($key, $field_nodes)) {
+        $ordered_required[$key] = $field_nodes[$key];
+        unset($field_nodes[$key]);
+      }
+    }
+
+    if ($field_nodes === []) {
+      $definition = $meta + $ordered_required;
+      return;
+    }
+
+    $definition = $meta + $ordered_required + [
+      'optional_metadata' => [
+        '#type' => 'details',
+        '#title' => $this->t('Optional metadata'),
+        '#open' => FALSE,
+        '#attributes' => ['class' => ['dc-item-optional-metadata']],
+      ] + $field_nodes,
+    ];
   }
 
   /**
