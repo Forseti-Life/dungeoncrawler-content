@@ -6,8 +6,8 @@
 
 dungeoncrawler_content.admin:
   title: 'Dungeon Crawler Content'
-  description: 'Manage Dungeon Crawler game content settings.'
-  route_name: dungeoncrawler_content.settings
+  description: 'Configure Dungeon Crawler Content integrations and settings.'
+  route_name: dungeoncrawler_content.admin_overview
   parent: system.admin_config_content
 
 dungeoncrawler_content.dashboard:

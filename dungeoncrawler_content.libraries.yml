@@ -532,3 +532,8 @@ site_guide:
     js/site-guide.js: {}
   dependencies:
     - core/drupal
+admin-overview:
+  version: VERSION
+  css:
+    theme:
+      css/dungeoncrawler-content-admin-overview.css: {}

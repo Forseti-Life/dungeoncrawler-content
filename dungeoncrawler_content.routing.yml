@@ -20,13 +20,21 @@ dungeoncrawler_content.player_setup:
   options:
     no_cache: TRUE
 
-dungeoncrawler_content.settings:
+dungeoncrawler_content.admin_overview:
   path: '/admin/config/content/dungeoncrawler'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\AdminOverviewController::overview'
+    _title: 'Dungeon Crawler Content configuration'
+  requirements:
+    _permission: 'administer dungeoncrawler content+administer site configuration'
+
+dungeoncrawler_content.settings:
+  path: '/admin/config/content/dungeoncrawler/settings'
   defaults:
     _form: '\Drupal\dungeoncrawler_content\Form\DungeonCrawlerSettingsForm'
     _title: 'Dungeon Crawler Settings'
   requirements:
-    _permission: 'administer site configuration'
+    _permission: 'administer dungeoncrawler content+administer site configuration'
 
 dungeoncrawler_content.dashboard:
   path: '/admin/content/dungeoncrawler'

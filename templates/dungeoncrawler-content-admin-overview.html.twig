@@ -1,0 +1,42 @@
+{#
+/**
+ * @file
+ * Admin configuration overview for Dungeon Crawler Content.
+ *
+ * Variables:
+ * - sections: Ordered list of collapsible integration sections.
+ */
+#}
+<div class="dc-admin-overview">
+  <p class="dc-admin-overview__intro">
+    {{ 'Settings are grouped by integration type. Expand a section for current status and links to the page that owns each setting.'|t }}
+  </p>
+
+  {% for section in sections %}
+    <details class="dc-admin-details dc-admin-details--{{ section.requirement }}" id="{{ section.id }}">
+      <summary class="dc-admin-details__summary">
+        <span class="dc-admin-details__title">{{ section.title }}</span>
+        <span class="dc-admin-badge dc-admin-badge--{{ section.requirement }}">{{ section.requirement == 'required' ? 'Required'|t : 'Optional'|t }}</span>
+        <span class="dc-admin-details__status">{{ section.status }}</span>
+      </summary>
+      <div class="dc-admin-details__content">
+        <p class="dc-admin-details__description">{{ section.description }}</p>
+        <dl class="dc-admin-rows">
+          {% for row in section.rows %}
+            <div class="dc-admin-row">
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.value }}</dd>
+            </div>
+          {% endfor %}
+        </dl>
+        {% if section.links %}
+          <ul class="dc-admin-links">
+            {% for link in section.links %}
+              <li><a href="{{ link.url }}">{{ link.label }}</a></li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </div>
+    </details>
+  {% endfor %}
+</div>

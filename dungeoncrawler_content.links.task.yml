@@ -1,0 +1,9 @@
+dungeoncrawler_content.admin_overview_tab:
+  title: 'Overview'
+  route_name: dungeoncrawler_content.admin_overview
+  base_route: dungeoncrawler_content.admin_overview
+
+dungeoncrawler_content.settings_tab:
+  title: 'Settings'
+  route_name: dungeoncrawler_content.settings
+  base_route: dungeoncrawler_content.admin_overview

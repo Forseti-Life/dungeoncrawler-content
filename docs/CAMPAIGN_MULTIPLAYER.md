@@ -40,7 +40,7 @@ Refusal codes: `campaign_member_required`, `campaign_member_exists`,
    the **Manage Channels** permission.
 2. Put its token in `settings.php`:
    `$settings['dungeoncrawler_discord_bot_token'] = '…';`
-3. At `/admin/config/content/dungeoncrawler` → Discord, set the server invite
+3. At `/admin/config/content/dungeoncrawler/settings` → Discord, set the server invite
    link, the server (guild) id, and optionally the category id that campaign
    voice channels are created under.
 

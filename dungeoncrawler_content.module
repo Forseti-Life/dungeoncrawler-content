@@ -580,6 +580,13 @@ function dungeoncrawler_content_theme(array $existing, string $type, string $the
       'template' => 'architecture-overview',
       'path' => $path . '/templates',
     ],
+    'dungeoncrawler_content_admin_overview' => [
+      'variables' => [
+        'sections' => [],
+      ],
+      'template' => 'dungeoncrawler-content-admin-overview',
+      'path' => $path . '/templates',
+    ],
     'dungeoncrawler_roadmap' => [
       'variables' => [
         'books'          => [],

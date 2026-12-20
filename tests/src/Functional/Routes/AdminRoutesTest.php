@@ -32,7 +32,7 @@ class AdminRoutesTest extends BrowserTestBase {
     $user = $this->createTestUser(['administer site configuration']);
     $this->drupalLogin($user);
 
-    $this->drupalGet('/admin/config/content/dungeoncrawler');
+    $this->drupalGet('/admin/config/content/dungeoncrawler/settings');
     $this->assertSession()->statusCodeEquals(200);
     $this->assertSession()->pageTextContains('Dungeon Crawler Settings');
   }
@@ -42,7 +42,7 @@ class AdminRoutesTest extends BrowserTestBase {
    */
   public function testSettingsRouteNegative(): void {
     // Try to access without permission
-    $this->drupalGet('/admin/config/content/dungeoncrawler');
+    $this->drupalGet('/admin/config/content/dungeoncrawler/settings');
     $this->assertSession()->statusCodeEquals(403);
   }
 
@@ -136,7 +136,7 @@ class AdminRoutesTest extends BrowserTestBase {
     $user = $this->drupalCreateUser(['access content overview']);
     $this->drupalLogin($user);
 
-    $this->drupalGet('/admin/config/content/dungeoncrawler');
+    $this->drupalGet('/admin/config/content/dungeoncrawler/settings');
     $this->assertSession()->statusCodeEquals(403);
   }
 
@@ -155,8 +155,93 @@ class AdminRoutesTest extends BrowserTestBase {
    * Tests settings route - negative case (anonymous user).
    */
   public function testSettingsRouteAnonymous(): void {
+    $this->drupalGet('/admin/config/content/dungeoncrawler/settings');
+    $this->assertSession()->statusCodeEquals(403);
+  }
+
+  /**
+   * Tests the configuration overview page for a site administrator.
+   */
+  public function testAdminOverviewPositive(): void {
+    $user = $this->createTestUser(['administer site configuration']);
+    $this->drupalLogin($user);
+
+    $this->drupalGet('/admin/config/content/dungeoncrawler');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Dungeon Crawler Content configuration');
+    $this->assertSession()->pageTextContains('Required');
+    $this->assertSession()->pageTextContains('Optional');
+
+    $page = $this->getSession()->getPage();
+    $sections = $page->findAll('css', 'details.dc-admin-details');
+    $this->assertCount(5, $sections);
+    foreach ($sections as $section) {
+      $this->assertFalse($section->hasAttribute('open'), 'Overview details must be collapsed by default.');
+    }
+    foreach ([
+      'llm-integration-section',
+      'image-generation-section',
+      'tts-integration-section',
+      'agent-harness-section',
+      'general-settings-section',
+    ] as $id) {
+      $this->assertNotNull($page->find('css', '#' . $id));
+    }
+    $html = $page->getContent();
+    $this->assertStringContainsString('/admin/config/ai-conversation/settings', $html);
+    $this->assertStringContainsString('/admin/config/content/dungeoncrawler/settings', $html);
+  }
+
+  /**
+   * Tests the configuration overview page requires access.
+   */
+  public function testAdminOverviewAccessDenied(): void {
     $this->drupalGet('/admin/config/content/dungeoncrawler');
     $this->assertSession()->statusCodeEquals(403);
+
+    $user = $this->createTestUser(['access content overview']);
+    $this->drupalLogin($user);
+    $this->drupalGet('/admin/config/content/dungeoncrawler');
+    $this->assertSession()->statusCodeEquals(403);
+  }
+
+  /**
+   * Tests the module-specific administration permission grants overview access.
+   */
+  public function testAdminOverviewModulePermission(): void {
+    $user = $this->createTestUser(['administer dungeoncrawler content']);
+    $this->drupalLogin($user);
+
+    $this->drupalGet('/admin/config/content/dungeoncrawler');
+    $this->assertSession()->statusCodeEquals(200);
+  }
+
+  /**
+   * Tests the settings form renders collapsible sections closed by default.
+   */
+  public function testSettingsFormCollapsibleSections(): void {
+    $user = $this->createTestUser(['administer site configuration']);
+    $this->drupalLogin($user);
+
+    $this->drupalGet('/admin/config/content/dungeoncrawler/settings');
+    $this->assertSession()->statusCodeEquals(200);
+    $page = $this->getSession()->getPage();
+    foreach ([
+      'llm-integration',
+      'llm-game-features',
+      'image-generation',
+      'image-generation-gemini',
+      'image-generation-vertex',
+      'tts-integration',
+      'agent-harness',
+      'dungeon-settings',
+      'display-settings',
+      'discord-settings',
+    ] as $id) {
+      $element = $page->find('css', 'details#' . $id);
+      $this->assertNotNull($element, 'Missing details section: ' . $id);
+      $this->assertFalse($element->hasAttribute('open'), 'Form details must be collapsed by default: ' . $id);
+    }
   }
 
 }

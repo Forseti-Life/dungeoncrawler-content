@@ -1,0 +1,90 @@
+.dc-admin-overview {
+  max-width: 60rem;
+}
+
+.dc-admin-overview__intro {
+  margin-bottom: 1rem;
+}
+
+.dc-admin-details {
+  border: 1px solid #c8c8c8;
+  border-radius: 4px;
+  margin-bottom: 0.75rem;
+  background: #fff;
+}
+
+.dc-admin-details__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.dc-admin-details__title {
+  flex: 1 1 auto;
+}
+
+.dc-admin-details__status {
+  color: #555;
+  font-weight: 400;
+  font-size: 0.9em;
+}
+
+.dc-admin-badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.dc-admin-badge--required {
+  background: #fce8e6;
+  color: #a50e0e;
+}
+
+.dc-admin-badge--optional {
+  background: #e8f0fe;
+  color: #174ea6;
+}
+
+.dc-admin-details__content {
+  padding: 0 1rem 1rem;
+  border-top: 1px solid #e0e0e0;
+}
+
+.dc-admin-details__description {
+  margin: 0.75rem 0;
+}
+
+.dc-admin-rows {
+  margin: 0;
+}
+
+.dc-admin-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.dc-admin-row dt {
+  font-weight: 600;
+  min-width: 12rem;
+}
+
+.dc-admin-row dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.dc-admin-links {
+  margin: 0.75rem 0 0;
+  padding-left: 1.25rem;
+}
