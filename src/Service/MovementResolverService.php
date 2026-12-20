@@ -718,6 +718,14 @@ class MovementResolverService {
         $nextElevation = is_array($nextHex)
           ? (float) ($nextHex['elevation_ft'] ?? 0)
           : NULL;
+        $nextAtLayerThreshold = !empty($scope['block_elevation_threshold_cells'])
+          && $nextElevation !== NULL
+          && abs($nextElevation) >= 10.0;
+        if ($nextAtLayerThreshold
+          && ($next_key !== $end || empty($scope['allow_target_elevation_transition']))) {
+          $elevationBorderBlocked = TRUE;
+          continue;
+        }
         if ($currentElevation !== NULL
           && $nextElevation !== NULL
           && abs($nextElevation - $currentElevation) > 5

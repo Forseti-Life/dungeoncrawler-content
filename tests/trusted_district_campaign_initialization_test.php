@@ -173,11 +173,12 @@ try {
     ->fetchAssoc();
   $map_data = json_decode((string) ($map_row['dungeon_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
   $district_id = (string) ($map_row['dungeon_id'] ?? '');
+  $district_payload = is_array($map_data['district'] ?? NULL) ? $map_data['district'] : [];
   if ($district_id === ''
     || (string) ($rooms[0]['room_id'] ?? '') !== $district_id
-    || (string) ($map_data['active_room_id'] ?? '') !== $district_id
-    || (string) ($map_data['current_room_id'] ?? '') !== $district_id
-    || (string) ($map_data['rooms'][0]['room_id'] ?? '') !== $district_id) {
+    || (string) ($district_payload['district_id'] ?? '') !== $district_id
+    || (string) ($district_payload['room_id'] ?? '') !== $district_id
+    || (int) ($district_payload['campaign_id'] ?? 0) !== $campaign_id) {
     throw new \RuntimeException('Trusted district copy must use one campaign-scoped identity for district and active-room surfaces.');
   }
   $initial_layout = (string) $rooms[0]['layout_data'];
@@ -303,20 +304,17 @@ try {
   if (!$move_response->isSuccessful() || empty($move_payload['success'])) {
     throw new \RuntimeException('The trusted-copy movement request failed.');
   }
-  $runtime_actor = $database->select('dc_campaign_actor_runtime_state', 'a')
-    ->fields('a', ['entity_payload'])
+  $runtime_actor = $database->select('dc_campaign_characters', 'c')
+    ->fields('c', ['position_h3', 'position_level_id', 'state_data'])
     ->condition('campaign_id', $campaign_id)
-    ->condition('actor_instance_id', (string) $runtime_record['instance_id'])
+    ->condition('id', $runtime_character_id)
     ->execute()
     ->fetchAssoc();
-  $runtime_actor_payload = json_decode(
-    (string) ($runtime_actor['entity_payload'] ?? '{}'),
-    TRUE,
-    512,
-    JSON_THROW_ON_ERROR,
-  );
-  if (($runtime_actor_payload['placement']['h3_index_res14'] ?? NULL) !== $target_h3) {
-    throw new \RuntimeException('The actor runtime state did not receive the committed movement.');
+  $runtime_actor_state = json_decode((string) ($runtime_actor['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+  if (($runtime_actor['position_h3'] ?? NULL) !== $target_h3
+    || (int) ($runtime_actor['position_level_id'] ?? 0) !== 0
+    || ($runtime_actor_state['placement']['h3_index_res14'] ?? NULL) !== $target_h3) {
+    throw new \RuntimeException('The actor placement did not receive the committed movement.');
   }
   $level_edge = $database->select('dc_campaign_connections', 'c')
     ->fields('c', ['from_h3_index_res14', 'to_h3_index_res14', 'to_dungeon_id'])

@@ -25,12 +25,16 @@ coordinates.
 
 The native H3 scope loads the current layer and any published districts on the
 immediate `level_id - 1` and `level_id + 1` layers that intersect the same
-neighboring chunks. Movement remains scoped to the current layer. After a
-successful move to any cell, regardless of terrain, elevation below -10 ft
-switches the map to the matching H3 floor one level down; elevation above +10
-ft switches it one level up. The boundary is strict, so exactly ±10 ft does not
-switch. The destination layer must contain a passable floor record for that
-H3 cell.
+neighboring chunks. Movement remains scoped to the current layer. A stair cell
+at or beyond the elevation threshold (`<= -10` ft on the current layer, or
+`>= +10` ft) is eligible to cross levels, but only through an authored,
+passable canonical stair connector for that H3 cell. Exactly ±10 ft is included
+in the threshold. When a player clicks an elevated stair cell that is not
+itself a connector, movement routes along the current layer to the nearest
+valid connector and continues on the adjacent layer toward the clicked cell. If
+no valid connector exists, the move is rejected; movement does not create an
+implicit level transition. The destination layer must contain a passable floor
+record for the destination H3 cell.
 
 Use generic `stairs` terrain. Its uphill arrow is derived from the hex's six
 same-level neighbors: the closest higher and closest lower elevations define
@@ -94,14 +98,16 @@ and the same H3 cell. Verify that:
 
 - All five stair positions above resolve to matching R14 H3 identities across
   layers; each layer has a continuous, passable path across those cells.
-- The level-0 cells at elevations `-15` and `-20` ft switch down; the level-`-1`
-  cells at `+15` and `+20` ft switch up. Exactly `±10` ft does not switch.
+- Threshold stair cells at `-10`, `-15`, and `-20` ft on level 0 are eligible
+  to switch down; cells at `+10`, `+15`, and `+20` ft on level `-1` are
+  eligible to switch up. The switch requires a canonical connector at the
+  crossed cell; an elevated non-connector click routes to the nearest connector.
 - A stair hex with one closest higher and one closest lower neighbor shows an
   uphill arrow; tied or missing height neighbors do not produce a guessed
   direction.
-- Moving onto any cell more than 10 ft below or above its assigned level
-  switches to the matching passable H3 floor on the adjacent lower or upper
-  layer, if that layer is loaded.
+- Crossing a connected stair cell at or beyond ±10 ft switches to the matching
+  passable H3 floor on the adjacent lower or upper layer, if that layer is
+  loaded and a valid connector exists.
 - A bidirectional `stairs` campaign connector from level 0 `(2,0)` to level
   `-1` `(-4,4)` preserves H3 `8e0326233ab03a7` in the map-switch payload in
   either direction.

@@ -1532,8 +1532,6 @@ function dungeoncrawler_content_schema() {
       'type' => ['type'],
       'uid' => ['uid'],
       'lifecycle_state' => ['lifecycle_state'],
-      'location_type' => ['location_type'],
-      'location_ref' => ['location_ref'],
       'position_h3' => ['position_h3'],
       'position_layer' => ['position_world_id', 'position_level_id', 'position_h3'],
       'facing' => ['facing'],
