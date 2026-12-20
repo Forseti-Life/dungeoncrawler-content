@@ -878,7 +878,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
   /**
    * Summarizes storyline item checks and stored schema findings for status UI.
    *
-   * @return array{checks: array<int, array{label: string, status: string, detail: string}>, pass_checks: int, warning_findings: int, error_findings: int, error_count: int, warning_count: int, total_checks: int, passed_total: int, percent_complete: int, pass_fail: string, status_label: string, needed: string[]}
+   * @return array{checks: array<int, array{label: string, status: string, detail: string, target: string}>, pass_checks: int, warning_findings: int, error_findings: int, error_count: int, warning_count: int, total_checks: int, passed_total: int, percent_complete: int, pass_fail: string, status_label: string, needed: string[], needed_items: array<int, array{text: string, target: string}>}
    */
   public static function storylineContextStatus(array $payload, array $stored_findings, array $context): array {
     $checks = self::storylineItemContextChecks($payload, $context);
@@ -894,16 +894,23 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $pass_fail = ($error_count === 0 && $warning_count === 0) ? 'PASS' : 'FAIL';
     $status_label = $pass_fail === 'PASS' ? 'Success' : ($error_count > 0 ? 'Error' : 'Warning');
     $needed = [];
+    $needed_items = [];
     foreach ($checks as $check) {
       if (strtoupper((string) ($check['status'] ?? '')) !== 'PASS') {
-        $needed[] = (string) $check['label'] . ': ' . (string) $check['detail'];
+        $text = (string) $check['label'] . ': ' . (string) $check['detail'];
+        $needed[] = $text;
+        $needed_items[] = ['text' => $text, 'target' => (string) ($check['target'] ?? '')];
       }
     }
     foreach ($error_findings as $finding) {
-      $needed[] = (string) ($finding['message'] ?? 'Schema error');
+      $text = (string) ($finding['message'] ?? 'Schema error');
+      $needed[] = $text;
+      $needed_items[] = ['text' => $text, 'target' => 'edit-stored-findings'];
     }
     foreach ($warning_findings as $finding) {
-      $needed[] = 'Warning: ' . (string) ($finding['message'] ?? 'Schema warning');
+      $text = 'Warning: ' . (string) ($finding['message'] ?? 'Schema warning');
+      $needed[] = $text;
+      $needed_items[] = ['text' => $text, 'target' => 'edit-stored-findings'];
     }
     return [
       'checks' => $checks,
@@ -918,13 +925,14 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       'pass_fail' => $pass_fail,
       'status_label' => $status_label,
       'needed' => $needed,
+      'needed_items' => $needed_items,
     ];
   }
 
   /**
    * Validation checks shown on storyline-scoped item edit sessions.
    *
-   * @return array<int, array{label: string, status: string, detail: string}>
+   * @return array<int, array{label: string, status: string, detail: string, target: string}>
    */
   public static function storylineItemContextChecks(array $payload, array $context): array {
     $checks = [];
@@ -939,11 +947,13 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       'label' => 'Name',
       'status' => $name !== '' ? 'PASS' : 'FAIL',
       'detail' => $name !== '' ? 'Item has a name.' : 'Item name is empty.',
+      'target' => 'edit-definition-name',
     ];
     $checks[] = [
       'label' => 'Description',
       'status' => $description !== '' ? 'PASS' : 'FAIL',
       'detail' => $description !== '' ? 'Item has a description.' : 'Item description is empty.',
+      'target' => 'edit-definition-description',
     ];
     $checks[] = [
       'label' => 'Storyline attachment',
@@ -953,6 +963,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         : ($context_storyline !== '' && $storyline_id !== $context_storyline
           ? 'storyline_id does not match the Storyline Builder link context.'
           : 'storyline_id is set from storyline context.'),
+      'target' => 'edit-context-details',
     ];
     $checks[] = [
       'label' => 'Quest association',
@@ -962,6 +973,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         : ($context_quest !== '' && $quest_association !== $context_quest
           ? 'quest_association does not match the Storyline Builder link context.'
           : 'quest_association is set from storyline context.'),
+      'target' => 'edit-context-details',
     ];
     $placement_sources = self::storylineItemPlacementSources($payload);
     $placement_count = count($placement_sources);
@@ -973,6 +985,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         $placement_count === 0 => 'None set: choose a tactical hex location, a carrying actor, or a storage container.',
         default => 'Too many set (' . implode(', ', array_keys($placement_sources)) . '): exactly one location identifier is allowed.',
       },
+      'target' => 'edit-location-placement',
     ];
     return $checks;
   }
@@ -1184,8 +1197,10 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       '#type' => 'html_tag',
       '#tag' => 'p',
       '#value' => $this->t('Choose exactly one location identifier. Selecting one clears the other two; validation fails if none or more than one is set.'),
-      '#attributes' => ['class' => ['dc-placement-rule']],
-      '#weight' => -10,
+      '#attributes' => [
+        'id' => 'edit-location-placement',
+        'class' => ['dc-placement-rule'],
+      ],
     ];
 
     $definition['placement_district'] = [
@@ -1271,6 +1286,57 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       ),
       '#attributes' => ['data-placement-container' => ''],
     ];
+
+    $this->orderStorylineItemPlacementControls($definition);
+  }
+
+  /**
+   * Moves placement selectors into the required-fields area before optional metadata.
+   */
+  private function orderStorylineItemPlacementControls(array &$definition): void {
+    $placement_order = [
+      'placement_rule',
+      'placement_district',
+      'storyline_location_h3',
+      'inventory_actor_id',
+      'storage_object_id',
+    ];
+    $reordered = [];
+    $inserted = FALSE;
+    foreach ($definition as $key => $value) {
+      if (!$inserted && $key === 'storyline_location_h3') {
+        foreach ($placement_order as $placement_key) {
+          if (array_key_exists($placement_key, $definition)) {
+            $reordered[$placement_key] = $definition[$placement_key];
+          }
+        }
+        $inserted = TRUE;
+        continue;
+      }
+      if (in_array($key, $placement_order, TRUE)) {
+        continue;
+      }
+      $reordered[$key] = $value;
+    }
+    if (!$inserted) {
+      $placement_nodes = [];
+      foreach ($placement_order as $placement_key) {
+        if (array_key_exists($placement_key, $definition)) {
+          $placement_nodes[$placement_key] = $definition[$placement_key];
+        }
+      }
+      if ($placement_nodes !== []) {
+        $final = [];
+        foreach ($reordered as $key => $value) {
+          if ($key === 'optional_metadata') {
+            $final += $placement_nodes;
+          }
+          $final[$key] = $value;
+        }
+        $reordered = $final + ($reordered === [] ? $placement_nodes : []);
+      }
+    }
+    $definition = $reordered;
   }
 
   private function placementDistrictOptions(): array {

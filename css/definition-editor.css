@@ -212,3 +212,41 @@
   border-radius: var(--radius-md, 6px);
   background: rgba(15, 23, 42, 0.35);
 }
+
+.definition-editor .dc-sidebar-needed {
+  margin: 0.5rem 0 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.definition-editor .dc-sidebar-needed__link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(240, 200, 122, 0.45);
+  text-underline-offset: 0.16em;
+}
+
+.definition-editor .dc-sidebar-needed__link:hover,
+.definition-editor .dc-sidebar-needed__link:focus-visible {
+  color: #f7dfaf;
+  text-decoration-color: currentColor;
+}
+
+.definition-editor .editor-page__stage-trigger {
+  text-decoration: none;
+}
+
+.definition-editor .editor-page__stage-trigger--static {
+  cursor: default;
+}
+
+.definition-editor .dc-nav-target,
+.definition-editor .form-item.dc-nav-target,
+.definition-editor details.dc-nav-target {
+  scroll-margin-top: 5rem;
+  outline: 2px solid var(--accent-strong, #38bdf8);
+  outline-offset: 3px;
+  border-radius: var(--radius-md, 6px);
+  box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.16);
+}

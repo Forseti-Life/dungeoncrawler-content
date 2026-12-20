@@ -12,8 +12,9 @@
  * - heading: the item name shown over the workspace.
  * - percent, pass_fail, status_label, error_count, warning_count.
  * - facts: list of { label, value } for the Current state card.
- * - needed: list of strings still needed.
- * - checks: list of { label, status, detail } shown as sidebar stages.
+ * - needed: list of strings still needed (fallback).
+ * - needed_items: list of { text, target } linking to the field to complete.
+ * - checks: list of { label, status, detail, target } shown as sidebar stages.
  * - quick_links, here_links: list of { label, url }.
  * - content_marker: where the form goes.
  */
@@ -51,10 +52,25 @@
           </dl>
         </details>
       {% endif %}
-      {% if needed %}
+      {% set needed_items = needed_items|default([]) %}
+      {% set needed = needed|default([]) %}
+      {% if needed_items or needed %}
         <details class="dc-collapsed-card">
-          <summary>{{ 'Still needed'|t }} ({{ needed|length }})</summary>
-          <ul>{% for item in needed %}<li>{{ item }}</li>{% endfor %}</ul>
+          <summary>{{ 'Still needed'|t }} ({{ needed_items ? needed_items|length : needed|length }})</summary>
+          <ul class="dc-sidebar-needed">
+            {% for item in needed_items %}
+              <li>
+                {% if item.target %}
+                  <a class="dc-sidebar-needed__link" href="#{{ item.target }}" data-dc-target="{{ item.target }}">{{ item.text }}</a>
+                {% else %}
+                  {{ item.text }}
+                {% endif %}
+              </li>
+            {% endfor %}
+            {% if not needed_items %}
+              {% for item in needed %}<li>{{ item }}</li>{% endfor %}
+            {% endif %}
+          </ul>
         </details>
       {% endif %}
     </section>
@@ -62,24 +78,31 @@
 
   {% block stages %}
     {% set passed = checks|filter(check => check.status|upper == 'PASS')|length %}
-    <div class="character-setup-page__sidebar-card">
-      <h2 class="character-setup-page__sidebar-title">{{ stages_title }}</h2>
-      <details class="dc-collapsed-card">
-        <summary>{{ 'Validation checks'|t }} · {{ passed }} / {{ checks|length }} {{ 'passing'|t }}</summary>
-        <ol class="character-setup-page__tabs editor-page__stages">
-          {% for check in checks %}
-            <li class="character-setup-page__tab editor-page__stage{{ check.status|upper == 'PASS' ? ' is-complete' : '' }}">
+    <details class="dc-collapsed-card">
+      <summary>{{ 'Validation checks'|t }} · {{ passed }} / {{ checks|length }} {{ 'passing'|t }}</summary>
+      <ol class="character-setup-page__tabs editor-page__stages">
+        {% for check in checks %}
+          <li class="editor-page__stage{{ check.status|upper == 'PASS' ? ' is-complete' : '' }}">
+            {% if check.target %}
+              <a class="character-setup-page__tab editor-page__stage-trigger" href="#{{ check.target }}" data-dc-target="{{ check.target }}">
+            {% else %}
+              <span class="character-setup-page__tab editor-page__stage-trigger editor-page__stage-trigger--static">
+            {% endif %}
               <span class="character-setup-page__tab-number">{{ loop.index }}</span>
               <span class="character-setup-page__tab-copy">
                 <span class="character-setup-page__tab-name">{{ check.label }}</span>
                 <span class="character-setup-page__tab-description">{{ check.detail }}</span>
               </span>
               <span class="editor-page__stage-state">{{ check.status }}</span>
-            </li>
-          {% endfor %}
-        </ol>
-      </details>
-    </div>
+            {% if check.target %}
+              </a>
+            {% else %}
+              </span>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ol>
+    </details>
   {% endblock %}
 
   {% block sidebar_links %}

@@ -94,7 +94,7 @@
   to { transform: rotate(360deg); }
 }
 
-/* Stages are status, not buttons. */
+/* Stages stay visually compact; interactive stages use an overlay trigger button/link. */
 .editor-page__stages {
   list-style: none;
   margin: 0;
