@@ -403,9 +403,10 @@ dungeon-editor:
     - core/once
 
 definition-editor:
-  version: 20261220-storyline-item-alignment-2
+  version: 20261220-storyline-item-alignment-3
   js:
     js/definition-editor.js: { attributes: { type: module } }
+    js/storyline-item-placement.js: {}
   css:
     theme:
       css/room-editor.css: {}

@@ -40,40 +40,71 @@
           <dt>{{ 'Validation'|t }}</dt>
           <dd>{{ pass_fail }} · {{ status_label }} · {{ error_count }} {{ 'error'|t }}{{ error_count == 1 ? '' : 's' }} · {{ warning_count }} {{ 'warning'|t }}{{ warning_count == 1 ? '' : 's' }}</dd>
         </div>
-        {% for fact in facts %}
-          <div><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div>
-        {% endfor %}
       </dl>
+      {% if facts %}
+        <details class="dc-collapsed-card">
+          <summary>{{ 'Item facts'|t }}</summary>
+          <dl>
+            {% for fact in facts %}
+              <div><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div>
+            {% endfor %}
+          </dl>
+        </details>
+      {% endif %}
       {% if needed %}
-        <p class="gm-storyline-status__label"><strong>{{ 'Still needed'|t }}</strong></p>
-        <ul>{% for item in needed %}<li>{{ item }}</li>{% endfor %}</ul>
+        <details class="dc-collapsed-card">
+          <summary>{{ 'Still needed'|t }} ({{ needed|length }})</summary>
+          <ul>{% for item in needed %}<li>{{ item }}</li>{% endfor %}</ul>
+        </details>
       {% endif %}
     </section>
   {% endblock %}
 
   {% block stages %}
-    <ol class="character-setup-page__tabs editor-page__stages">
-      {% for check in checks %}
-        <li class="character-setup-page__tab editor-page__stage{{ check.status|upper == 'PASS' ? ' is-complete' : '' }}">
-          <span class="character-setup-page__tab-number">{{ loop.index }}</span>
-          <span class="character-setup-page__tab-copy">
-            <span class="character-setup-page__tab-name">{{ check.label }}</span>
-            <span class="character-setup-page__tab-description">{{ check.detail }}</span>
-          </span>
-          <span class="editor-page__stage-state">{{ check.status }}</span>
-        </li>
-      {% endfor %}
-    </ol>
+    {% set passed = checks|filter(check => check.status|upper == 'PASS')|length %}
+    <div class="character-setup-page__sidebar-card">
+      <h2 class="character-setup-page__sidebar-title">{{ stages_title }}</h2>
+      <details class="dc-collapsed-card">
+        <summary>{{ 'Validation checks'|t }} · {{ passed }} / {{ checks|length }} {{ 'passing'|t }}</summary>
+        <ol class="character-setup-page__tabs editor-page__stages">
+          {% for check in checks %}
+            <li class="character-setup-page__tab editor-page__stage{{ check.status|upper == 'PASS' ? ' is-complete' : '' }}">
+              <span class="character-setup-page__tab-number">{{ loop.index }}</span>
+              <span class="character-setup-page__tab-copy">
+                <span class="character-setup-page__tab-name">{{ check.label }}</span>
+                <span class="character-setup-page__tab-description">{{ check.detail }}</span>
+              </span>
+              <span class="editor-page__stage-state">{{ check.status }}</span>
+            </li>
+          {% endfor %}
+        </ol>
+      </details>
+    </div>
   {% endblock %}
 
-  {% block links %}
-    {% if here_links %}
-      <h3 class="character-setup-page__sidebar-title">{{ 'Here'|t }}</h3>
-      <ul class="character-setup-page__quick-links">
-        {% for link in here_links %}
-          <li><a href="{{ link.url }}">{{ link.label }}</a></li>
-        {% endfor %}
-      </ul>
+  {% block sidebar_links %}
+    {% if here_links or quick_links %}
+      <div class="character-setup-page__sidebar-card">
+        <details class="dc-collapsed-card">
+          <summary class="character-setup-page__sidebar-title">{{ 'Links and tools'|t }}</summary>
+          {% if here_links %}
+            <h3 class="character-setup-page__sidebar-title">{{ 'Here'|t }}</h3>
+            <ul class="character-setup-page__quick-links">
+              {% for link in here_links %}
+                <li><a href="{{ link.url }}">{{ link.label }}</a></li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+          {% if quick_links %}
+            <h3 class="character-setup-page__sidebar-title">{{ 'Quick launch'|t }}</h3>
+            <ul class="character-setup-page__quick-links">
+              {% for link in quick_links %}
+                <li><a href="{{ link.url }}">{{ link.label }}</a></li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+        </details>
+      </div>
     {% endif %}
   {% endblock %}
 
@@ -82,6 +113,8 @@
   {% endblock %}
 
   {% block gm %}
+    <details class="dc-collapsed-card gm-agent-collapsed">
+      <summary>{{ 'Game Master Agent'|t }} <span class="dc-collapsed-card__hint">{{ 'optional assistant'|t }}</span></summary>
     {% embed '@dungeoncrawler_content/editor-gm-agent.html.twig' with {
       surface: 'definition-editor',
       eyebrow: 'Primary item authoring interface'|t,
@@ -144,6 +177,7 @@
         </details>
       {% endblock %}
     {% endembed %}
+    </details>
   {% endblock %}
 
   {% block editor %}

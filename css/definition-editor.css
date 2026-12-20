@@ -155,3 +155,60 @@
   border-radius: var(--radius-md, 6px);
   font-weight: 600;
 }
+
+.definition-editor .dc-placement-rule {
+  margin: 0.5rem 0 0;
+  padding: 0.55rem 0.75rem;
+  border-left: 3px solid var(--accent-strong, #38bdf8);
+  border-radius: var(--radius-md, 6px);
+  background: rgba(56, 189, 248, 0.1);
+  color: var(--text, #e2e8f0);
+}
+
+.definition-editor details.dc-storyline-item-image-panel,
+.definition-editor .dc-definition-hero__storyline-context details {
+  border: 1px solid var(--panel-border, rgba(148, 163, 184, 0.24));
+  border-radius: var(--radius-md, 6px);
+  background: rgba(15, 23, 42, 0.35);
+  padding: 0.5rem 0.75rem;
+}
+
+.definition-editor details.dc-storyline-item-image-panel > summary,
+.definition-editor .dc-definition-hero__storyline-context details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text, #e2e8f0);
+}
+
+.definition-editor .dc-definition-form .form-item:has([data-placement-h3]),
+.definition-editor .dc-definition-form .form-item:has([data-placement-actor]),
+.definition-editor .dc-definition-form .form-item:has([data-placement-container]),
+.definition-editor .dc-definition-form .form-item:has([data-placement-district]) {
+  margin-bottom: 0.85rem;
+}
+
+.definition-editor details.dc-collapsed-card,
+.character-setup-page details.dc-collapsed-card {
+  margin-top: 0.5rem;
+}
+
+.character-setup-page details.dc-collapsed-card > summary,
+.definition-editor details.dc-collapsed-card > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text, #e2e8f0);
+}
+
+.character-setup-page details.dc-collapsed-card > summary .dc-collapsed-card__hint {
+  font-weight: 400;
+  opacity: 0.7;
+  margin-left: 0.35rem;
+}
+
+.character-setup-page details.gm-agent-collapsed {
+  margin-bottom: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--panel-border, rgba(148, 163, 184, 0.24));
+  border-radius: var(--radius-md, 6px);
+  background: rgba(15, 23, 42, 0.35);
+}

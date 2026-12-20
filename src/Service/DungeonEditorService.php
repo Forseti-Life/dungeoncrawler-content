@@ -1232,6 +1232,97 @@ class DungeonEditorService {
   }
 
   /**
+   * Lists tactical R14 hex cells of a district grouped by room.
+   *
+   * Rooms larger than the per-room limit are returned with a summary count and
+   * a truncated, deterministic sample so selectors remain usable.
+   */
+  public function districtTacticalCells(string $dungeon_id, int $per_room_limit = 400): array {
+    $dungeon_id = trim($dungeon_id);
+    if ($dungeon_id === '') {
+      throw new \InvalidArgumentException('district_tactical_cells_invalid');
+    }
+    $per_room_limit = max(1, $per_room_limit);
+    $anchor_query = $this->database->select('dungeoncrawler_content_h3_room_anchors', 'a');
+    $anchor_query->fields('a', ['room_id', 'h3_index', 'reference_q', 'reference_r'])
+      ->condition('a.dungeon_id', $dungeon_id)
+      ->condition('a.h3_resolution', H3SpatialHelper::TACTICAL_RESOLUTION);
+    $anchors = [];
+    foreach ($anchor_query->execute() as $row) {
+      $anchors[(string) $row->room_id] = [
+        'h3_anchor' => (string) $row->h3_index,
+        'reference_q' => (int) $row->reference_q,
+        'reference_r' => (int) $row->reference_r,
+      ];
+    }
+    $room_names = [];
+    $room_query = $this->database->select('dungeoncrawler_content_rooms', 'r');
+    $room_query->fields('r', ['room_id', 'name'])
+      ->condition('r.room_id', array_keys($anchors) ?: [''], 'IN');
+    foreach ($room_query->execute() as $row) {
+      $room_names[(string) $row->room_id] = (string) $row->name;
+    }
+    $cell_query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
+    $cell_query->fields('c', ['room_id', 'h3_index', 'source_q', 'source_r'])
+      ->condition('c.dungeon_id', $dungeon_id)
+      ->condition('c.cell_role', 'room_hex')
+      ->condition('c.h3_resolution', H3SpatialHelper::TACTICAL_RESOLUTION)
+      ->orderBy('c.room_id')
+      ->orderBy('c.source_q')
+      ->orderBy('c.source_r');
+    $rooms = [];
+    foreach ($cell_query->execute() as $row) {
+      $room_id = (string) $row->room_id;
+      $anchor = $anchors[$room_id] ?? ['h3_anchor' => '', 'reference_q' => 0, 'reference_r' => 0];
+      if (!isset($rooms[$room_id])) {
+        $rooms[$room_id] = [
+          'room_id' => $room_id,
+          'room_name' => $room_names[$room_id] ?? $room_id,
+          'h3_anchor' => $anchor['h3_anchor'],
+          'reference_q' => $anchor['reference_q'],
+          'reference_r' => $anchor['reference_r'],
+          'cell_count' => 0,
+          'truncated' => FALSE,
+          'cells' => [],
+        ];
+      }
+      $rooms[$room_id]['cell_count']++;
+      if (count($rooms[$room_id]['cells']) >= $per_room_limit) {
+        $rooms[$room_id]['truncated'] = TRUE;
+        continue;
+      }
+      $rooms[$room_id]['cells'][] = [
+        'h3_index' => (string) $row->h3_index,
+        'q' => (int) $row->source_q - $anchor['reference_q'],
+        'r' => (int) $row->source_r - $anchor['reference_r'],
+      ];
+    }
+    $total = array_sum(array_column($rooms, 'cell_count'));
+    return [
+      'dungeon_id' => $dungeon_id,
+      'rooms' => array_values($rooms),
+      'cell_count' => $total,
+    ];
+  }
+
+  /**
+   * Finds the district owning a tactical cell, if any.
+   */
+  public function findDistrictForH3Cell(string $h3_index): ?string {
+    $h3_index = strtolower(trim($h3_index));
+    if ($h3_index === '') {
+      return NULL;
+    }
+    $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
+    $query->fields('c', ['dungeon_id'])
+      ->condition('c.h3_index', $h3_index)
+      ->condition('c.h3_resolution', H3SpatialHelper::TACTICAL_RESOLUTION)
+      ->range(0, 1);
+    $dungeon_id = $query->execute()->fetchField();
+    return is_string($dungeon_id) && $dungeon_id !== '' ? $dungeon_id : NULL;
+  }
+
+  /**
    * Canonical world placement for a district and any conflicting owners.
    */
   public function districtWorldPlacement(string $dungeon_id, ?array $aggregate = NULL): array {

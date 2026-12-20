@@ -14,6 +14,8 @@ use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionFormMapper;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionValidationException;
+use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
+use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Render\DefinitionEditorPage;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -40,10 +42,17 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final class SchemaDrivenDefinitionForm extends FormBase {
 
+  /**
+   * Draft payload resolved for the current storyline item request.
+   */
+  private ?array $resolvedStorylineDraft = NULL;
+
   public function __construct(
     private readonly CanonicalDefinitionService $definitions,
     private readonly DefinitionFormMapper $mapper,
     private readonly CsrfTokenGenerator $csrfToken,
+    private readonly ?StorylineAuthoringDraftService $storylineDrafts = NULL,
+    private readonly ?DungeonEditorService $dungeonEditor = NULL,
   ) {}
 
   public static function create(ContainerInterface $container): static {
@@ -51,6 +60,12 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $container->get('dungeoncrawler_content.canonical_definitions'),
       $container->get('dungeoncrawler_content.definition_form_mapper'),
       $container->get('csrf_token'),
+      $container->has('dungeoncrawler_content.storyline_authoring_drafts')
+        ? $container->get('dungeoncrawler_content.storyline_authoring_drafts')
+        : NULL,
+      $container->has('dungeoncrawler_content.dungeon_editor')
+        ? $container->get('dungeoncrawler_content.dungeon_editor')
+        : NULL,
     );
   }
 
@@ -73,6 +88,9 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $schema = $this->definitions->schemaForFamily($family);
     $destination = $this->destinationUrl();
     $storyline_context = self::storylineItemContextFromQuery($family);
+    $this->resolvedStorylineDraft = $storyline_item_surface
+      ? $this->resolveStorylineDraftPayload($storyline_context)
+      : NULL;
 
     if (!$form_state->has('payload')) {
       $form_state->set('family', $family);
@@ -280,7 +298,6 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         '#attributes' => ['class' => ['dc-definition-hero__storyline-context']],
         'validation_status' => [
           '#markup' => '<div class="dc-storyline-validation">'
-            . '<h3 class="dc-definition-hero__storyline-heading">' . Html::escape((string) $this->t('Validation status')) . '</h3>'
             . '<p><strong>' . Html::escape((string) $this->t('Completion')) . ':</strong> '
             . Html::escape((string) $percent_complete) . '% '
             . '(' . Html::escape((string) $passed_total) . '/' . Html::escape((string) $total_checks) . ')</p>'
@@ -293,46 +310,50 @@ final class SchemaDrivenDefinitionForm extends FormBase {
             . '</p>'
             . '</div>',
         ],
-        'heading' => [
-          '#type' => 'html_tag',
-          '#tag' => 'h3',
-          '#value' => $this->t('Storyline item context'),
-          '#attributes' => ['class' => ['dc-definition-hero__storyline-heading']],
-        ],
-        'context_metadata' => [
-          '#markup' => '<div class="dc-storyline-context-meta">'
-            . '<p><strong>' . Html::escape((string) $this->t('Quest association')) . ':</strong> '
-            . Html::escape(trim((string) ($storyline_context['quest_association'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
-            . '<p><strong>' . Html::escape((string) $this->t('Task ID')) . ':</strong> '
-            . Html::escape(trim((string) ($storyline_context['task_id'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
-            . '<p><strong>' . Html::escape((string) $this->t('Objective ID')) . ':</strong> '
-            . Html::escape(trim((string) ($storyline_context['objective_id'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
-            . '<p><strong>' . Html::escape((string) $this->t('Referring path')) . ':</strong> '
-            . Html::escape(trim((string) ($storyline_context['referring_path'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
-            . '</div>',
-        ],
-        'storyline' => [
-          '#markup' => '<p><strong>' . $this->t('Storyline') . ':</strong> '
-            . Html::escape($storyline_name !== '' ? $storyline_name : (string) $this->t('Not provided'))
+        'placement_rule' => [
+          '#markup' => '<p class="dc-placement-rule"><strong>' . Html::escape((string) $this->t('Location rule')) . ':</strong> '
+            . Html::escape((string) $this->t('Set exactly one of the three location identifiers below — tactical hex location, carrying actor, or storage container. Selecting one clears the other two.'))
             . '</p>',
         ],
-        'storyline_description' => [
-          '#markup' => '<p><strong>' . $this->t('Storyline description') . ':</strong> '
-            . Html::escape($storyline_description !== '' ? $storyline_description : (string) $this->t('Not provided'))
-            . '</p>',
+        'checks_details' => [
+          '#type' => 'details',
+          '#title' => (string) $this->t('Validation checks (@passed/@total passing)', ['@passed' => $passed_total, '@total' => $total_checks]),
+          '#open' => FALSE,
+          'checks' => [
+            '#markup' => '<ul class="dc-definition-hero__storyline-checks">' . $check_markup . '</ul>',
+          ],
         ],
-        'reference_location' => [
-          '#markup' => '<p><strong>' . $this->t('H3 reference location') . ':</strong> '
-            . Html::escape($reference_location !== '' ? $reference_location : (string) $this->t('Not provided'))
-            . '</p>',
-        ],
-        'location_requirement' => [
-          '#markup' => '<p><strong>' . $this->t('Required item location') . ':</strong> '
-            . Html::escape((string) $this->t('Provide at least one of: 1) storyline_location_h3, 2) inventory_actor_id, 3) storage_object_id.'))
-            . '</p>',
-        ],
-        'checks' => [
-          '#markup' => '<ul class="dc-definition-hero__storyline-checks">' . $check_markup . '</ul>',
+        'context_details' => [
+          '#type' => 'details',
+          '#title' => (string) $this->t('Storyline context and reference'),
+          '#open' => FALSE,
+          'context_metadata' => [
+            '#markup' => '<div class="dc-storyline-context-meta">'
+              . '<p><strong>' . Html::escape((string) $this->t('Quest association')) . ':</strong> '
+              . Html::escape(trim((string) ($storyline_context['quest_association'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
+              . '<p><strong>' . Html::escape((string) $this->t('Task ID')) . ':</strong> '
+              . Html::escape(trim((string) ($storyline_context['task_id'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
+              . '<p><strong>' . Html::escape((string) $this->t('Objective ID')) . ':</strong> '
+              . Html::escape(trim((string) ($storyline_context['objective_id'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
+              . '<p><strong>' . Html::escape((string) $this->t('Referring path')) . ':</strong> '
+              . Html::escape(trim((string) ($storyline_context['referring_path'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
+              . '</div>',
+          ],
+          'storyline' => [
+            '#markup' => '<p><strong>' . $this->t('Storyline') . ':</strong> '
+              . Html::escape($storyline_name !== '' ? $storyline_name : (string) $this->t('Not provided'))
+              . '</p>',
+          ],
+          'storyline_description' => [
+            '#markup' => '<p><strong>' . $this->t('Storyline description') . ':</strong> '
+              . Html::escape($storyline_description !== '' ? $storyline_description : (string) $this->t('Not provided'))
+              . '</p>',
+          ],
+          'reference_location' => [
+            '#markup' => '<p><strong>' . $this->t('H3 reference location') . ':</strong> '
+              . Html::escape($reference_location !== '' ? $reference_location : (string) $this->t('Not provided'))
+              . '</p>',
+          ],
         ],
       ];
     }
@@ -344,6 +365,8 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     if ($storyline_item_surface && $family === 'item') {
       $this->organizeStorylineItemDefinitionForm($form['definition']);
       $this->lockStorylineItemMetadataFields($form['definition']);
+      $submitted_definition = (array) ($form_state->getUserInput()['definition'] ?? []);
+      $this->applyStorylineItemPlacementControls($form['definition'], $payload, $storyline_context, $this->resolvedStorylineDraft, $submitted_definition);
     }
     if ($storyline_context !== []) {
       $this->collapseDetailsElements($form['definition']);
@@ -357,7 +380,9 @@ final class SchemaDrivenDefinitionForm extends FormBase {
 
     if ($definition_id !== NULL) {
       $image_section = [
-        '#type' => 'container',
+        '#type' => 'details',
+        '#title' => $this->t('Image generation (optional)'),
+        '#open' => FALSE,
         '#attributes' => [
           'class' => ['dc-sheet__section', 'object-image-panel', 'dc-storyline-item-image-panel'],
           'data-object-image-panel' => '',
@@ -369,7 +394,6 @@ final class SchemaDrivenDefinitionForm extends FormBase {
           ])->toString(),
           'data-csrf-token' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
         ],
-        'title' => ['#markup' => '<h2>' . $this->t('Definition image') . '</h2>'],
         'preview' => [
           '#type' => 'html_tag',
           '#tag' => 'img',
@@ -390,11 +414,14 @@ final class SchemaDrivenDefinitionForm extends FormBase {
           '#type' => 'container',
           '#attributes' => ['class' => ['object-image-panel__actions']],
           'prompt' => [
-            '#type' => 'textarea',
-            '#title' => $this->t('Generation prompt override'),
-            '#attributes' => ['data-object-image-prompt' => ''],
-            '#description' => $this->t('Leave blank to generate from the canonical definition.'),
-            '#rows' => 3,
+            '#type' => 'html_tag',
+            '#tag' => "textarea",
+            '#value' => '',
+            '#attributes' => [
+              'data-object-image-prompt' => '',
+              'rows' => 3,
+              'aria-label' => $this->t('Generation prompt override'),
+            ],
           ],
           'version' => [
             '#type' => 'container',
@@ -578,13 +605,23 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     }
     $storyline_context = self::storylineItemContextFromQuery($family);
     if ($family === 'item' && (trim((string) ($payload['storyline_id'] ?? '')) !== '' || $storyline_context !== [])) {
-      $has_placement_source = trim((string) ($payload['storyline_location_h3'] ?? '')) !== ''
-        || trim((string) ($payload['inventory_actor_id'] ?? '')) !== ''
-        || trim((string) ($payload['storage_object_id'] ?? '')) !== '';
-      if (!$has_placement_source) {
-        $message = $this->t('storyline_item_location_required: location is required. Set one of: storyline_location_h3, inventory_actor_id, or storage_object_id.');
+      $placement_sources = self::storylineItemPlacementSources($payload);
+      if ($placement_sources === []) {
+        $message = $this->t('storyline_item_location_required: location is required. Set exactly one of: tactical hex location, carrying actor, or storage container.');
         foreach (['/storyline_location_h3', '/inventory_actor_id', '/storage_object_id'] as $pointer) {
           $name = $this->mapper->elementName($pointer);
+          if (is_string($name) && $name !== '') {
+            $form_state->setErrorByName($name, $message);
+          }
+        }
+        $form_state->setErrorByName('definition', $message);
+      }
+      elseif (count($placement_sources) > 1) {
+        $message = $this->t('storyline_item_location_exclusive: only one location identifier may be set at a time (found: @found). Clear the others.', [
+          '@found' => implode(', ', array_keys($placement_sources)),
+        ]);
+        foreach (array_keys($placement_sources) as $field) {
+          $name = $this->mapper->elementName('/' . $field);
           if (is_string($name) && $name !== '') {
             $form_state->setErrorByName($name, $message);
           }
@@ -767,18 +804,51 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       'room_id',
       'location_h3',
       'referring_path',
+      'draft_id',
+      'storyline_draft_id',
     ];
     $context = [];
     foreach ($keys as $key) {
       if (!$query->has($key)) {
         continue;
       }
-      $value = trim((string) $query->get($key, ''));
+      $value = self::decodeQueryValue((string) $query->get($key, ''));
       if ($value !== '') {
         $context[$key] = $value;
       }
     }
+    $destination = $query->has('destination') ? (string) $query->get('destination', '') : '';
+    if ($destination !== '') {
+      $parts = parse_url($destination);
+      $nested = $parts['query'] ?? '';
+      if ($nested !== '') {
+        parse_str($nested, $destination_query);
+        foreach (['draft_id', 'storyline_draft_id'] as $key) {
+          if (empty($context[$key]) && isset($destination_query[$key]) && is_scalar($destination_query[$key])) {
+            $value = self::decodeQueryValue((string) $destination_query[$key]);
+            if ($value !== '') {
+              $context[$key] = $value;
+            }
+          }
+        }
+      }
+    }
     return $context;
+  }
+
+  /**
+   * Decodes percent-encoded query values that may have been encoded repeatedly.
+   */
+  private static function decodeQueryValue(string $value): string {
+    $decoded = trim($value);
+    for ($i = 0; $i < 4; $i++) {
+      $next = rawurldecode($decoded);
+      if ($next === $decoded) {
+        break;
+      }
+      $decoded = $next;
+    }
+    return trim($decoded);
   }
 
   /**
@@ -862,13 +932,8 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $description = trim((string) ($payload['description'] ?? ''));
     $storyline_id = trim((string) ($payload['storyline_id'] ?? ''));
     $quest_association = trim((string) ($payload['quest_association'] ?? ''));
-    $storyline_location_h3 = trim((string) ($payload['storyline_location_h3'] ?? ''));
-    $inventory_actor_id = trim((string) ($payload['inventory_actor_id'] ?? ''));
-    $storage_object_id = trim((string) ($payload['storage_object_id'] ?? ''));
     $context_storyline = trim((string) ($context['storyline_id'] ?? ''));
     $context_quest = trim((string) ($context['quest_association'] ?? ''));
-    $context_h3 = trim((string) ($context['storyline_location_h3'] ?? $context['location_h3'] ?? ''));
-    $has_placement_source = $storyline_location_h3 !== '' || $inventory_actor_id !== '' || $storage_object_id !== '';
 
     $checks[] = [
       'label' => 'Name',
@@ -898,21 +963,16 @@ final class SchemaDrivenDefinitionForm extends FormBase {
           ? 'quest_association does not match the Storyline Builder link context.'
           : 'quest_association is set from storyline context.'),
     ];
+    $placement_sources = self::storylineItemPlacementSources($payload);
+    $placement_count = count($placement_sources);
     $checks[] = [
-      'label' => 'Placement source',
-      'status' => $has_placement_source ? 'PASS' : 'FAIL',
-      'detail' => $has_placement_source
-        ? 'Item has storyline placement via H3 location, actor inventory, or storage object.'
-        : 'Missing placement source: set storyline_location_h3, inventory_actor_id, or storage_object_id.',
-    ];
-    $checks[] = [
-      'label' => 'H3 reference location',
-      'status' => $storyline_location_h3 !== '' && ($context_h3 === '' || $storyline_location_h3 === $context_h3) ? 'PASS' : 'FAIL',
-      'detail' => $storyline_location_h3 === ''
-        ? 'storyline_location_h3 is empty.'
-        : ($context_h3 !== '' && $storyline_location_h3 !== $context_h3
-          ? 'storyline_location_h3 does not match the Storyline Builder link context.'
-          : 'storyline_location_h3 is set from storyline context.'),
+      'label' => 'Location (exactly one of three)',
+      'status' => $placement_count === 1 ? 'PASS' : 'FAIL',
+      'detail' => match (TRUE) {
+        $placement_count === 1 => 'Set via ' . self::placementSourceLabel((string) array_key_first($placement_sources)) . ' (' . (string) array_key_first($placement_sources) . ').',
+        $placement_count === 0 => 'None set: choose a tactical hex location, a carrying actor, or a storage container.',
+        default => 'Too many set (' . implode(', ', array_keys($placement_sources)) . '): exactly one location identifier is allowed.',
+      },
     ];
     return $checks;
   }
@@ -1013,6 +1073,343 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         }
       }
     }
+  }
+
+  /**
+   * Resolves the storyline authoring draft payload for the current editor link.
+   */
+  private function resolveStorylineDraftPayload(array $context): ?array {
+    if ($this->storylineDrafts === NULL) {
+      return NULL;
+    }
+    $draft = NULL;
+    $draft_id = trim((string) ($context['draft_id'] ?? $context['storyline_draft_id'] ?? ''));
+    if ($draft_id !== '') {
+      try {
+        $draft = $this->storylineDrafts->getDraftForViewing($draft_id);
+      }
+      catch (\Throwable) {
+        $draft = NULL;
+      }
+    }
+    if (!is_array($draft)) {
+      $template_id = trim((string) ($context['storyline_id'] ?? ''));
+      if ($template_id !== '') {
+        try {
+          $draft = $this->storylineDrafts->findLatestDraftForTemplate($template_id);
+        }
+        catch (\Throwable) {
+          $draft = NULL;
+        }
+      }
+    }
+    if (!is_array($draft)) {
+      return NULL;
+    }
+    $payload = $draft['payload'] ?? NULL;
+    return is_array($payload) ? $payload : NULL;
+  }
+
+  /**
+   * Returns non-empty placement identifiers keyed by field name.
+   */
+  private static function storylineItemPlacementSources(array $payload): array {
+    $sources = [];
+    foreach ([
+      'storyline_location_h3' => 'Tactical hex (R14)',
+      'inventory_actor_id' => 'Carrying actor',
+      'storage_object_id' => 'Storage container',
+    ] as $field => $label) {
+      if (trim((string) ($payload[$field] ?? '')) !== '') {
+        $sources[$field] = $label;
+      }
+    }
+    return $sources;
+  }
+
+  private static function placementSourceLabel(string $field): string {
+    return match ($field) {
+      'storyline_location_h3' => 'tactical hex location',
+      'inventory_actor_id' => 'carrying actor',
+      'storage_object_id' => 'storage container',
+      default => $field,
+    };
+  }
+
+  /**
+   * Replaces free-text placement fields with guided, mutually exclusive selectors.
+   */
+  private function applyStorylineItemPlacementControls(array &$definition, array $payload, array $context, ?array $draft, array $submitted = []): void {
+    $current_h3 = trim((string) ($submitted['storyline_location_h3'] ?? ''));
+    if ($current_h3 === '') {
+      $current_h3 = trim((string) ($payload['storyline_location_h3'] ?? $context['storyline_location_h3'] ?? $context['location_h3'] ?? ''));
+    }
+    $current_actor = trim((string) ($submitted['inventory_actor_id'] ?? ''));
+    if ($current_actor === '') {
+      $current_actor = trim((string) ($payload['inventory_actor_id'] ?? $context['inventory_actor_id'] ?? ''));
+    }
+    $current_container = trim((string) ($submitted['storage_object_id'] ?? ''));
+    if ($current_container === '') {
+      $current_container = trim((string) ($payload['storage_object_id'] ?? $context['storage_object_id'] ?? ''));
+    }
+
+    $districts = $this->placementDistrictOptions();
+    $selected_district = trim((string) ($submitted['placement_district'] ?? ''));
+    if ($selected_district !== '' && !isset($districts[$selected_district])) {
+      $selected_district = '';
+    }
+    if ($selected_district === '' && $current_h3 !== '' && $this->dungeonEditor !== NULL) {
+      try {
+        $selected_district = (string) ($this->dungeonEditor->findDistrictForH3Cell($current_h3) ?? '');
+      }
+      catch (\Throwable) {
+        $selected_district = '';
+      }
+    }
+    if ($selected_district === '' && count($districts) === 1) {
+      $selected_district = (string) array_key_first($districts);
+    }
+
+    $h3_options = $this->placementH3Options($selected_district, $current_h3);
+    $actors = $this->draftActorOptions($draft, $current_actor);
+    $containers = $this->draftContainerOptions($draft, $current_container);
+
+    $district_edit_url = $selected_district !== ''
+      ? Url::fromRoute('dungeoncrawler_content.dungeon_editor_edit', ['dungeon_id' => $selected_district])->toString()
+      : Url::fromRoute('dungeoncrawler_content.dungeon_editor')->toString();
+    $actors_url = Url::fromRoute('dungeoncrawler_content.analysis_explorer_actors')->toString();
+    $items_url = Url::fromRoute('dungeoncrawler_content.analysis_explorer_items')->toString();
+
+    $definition['placement_rule'] = [
+      '#type' => 'html_tag',
+      '#tag' => 'p',
+      '#value' => $this->t('Choose exactly one location identifier. Selecting one clears the other two; validation fails if none or more than one is set.'),
+      '#attributes' => ['class' => ['dc-placement-rule']],
+      '#weight' => -10,
+    ];
+
+    $definition['placement_district'] = [
+      '#type' => 'select',
+      '#title' => $this->t('District (tactical hex selector)'),
+      '#options' => $districts,
+      '#empty_option' => $districts === [] ? $this->t('- No districts available -') : $this->t('- Select district -'),
+      '#empty_value' => '',
+      '#default_value' => isset($districts[$selected_district]) ? $selected_district : '',
+      '#description' => Markup::create(
+        Html::escape((string) $this->t('Pick a district to load its R14 tactical hexes.')) . ' '
+        . '<a href="' . Html::escape($district_edit_url) . '">' . Html::escape((string) $this->t('Open District Editor')) . '</a>'
+      ),
+      '#attributes' => [
+        'data-placement-district' => '',
+        'data-tactical-cells-url-template' => str_replace('/district-id/', '/__DISTRICT__/', Url::fromRoute('dungeoncrawler_content.district_tactical_cells', ['dungeon_id' => 'district-id'])->toString()),
+      ],
+    ];
+
+    $h3_description = 'Select district, then tactical hex location (R14).';
+    if ($selected_district !== '' && $this->dungeonEditor !== NULL) {
+      try {
+        $cells = $this->dungeonEditor->districtTacticalCells($selected_district);
+        $truncated = FALSE;
+        foreach ($cells['rooms'] ?? [] as $room) {
+          if (!empty($room['truncated'])) {
+            $truncated = TRUE;
+          }
+        }
+        if ($truncated) {
+          $h3_description .= ' Some large rooms are sampled; counts are shown per room.';
+        }
+      }
+      catch (\Throwable) {
+        // Keep the generic hint when cell lookup fails.
+      }
+    }
+
+    $definition['storyline_location_h3'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Tactical hex location (R14)'),
+      '#options' => $h3_options,
+      '#empty_option' => $this->t('- Select tactical hex location -'),
+      '#empty_value' => '',
+      '#default_value' => $current_h3,
+      '#description' => Markup::create(
+        Html::escape((string) $this->t($h3_description)) . ' '
+        . '<a href="' . Html::escape($district_edit_url) . '">' . Html::escape((string) $this->t('Manage district hexes')) . '</a>'
+      ),
+      '#attributes' => [
+        'data-placement-h3' => '',
+        'data-placement-selected-district' => $selected_district,
+      ],
+    ];
+
+    $definition['inventory_actor_id'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Carrying actor'),
+      '#options' => $actors,
+      '#empty_option' => $this->t('- No carrying actor -'),
+      '#empty_value' => '',
+      '#default_value' => $current_actor,
+      '#description' => Markup::create(
+        Html::escape((string) $this->t('Actors associated with this storyline.')) . ' '
+        . '<a href="' . Html::escape($actors_url) . '">' . Html::escape((string) $this->t('Browse actors')) . '</a>'
+      ),
+      '#attributes' => ['data-placement-actor' => ''],
+    ];
+
+    $container_description = $containers === []
+      ? $this->t('No container items are associated with this storyline yet. Add a chest, sack, or other container item to place the item inside one.')
+      : $this->t('Container items associated with this storyline (chests, sacks, etc.).');
+    $definition['storage_object_id'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Storage container'),
+      '#options' => $containers,
+      '#empty_option' => $this->t('- No storage container -'),
+      '#empty_value' => '',
+      '#default_value' => $current_container,
+      '#description' => Markup::create(
+        Html::escape((string) $container_description) . ' '
+        . '<a href="' . Html::escape($items_url) . '">' . Html::escape((string) $this->t('Browse items')) . '</a>'
+      ),
+      '#attributes' => ['data-placement-container' => ''],
+    ];
+  }
+
+  private function placementDistrictOptions(): array {
+    if ($this->dungeonEditor === NULL) {
+      return [];
+    }
+    $options = [];
+    try {
+      foreach ($this->dungeonEditor->districtLocationCatalog() as $row) {
+        $id = trim((string) ($row['dungeon_id'] ?? ''));
+        if ($id === '') {
+          continue;
+        }
+        $name = trim((string) ($row['name'] ?? '')) ?: $id;
+        $status = trim((string) ($row['status'] ?? ''));
+        $options[$id] = $status !== '' ? $name . ' (' . $status . ')' : $name;
+      }
+    }
+    catch (\Throwable) {
+      return [];
+    }
+    return $options;
+  }
+
+  private function placementH3Options(string $district_id, string $current): array {
+    $options = [];
+    if ($district_id !== '' && $this->dungeonEditor !== NULL) {
+      try {
+        $data = $this->dungeonEditor->districtTacticalCells($district_id);
+        foreach ($data['rooms'] ?? [] as $room) {
+          $room_label = trim((string) ($room['room_name'] ?? '')) ?: (string) ($room['room_id'] ?? 'Room');
+          $total = (int) ($room['cell_count'] ?? 0);
+          $group = $room_label . ($total > 0 ? ' (' . $total . ' hexes' . (!empty($room['truncated']) ? ', sample' : '') . ')' : '');
+          foreach ($room['cells'] ?? [] as $cell) {
+            $h3 = trim((string) ($cell['h3_index'] ?? ''));
+            if ($h3 === '') {
+              continue;
+            }
+            $options[$group][$h3] = 'H3 R14 q' . (int) ($cell['q'] ?? 0) . ' r' . (int) ($cell['r'] ?? 0) . ' — ' . $h3;
+          }
+        }
+      }
+      catch (\Throwable) {
+        $options = [];
+      }
+    }
+    if ($current !== '' && !$this->optionExists($options, $current)) {
+      $options[(string) $this->t('Current value')][$current] = 'H3 R14 ' . $current;
+    }
+    return $options;
+  }
+
+  private function optionExists(array $options, string $needle): bool {
+    foreach ($options as $key => $value) {
+      if (is_array($value)) {
+        if ($this->optionExists($value, $needle)) {
+          return TRUE;
+        }
+      }
+      elseif ((string) $key === $needle) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  private function draftActorOptions(?array $draft, string $current): array {
+    $options = [];
+    $specs = $draft['objects']['actors']['generation_specs'] ?? [];
+    if (is_array($specs)) {
+      foreach ($specs as $spec) {
+        if (!is_array($spec)) {
+          continue;
+        }
+        $id = trim((string) ($spec['actor_id'] ?? $spec['contact_id'] ?? ''));
+        if ($id === '') {
+          continue;
+        }
+        $name = trim((string) ($spec['display_name'] ?? $spec['name'] ?? ''));
+        $role = trim((string) ($spec['role'] ?? ''));
+        $label = ($name !== '' ? $name : $id) . ($name !== '' ? ' (' . $id . ')' : '') . ($role !== '' ? ' — ' . $role : '');
+        $options[$id] = $label;
+      }
+    }
+    if ($current !== '' && !isset($options[$current])) {
+      $options[$current] = $current . ' (not in current storyline actors)';
+    }
+    return $options;
+  }
+
+  private function draftContainerOptions(?array $draft, string $current): array {
+    $options = [];
+    $specs = $draft['objects']['items']['generation_specs'] ?? [];
+    if (is_array($specs)) {
+      foreach ($specs as $spec) {
+        if (!is_array($spec)) {
+          continue;
+        }
+        $id = trim((string) ($spec['item_id'] ?? ''));
+        if ($id === '' || !$this->isContainerItemSpec($spec, $id)) {
+          continue;
+        }
+        $name = trim((string) ($spec['name'] ?? $spec['display_name'] ?? $spec['title'] ?? ''));
+        $options[$id] = $name !== '' && $name !== $id ? $name . ' (' . $id . ')' : $id;
+      }
+    }
+    if ($current !== '' && !isset($options[$current])) {
+      $options[$current] = $current . ' (not in current storyline containers)';
+    }
+    return $options;
+  }
+
+  private function isContainerItemSpec(array $spec, string $item_id): bool {
+    if (!empty($spec['container_stats']) || !empty($spec['inventory_metadata']['container'])) {
+      return TRUE;
+    }
+    if (!empty($spec['container_type']) || !empty($spec['inventory_metadata']['container_type'])) {
+      return TRUE;
+    }
+    try {
+      $canonical = $this->definitions->definitionPayload('item', $item_id);
+    }
+    catch (\Throwable) {
+      $canonical = NULL;
+    }
+    if (is_array($canonical)) {
+      if (!empty($canonical['container_stats']) || !empty($canonical['inventory_metadata']['container'])) {
+        return TRUE;
+      }
+    }
+    $name = strtolower(trim((string) ($spec['name'] ?? $spec['display_name'] ?? $spec['title'] ?? $canonical['name'] ?? '')));
+    if ($name !== '') {
+      foreach (['chest', 'sack', 'crate', 'barrel', 'pouch', 'backpack', 'satchel', 'bag', 'quiver', 'case'] as $needle) {
+        if (str_contains($name, $needle)) {
+          return TRUE;
+        }
+      }
+    }
+    return FALSE;
   }
 
   /**

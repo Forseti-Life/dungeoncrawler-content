@@ -423,6 +423,20 @@ class DungeonEditorController extends ControllerBase {
   }
 
   /**
+   * Lists R14 tactical hex cells of a district grouped by room.
+   */
+  public function districtTacticalCells(string $dungeon_id): JsonResponse {
+    try {
+      $response = new JsonResponse(['data' => $this->dungeonEditor->districtTacticalCells($dungeon_id)]);
+      $response->headers->set('Cache-Control', 'private, no-store');
+      return $response;
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  /**
    * Loads a small R10 patch within 300 miles of a visible district center.
    */
   private function districtExploration(string $cell, array $districts): JsonResponse {
