@@ -250,6 +250,17 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $storyline_description = trim((string) ($storyline_context['storyline_description'] ?? ''));
       $reference_location = trim((string) ($storyline_context['storyline_location_h3'] ?? $storyline_context['location_h3'] ?? ''));
       $checks = $this->storylineItemContextChecks($payload, $storyline_context);
+      $pass_checks = count(array_filter($checks, static fn(array $check): bool => strtoupper((string) ($check['status'] ?? '')) === 'PASS'));
+      $warning_findings = count(array_filter($stored_findings, static fn(array $f): bool => (string) ($f['code'] ?? '') === 'additional_property'));
+      $error_findings = count($stored_findings) - $warning_findings;
+      $check_errors = count($checks) - $pass_checks;
+      $error_count = max(0, $error_findings + $check_errors);
+      $warning_count = max(0, $warning_findings);
+      $total_checks = count($checks) + count($stored_findings);
+      $passed_total = $pass_checks;
+      $percent_complete = $total_checks > 0 ? (int) round(($passed_total / $total_checks) * 100) : 100;
+      $pass_fail = ($error_count === 0 && $warning_count === 0) ? 'PASS' : 'FAIL';
+      $status_label = $pass_fail === 'PASS' ? 'Success' : ($error_count > 0 ? 'Error' : 'Warning');
       $check_markup = '';
       foreach ($checks as $check) {
         $check_markup .= '<li><strong>'
@@ -263,11 +274,38 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $form['primary']['storyline_context'] = [
         '#type' => 'container',
         '#attributes' => ['class' => ['dc-definition-hero__storyline-context']],
+        'validation_status' => [
+          '#markup' => '<div class="dc-storyline-validation">'
+            . '<h3 class="dc-definition-hero__storyline-heading">' . Html::escape((string) $this->t('Validation status')) . '</h3>'
+            . '<p><strong>' . Html::escape((string) $this->t('Completion')) . ':</strong> '
+            . Html::escape((string) $percent_complete) . '% '
+            . '(' . Html::escape((string) $passed_total) . '/' . Html::escape((string) $total_checks) . ')</p>'
+            . '<p><strong>' . Html::escape((string) $this->t('Pass/Fail')) . ':</strong> '
+            . Html::escape((string) $this->t($pass_fail)) . '</p>'
+            . '<p><strong>' . Html::escape((string) $this->t('Status')) . ':</strong> '
+            . Html::escape((string) $this->t($status_label))
+            . ' · <strong>' . Html::escape((string) $this->t('Errors')) . ':</strong> ' . Html::escape((string) $error_count)
+            . ' · <strong>' . Html::escape((string) $this->t('Warnings')) . ':</strong> ' . Html::escape((string) $warning_count)
+            . '</p>'
+            . '</div>',
+        ],
         'heading' => [
           '#type' => 'html_tag',
           '#tag' => 'h3',
           '#value' => $this->t('Storyline item context'),
           '#attributes' => ['class' => ['dc-definition-hero__storyline-heading']],
+        ],
+        'context_metadata' => [
+          '#markup' => '<div class="dc-storyline-context-meta">'
+            . '<p><strong>' . Html::escape((string) $this->t('Quest association')) . ':</strong> '
+            . Html::escape(trim((string) ($storyline_context['quest_association'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
+            . '<p><strong>' . Html::escape((string) $this->t('Task ID')) . ':</strong> '
+            . Html::escape(trim((string) ($storyline_context['task_id'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
+            . '<p><strong>' . Html::escape((string) $this->t('Objective ID')) . ':</strong> '
+            . Html::escape(trim((string) ($storyline_context['objective_id'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
+            . '<p><strong>' . Html::escape((string) $this->t('Referring path')) . ':</strong> '
+            . Html::escape(trim((string) ($storyline_context['referring_path'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
+            . '</div>',
         ],
         'storyline' => [
           '#markup' => '<p><strong>' . $this->t('Storyline') . ':</strong> '
@@ -310,10 +348,10 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     }
 
     if ($definition_id !== NULL) {
-      $form['primary']['object_image'] = [
+      $image_section = [
         '#type' => 'container',
         '#attributes' => [
-          'class' => ['dc-sheet__section', 'object-image-panel'],
+          'class' => ['dc-sheet__section', 'object-image-panel', 'dc-storyline-item-image-panel'],
           'data-object-image-panel' => '',
           'data-kind' => $family,
           'data-object-id' => $definition_id,
@@ -387,6 +425,12 @@ final class SchemaDrivenDefinitionForm extends FormBase {
           ],
         ],
       ];
+      if ($storyline_item_surface && $storyline_context !== []) {
+        $form['storyline_image'] = $image_section;
+      }
+      else {
+        $form['primary']['object_image'] = $image_section;
+      }
     }
 
     $form['actions'] = [
