@@ -2310,7 +2310,7 @@ function dungeoncrawler_content_schema() {
       ],
       'dungeon_id' => [
         'type' => 'varchar',
-        'length' => 64,
+        'length' => 128,
         'not null' => TRUE,
         'default' => '',
       ],
@@ -9483,4 +9483,25 @@ function dungeoncrawler_content_update_10297(): string {
   return $created === []
     ? 'Per-actor perception storage already present.'
     : 'Installed per-actor perception storage: ' . implode(', ', $created) . '.';
+}
+
+
+/**
+ * Widen room view gallery dungeon IDs to match runtime map IDs.
+ *
+ * Campaign map dungeon IDs are hash-based and can exceed the original
+ * 64-character column, which made every transition gallery insert fail.
+ */
+function dungeoncrawler_content_update_10298(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_room_view_gallery')) {
+    return 'Room view gallery table does not exist; nothing to widen.';
+  }
+  $schema->changeField('dc_room_view_gallery', 'dungeon_id', 'dungeon_id', [
+    'type' => 'varchar',
+    'length' => 128,
+    'not null' => TRUE,
+    'default' => '',
+  ]);
+  return 'Widened dc_room_view_gallery.dungeon_id to 128 characters.';
 }

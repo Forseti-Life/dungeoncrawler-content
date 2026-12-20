@@ -55,6 +55,12 @@ class RoomViewImageController extends ControllerBase {
       ], $status);
     }
     catch (\Throwable $exception) {
+      \Drupal::logger('dungeoncrawler_content')->error('Room view image request failed for campaign @campaign room @room: @message', [
+        '@campaign' => $campaign_id,
+        '@room' => $room_id,
+        '@message' => $exception->getMessage(),
+        'exception' => $exception,
+      ]);
       return new JsonResponse([
         'success' => FALSE,
         'error' => 'Unable to load room view image.',
