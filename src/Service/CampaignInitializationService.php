@@ -852,10 +852,20 @@ class CampaignInitializationService {
     if ($storyline_id === '') {
       throw new \RuntimeException('The starting storyline was not created.');
     }
+    $owner_uid = (int) $this->database->select('dc_campaigns', 'c')
+      ->fields('c', ['uid'])
+      ->condition('id', $campaign_id)
+      ->execute()
+      ->fetchField();
+    $principal = $owner_uid > 0 ? \Drupal\user\Entity\User::load($owner_uid) : NULL;
+    if (!$principal) {
+      throw new \RuntimeException('The starting storyline campaign owner is missing.');
+    }
     $storyline = $this->storylineManager->realizeCampaignStorylineActors(
       $campaign_id,
       $storyline,
-      $district_mappings
+      $district_mappings,
+      $principal
     );
     $storyline = $this->storylineManager->recordCampaignAttachment($campaign_id, $storyline_id, [
       'schema_version' => 'storyline-campaign-attachment-v2',

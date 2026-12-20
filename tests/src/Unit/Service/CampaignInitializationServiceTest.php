@@ -5,6 +5,10 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Entity\EntityStorageInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Core\Database\Query\ConditionInterface;
 use Drupal\Core\Database\Query\SelectInterface;
@@ -156,6 +160,53 @@ class CampaignInitializationServiceTest extends UnitTestCase {
     $database->update('dc_canonical_quests')->fields(['name' => 'Preserved'])->condition('template_id', 'gather_wine')->execute();
     $method->invoke($service, 'gather_wine');
     $this->assertSame('Preserved', $database->query("SELECT name FROM {dc_canonical_quests} WHERE template_id = 'gather_wine'")->fetchField());
+  }
+
+  public function testStartingStorylineRealizesActorsWithCampaignOwnerPrincipal(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY, uid INTEGER)');
+    $database->insert('dc_campaigns')->fields(['id' => 9, 'uid' => 7])->execute();
+
+    $owner = $this->createMock(AccountInterface::class);
+    $owner->method('id')->willReturn(7);
+    $storage = $this->createMock(EntityStorageInterface::class);
+    $storage->method('load')->with(7)->willReturn($owner);
+    $entity_type_manager = $this->createMock(EntityTypeManagerInterface::class);
+    $entity_type_manager->method('getStorage')->with('user')->willReturn($storage);
+    $container = new \Drupal\Core\DependencyInjection\ContainerBuilder();
+    $container->set('entity_type.manager', $entity_type_manager);
+    $entity_type_repository = $this->createMock(\Drupal\Core\Entity\EntityTypeRepositoryInterface::class);
+    $entity_type_repository->method('getEntityTypeFromClass')->willReturn('user');
+    $container->set('entity_type.repository', $entity_type_repository);
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    \Drupal::setContainer($container);
+
+    try {
+      $storyline = ['storyline_id' => 'story', 'metadata' => []];
+      $manager = $this->createMock(StorylineManagerService::class);
+      $manager->method('getLatestPublishedTemplate')->with('storyline')->willReturn(['template_data' => ['metadata' => []]]);
+      $manager->method('isTemplateArchived')->willReturn(FALSE);
+      $manager->method('instantiateStorylineTemplate')->willReturn($storyline);
+      $manager->expects($this->once())->method('realizeCampaignStorylineActors')
+        ->with(9, $storyline, ['district' => 'runtime'], $owner)
+        ->willReturn($storyline);
+      $manager->method('recordCampaignAttachment')->willReturn($storyline);
+      $manager->method('activateCampaignStoryline')->willReturn($storyline);
+      $realization = $this->createMock(StorylineRealizationService::class);
+      $realization->method('describeStorylineAssets')->willReturn([]);
+
+      $service = (new \ReflectionClass(CampaignInitializationService::class))->newInstanceWithoutConstructor();
+      foreach (['database' => $database, 'storylineManager' => $manager, 'storylineRealization' => $realization, 'relationshipManager' => NULL, 'storylineInstitutionRealization' => NULL] as $name => $value) {
+        $property = new \ReflectionProperty(CampaignInitializationService::class, $name);
+        $property->setValue($service, $value);
+      }
+      $method = new \ReflectionMethod(CampaignInitializationService::class, 'activateStartingStoryline');
+      $method->invoke($service, 9, 'storyline', 'source', 'runtime', ['district' => 'runtime'], ['tactical_hex_id' => '8e2a134892cba6f']);
+    }
+    finally {
+      $previous ? \Drupal::setContainer($previous) : \Drupal::unsetContainer();
+    }
   }
 
   private function starterQuestFixture(): array {

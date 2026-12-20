@@ -3207,12 +3207,12 @@ class StorylineManagerService {
   /**
    * Realizes storyline actors and returns the updated campaign storyline.
    */
-  public function realizeCampaignStorylineActors(int $campaign_id, array $storyline, array $district_mappings = []): array {
+  public function realizeCampaignStorylineActors(int $campaign_id, array $storyline, array $district_mappings = [], ?AccountInterface $principal = NULL): array {
     if ($this->storylineRealizationService === NULL) {
       throw new \RuntimeException('Storyline actor realization service is required.');
     }
     $storyline_id = trim((string) ($storyline['storyline_id'] ?? ''));
-    $this->storylineRealizationService->realizeStorylineNpcs($campaign_id, $storyline, [], $district_mappings);
+    $this->storylineRealizationService->realizeStorylineNpcs($campaign_id, $storyline, [], $district_mappings, $principal);
     $updated = $this->getCampaignStoryline($campaign_id, $storyline_id, FALSE);
     if (!is_array($updated)) {
       throw new \RuntimeException('Campaign storyline actor realization could not be reloaded.');
