@@ -272,6 +272,51 @@
   margin: 0.8rem 0;
 }
 
+.editor-gm-agent__generate-fields label {
+  display: block;
+  margin: 0;
+  font-weight: 600;
+  color: #fff4dc;
+}
+
+.editor-gm-agent__generate-fields input,
+.editor-gm-agent__generate-fields select,
+.editor-gm-agent__generate-fields textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 0.35rem;
+  border: 1px solid rgba(186, 143, 76, 0.28);
+  border-radius: 10px;
+  padding: 0.55rem 0.7rem;
+  background: rgba(9, 14, 24, 0.88);
+  color: #fff8e6;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+.editor-gm-agent__generate-fields select {
+  color-scheme: dark;
+}
+
+.editor-gm-agent__generate-fields select option,
+.editor-gm-agent__generate-fields select optgroup {
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+.editor-gm-agent__generate-fields input::placeholder,
+.editor-gm-agent__generate-fields textarea::placeholder {
+  color: rgba(255, 248, 230, 0.42);
+}
+
+.editor-gm-agent__generate-fields input:focus,
+.editor-gm-agent__generate-fields select:focus,
+.editor-gm-agent__generate-fields textarea:focus {
+  outline: none;
+  border-color: rgba(240, 200, 122, 0.78);
+  box-shadow: 0 0 0 2px rgba(240, 200, 122, 0.22);
+}
+
 .editor-gm-agent__generate-wide {
   grid-column: 1 / -1;
 }

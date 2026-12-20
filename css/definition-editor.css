@@ -97,6 +97,23 @@
   color: var(--muted, #94a3b8);
 }
 
+.definition-editor .dc-definition-form select {
+  color-scheme: dark;
+}
+
+.definition-editor .dc-definition-form select option,
+.definition-editor .dc-definition-form select optgroup {
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+.definition-editor .dc-definition-form input:not([type="checkbox"]):not([type="radio"]):focus,
+.definition-editor .dc-definition-form select:focus,
+.definition-editor .dc-definition-form textarea:focus {
+  outline: 2px solid var(--accent-strong, #38bdf8);
+  outline-offset: 2px;
+}
+
 .definition-editor .dc-definition-form table {
   width: 100%;
   border-collapse: collapse;

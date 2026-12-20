@@ -91,6 +91,9 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $this->resolvedStorylineDraft = $storyline_item_surface
       ? $this->resolveStorylineDraftPayload($storyline_context)
       : NULL;
+    if ($storyline_item_surface) {
+      $storyline_context = self::applyStorylineItemContextIdentifiers($storyline_context, $this->resolvedStorylineDraft);
+    }
 
     if (!$form_state->has('payload')) {
       $form_state->set('family', $family);
@@ -329,6 +332,10 @@ final class SchemaDrivenDefinitionForm extends FormBase {
           '#open' => FALSE,
           'context_metadata' => [
             '#markup' => '<div class="dc-storyline-context-meta">'
+              . '<p><strong>' . Html::escape((string) $this->t('Storyline ID')) . ':</strong> '
+              . Html::escape(trim((string) ($storyline_context['storyline_id'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
+              . '<p><strong>' . Html::escape((string) $this->t('Questline ID')) . ':</strong> '
+              . Html::escape(trim((string) ($storyline_context['questline_id'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
               . '<p><strong>' . Html::escape((string) $this->t('Quest association')) . ':</strong> '
               . Html::escape(trim((string) ($storyline_context['quest_association'] ?? '')) ?: (string) $this->t('Not provided')) . '</p>'
               . '<p><strong>' . Html::escape((string) $this->t('Task ID')) . ':</strong> '
@@ -777,6 +784,137 @@ final class SchemaDrivenDefinitionForm extends FormBase {
   }
 
   /**
+   * Resolves Storyline ID and Questline ID from link context and draft data.
+   *
+   * @return array{storyline_id: string, questline_id: string}
+   */
+  public static function storylineItemContextIdentifiers(array $context, ?array $draft): array {
+    $draft_id = trim((string) ($context['draft_id'] ?? $context['storyline_draft_id'] ?? ''));
+    $storyline_id = trim((string) ($context['storyline_id'] ?? ''));
+    $template = [];
+    if (is_array($draft)) {
+      $template = is_array($draft['canonical_template'] ?? NULL) ? $draft['canonical_template'] : $draft;
+    }
+    if ($storyline_id === '' && $template !== []) {
+      foreach ([
+        $draft['storyline_id'] ?? '',
+        $template['template_id'] ?? '',
+        $template['storyline_id'] ?? '',
+        $draft['template_id'] ?? '',
+        $draft_id,
+      ] as $candidate) {
+        $candidate = trim((string) $candidate);
+        if ($candidate !== '') {
+          $storyline_id = $candidate;
+          break;
+        }
+      }
+    }
+    $questline_id = trim((string) ($context['questline_id'] ?? $context['quest_id'] ?? ''));
+    if ($questline_id === '' && $template !== []) {
+      $questline_id = self::questlineIdentifierFromDraft($template, $context);
+    }
+    return [
+      'storyline_id' => $storyline_id,
+      'questline_id' => $questline_id,
+    ];
+  }
+
+  /**
+   * Fills missing Storyline ID and Questline ID context keys from identifiers.
+   */
+  public static function applyStorylineItemContextIdentifiers(array $context, ?array $draft): array {
+    if ($context === [] && !is_array($draft)) {
+      return $context;
+    }
+    $identifiers = self::storylineItemContextIdentifiers($context, $draft);
+    foreach ($identifiers as $key => $value) {
+      if ($value !== '' && trim((string) ($context[$key] ?? '')) === '') {
+        $context[$key] = $value;
+      }
+    }
+    return $context;
+  }
+
+  /**
+   * Finds the questline quest id associated with the linked task or objective.
+   */
+  private static function questlineIdentifierFromDraft(array $template, array $context): string {
+    $questline = is_array($template['questline'] ?? NULL) ? $template['questline'] : [];
+    $linked = is_array($template['linked_quests'] ?? NULL) ? $template['linked_quests'] : [];
+    $candidates = [];
+    foreach ($linked as $key => $value) {
+      $quest_id = is_array($value) ? trim((string) ($value['quest_id'] ?? $key)) : trim((string) $key);
+      if ($quest_id !== '') {
+        $candidates[$quest_id] = is_array($value) ? $value : [];
+      }
+    }
+    foreach ((array) ($questline['ordered_quest_ids'] ?? []) as $quest_id) {
+      $quest_id = trim((string) $quest_id);
+      if ($quest_id !== '' && !isset($candidates[$quest_id])) {
+        $candidates[$quest_id] = [];
+      }
+    }
+    foreach ((array) ($questline['quest_nodes'] ?? []) as $node) {
+      if (!is_array($node)) {
+        continue;
+      }
+      $quest_id = trim((string) ($node['quest_id'] ?? ''));
+      if ($quest_id !== '') {
+        $candidates[$quest_id] = ($candidates[$quest_id] ?? []) + $node;
+      }
+    }
+    $tasks = [];
+    foreach (['task_id', 'quest_association'] as $key) {
+      $value = trim((string) ($context[$key] ?? ''));
+      if ($value !== '') {
+        $tasks[$value] = TRUE;
+      }
+    }
+    $objective_id = trim((string) ($context['objective_id'] ?? ''));
+    if ($tasks !== []) {
+      foreach (array_keys($tasks) as $task) {
+        if (isset($candidates[$task])) {
+          return $task;
+        }
+      }
+      foreach ($candidates as $quest_id => $meta) {
+        foreach (array_keys($tasks) as $task) {
+          if (trim((string) ($meta['task_id'] ?? '')) === $task
+            || trim((string) ($meta['quest_association'] ?? '')) === $task
+            || str_ends_with($quest_id, '-' . $task)
+            || str_contains($quest_id, '-' . $task . '-')) {
+            return $quest_id;
+          }
+        }
+      }
+    }
+    if ($objective_id !== '') {
+      foreach ($candidates as $quest_id => $meta) {
+        if (trim((string) ($meta['objective_id'] ?? '')) === $objective_id) {
+          return $quest_id;
+        }
+        foreach ((array) ($meta['objective_ids'] ?? []) as $node_objective_id) {
+          if (trim((string) $node_objective_id) === $objective_id) {
+            return $quest_id;
+          }
+        }
+      }
+    }
+    foreach ([
+      $questline['primary_quest_id'] ?? '',
+      $questline['ordered_quest_ids'][0] ?? '',
+      $questline['quest_nodes'][0]['quest_id'] ?? '',
+    ] as $fallback) {
+      $fallback = trim((string) $fallback);
+      if ($fallback !== '') {
+        return $fallback;
+      }
+    }
+    return '';
+  }
+
+  /**
    * Storyline context supplied by Storyline Builder item links.
    *
    * @return array<string, string>
@@ -794,6 +932,8 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       'storyline_title',
       'storyline_description',
       'quest_association',
+      'questline_id',
+      'quest_id',
       'task_id',
       'objective_id',
       'chapter_id',
@@ -1166,14 +1306,19 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $current_container = trim((string) ($payload['storage_object_id'] ?? $context['storage_object_id'] ?? ''));
     }
 
-    $districts = $this->placementDistrictOptions();
+    $attached_district_ids = $this->storylineAttachedDistrictIds($draft);
+    $districts = $this->placementDistrictOptions($attached_district_ids);
+    $district_filtered = $attached_district_ids !== NULL;
     $selected_district = trim((string) ($submitted['placement_district'] ?? ''));
     if ($selected_district !== '' && !isset($districts[$selected_district])) {
       $selected_district = '';
     }
     if ($selected_district === '' && $current_h3 !== '' && $this->dungeonEditor !== NULL) {
       try {
-        $selected_district = (string) ($this->dungeonEditor->findDistrictForH3Cell($current_h3) ?? '');
+        $derived = (string) ($this->dungeonEditor->findDistrictForH3Cell($current_h3) ?? '');
+        if (isset($districts[$derived])) {
+          $selected_district = $derived;
+        }
       }
       catch (\Throwable) {
         $selected_district = '';
@@ -1203,15 +1348,21 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       ],
     ];
 
+    $district_empty_option = $districts !== []
+      ? $this->t('- Select district -')
+      : ($district_filtered ? $this->t('- No districts attached to this storyline -') : $this->t('- No districts available -'));
+    $district_help = $district_filtered
+      ? $this->t('Only districts attached to this storyline are listed. Pick a district to load its R14 tactical hexes.')
+      : $this->t('Pick a district to load its R14 tactical hexes.');
     $definition['placement_district'] = [
       '#type' => 'select',
       '#title' => $this->t('District (tactical hex selector)'),
       '#options' => $districts,
-      '#empty_option' => $districts === [] ? $this->t('- No districts available -') : $this->t('- Select district -'),
+      '#empty_option' => $district_empty_option,
       '#empty_value' => '',
       '#default_value' => isset($districts[$selected_district]) ? $selected_district : '',
       '#description' => Markup::create(
-        Html::escape((string) $this->t('Pick a district to load its R14 tactical hexes.')) . ' '
+        Html::escape((string) $district_help) . ' '
         . '<a href="' . Html::escape($district_edit_url) . '">' . Html::escape((string) $this->t('Open District Editor')) . '</a>'
       ),
       '#attributes' => [
@@ -1339,15 +1490,99 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $definition = $reordered;
   }
 
-  private function placementDistrictOptions(): array {
+  /**
+   * Returns the district identifiers attached to the storyline draft.
+   *
+   * NULL means the draft could not be resolved, so callers keep the full
+   * district catalog. An empty array means the storyline has no districts.
+   */
+  private function storylineAttachedDistrictIds(?array $draft): ?array {
+    if ($draft === NULL) {
+      return NULL;
+    }
+    $ids = [];
+    $add = static function (mixed $value) use (&$ids): void {
+      if (!is_scalar($value)) {
+        return;
+      }
+      $id = trim((string) $value);
+      if ($id !== '') {
+        $ids[$id] = TRUE;
+      }
+    };
+
+    $dungeon_specs = $draft['objects']['dungeons']['generation_specs'] ?? NULL;
+    if (is_array($dungeon_specs)) {
+      foreach ($dungeon_specs as $spec) {
+        if (is_array($spec)) {
+          $add($spec['dungeon_id'] ?? '');
+        }
+      }
+      return array_keys($ids);
+    }
+
+    foreach ((array) ($draft['objects']['rooms']['generation_specs'] ?? []) as $spec) {
+      if (is_array($spec)) {
+        $add($spec['dungeon_id'] ?? '');
+      }
+    }
+    $scopes = [$draft];
+    if (isset($draft['canonical_template']) && is_array($draft['canonical_template'])) {
+      $scopes[] = $draft['canonical_template'];
+    }
+    foreach ($scopes as $scope) {
+      $outline = $scope['metadata']['generated_outline'] ?? [];
+      if (is_array($outline)) {
+        $add($outline['entry_point']['primary_district_id'] ?? '');
+        $add($outline['entry_point']['district_id'] ?? '');
+        $add($outline['entry_dungeon']['district_id'] ?? '');
+        foreach ((array) ($outline['dungeons'] ?? []) as $district) {
+          if (is_array($district)) {
+            $add($district['district_id'] ?? '');
+          }
+        }
+      }
+      $scopes_to_scan = [$scope];
+      foreach ((array) ($scope['chapters'] ?? []) as $chapter) {
+        if (!is_array($chapter)) {
+          continue;
+        }
+        $scopes_to_scan[] = $chapter;
+        foreach ((array) ($chapter['scenes'] ?? []) as $scene) {
+          if (is_array($scene)) {
+            $scopes_to_scan[] = $scene;
+          }
+        }
+      }
+      foreach ($scopes_to_scan as $reference_scope) {
+        foreach ((array) ($reference_scope['asset_references'] ?? []) as $reference) {
+          if (!is_array($reference)) {
+            continue;
+          }
+          $type = strtolower(trim((string) ($reference['asset_type'] ?? $reference['type'] ?? '')));
+          if ($type === 'district') {
+            $add($reference['asset_id'] ?? $reference['id'] ?? '');
+          }
+          $add($reference['link_data']['district_id'] ?? '');
+        }
+      }
+    }
+    return array_keys($ids);
+  }
+
+  /**
+   * Builds district options, optionally filtered to storyline-attached ids.
+   */
+  private function placementDistrictOptions(?array $attached_ids = NULL): array {
     if ($this->dungeonEditor === NULL) {
       return [];
     }
+    $allowed = $attached_ids === NULL ? NULL : array_fill_keys($attached_ids, TRUE);
     $options = [];
     try {
       foreach ($this->dungeonEditor->districtLocationCatalog() as $row) {
         $id = trim((string) ($row['dungeon_id'] ?? ''));
-        if ($id === '') {
+        if ($id === '' || ($allowed !== NULL && !isset($allowed[$id]))) {
           continue;
         }
         $name = trim((string) ($row['name'] ?? '')) ?: $id;
