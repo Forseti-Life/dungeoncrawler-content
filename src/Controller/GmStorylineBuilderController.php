@@ -7,6 +7,9 @@ use Drupal\dungeoncrawler_content\Service\RelationshipAttitudeService;
 use Drupal\Component\Utility\Html;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Link;
+use Drupal\Core\Render\Markup;
+use Drupal\dungeoncrawler_content\Form\SchemaDrivenDefinitionForm;
+use Drupal\dungeoncrawler_content\Render\EditorPageShell;
 use Drupal\dungeoncrawler_content\Render\StorylineReviewPage;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
@@ -817,12 +820,12 @@ TWIG,
   }
 
   /**
-   * Storyline-native item editor page with the shared storyline shell.
+   * Storyline-native item editor page in the shared editor page format.
    */
   public function itemEditor(string $definition_id = ''): array {
     $form = $definition_id === ''
-      ? $this->formBuilder()->getForm(\Drupal\dungeoncrawler_content\Form\SchemaDrivenDefinitionForm::class, 'item')
-      : $this->formBuilder()->getForm(\Drupal\dungeoncrawler_content\Form\SchemaDrivenDefinitionForm::class, 'item', $definition_id);
+      ? $this->formBuilder()->getForm(SchemaDrivenDefinitionForm::class, 'item')
+      : $this->formBuilder()->getForm(SchemaDrivenDefinitionForm::class, 'item', $definition_id);
 
     $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_builder')->toString();
     $query_destination = trim((string) \Drupal::request()->query->get('destination', ''));
@@ -830,35 +833,80 @@ TWIG,
       $back_url = $query_destination;
     }
 
-    return [
-      '#cache' => ['max-age' => 0],
-      '#attached' => [
-        'library' => ['dungeoncrawler_content/character-setup-tabs'],
-      ],
-      'page' => [
-        '#type' => 'inline_template',
-        '#context' => [
-          'surface' => 'storyline-editor',
-          // Standalone item editor does not run storyline-builder load-state JS.
-          // Keep the shared shell styling, but do not render the load spinner.
-          'thing' => '',
-          'title' => $definition_id === '' ? $this->t('Storyline Item Create') : $this->t('Storyline Item Editor'),
-          'intro' => $this->t('Edit this storyline-linked item in the same editor shell as Storyline Builder.'),
-          'back_url' => $back_url,
-          'back_label' => $this->t('Back to Storyline Builder'),
-          'stages_title' => '',
-          'hide_sidebar' => TRUE,
-          'form' => $form,
-        ],
-        '#template' => "{% embed '@dungeoncrawler_content/editor-page-shell.html.twig' %}"
-          . '{% block stages %}{% endblock %}'
-          . '{% block state %}{% endblock %}'
-          . '{% block sidebar_links %}{% endblock %}'
-          . '{% block heading %}<h2 class="character-setup-page__panel-title">{{ title }}</h2>{% endblock %}'
-          . '{% block frame %}<div class="gm-storyline-wizard editor-page__frame">{{ form }}</div>{% endblock %}'
-          . '{% endembed %}',
+    $payload = is_array($form['#storyline_item_payload'] ?? NULL) ? $form['#storyline_item_payload'] : [];
+    $context = SchemaDrivenDefinitionForm::storylineItemContextFromQuery('item');
+    $status = is_array($form['#storyline_item_status'] ?? NULL)
+      ? $form['#storyline_item_status']
+      : SchemaDrivenDefinitionForm::storylineContextStatus($payload, [], $context);
+    $version = $form['#storyline_item_version'] ?? NULL;
+    $affected = is_array($form['#storyline_item_affected'] ?? NULL) ? $form['#storyline_item_affected'] : [];
+    $item_label = (string) ($form['#storyline_item_label'] ?? ($definition_id === '' ? $this->t('New item') : $definition_id));
+
+    $storyline_label = trim((string) ($context['storyline_title'] ?? ''));
+    if ($storyline_label === '') {
+      $storyline_label = trim((string) ($payload['storyline_id'] ?? ''));
+    }
+    $quest_association = trim((string) ($payload['quest_association'] ?? $context['quest_association'] ?? ''));
+    $schema_value = $status['error_count'] > 0
+      ? (string) $this->formatPlural($status['error_count'], '1 error', '@count errors')
+      : ($status['warning_count'] > 0
+        ? (string) $this->formatPlural($status['warning_count'], '1 warning', '@count warnings')
+        : (string) $this->t('Conforms'));
+    $facts = [
+      ['label' => $this->t('Family'), 'value' => (string) $this->t('Item')],
+      ['label' => $this->t('Version'), 'value' => $version === NULL ? (string) $this->t('not saved yet') : (string) $version],
+      ['label' => $this->t('Schema'), 'value' => $schema_value],
+      ['label' => $this->t('Used by published rooms'), 'value' => (string) count($affected)],
+      ['label' => $this->t('Storyline'), 'value' => $storyline_label !== '' ? $storyline_label : (string) $this->t('Not attached')],
+      ['label' => $this->t('Quest association'), 'value' => $quest_association !== '' ? $quest_association : (string) $this->t('Not set')],
+    ];
+
+    $quick_links = [
+      ['label' => $this->t('Canonical Library'), 'url' => Url::fromRoute('dungeoncrawler_content.definition_index')->toString()],
+      ['label' => $this->t('Storyline Manager'), 'url' => Url::fromRoute('dungeoncrawler_content.storyline_management')->toString()],
+      ['label' => $this->t('Dungeon Manager'), 'url' => Url::fromRoute('dungeoncrawler_content.dungeon_management')->toString()],
+      ['label' => $this->t('Room Manager'), 'url' => Url::fromRoute('dungeoncrawler_content.room_management')->toString()],
+    ];
+    $here_links = [
+      ['label' => $this->t('Storyline Builder'), 'url' => $back_url],
+      [
+        'label' => $definition_id === ''
+          ? $this->t('Definition Editor: item family')
+          : (string) $this->t('Definition Editor: @label', ['@label' => $item_label]),
+        'url' => $definition_id === ''
+          ? Url::fromRoute('dungeoncrawler_content.definition_family', ['family' => 'item'])->toString()
+          : Url::fromRoute('dungeoncrawler_content.definition_edit', ['family' => 'item', 'definition_id' => $definition_id])->toString(),
       ],
     ];
+
+    $is_create = $definition_id === '';
+    $page = EditorPageShell::split('@dungeoncrawler_content/storyline-item-editor-page.html.twig', [
+      'title' => $is_create ? $this->t('Storyline Item Create') : $this->t('Storyline Item Editor'),
+      'intro' => $is_create
+        ? $this->t('Create a new item for this storyline in the same editor format as the Definition Editor and Storyline Builder.')
+        : $this->t('Create and maintain the item linked from the Storyline Builder in the same editor format as the Definition Editor.'),
+      'back_url' => $back_url,
+      'back_label' => $this->t('Back to Storyline Builder'),
+      'stages_title' => $this->t('Item validation checks'),
+      'panel_meta' => $this->t('Ask the Game Master Agent, or edit the fields below'),
+      'heading' => $item_label,
+      'percent' => (int) ($status['percent_complete'] ?? 0),
+      'pass_fail' => (string) ($status['pass_fail'] ?? 'FAIL'),
+      'status_label' => (string) ($status['status_label'] ?? 'Error'),
+      'error_count' => (int) ($status['error_count'] ?? 0),
+      'warning_count' => (int) ($status['warning_count'] ?? 0),
+      'checks' => $status['checks'] ?? [],
+      'needed' => $status['needed'] ?? [],
+      'facts' => $facts,
+      'quick_links' => $quick_links,
+      'here_links' => $here_links,
+    ]);
+
+    $form['#prefix'] = Markup::create($page['prefix']);
+    $form['#suffix'] = Markup::create($page['suffix']);
+    $form['#cache'] = ['max-age' => 0];
+    $form['#attached']['library'][] = 'dungeoncrawler_content/character-setup-tabs';
+    return $form;
   }
 
   public function page(): array {

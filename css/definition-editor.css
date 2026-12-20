@@ -114,6 +114,40 @@
   justify-content: flex-end;
 }
 
+.definition-editor .dc-storyline-validation,
+.definition-editor .dc-storyline-context-meta {
+  margin-bottom: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--panel-border, rgba(148, 163, 184, 0.24));
+  border-radius: var(--radius-md, 6px);
+  background: rgba(15, 23, 42, 0.52);
+}
+
+.definition-editor .dc-storyline-validation p,
+.definition-editor .dc-storyline-context-meta p {
+  margin: 0.2rem 0;
+}
+
+.definition-editor .dc-definition-hero__storyline-context {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.definition-editor .dc-definition-hero .dc-storyline-item-image-panel {
+  grid-column: 2;
+  grid-row: 1;
+  height: 100%;
+  margin-top: 0;
+}
+
+@media (max-width: 900px) {
+  .definition-editor .dc-definition-hero__storyline-context,
+  .definition-editor .dc-definition-hero .dc-storyline-item-image-panel {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+
 .definition-editor .dc-definition-form .button--primary {
   background: var(--accent-strong, #38bdf8);
   border: 1px solid var(--accent-strong, #38bdf8);

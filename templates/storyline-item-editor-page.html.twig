@@ -1,0 +1,152 @@
+{#
+/**
+ * @file
+ * The Storyline Item Editor in the shared editor page format.
+ *
+ * The item editor stays separate from the Definition Editor, but uses the
+ * same header, status/stages/quick-links sidebar, workspace panel heading,
+ * Game Master Agent and Definition Editor form styling.
+ *
+ * Variables:
+ * - title, intro, back_url, back_label, panel_meta, stages_title.
+ * - heading: the item name shown over the workspace.
+ * - percent, pass_fail, status_label, error_count, warning_count.
+ * - facts: list of { label, value } for the Current state card.
+ * - needed: list of strings still needed.
+ * - checks: list of { label, status, detail } shown as sidebar stages.
+ * - quick_links, here_links: list of { label, url }.
+ * - content_marker: where the form goes.
+ */
+#}
+{% embed '@dungeoncrawler_content/editor-page-shell.html.twig' with {
+  surface: 'definition-editor',
+  title: title,
+  intro: intro,
+  back_url: back_url,
+  back_label: back_label,
+  stages_title: stages_title,
+  panel_meta: panel_meta,
+} %}
+  {% block state %}
+    <section class="character-setup-page__sidebar-card gm-storyline-status" aria-labelledby="storyline-item-status-title">
+      <h2 id="storyline-item-status-title" class="character-setup-page__sidebar-title">{{ 'Current state'|t }}</h2>
+      <div class="gm-storyline-status__score">
+        <strong>{{ percent }}%</strong>
+        <span>{{ 'item checks pass'|t }}</span>
+      </div>
+      <progress max="100" value="{{ percent }}">{{ percent }}%</progress>
+      <dl>
+        <div>
+          <dt>{{ 'Validation'|t }}</dt>
+          <dd>{{ pass_fail }} · {{ status_label }} · {{ error_count }} {{ 'error'|t }}{{ error_count == 1 ? '' : 's' }} · {{ warning_count }} {{ 'warning'|t }}{{ warning_count == 1 ? '' : 's' }}</dd>
+        </div>
+        {% for fact in facts %}
+          <div><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div>
+        {% endfor %}
+      </dl>
+      {% if needed %}
+        <p class="gm-storyline-status__label"><strong>{{ 'Still needed'|t }}</strong></p>
+        <ul>{% for item in needed %}<li>{{ item }}</li>{% endfor %}</ul>
+      {% endif %}
+    </section>
+  {% endblock %}
+
+  {% block stages %}
+    <ol class="character-setup-page__tabs editor-page__stages">
+      {% for check in checks %}
+        <li class="character-setup-page__tab editor-page__stage{{ check.status|upper == 'PASS' ? ' is-complete' : '' }}">
+          <span class="character-setup-page__tab-number">{{ loop.index }}</span>
+          <span class="character-setup-page__tab-copy">
+            <span class="character-setup-page__tab-name">{{ check.label }}</span>
+            <span class="character-setup-page__tab-description">{{ check.detail }}</span>
+          </span>
+          <span class="editor-page__stage-state">{{ check.status }}</span>
+        </li>
+      {% endfor %}
+    </ol>
+  {% endblock %}
+
+  {% block links %}
+    {% if here_links %}
+      <h3 class="character-setup-page__sidebar-title">{{ 'Here'|t }}</h3>
+      <ul class="character-setup-page__quick-links">
+        {% for link in here_links %}
+          <li><a href="{{ link.url }}">{{ link.label }}</a></li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  {% endblock %}
+
+  {% block heading %}
+    <h2 class="character-setup-page__panel-title">{{ heading }}</h2>
+  {% endblock %}
+
+  {% block gm %}
+    {% embed '@dungeoncrawler_content/editor-gm-agent.html.twig' with {
+      surface: 'definition-editor',
+      eyebrow: 'Primary item authoring interface'|t,
+      intro: 'Describe what this storyline item should be, ask what is missing, or request a change. Clear requests are validated and applied; previews or unresolved choices remain proposal-only.'|t,
+      placeholder: 'Describe the item, ask what is missing, or request a change.'|t,
+      prompts: [
+        { label: 'What is missing'|t, text: 'Review this storyline item and tell me what is missing, invalid, or still needed to link it to the storyline.'|t },
+        { label: 'Explain the fields'|t, text: 'Describe the item schema fields, which are required, and how placement in the storyline works.'|t },
+        { label: 'Find duplicates'|t, text: 'Check the item family for definitions that describe the same thing under different IDs.'|t }
+      ],
+      dry_run: false,
+      composer_form: false,
+      plan_title: 'Proposed item update'|t,
+      plan_actions: { preview: 'gm-preview-definition', apply: 'gm-apply-definition', discard: 'gm-discard-definition' },
+    } only %}
+      {% block extra %}
+        <details class="editor-gm-agent__generate" data-definition-editor-generation>
+          <summary class="btn btn-secondary btn-sm">{{ 'Generate from a prompt'|t }}</summary>
+          <div class="editor-gm-agent__generate-fields">
+            <label>{{ 'Family'|t }}
+              <select data-definition-editor-generation-family>
+                <option value="item">{{ 'Item'|t }}</option>
+              </select>
+            </label>
+            <label class="editor-gm-agent__generate-wide">{{ 'Prompt'|t }}
+              <textarea data-definition-editor-generation-prompt rows="3" maxlength="2000" placeholder="{{ 'A smooth river stone, a weathered rope, or a brass lantern'|t }}"></textarea>
+            </label>
+            <label data-definition-editor-generation-level-field>{{ 'Level'|t }}
+              <input type="number" data-definition-editor-generation-level min="-1" max="30" step="1" value="1">
+            </label>
+            <label data-definition-editor-generation-rarity-field>{{ 'Rarity'|t }}
+              <select data-definition-editor-generation-rarity>
+                <option value="common">{{ 'Common'|t }}</option>
+                <option value="uncommon">{{ 'Uncommon'|t }}</option>
+                <option value="rare">{{ 'Rare'|t }}</option>
+                <option value="unique">{{ 'Unique'|t }}</option>
+                <option value="epic">{{ 'Epic'|t }}</option>
+                <option value="legendary">{{ 'Legendary'|t }}</option>
+              </select>
+            </label>
+            <label data-definition-editor-generation-role-field>{{ 'Role / Category / Type'|t }}
+              <input type="text" data-definition-editor-generation-role maxlength="100" placeholder="{{ 'quest item, tool, component'|t }}">
+            </label>
+            <label data-definition-editor-generation-attitude-field>{{ 'Attitude'|t }}
+              <select data-definition-editor-generation-attitude>
+                <option value="">{{ 'Default'|t }}</option>
+                <option value="hostile">{{ 'Hostile'|t }}</option>
+                <option value="unfriendly">{{ 'Unfriendly'|t }}</option>
+                <option value="indifferent">{{ 'Indifferent'|t }}</option>
+                <option value="friendly">{{ 'Friendly'|t }}</option>
+                <option value="helpful">{{ 'Helpful'|t }}</option>
+              </select>
+            </label>
+            <label>{{ 'Seed (optional)'|t }}
+              <input type="number" data-definition-editor-generation-seed min="0" max="2147483647" step="1">
+            </label>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" data-definition-editor-action="generate-definition">{{ 'Generate item'|t }}</button>
+          <p class="editor-gm-agent__generate-unavailable" data-definition-editor-generation-unavailable hidden>{{ 'Generation is unavailable right now.'|t }}</p>
+        </details>
+      {% endblock %}
+    {% endembed %}
+  {% endblock %}
+
+  {% block editor %}
+    <div class="definition-editor definition-editor__content">{{ content_marker|raw }}</div>
+  {% endblock %}
+{% endembed %}

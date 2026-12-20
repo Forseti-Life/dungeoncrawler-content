@@ -72,7 +72,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $storyline_item_surface = $this->isStorylineItemEditorSurface($family);
     $schema = $this->definitions->schemaForFamily($family);
     $destination = $this->destinationUrl();
-    $storyline_context = $this->storylineItemContextFromQuery($family);
+    $storyline_context = self::storylineItemContextFromQuery($family);
 
     if (!$form_state->has('payload')) {
       $form_state->set('family', $family);
@@ -89,7 +89,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $form_state->set('expected_version', $definition_id === NULL ? NULL : $this->definitions->currentVersion($family, $definition_id));
       $form_state->set('stored_findings', $definition_id === NULL ? [] : $this->definitions->validateDefinition($family, $payload));
     }
-    $payload = $this->applyStorylineItemContextToPayload($form_state->get('payload'), $storyline_context);
+    $payload = self::applyStorylineItemContextToPayload($form_state->get('payload'), $storyline_context);
     $form_state->set('payload', $payload);
     $stored_findings = $form_state->get('stored_findings');
     $affected = $definition_id === NULL ? [] : $this->definitions->publishedRoomsReferencing($family, $definition_id);
@@ -108,6 +108,12 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $label = $definition_id === NULL
       ? (string) $this->t('New @family', ['@family' => $family])
       : (string) (($payload['name'] ?? $payload['display_name'] ?? $payload['label'] ?? '') ?: $definition_id);
+    if ($storyline_item_surface) {
+      $form['#storyline_item_payload'] = $payload;
+      $form['#storyline_item_label'] = $definition_id === NULL ? (string) $this->t('New item') : $label;
+      $form['#storyline_item_version'] = $current_version;
+      $form['#storyline_item_affected'] = $affected;
+    }
     if (!$storyline_item_surface) {
       $page = DefinitionEditorPage::wrap(
         $this->definitions,
@@ -249,18 +255,16 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $storyline_name = trim((string) ($storyline_context['storyline_title'] ?? $storyline_context['storyline_id'] ?? ''));
       $storyline_description = trim((string) ($storyline_context['storyline_description'] ?? ''));
       $reference_location = trim((string) ($storyline_context['storyline_location_h3'] ?? $storyline_context['location_h3'] ?? ''));
-      $checks = $this->storylineItemContextChecks($payload, $storyline_context);
-      $pass_checks = count(array_filter($checks, static fn(array $check): bool => strtoupper((string) ($check['status'] ?? '')) === 'PASS'));
-      $warning_findings = count(array_filter($stored_findings, static fn(array $f): bool => (string) ($f['code'] ?? '') === 'additional_property'));
-      $error_findings = count($stored_findings) - $warning_findings;
-      $check_errors = count($checks) - $pass_checks;
-      $error_count = max(0, $error_findings + $check_errors);
-      $warning_count = max(0, $warning_findings);
-      $total_checks = count($checks) + count($stored_findings);
-      $passed_total = $pass_checks;
-      $percent_complete = $total_checks > 0 ? (int) round(($passed_total / $total_checks) * 100) : 100;
-      $pass_fail = ($error_count === 0 && $warning_count === 0) ? 'PASS' : 'FAIL';
-      $status_label = $pass_fail === 'PASS' ? 'Success' : ($error_count > 0 ? 'Error' : 'Warning');
+      $status = self::storylineContextStatus($payload, $stored_findings, $storyline_context);
+      $form['#storyline_item_status'] = $status;
+      $checks = $status['checks'];
+      $passed_total = $status['passed_total'];
+      $total_checks = $status['total_checks'];
+      $percent_complete = $status['percent_complete'];
+      $error_count = $status['error_count'];
+      $warning_count = $status['warning_count'];
+      $pass_fail = $status['pass_fail'];
+      $status_label = $status['status_label'];
       $check_markup = '';
       foreach ($checks as $check) {
         $check_markup .= '<li><strong>'
@@ -429,12 +433,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
           ],
         ],
       ];
-      if ($storyline_item_surface && $storyline_context !== []) {
-        $form['storyline_image'] = $image_section;
-      }
-      else {
-        $form['primary']['object_image'] = $image_section;
-      }
+      $form['primary']['object_image'] = $image_section;
     }
 
     $form['actions'] = [
@@ -479,7 +478,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       return;
     }
     $schema = $this->definitions->schemaForFamily($form_state->get('family'));
-    $payload = $this->mapper->extract($schema, $form_state->getValue('definition'));
+    $payload = $this->mapper->extract($schema, $this->definitionInputForExtraction($form_state));
     $payload = $this->mapper->mutate($schema, is_array($payload) ? $payload : [], $button['op'], $button['pointer']);
     $form_state->set('payload', $payload);
     // Drop the raw input so re-indexed rows render from the payload rather
@@ -490,13 +489,58 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $form_state->setRebuild();
   }
 
+  /**
+   * Maps an element name into the collapsed optional_metadata container.
+   */
+  private function storylineItemElementName(array $form, string $name, string $pointer): string {
+    $segments = array_values(array_filter(explode('/', $pointer), static fn(string $segment): bool => $segment !== ''));
+    $first = $segments[0] ?? '';
+    if ($first === '' || $first === 'optional_metadata') {
+      return $name;
+    }
+    $nested = $form['definition']['optional_metadata'] ?? NULL;
+    if (!is_array($nested) || !array_key_exists($first, $nested)) {
+      return $name;
+    }
+    $needle = 'definition][' . $first;
+    if ($name !== $needle && !str_starts_with($name, $needle . ']')) {
+      return $name;
+    }
+    return 'definition][optional_metadata][' . substr($name, strlen('definition]['));
+  }
+
+  /**
+   * Returns submitted definition values in the schema's top-level shape.
+   *
+   * Storyline item surfaces visually collapse non-required fields under an
+   * optional_metadata container, so unwrap that container before extraction.
+   */
+  private function definitionInputForExtraction(FormStateInterface $form_state): mixed {
+    $input = $form_state->getValue('definition');
+    if (($form_state->get('family') ?? '') !== 'item' || !$this->isStorylineItemEditorSurface('item') || !is_array($input)) {
+      return $input;
+    }
+    $nested = $input['optional_metadata'] ?? NULL;
+    if (!is_array($nested)) {
+      return $input;
+    }
+    unset($input['optional_metadata']);
+    foreach ($nested as $key => $value) {
+      if (!is_string($key) || $key === '' || $key[0] === '#' || array_key_exists($key, $input)) {
+        continue;
+      }
+      $input[$key] = $value;
+    }
+    return $input;
+  }
+
   public function validateForm(array &$form, FormStateInterface $form_state): void {
     if (($form_state->getTriggeringElement()['#name'] ?? '') !== 'dc_def_save') {
       return;
     }
     $family = $form_state->get('family');
     $schema = $this->definitions->schemaForFamily($family);
-    $payload = $this->mapper->extract($schema, $form_state->getValue('definition'));
+    $payload = $this->mapper->extract($schema, $this->definitionInputForExtraction($form_state));
     $payload = is_array($payload) ? $payload : [];
     $payload = $this->restoreLockedStorylineItemMetadata(
       $payload,
@@ -519,6 +563,9 @@ final class SchemaDrivenDefinitionForm extends FormBase {
 
     foreach ($this->definitions->validateDefinition($family, $payload) as $finding) {
       $name = $this->mapper->elementName($finding['pointer']) ?? 'definition';
+      if ($family === 'item' && $this->isStorylineItemEditorSurface('item')) {
+        $name = $this->storylineItemElementName($form, $name, (string) $finding['pointer']);
+      }
       $form_state->setErrorByName($name, $this->t('@pointer: @message', ['@pointer' => $finding['pointer'], '@message' => $finding['message']]));
     }
 
@@ -529,7 +576,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     if ($definition_id === NULL && $payload_id !== '' && $this->definitions->currentVersion($family, $payload_id) !== NULL) {
       $form_state->setErrorByName($this->mapper->elementName('/' . $id_property) ?? 'definition', $this->t('definition_exists: a @family with id @id already exists.', ['@family' => $family, '@id' => $payload_id]));
     }
-    $storyline_context = $this->storylineItemContextFromQuery($family);
+    $storyline_context = self::storylineItemContextFromQuery($family);
     if ($family === 'item' && (trim((string) ($payload['storyline_id'] ?? '')) !== '' || $storyline_context !== [])) {
       $has_placement_source = trim((string) ($payload['storyline_location_h3'] ?? '')) !== ''
         || trim((string) ($payload['inventory_actor_id'] ?? '')) !== ''
@@ -610,7 +657,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
    * Read an internal destination query parameter, if present and safe.
    */
   private function destinationUrl(): ?Url {
-    $query = $this->requestQuery();
+    $query = self::requestQuery();
     $destination = $query === NULL ? '' : trim((string) $query->get('destination', ''));
     if ($destination === '' || !str_starts_with($destination, '/') || str_starts_with($destination, '//')) {
       return NULL;
@@ -627,7 +674,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
    * Build a schema-validated payload from prefilling query parameters.
    */
   private function createPrefillPayload(string $family, array $schema): array {
-    $query = $this->requestQuery();
+    $query = self::requestQuery();
     if ($query === NULL) {
       return [];
     }
@@ -684,7 +731,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     return $payload;
   }
 
-  private function requestQuery(): ?\Symfony\Component\HttpFoundation\InputBag {
+  private static function requestQuery(): ?\Symfony\Component\HttpFoundation\InputBag {
     if (!\Drupal::hasContainer()) {
       return NULL;
     }
@@ -697,11 +744,11 @@ final class SchemaDrivenDefinitionForm extends FormBase {
    *
    * @return array<string, string>
    */
-  private function storylineItemContextFromQuery(string $family): array {
+  public static function storylineItemContextFromQuery(string $family): array {
     if ($family !== 'item') {
       return [];
     }
-    $query = $this->requestQuery();
+    $query = self::requestQuery();
     if ($query === NULL) {
       return [];
     }
@@ -737,7 +784,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
   /**
    * Applies storyline query context to item payload defaults.
    */
-  private function applyStorylineItemContextToPayload(mixed $payload, array $context): array {
+  public static function applyStorylineItemContextToPayload(mixed $payload, array $context): array {
     $resolved = is_array($payload) ? $payload : [];
     if ($context === []) {
       return $resolved;
@@ -759,11 +806,57 @@ final class SchemaDrivenDefinitionForm extends FormBase {
   }
 
   /**
+   * Summarizes storyline item checks and stored schema findings for status UI.
+   *
+   * @return array{checks: array<int, array{label: string, status: string, detail: string}>, pass_checks: int, warning_findings: int, error_findings: int, error_count: int, warning_count: int, total_checks: int, passed_total: int, percent_complete: int, pass_fail: string, status_label: string, needed: string[]}
+   */
+  public static function storylineContextStatus(array $payload, array $stored_findings, array $context): array {
+    $checks = self::storylineItemContextChecks($payload, $context);
+    $pass_checks = count(array_filter($checks, static fn(array $check): bool => strtoupper((string) ($check['status'] ?? '')) === 'PASS'));
+    $warning_findings = array_values(array_filter($stored_findings, static fn(array $f): bool => (string) ($f['code'] ?? '') === 'additional_property'));
+    $error_findings = array_values(array_filter($stored_findings, static fn(array $f): bool => (string) ($f['code'] ?? '') !== 'additional_property'));
+    $check_errors = count($checks) - $pass_checks;
+    $error_count = max(0, count($error_findings) + $check_errors);
+    $warning_count = max(0, count($warning_findings));
+    $total_checks = count($checks) + count($stored_findings);
+    $passed_total = $pass_checks;
+    $percent_complete = $total_checks > 0 ? (int) round(($passed_total / $total_checks) * 100) : 100;
+    $pass_fail = ($error_count === 0 && $warning_count === 0) ? 'PASS' : 'FAIL';
+    $status_label = $pass_fail === 'PASS' ? 'Success' : ($error_count > 0 ? 'Error' : 'Warning');
+    $needed = [];
+    foreach ($checks as $check) {
+      if (strtoupper((string) ($check['status'] ?? '')) !== 'PASS') {
+        $needed[] = (string) $check['label'] . ': ' . (string) $check['detail'];
+      }
+    }
+    foreach ($error_findings as $finding) {
+      $needed[] = (string) ($finding['message'] ?? 'Schema error');
+    }
+    foreach ($warning_findings as $finding) {
+      $needed[] = 'Warning: ' . (string) ($finding['message'] ?? 'Schema warning');
+    }
+    return [
+      'checks' => $checks,
+      'pass_checks' => $pass_checks,
+      'warning_findings' => count($warning_findings),
+      'error_findings' => count($error_findings),
+      'error_count' => $error_count,
+      'warning_count' => $warning_count,
+      'total_checks' => $total_checks,
+      'passed_total' => $passed_total,
+      'percent_complete' => $percent_complete,
+      'pass_fail' => $pass_fail,
+      'status_label' => $status_label,
+      'needed' => $needed,
+    ];
+  }
+
+  /**
    * Validation checks shown on storyline-scoped item edit sessions.
    *
    * @return array<int, array{label: string, status: string, detail: string}>
    */
-  private function storylineItemContextChecks(array $payload, array $context): array {
+  public static function storylineItemContextChecks(array $payload, array $context): array {
     $checks = [];
     $name = trim((string) ($payload['name'] ?? ''));
     $description = trim((string) ($payload['description'] ?? ''));
@@ -899,7 +992,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
    * Hide auto-managed metadata fields on storyline item editor surface.
    */
   private function lockStorylineItemMetadataFields(array &$definition): void {
-    foreach ([
+    $locked = [
       'schema_version',
       'content_id',
       'storyline_id',
@@ -907,9 +1000,17 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       'created_at',
       'updated_at',
       'room_id',
-    ] as $key) {
+    ];
+    foreach ($locked as $key) {
       if (isset($definition[$key]) && is_array($definition[$key])) {
         $definition[$key]['#access'] = FALSE;
+      }
+    }
+    if (isset($definition['optional_metadata']) && is_array($definition['optional_metadata'])) {
+      foreach ($locked as $key) {
+        if (isset($definition['optional_metadata'][$key]) && is_array($definition['optional_metadata'][$key])) {
+          $definition['optional_metadata'][$key]['#access'] = FALSE;
+        }
       }
     }
   }
@@ -930,8 +1031,11 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       'updated_at',
       'room_id',
     ] as $key) {
-      if (array_key_exists($key, $original) && !array_key_exists($key, $payload)) {
+      if (array_key_exists($key, $original)) {
         $payload[$key] = $original[$key];
+      }
+      else {
+        unset($payload[$key]);
       }
     }
     return $payload;
