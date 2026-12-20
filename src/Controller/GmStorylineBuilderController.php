@@ -839,7 +839,9 @@ TWIG,
         '#type' => 'inline_template',
         '#context' => [
           'surface' => 'storyline-editor',
-          'thing' => $this->t('storyline item'),
+          // Standalone item editor does not run storyline-builder load-state JS.
+          // Keep the shared shell styling, but do not render the load spinner.
+          'thing' => '',
           'title' => $definition_id === '' ? $this->t('Storyline Item Create') : $this->t('Storyline Item Editor'),
           'intro' => $this->t('Edit this storyline-linked item in the same editor shell as Storyline Builder.'),
           'back_url' => $back_url,
