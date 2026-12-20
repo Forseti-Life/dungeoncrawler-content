@@ -339,6 +339,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $form['definition']['#attributes']['class'][] = 'dc-definition-form__section';
     if ($storyline_item_surface && $family === 'item') {
       $this->organizeStorylineItemDefinitionForm($form['definition']);
+      $this->lockStorylineItemMetadataFields($form['definition']);
     }
     if ($storyline_context !== []) {
       $this->collapseDetailsElements($form['definition']);
@@ -497,6 +498,11 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $schema = $this->definitions->schemaForFamily($family);
     $payload = $this->mapper->extract($schema, $form_state->getValue('definition'));
     $payload = is_array($payload) ? $payload : [];
+    $payload = $this->restoreLockedStorylineItemMetadata(
+      $payload,
+      (array) ($form_state->get('payload') ?? []),
+      (string) $family
+    );
     $definition_id = $form_state->get('definition_id');
     $id_property = $this->definitions->idProperty($family);
     if ($definition_id === NULL && trim((string) ($payload[$id_property] ?? '')) === '') {
@@ -887,6 +893,48 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         '#attributes' => ['class' => ['dc-item-optional-metadata']],
       ] + $field_nodes,
     ];
+  }
+
+  /**
+   * Hide auto-managed metadata fields on storyline item editor surface.
+   */
+  private function lockStorylineItemMetadataFields(array &$definition): void {
+    foreach ([
+      'schema_version',
+      'content_id',
+      'storyline_id',
+      'quest_association',
+      'created_at',
+      'updated_at',
+      'room_id',
+    ] as $key) {
+      if (isset($definition[$key]) && is_array($definition[$key])) {
+        $definition[$key]['#access'] = FALSE;
+      }
+    }
+  }
+
+  /**
+   * Preserve locked metadata fields that are hidden from storyline item editor.
+   */
+  private function restoreLockedStorylineItemMetadata(array $payload, array $original, string $family): array {
+    if (!$this->isStorylineItemEditorSurface($family) || $family !== 'item') {
+      return $payload;
+    }
+    foreach ([
+      'schema_version',
+      'content_id',
+      'storyline_id',
+      'quest_association',
+      'created_at',
+      'updated_at',
+      'room_id',
+    ] as $key) {
+      if (array_key_exists($key, $original) && !array_key_exists($key, $payload)) {
+        $payload[$key] = $original[$key];
+      }
+    }
+    return $payload;
   }
 
   /**
