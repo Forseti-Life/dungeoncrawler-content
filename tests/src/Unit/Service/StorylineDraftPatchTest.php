@@ -509,12 +509,13 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
     ]);
     $stage = array_column($state['stages'], NULL, 'stage')[7];
-    $this->assertSame(67, $stage['completion_percent']);
+    $this->assertSame(63, $stage['completion_percent']);
     $this->assertFalse($stage['complete']);
     $this->assertSame(2, $stage['complete_checks']);
-    $this->assertSame(3, $stage['total_checks']);
+    $this->assertSame(4, $stage['total_checks']);
     $this->assertSame(0, $stage['metrics']['canonical_items']);
     $this->assertSame(1, $stage['metrics']['pending_items']);
+    $this->assertSame('0/1', $stage['metrics']['items_validated']);
     $check = array_column($state['checklist'], NULL, 'id')['content_items_canonical'];
     $this->assertFalse($check['complete']);
     $this->assertSame('0/1', $check['detail']);
@@ -653,7 +654,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(4, $stages[5]['complete_checks']);
     $this->assertSame(4, $stages[5]['total_checks']);
     $this->assertSame(2, $stages[5]['metrics']['dungeons']);
-    $this->assertSame(67, $stages[7]['completion_percent']);
+    $this->assertSame(63, $stages[7]['completion_percent']);
     $this->assertFalse($stages[7]['complete']);
   }
 
@@ -680,11 +681,115 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $stage = array_column($state['stages'], NULL, 'stage')[7];
     $this->assertSame(100, $stage['completion_percent']);
     $this->assertTrue($stage['complete']);
-    $this->assertSame(3, $stage['complete_checks']);
+    $this->assertSame(4, $stage['complete_checks']);
+    $this->assertSame(4, $stage['total_checks']);
     $this->assertSame(1, $stage['metrics']['canonical_items']);
     $this->assertSame(0, $stage['metrics']['pending_items']);
+    $this->assertSame('1/1', $stage['metrics']['items_validated']);
     $this->assertTrue(array_column($state['checklist'], NULL, 'id')['content_items_canonical']['complete']);
     $this->assertNotContains('Every item is created canonically and attached', $state['missing_content']);
+  }
+
+  public function testCanonicalItemValidationFailureBlocksItemAndStageSevenCompletion(): void {
+    $flow = $this->taskObjectiveFlow();
+    $objects = $this->taskObjectiveObjects();
+    $objects['items']['generation_specs'][0]['quest_id'] = 'task-rock';
+    [$service] = $this->fixture(function (array $draft) use ($flow, $objects): array {
+      $draft['payload']['process_flow'] = $flow;
+      $draft['payload']['objects']['actors']['generation_specs'] = [];
+      $draft['payload']['objects']['actors']['relationships'] = [];
+      $draft['payload']['objects']['items'] = $objects['items'];
+      return $draft;
+    });
+    $definitions = $this->validatedItemDefinitions([
+      'item-rock' => [
+        'schema_version' => '1.0.0',
+        'item_id' => 'item-rock',
+        'name' => 'Rock',
+        'description' => 'A plain rock.',
+      ],
+    ]);
+    $property = new \ReflectionProperty(StorylineAuthoringDraftService::class, 'definitions');
+    $property->setAccessible(TRUE);
+    $property->setValue($service, $definitions);
+    $state = $service->summarizeDraftState($service->getDraft('draft-1'), [
+      'valid' => FALSE,
+      'profile' => 'editing',
+      'error_count' => 1,
+      'warning_count' => 0,
+      'pending_publication' => [],
+      'stages' => [],
+      'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
+    ]);
+    $hierarchy_item = $state['hierarchy']['items'][0];
+    $checks = array_column($hierarchy_item['validation_checks'], NULL, 'check_id');
+    $this->assertSame('item-rock', $hierarchy_item['item_id']);
+    $this->assertSame(80, $hierarchy_item['completion_percent']);
+    $this->assertFalse($hierarchy_item['valid']);
+    $this->assertSame('fail', $checks['validation:item:item-rock']['state']);
+    $this->assertTrue($checks['validation:item:item-rock']['blocks_publish']);
+    $this->assertSame('storyline_item_validation_invalid', $checks['validation:item:item-rock']['finding_code']);
+    $this->assertSame('draft_operation', $checks['validation:item:item-rock']['route']);
+    $this->assertStringContainsString('Location (exactly one of three): None set', $checks['validation:item:item-rock']['detail']);
+    $findings = array_values(array_filter(
+      $state['hierarchy']['findings'],
+      static fn(array $finding): bool => $finding['code'] === 'storyline_item_validation_invalid',
+    ));
+    $this->assertCount(1, $findings);
+    $this->assertSame('item-rock', $findings[0]['entity_id']);
+    $this->assertFalse($state['hierarchy']['valid']);
+    $this->assertSame(80, $state['hierarchy']['group_completion_percent']['items']);
+    $stage = array_column($state['stages'], NULL, 'stage')[7];
+    $this->assertSame(4, $stage['total_checks']);
+    $this->assertFalse($stage['complete']);
+    $this->assertLessThan(100, $stage['completion_percent']);
+    $this->assertSame('0/1', $stage['metrics']['items_validated']);
+    $this->assertLessThan(100, $state['completion_percent']);
+  }
+
+  public function testCanonicalItemValidationPassesWithPlacement(): void {
+    [$service] = $this->fixture();
+    $objects = $this->taskObjectiveObjects();
+    $objects['items']['generation_specs'][0]['quest_id'] = 'task-rock';
+    $definitions = $this->validatedItemDefinitions([
+      'item-rock' => [
+        'schema_version' => '1.0.0',
+        'item_id' => 'item-rock',
+        'name' => 'Rock',
+        'description' => 'A plain rock.',
+        'storyline_id' => 'original-story',
+        'storyline_location_h3' => '8928308280fffff',
+      ],
+    ]);
+    $hierarchy = $this->taskObjectiveHierarchy($service, $definitions, $this->taskObjectiveFlow(), $objects);
+    $item = $hierarchy['items'][0];
+    $checks = array_column($item['validation_checks'], NULL, 'check_id');
+    $this->assertSame(100, $item['completion_percent']);
+    $this->assertTrue($item['valid']);
+    $this->assertSame('pass', $checks['validation:item:item-rock']['state']);
+    $this->assertSame('pass', $checks['flow:item:item-rock']['state']);
+    $this->assertSame('5/5', $checks['validation:item:item-rock']['evidence']['checks_passed'] . '/' . $checks['validation:item:item-rock']['evidence']['total_checks']);
+    $this->assertSame([], $hierarchy['findings']);
+  }
+
+  public function testCanonicalItemValidationQuarantineBlocksItem(): void {
+    [$service] = $this->fixture();
+    $objects = $this->taskObjectiveObjects();
+    $definitions = $this->validatedItemDefinitions([], [], TRUE);
+    $hierarchy = $this->taskObjectiveHierarchy($service, $definitions, $this->taskObjectiveFlow(), $objects);
+    $item = $hierarchy['items'][0];
+    $checks = array_column($item['validation_checks'], NULL, 'check_id');
+    $this->assertSame(0, $item['completion_percent']);
+    $this->assertFalse($item['valid']);
+    $this->assertSame('fail', $checks['validation:item:item-rock']['state']);
+    $this->assertTrue($checks['validation:item:item-rock']['blocks_publish']);
+    $this->assertSame('storyline_item_validation_invalid', $checks['validation:item:item-rock']['finding_code']);
+    $findings = array_values(array_filter(
+      $hierarchy['findings'],
+      static fn(array $finding): bool => $finding['code'] === 'storyline_item_validation_invalid',
+    ));
+    $this->assertCount(1, $findings);
+    $this->assertStringContainsString('quarantined', $findings[0]['message']);
   }
 
   public function testItemFlowResolvesRequiredProcessFlowItem(): void {
@@ -6875,6 +6980,18 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $definitions->method('isQuarantined')->willReturn(FALSE);
     $definitions->method('currentVersion')->willReturn($version);
     $definitions->method('definitionLifecycle')->willReturn($lifecycle);
+    return $definitions;
+  }
+
+  private function validatedItemDefinitions(array $item_payloads, array $stored_findings = [], bool $quarantined = FALSE): CanonicalDefinitionService {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isQuarantined')->willReturn($quarantined);
+    $definitions->method('currentVersion')->willReturn('1.0.0');
+    $definitions->method('definitionLifecycle')->willReturn(['status' => 'active']);
+    $definitions->method('definitionPayload')->willReturnCallback(
+      static fn(string $family, string $id): ?array => $item_payloads[$id] ?? NULL,
+    );
+    $definitions->method('validateDefinition')->willReturn($stored_findings);
     return $definitions;
   }
 

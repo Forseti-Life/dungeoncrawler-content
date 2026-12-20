@@ -15,6 +15,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\State\StateInterface;
 use Drupal\dungeoncrawler_content\Exception\StorylineDraftValidationException;
 use Drupal\dungeoncrawler_content\Exception\StorylineQuestModelMigrationException;
+use Drupal\dungeoncrawler_content\Form\SchemaDrivenDefinitionForm;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 
 /**
@@ -70,6 +71,7 @@ class StorylineAuthoringDraftService {
     'actor_placement_missing' => 'draft_operation',
     'actor_placement_unknown' => 'draft_operation',
     'storyline_item_flow_invalid' => 'draft_operation',
+    'storyline_item_validation_invalid' => 'draft_operation',
     'storyline_actor_flow_invalid' => 'draft_operation',
     'storyline_actor_role_unset' => 'draft_operation',
     'storyline_institution_flow_invalid' => 'draft_operation',
@@ -3279,6 +3281,167 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Non-blocking item validation check when canonical validation is unavailable.
+   *
+   * @return array{check: array<string, mixed>, percent: int|null, detail: string}
+   */
+  private function unavailableItemValidationCheck(string $item_id, string $reason): array {
+    $detail = $reason === 'pending_publication'
+      ? sprintf('Item "%s" is unpublished; canonical item validation is not evaluated yet.', $item_id)
+      : sprintf('Item "%s" is draft-local; canonical item validation is unavailable.', $item_id);
+    $check = EditorDraftStatusProjection::check(
+      'validation:item:' . $item_id,
+      'validation',
+      'Item validation checks',
+      'warn',
+      [
+        'object_type' => 'item',
+        'object_id' => $item_id,
+        'detail' => $detail,
+        'counts_toward_completion' => FALSE,
+        'source' => 'item_validation',
+        'evidence' => [
+          'canonical_source' => 'draft_local',
+          'family' => 'item',
+          'definition_id' => $item_id,
+          'reason' => $reason,
+        ],
+        'resolution' => 'automated',
+      ],
+    );
+    return ['check' => $check, 'percent' => NULL, 'detail' => $detail];
+  }
+
+  /**
+   * Evaluates canonical item validation checks in storyline context.
+   *
+   * @return array{check: array<string, mixed>, percent: int|null, detail: string}
+   */
+  private function itemValidationCheck(string $item_id, array $payload, string $quest_id): array {
+    if ($this->definitions === NULL) {
+      return $this->unavailableItemValidationCheck($item_id, 'definitions_unavailable');
+    }
+    try {
+      if ($this->definitions->isQuarantined('item', $item_id)) {
+        $detail = sprintf('Item "%s" is quarantined in the canonical item library.', $item_id);
+        $check = EditorDraftStatusProjection::check(
+          'validation:item:' . $item_id,
+          'validation',
+          'Item validation checks',
+          'fail',
+          [
+            'object_type' => 'item',
+            'object_id' => $item_id,
+            'detail' => $detail,
+            'blocks_publish' => TRUE,
+            'finding_code' => 'storyline_item_validation_invalid',
+            'route' => 'draft_operation',
+            'resolution' => 'creative',
+            'source' => 'item_validation',
+            'evidence' => [
+              'canonical_source' => 'library_backed',
+              'family' => 'item',
+              'definition_id' => $item_id,
+              'reason' => 'quarantined',
+              'percent_complete' => 0,
+            ],
+          ],
+        );
+        return ['check' => $check, 'percent' => 0, 'detail' => $detail];
+      }
+      $version = trim((string) $this->definitions->currentVersion('item', $item_id));
+      if ($version === '') {
+        return $this->unavailableItemValidationCheck($item_id, 'definition_missing');
+      }
+      $item_payload = $this->definitions->definitionPayload('item', $item_id);
+      if (!is_array($item_payload)
+        || $item_payload === []
+        || trim((string) ($item_payload['item_id'] ?? '')) !== $item_id) {
+        return $this->unavailableItemValidationCheck($item_id, 'definition_payload_unavailable');
+      }
+      $stored_findings = $this->definitions->validateDefinition('item', $item_payload);
+      $context = [
+        'storyline_id' => trim((string) ($payload['storyline_id'] ?? '')),
+        'quest_association' => $quest_id,
+      ];
+      $overlay = SchemaDrivenDefinitionForm::applyStorylineItemContextToPayload($item_payload, $context);
+      $status = SchemaDrivenDefinitionForm::storylineContextStatus(
+        $overlay,
+        is_array($stored_findings) ? $stored_findings : [],
+        $context,
+      );
+    }
+    catch (\Throwable $exception) {
+      return $this->unavailableItemValidationCheck($item_id, 'validation_unavailable');
+    }
+    $checks = array_values(array_filter((array) ($status['checks'] ?? []), 'is_array'));
+    $failing_labels = [];
+    foreach ($checks as $row) {
+      if (strtoupper((string) ($row['status'] ?? '')) !== 'PASS') {
+        $failing_labels[] = trim((string) ($row['label'] ?? 'Check'));
+      }
+    }
+    $needed = array_values(array_map('strval', (array) ($status['needed'] ?? [])));
+    $passed = (int) ($status['pass_checks'] ?? 0);
+    $total = (int) ($status['total_checks'] ?? 0);
+    $percent = max(0, min(100, (int) ($status['percent_complete'] ?? 0)));
+    $evidence = [
+      'canonical_source' => 'library_backed',
+      'family' => 'item',
+      'definition_id' => $item_id,
+      'definition_version' => $version,
+      'checks_passed' => $passed,
+      'total_checks' => $total,
+      'percent_complete' => $percent,
+      'failing_checks' => $failing_labels,
+      'needed' => $needed,
+    ];
+    if ((string) ($status['pass_fail'] ?? '') === 'PASS' && $needed === [] && $failing_labels === []) {
+      $detail = sprintf('Item validation checks pass (%d/%d).', $passed, $total);
+      $check = EditorDraftStatusProjection::check(
+        'validation:item:' . $item_id,
+        'validation',
+        'Item validation checks',
+        'pass',
+        [
+          'object_type' => 'item',
+          'object_id' => $item_id,
+          'detail' => $detail,
+          'source' => 'item_validation',
+          'evidence' => $evidence,
+          'resolution' => NULL,
+        ],
+      );
+      return ['check' => $check, 'percent' => $percent, 'detail' => $detail];
+    }
+    $detail = sprintf(
+      'Item "%s" failed validation (%d/%d checks passing).%s',
+      $item_id,
+      $passed,
+      $total,
+      $needed === [] ? '' : ' ' . implode(' ', $needed),
+    );
+    $check = EditorDraftStatusProjection::check(
+      'validation:item:' . $item_id,
+      'validation',
+      'Item validation checks',
+      'fail',
+      [
+        'object_type' => 'item',
+        'object_id' => $item_id,
+        'detail' => $detail,
+        'blocks_publish' => TRUE,
+        'finding_code' => 'storyline_item_validation_invalid',
+        'route' => 'draft_operation',
+        'resolution' => 'creative',
+        'source' => 'item_validation',
+        'evidence' => $evidence,
+      ],
+    );
+    return ['check' => $check, 'percent' => $percent, 'detail' => $detail];
+  }
+
+  /**
    * Flow facts for a cast member: every flow reference resolves and the actor
    * occurs somewhere in the authored flow.
    */
@@ -6424,6 +6587,7 @@ class StorylineAuthoringDraftService {
       $placement_by_item[(string) ($placement_finding['item_id'] ?? '')][] = $placement_finding;
     }
     $seen_item_flow_findings = [];
+    $seen_item_validation_findings = [];
     $seen_item_publication_findings = [];
     $seen_institution_dependency_findings = [];
     $seen_institution_publication_findings = [];
@@ -6531,6 +6695,8 @@ class StorylineAuthoringDraftService {
         $item_validation = [];
         $flow_facts = [];
         $flow_failed = FALSE;
+        $validation_failed = FALSE;
+        $validation_result = NULL;
         $institution_flow_failed = FALSE;
         $publication_result = NULL;
         if ($type === 'items') {
@@ -6570,6 +6736,20 @@ class StorylineAuthoringDraftService {
             $complete = FALSE;
           }
           if ($item_id !== '') {
+            $validation_result = $pending
+              ? $this->unavailableItemValidationCheck($item_id, 'pending_publication')
+              : $this->itemValidationCheck($item_id, $payload, $quest_id);
+            $validation_check = $validation_result['check'];
+            $item_validation[] = $validation_check;
+            $validation_failed = ($validation_check['state'] ?? '') === 'fail';
+            if ($validation_result['percent'] !== NULL) {
+              $percent = (int) round($percent * max(0, min(100, (int) $validation_result['percent'])) / 100);
+            }
+            if ($validation_failed) {
+              $complete = FALSE;
+            }
+          }
+          if ($item_id !== '') {
             $publication_result = StorylinePublicationCheckProjection::item($publication, $item_id, $publication_context);
             $item_validation[] = $publication_result['check'];
             if (($publication_result['state'] ?? '') === 'fail') {
@@ -6602,7 +6782,7 @@ class StorylineAuthoringDraftService {
             'completion_percent' => $percent,
             'valid' => $complete,
             'pending_publication' => $pending,
-            'canonical_source' => NULL,
+            'canonical_source' => $this->canonicalSourceForChecks($item_validation, 'storyline_derived'),
             'validation_checks' => $item_validation,
             'item_flow' => $flow_facts,
           ];
@@ -6619,6 +6799,20 @@ class StorylineAuthoringDraftService {
               'message' => is_array($placement_finding)
                 ? (string) $placement_finding['message']
                 : (string) ($item_validation[0]['detail'] ?? 'Item flow does not resolve.'),
+            ];
+          }
+          if ($validation_failed
+            && $validation_result !== NULL
+            && !isset($seen_item_validation_findings[$item_id])) {
+            $seen_item_validation_findings[$item_id] = TRUE;
+            $findings[] = [
+              'severity' => 'error',
+              'code' => 'storyline_item_validation_invalid',
+              'entity_type' => 'item',
+              'entity_id' => $item_id,
+              'completion_percent' => $percent,
+              'resolution' => 'creative',
+              'message' => (string) ($validation_result['detail'] ?? 'Item validation checks failed.'),
             ];
           }
           if ($publication_result !== NULL
@@ -8104,6 +8298,12 @@ class StorylineAuthoringDraftService {
       foreach ($narrative['requirement_checks'] as $key => $complete) {
         $progression_checks["adventure_requirement_{$key}"] = $complete;
       }
+      $hierarchy_items = is_array($hierarchy['items'] ?? NULL) ? $hierarchy['items'] : [];
+      $items_validated = count(array_filter(
+        $hierarchy_items,
+        static fn(mixed $row): bool => is_array($row) && ($row['valid'] ?? FALSE) === TRUE,
+      ));
+      $items_completion_fraction = ((int) ($hierarchy['group_completion_percent']['items'] ?? 0)) / 100;
       $stage_rows = [
         1 => [
           trim((string) ($payload['storyline_id'] ?? '')) !== '',
@@ -8143,6 +8343,7 @@ class StorylineAuthoringDraftService {
           $counts['items'] > 0,
           $all_have($rows($objects['items']['generation_specs'] ?? []), ['item_id', 'purpose']),
           $counts['items'] > 0 && $pending_items_count === 0,
+          $items_completion_fraction,
         ],
         8 => EditorDraftStatusProjection::validationChecks(
           ($validation['valid'] ?? FALSE) === TRUE,
@@ -8194,6 +8395,7 @@ class StorylineAuthoringDraftService {
           'items' => $counts['items'],
           'canonical_items' => max(0, $counts['items'] - $pending_items_count),
           'pending_items' => $pending_items_count,
+          'items_validated' => sprintf('%d/%d', $items_validated, $counts['items']),
         ],
         8 => ['errors' => (int) ($validation['error_count'] ?? 0), 'warnings' => (int) ($validation['warning_count'] ?? 0)],
         9 => ['canonical_valid' => ($validation['valid'] ?? FALSE) === TRUE],
