@@ -85,7 +85,7 @@ character-creation-style:
     - dungeoncrawler_content/character-step-base
 
 character-creation-gm-chat:
-  version: 20261204-runtime-progress-gm-1
+  version: 20261221-chat-history-1
   css:
     theme:
       css/character-creation-gm-chat.css: {}
@@ -113,7 +113,7 @@ character-setup-tabs:
     - core/drupal.ajax
 
 editor-gm-chat-style:
-  version: 20261219-left-tab-finding-layout-2
+  version: 20261221-district-room-formatting-1
   css:
     theme:
       css/gm-storyline-builder.css: {}
@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261221-item-location-validation-1
+  version: 20261221-world-district-selector-1
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:
@@ -312,7 +312,7 @@ hexmap-v2:
     - core/once
 
 room-editor:
-  version: 20261217-status-scope-1
+  version: 20261221-actor-portrait-token-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/room-editor.js: { attributes: { type: module } }
@@ -341,7 +341,7 @@ editor-library:
     - core/once
 
 editor-suite:
-  version: 20261118-format-8
+  version: 20261221-chat-history-1
   js:
     js/editor-suite.js: { attributes: { type: module } }
   css:
@@ -385,7 +385,7 @@ module-explorer:
     - core/once
 
 dungeon-editor:
-  version: 20261219-room-alignment-1
+  version: 20261221-storyline-actor-independent-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/dungeon-editor.js: { attributes: { type: module } }
@@ -403,7 +403,7 @@ dungeon-editor:
     - core/once
 
 definition-editor:
-  version: 20261221-item-location-validation-1
+  version: 20261221-chat-history-1
   js:
     js/definition-editor.js: { attributes: { type: module } }
     js/storyline-item-placement.js: { attributes: { type: module } }

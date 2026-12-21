@@ -10,7 +10,24 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const statusCard = read('js/v2/editor/EditorDraftStatusCard.js');
 const dungeonShell = read('js/v2/editor/DungeonEditorShell.js');
 const roomShell = read('js/v2/editor/RoomEditorShell.js');
+const chatClient = read('js/v2/editor/EditorGmChatClient.js');
+const storylineBuilder = read('js/gm-storyline-builder.js');
+const characterChat = read('js/character-creation-gm-chat.js');
 const authorTools = read('templates/dungeon-editor-author-tools.html.twig');
+
+assert(
+  chatClient.includes('bindEditorGmComposer')
+    && chatClient.includes("event.key === 'ArrowUp'")
+    && chatClient.includes('rememberEditorGmMessage'),
+  'The shared GM composer remembers sent messages and restores the last one on ArrowUp.',
+);
+assert(
+  dungeonShell.includes('bindEditorGmComposer')
+    && roomShell.includes('bindEditorGmComposer')
+    && storylineBuilder.includes('bindEditorGmComposer')
+    && characterChat.includes('bindEditorGmComposer'),
+  'Editor, storyline, and character GM harness composers use shared Enter/ArrowUp behavior.',
+);
 
 assert(
   statusCard.includes('const assigned = Number(finding?.stage);'),
@@ -54,7 +71,8 @@ assert(
 [dungeonShell, roomShell].forEach((shell, index) => {
   const label = index === 0 ? 'DungeonEditorShell.js' : 'RoomEditorShell.js';
   assert(
-    shell.includes("import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261217-status-scope-1';"),
+    shell.includes("import { renderEditorDraftStatus, setInlineWarningAvailability }")
+      && shell.includes("from './EditorDraftStatusCard.js?v="),
     `${label} imports the stage-aware status card.`,
   );
   assert(

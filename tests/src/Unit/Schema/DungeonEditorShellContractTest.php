@@ -631,6 +631,8 @@ class DungeonEditorShellContractTest extends TestCase {
     $this->assertStringContainsString('storylineParents', $controller);
     $this->assertStringContainsString('storyline_draft_id', $controller);
     $this->assertStringContainsString("back_label = 'Back to Storyline Editor'", $controller);
+    $this->assertStringContainsString("get('return_to') === 'world'", $controller);
+    $this->assertStringContainsString('$selected_storyline_draft_id === \'\'', $controller);
     $this->assertStringContainsString('back_url: back_url', $template);
     $this->assertStringContainsString('dungeon_id=${encodeURIComponent(dungeonId)}', $shell);
     $this->assertStringContainsString('storyline_draft_id=${encodeURIComponent(draftId)}', $storyline_links);
@@ -640,7 +642,7 @@ class DungeonEditorShellContractTest extends TestCase {
     $this->assertStringContainsString('data-{{ surface }}-load-state', $shell_template);
     $this->assertStringContainsString('aria-live="polite"', $shell_template);
     $this->assertStringContainsString('suggested_version', $shell);
-    $this->assertStringContainsString("dungeon_entries: { label: 'Dungeon', name: ['dungeon_id'] }", $storyline_links);
+    $this->assertStringContainsString("dungeon_entries: { label: 'District', name: ['dungeon_id'] }", $storyline_links);
     $this->assertStringContainsString("room_entries: { label: 'Room', name: ['room_id'] }", $storyline_links);
     $this->assertStringContainsString('Object.hasOwn(objectLabels[kind]', $storyline_links);
     $module = $this->source('dungeoncrawler_content.module');

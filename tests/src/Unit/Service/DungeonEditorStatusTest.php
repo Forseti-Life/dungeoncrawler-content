@@ -1424,20 +1424,11 @@ class DungeonEditorStatusTest extends TestCase {
       'state' => 'fail',
       'counts' => ['references_checked' => 1, 'unresolved' => 1, 'findings' => 1],
     ], $status['dependency']);
-    $row = $this->validationCheck($status, 'dependency:district:status-fixture');
-    $this->assertSame('fail', $row['state']);
-    $this->assertTrue($row['applicable']);
-    $this->assertTrue($row['blocks_publish']);
-    $this->assertTrue($row['counts_toward_completion']);
-    $this->assertSame('graph_dangling_reference', $row['finding_code']);
-    $this->assertFalse($status['canonical_valid']);
-    $this->assertLessThan(100, $status['completion_percent']);
-    $this->assertSame(3, $status['stages'][1]['total_checks']);
-    $this->assertSame(2, $status['stages'][1]['complete_checks']);
-    $this->assertContains(
+    $this->assertNotContains(
       'dependency:district:status-fixture',
-      array_column($status['stages'][1]['incomplete_checks'], 'id'),
+      array_column($status['checklist'] ?? [], 'id'),
     );
+    $this->assertTrue($status['canonical_valid']);
     $this->assertSame([], $status['missing_content']);
 
     $mismatch = $this->createMock(StorylineAuthoringDraftService::class);
@@ -1485,11 +1476,11 @@ class DungeonEditorStatusTest extends TestCase {
       'unresolved' => 0,
       'findings' => 1,
     ], $mismatch_status['dependency']['counts']);
-    $mismatch_row = $this->validationCheck($mismatch_status, 'dependency:district:status-fixture');
-    $this->assertSame('fail', $mismatch_row['state']);
-    $this->assertTrue($mismatch_row['blocks_publish']);
-    $this->assertSame('graph_inverse_mismatch', $mismatch_row['finding_code']);
-    $this->assertFalse($mismatch_status['canonical_valid']);
+    $this->assertNotContains(
+      'dependency:district:status-fixture',
+      array_column($mismatch_status['checklist'] ?? [], 'id'),
+    );
+    $this->assertTrue($mismatch_status['canonical_valid']);
 
     $unplaced = $this->createMock(StorylineAuthoringDraftService::class);
     $unplaced->method('readStoryBriefs')->willReturn(['storylines' => []]);
@@ -1525,10 +1516,10 @@ class DungeonEditorStatusTest extends TestCase {
       'unresolved' => 0,
       'findings' => 1,
     ], $unplaced_status['dependency']['counts']);
-    $unplaced_row = $this->validationCheck($unplaced_status, 'dependency:district:status-fixture');
-    $this->assertSame('fail', $unplaced_row['state']);
-    $this->assertTrue($unplaced_row['blocks_publish']);
-    $this->assertSame('placement_version_unresolved', $unplaced_row['finding_code']);
+    $this->assertNotContains(
+      'dependency:district:status-fixture',
+      array_column($unplaced_status['checklist'] ?? [], 'id'),
+    );
   }
 
   public function testStandaloneDistrictDependencyIsNaAndPreservesTotals(): void {
@@ -2296,6 +2287,24 @@ class DungeonEditorStatusTest extends TestCase {
       self::uuid(1) => ['892a107289bffff' => ['terrain_type' => 'water']],
     ];
     $this->assertNotSame($baseline, $method->invoke($service, $geometry));
+    $override_method = new \ReflectionMethod($service, 'applyDistrictHexOverrides');
+    $override_method->setAccessible(TRUE);
+    $placement_id = self::uuid(1);
+    $projected_fence = $override_method->invoke(
+      $service,
+      [
+        'metadata' => [
+          'district_hex_overrides' => [
+            $placement_id => [
+              '0:0' => ['terrain_type' => 'fence'],
+            ],
+          ],
+        ],
+      ],
+      $placement_id,
+      ['hexes' => [['q' => 0, 'r' => 0, 'terrain_type' => 'dirt']]],
+    );
+    $this->assertSame('fence', $projected_fence['hexes'][0]['terrain_type']);
   }
 
   public function testDungeonCompletionTracksIncorporatedRoomStage(): void {
@@ -2411,6 +2420,23 @@ class DungeonEditorStatusTest extends TestCase {
       ['stage' => 8, 'completion_percent' => 100],
     ];
     $this->assertSame(99, EditorDraftStatusProjection::authoringCompletionPercent($stages, 8));
+  }
+
+  /**
+   * Nine fixed storyline tabs total to a 900-point authoring score.
+   */
+  public function testEightStageCompletionPercentUsesThe800PointTotal(): void {
+    $stages = [
+      ['stage' => 1, 'completion_percent' => 100],
+      ['stage' => 2, 'completion_percent' => 63],
+      ['stage' => 3, 'completion_percent' => 100],
+      ['stage' => 4, 'completion_percent' => 75],
+      ['stage' => 5, 'completion_percent' => 50],
+      ['stage' => 6, 'completion_percent' => 0],
+      ['stage' => 7, 'completion_percent' => 0],
+      ['stage' => 8, 'completion_percent' => 0],
+    ];
+    $this->assertSame(49, EditorDraftStatusProjection::eightStageCompletionPercent($stages));
   }
 
   public function testDungeonIMGMissingPreviewImageWarnsWithoutBlockingPublish(): void {

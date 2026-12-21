@@ -33,7 +33,7 @@
 /* global PIXI */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261215-room-objects-map-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261221-actor-portrait-token-1';
 import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261215-room-objects-map-1';
@@ -50,13 +50,15 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261217-status-scope-1';
+  bindEditorGmComposer,
+  rememberEditorGmMessage,
+} from './EditorGmChatClient.js?v=20261221-chat-history-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261221-nine-stage-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
   formatTerrainLabel,
-} from './terrainTypes.js?v=20261215-hex-properties-1';
+} from './terrainTypes.js?v=20261221-fence-terrain-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -3892,12 +3894,7 @@ export class RoomEditorShell {
       event.preventDefault();
       this._submitGmMessage();
     });
-    this._dom.gmInput?.addEventListener('keydown', (event) => {
-      if (shouldSubmitEditorGmKey(event)) {
-        event.preventDefault();
-        this._submitGmMessage();
-      }
-    });
+    bindEditorGmComposer(this._dom.gmInput, () => this._submitGmMessage());
     this._dom.gmTools?.addEventListener('click', (event) => {
       selectEditorGmTool(event, this._dom.gmInput);
     });
@@ -4026,6 +4023,7 @@ export class RoomEditorShell {
 
   async _submitGmMessage() {
     const raw = this._dom.gmInput?.value || '';
+    rememberEditorGmMessage(this._dom.gmInput);
     let parsed = null;
     try {
       parsed = this._parseGmMessage(raw);

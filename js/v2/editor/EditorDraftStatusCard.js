@@ -157,7 +157,7 @@ function stageRow(stage, current) {
   name.textContent = stage.label;
   const detail = document.createElement('span');
   detail.className = 'character-setup-page__tab-description';
-  detail.textContent = `${stage.complete_checks} of ${stage.total_checks} checks`;
+  detail.textContent = `${Number(stage.completion_percent || 0)}% · ${stage.complete_checks} of ${stage.total_checks} checks`;
   copy.append(name, detail);
   const badge = document.createElement('span');
   badge.className = 'editor-page__stage-state';

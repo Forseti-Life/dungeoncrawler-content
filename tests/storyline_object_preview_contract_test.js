@@ -126,12 +126,12 @@ assert(
   'District findings are stage-tab actions and manual Author Tools UI is hidden',
 );
 assert(
-  fs.readFileSync(path.resolve(__dirname, '../src/Controller/GmStorylineBuilderController.php'), 'utf8').includes('data-step-panel="8"')
+  fs.readFileSync(path.resolve(__dirname, '../src/Controller/GmStorylineBuilderController.php'), 'utf8').includes('data-step-panel="5"')
     && builder.includes('renderWorldPlacementStatus(status)')
     && builder.includes('world.districts')
     && builder.includes('gm-storyline-wizard__world-preview')
     && builder.includes('dungeonEditorHref(editorTemplate, districtId)'),
-  'World Placement is an independent tab with canonical district mappings',
+  'World Placement is folded into the district step with canonical district mappings',
 );
 
 process.exitCode = failed ? 1 : 0;

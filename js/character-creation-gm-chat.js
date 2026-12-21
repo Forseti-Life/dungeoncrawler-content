@@ -2,7 +2,9 @@ import {
   appendEditorGmMessage, buildEditorGmRequest, renderEditorGmToolCalls,
   restoreEditorGmConversation, renderEditorGmClarification,
   shouldSubmitEditorGmKey,
-} from './v2/editor/EditorGmChatClient.js?v=20261118-format-5';
+  bindEditorGmComposer,
+  rememberEditorGmMessage,
+} from './v2/editor/EditorGmChatClient.js?v=20261221-chat-history-1';
 
 (function (Drupal, once, drupalSettings) {
   'use strict';
@@ -156,6 +158,7 @@ import {
         const send = async () => {
           const message = input.value.trim();
           if (!message || pending) return;
+          rememberEditorGmMessage(input);
           appendEditorGmMessage(history, 'user', message);
           input.value = '';
           try {
@@ -170,9 +173,7 @@ import {
         root.querySelectorAll('[data-character-gm-prompt]').forEach((button) => {
           button.addEventListener('click', () => { input.value = button.dataset.characterGmPrompt; input.focus(); });
         });
-        input.addEventListener('keydown', (event) => {
-          if (shouldSubmitEditorGmKey(event)) { event.preventDefault(); send(); }
-        });
+        bindEditorGmComposer(input, send);
         root.closest('[data-character-setup-root]')?.addEventListener('character:refreshed', () => {
           loadContext().catch((error) => setStatus(error.message, true));
         });

@@ -278,10 +278,10 @@ async function main() {
       assert.equal(await step.locator('[data-district-map], [data-district-management]').count(), 0);
       assert.equal(await step.locator('[data-collection="dungeon_entries"]').isVisible(), true);
       assert.equal(await step.locator('[data-collection="room_entries"]').isVisible(), true);
+      await districts.page.locator('[data-step-tab="5"]').click();
+      const districtStep = districts.page.locator('[data-step-panel="5"]');
+      assert.equal(await districtStep.getByRole('link', { name: 'World Editor' }).getAttribute('href'), '/world-editor');
       await districts.page.locator('[data-step-tab="6"]').click();
-      const worldStep = districts.page.locator('[data-step-panel="6"]');
-      assert.equal(await worldStep.getByRole('link', { name: 'World Editor' }).getAttribute('href'), '/world-editor');
-      await districts.page.locator('[data-step-tab="7"]').click();
       const itemRowValues = await districts.page.locator('[data-collection="item_entries"] .gm-storyline-wizard__row').evaluateAll(rows => rows.map(row => ({
         item_id: row.querySelector('[data-col-field="item_id"]').value,
         quantity: row.querySelector('[data-col-field="quantity"]').value,
@@ -299,7 +299,7 @@ async function main() {
       navigation.siteGate.release();
       await navigation.page.waitForFunction(() => document.querySelector('[data-storyline-editor-load-state]').dataset.loadState === 'ready');
       await navigation.page.locator('[data-field="storyline_title"]').fill('Edited before map');
-      await navigation.page.locator('[data-step-tab="6"]').click();
+      await navigation.page.locator('[data-step-tab="5"]').click();
       const saved = navigation.page.waitForRequest(request => new URL(request.url()).pathname === '/save/fixture');
       await navigation.page.getByRole('link', { name: 'World Editor' }).click();
       const request = await saved;

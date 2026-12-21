@@ -338,6 +338,33 @@ final class EditorDraftStatusProjection {
   }
 
   /**
+   * Totals eight fixed 100-point tabs as one 800-point authoring score.
+   */
+  public static function eightStageCompletionPercent(array $stage_rows): int {
+    $by_stage = [];
+    foreach ($stage_rows as $stage) {
+      if (!is_array($stage)) {
+        throw new \InvalidArgumentException('storyline_stage_row_invalid');
+      }
+      $number = (int) ($stage['stage'] ?? 0);
+      if ($number < 1 || $number > 8 || isset($by_stage[$number])) {
+        throw new \InvalidArgumentException('storyline_stage_row_invalid');
+      }
+      $percent = (int) ($stage['completion_percent'] ?? -1);
+      if ($percent < 0 || $percent > 100) {
+        throw new \InvalidArgumentException('storyline_stage_percent_invalid');
+      }
+      $by_stage[$number] = $percent;
+    }
+    if (array_keys($by_stage) !== range(1, 8)) {
+      throw new \InvalidArgumentException('storyline_stages_missing');
+    }
+    $total = array_sum($by_stage);
+    $percent = (int) round($total / 800 * 100);
+    return $total === 800 ? 100 : min(99, $percent);
+  }
+
+  /**
    * Never round an incomplete component up to 100%.
    *
    * @param array<int, int> $percentages

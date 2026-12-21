@@ -445,6 +445,9 @@ class EditorGmController extends ControllerBase {
     if (str_starts_with($code, 'storyline_gm_lookup_continuation_limit:')) {
       $error['message'] = 'The GM repeated a lookup or reached its lookup limit. No requested draft changes were saved.';
     }
+    if (str_contains($exception->getMessage(), 'storyline_actor_sheet_name_invalid:')) {
+      $error['message'] = 'A roster actor is missing a valid display name. Name the actor in storyline cast, then generate character sheets again.';
+    }
     if (str_starts_with($exception->getMessage(), 'storyline_quest_source_revision_conflict:')) {
       $error['message'] = 'The quest changed since inspection. Nothing was recorded; inspect it again.';
     }

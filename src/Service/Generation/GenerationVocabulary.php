@@ -22,7 +22,7 @@ final class GenerationVocabulary {
   public const CANONICAL_TERRAIN_TYPES = [
     'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand',
     'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
-    'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'void', 'wall',
+    'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'void', 'wall', 'fence',
   ];
 
   public const LIGHTING_LEVELS = ['bright_light', 'dim_light', 'darkness', 'magical_darkness'];

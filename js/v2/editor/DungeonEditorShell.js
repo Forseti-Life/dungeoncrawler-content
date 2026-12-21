@@ -29,9 +29,9 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261215-room-objects-map-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261221-actor-portrait-token-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261220-storyline-item-map-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261221-storyline-actor-independent-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -45,13 +45,15 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261219-room-sync-1';
+  bindEditorGmComposer,
+  rememberEditorGmMessage,
+} from './EditorGmChatClient.js?v=20261221-chat-history-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261221-nine-stage-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
   formatTerrainLabel,
-} from './terrainTypes.js?v=20261215-hex-properties-1';
+} from './terrainTypes.js?v=20261221-fence-terrain-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -306,7 +308,7 @@ export class DungeonEditorShell {
   /**
    * Re-reads the draft's read model from the server and re-renders.
    */
-  async refresh({ loadToken = null } = {}) {
+  async refresh({ loadToken = null, preserveViewport = false } = {}) {
     if (!this.draft?.draft_id) {
       const dungeonId = String(this.draft?.dungeon_id || this.model?.dungeon_id || '');
       if (dungeonId && this.urls.open) {
@@ -344,7 +346,7 @@ export class DungeonEditorShell {
     }
     this._logHexReadModel(response.data);
     this._overlayPendingHexEdits(response.data);
-    this._setModel(response.data);
+    this._setModel(response.data, { preserveViewport });
     if (this._gmRefreshPromise) {
       await this._gmRefreshPromise;
     }
@@ -1251,12 +1253,7 @@ export class DungeonEditorShell {
       event.preventDefault();
       this._submitGmMessage();
     });
-    this._dom.gmInput?.addEventListener('keydown', (event) => {
-      if (shouldSubmitEditorGmKey(event)) {
-        event.preventDefault();
-        this._submitGmMessage();
-      }
-    });
+    bindEditorGmComposer(this._dom.gmInput, () => this._submitGmMessage());
     this._dom.gmTools?.addEventListener('click', (event) => {
       selectEditorGmTool(event, this._dom.gmInput);
     });
@@ -1518,6 +1515,37 @@ export class DungeonEditorShell {
       itemLabel.appendChild(makeEl('small', 'dungeon-editor__hex-menu-note', `R14 H3: ${targetH3}`));
     }
 
+    const actorLabel = makeEl('label', 'dungeon-editor__hex-menu-field');
+    actorLabel.appendChild(makeEl('span', null, 'Storyline actor'));
+    const actorSelect = document.createElement('select');
+    actorSelect.className = 'dungeon-editor__hex-menu-select';
+    const actorUnplaced = document.createElement('option');
+    actorUnplaced.value = '';
+    actorUnplaced.textContent = '(Unplaced)';
+    actorSelect.appendChild(actorUnplaced);
+    const projectedActorIds = new Set(
+      (Array.isArray(this.model?.storyline_actors) ? this.model.storyline_actors : [])
+        .filter((actor) => Number(actor?.q) === Number(targetAxial.q)
+          && Number(actor?.r) === Number(targetAxial.r))
+        .map((actor) => String(actor?.actor_id || '').trim())
+        .filter(Boolean),
+    );
+    const actorCatalog = this.settings.storylineActors || {};
+    (Array.isArray(actorCatalog.actors) ? actorCatalog.actors : [])
+      .slice()
+      .sort((a, b) => String(a?.name || a?.actor_id || '').localeCompare(String(b?.name || b?.actor_id || '')))
+      .forEach((actor) => {
+        const actorId = String(actor?.actor_id || '').trim();
+        if (!actorId) return;
+        const option = document.createElement('option');
+        option.value = actorId;
+        option.textContent = `${String(actor.name || actorId)} — ${String(actor.placement_label || '(Unplaced)')}`;
+        if (projectedActorIds.has(actorId)) option.selected = true;
+        actorSelect.appendChild(option);
+      });
+    actorSelect.dataset.initialActorId = actorSelect.value;
+    actorLabel.appendChild(actorSelect);
+
     let startLocationLabel = null;
     let startLocationToggle = null;
     let startLocationAlready = false;
@@ -1560,7 +1588,7 @@ export class DungeonEditorShell {
     const save = makeEl('button', 'btn btn-primary btn-sm', 'Save hex');
     save.type = 'submit';
     actions.append(cancel, save);
-    form.append(terrainLabel, elevationLabel, lightingLabel, itemLabel);
+    form.append(terrainLabel, elevationLabel, lightingLabel, itemLabel, actorLabel);
     if (startLocationLabel) {
       form.append(startLocationLabel);
     }
@@ -1572,6 +1600,7 @@ export class DungeonEditorShell {
         this._setStatus('Elevation must be a whole number from -20 to 20.', 'error');
         return;
       }
+      await this._waitForHexSaveQueue();
       let itemPlacementChanged = false;
       if (startLocationToggle && startLocationToggle.checked && !startLocationAlready) {
         const target = targets[0];
@@ -1643,6 +1672,55 @@ export class DungeonEditorShell {
         });
         storylineCatalog.revision = Number(storylineCatalog.revision || 0) + 1;
         this.settings.storylineItems = storylineCatalog;
+      }
+      const selectedActorId = String(actorSelect.value || '').trim();
+      const initialActorId = String(actorSelect.dataset.initialActorId || '').trim();
+      if (selectedActorId !== initialActorId) {
+        if (!selectedActorId) {
+          this._setStatus('The (Unplaced) option cannot clear or remove an actor placement here.', 'error');
+          return;
+        }
+        const storylineCatalog = this.settings.storylineActors || {};
+        const storylineDraftId = String(this.settings.selectedStorylineDraftId || '').trim();
+        const storylineRevision = Number(storylineCatalog.revision || 0);
+        if (!storylineDraftId) {
+          this._setStatus('A storyline draft is required to place actors.', 'error');
+          return;
+        }
+        const target = targets[0];
+        save.disabled = true;
+        save.textContent = 'Saving…';
+        this._setStatus('Saving storyline actor placement…', 'info');
+        const result = await this.applyCommand('set_storyline_actor_location', {
+          storyline_draft_id: storylineDraftId,
+          storyline_revision: storylineRevision,
+          actor_id: selectedActorId,
+          placement_id: target.placement.placement_id,
+          q: target.local.q,
+          r: target.local.r,
+        });
+        if (!result) {
+          save.disabled = false;
+          save.textContent = 'Save hex';
+          return;
+        }
+        const actorCatalog = this.settings.storylineActors || {};
+        const localActors = Array.isArray(actorCatalog.actors) ? actorCatalog.actors : [];
+        const targetH3 = String(
+          (Array.isArray(result?.model?.storyline_actors) ? result.model.storyline_actors : [])
+            .find((actor) => String(actor?.actor_id || '').trim() === selectedActorId)?.h3_index || '',
+        ).toLowerCase();
+        localActors.forEach((actor) => {
+          if (!actor || typeof actor !== 'object') return;
+          const actorId = String(actor.actor_id || '').trim();
+          if (actorId === selectedActorId) {
+            actor.storyline_location_h3 = targetH3 || null;
+            actor.placement_label = targetH3 ? `Hex — ${targetH3}` : '(Unplaced)';
+          }
+        });
+        actorCatalog.revision = Number(actorCatalog.revision || 0) + 1;
+        this.settings.storylineActors = actorCatalog;
+        this._setStatus('Saved storyline actor placement.', 'success');
       }
       const changes = {
         terrain_type: terrain.value,
@@ -1751,6 +1829,12 @@ export class DungeonEditorShell {
     }
   }
 
+  async _waitForHexSaveQueue() {
+    while (this._hexSaveRunning || this._hexSaveQueue.length > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, 25));
+    }
+  }
+
   async _drainHexSaveQueue() {
     if (this._hexSaveRunning || this._hexSaveQueue.length === 0) return;
     if (this._busy) {
@@ -1768,9 +1852,14 @@ export class DungeonEditorShell {
       remainingQueue: 0,
     });
     try {
-      const result = await this._invokeGmTool('apply_dungeon_commands', {
-        expected_revision: expectedRevision,
-        commands: batch.map(({ args }) => ({
+      if (!await this._ensureMutableDraft()) {
+        throw new Error('The district draft is not editable.');
+      }
+      let revision = expectedRevision;
+      const commands = batch.map(({ args }) => {
+        const command = {
+          command_id: crypto.randomUUID(),
+          expected_revision: revision,
           type: 'set_district_hex_properties',
           payload: {
             placement_id: args.placement_id,
@@ -1782,38 +1871,30 @@ export class DungeonEditorShell {
               ...(args.lighting !== undefined ? { lighting: args.lighting } : {}),
             },
           },
-        })),
-      }, false, true);
+          issued_at: new Date().toISOString(),
+        };
+        revision++;
+        return command;
+      });
+      const response = await this._postJson(this._draftUrl('command'), { commands });
+      const result = response.data;
+      this.draft = result.draft;
+      this._setModel(result.model, { preserveViewport: true });
       this._hexSaveTrace('request-result', {
         count: batch.length,
-        succeeded: Boolean(result),
-        finalRevision: result?.tool_result?.final_revision ?? null,
+        succeeded: true,
+        succeededCount: batch.length,
+        finalRevision: result.result_revision ?? this.model?.revision ?? null,
         currentModelRevision: this.model?.revision ?? null,
-        error: result ? null : (this._lastGmError?.code || null),
+        error: null,
       });
-      if (result) {
-        this._setStatus(`Saved ${batch.length} hex edit${batch.length === 1 ? '' : 's'}.`, 'success');
-      } else if (this._lastGmError?.code === 'district_draft_revision_conflict'
-        && batch.every((item) => item.attempts === 0)) {
-        batch.forEach((item) => {
-          item.attempts += 1;
-        });
-        this._hexSaveQueue.unshift(...batch);
-      } else {
-        this._clearTraceTargetsForBatch(batch);
-        await this.refresh().catch((refreshError) => {
-          this._hexSaveTrace('reconcile-refresh-failed', {
-            message: refreshError?.message || 'Unknown refresh error.',
-          });
-        });
-        this._setStatus('Hex batch save failed. The server state has been restored for review.', 'error');
-      }
+      this._clearTraceTargetsForBatch(batch);
+      this._setStatus(`Saved ${batch.length} hex edit${batch.length === 1 ? '' : 's'}.`, 'success');
     } catch (error) {
       this._clearTraceTargetsForBatch(batch);
       const message = `Hex batch save failed: ${error?.message || 'unknown error'}`;
       this._setStatus(message, 'error');
       this._appendGmMessage('error', message);
-      await this.refresh().catch(() => {});
     } finally {
       this._hexSaveRunning = false;
       this._hexSaveTrace('request-finished', {
@@ -3570,6 +3651,7 @@ export class DungeonEditorShell {
 
   async _submitGmMessage() {
     const raw = String(this._dom.gmInput?.value || '').trim();
+    rememberEditorGmMessage(this._dom.gmInput);
     if (!raw) {
       this._setGmState('Enter a message before sending.', 'warning');
       this._dom.gmInput?.focus();
@@ -3633,6 +3715,19 @@ export class DungeonEditorShell {
         await this.loadDungeon(fallbackDungeonId);
       }
     }
+    if (!this.draft?.draft_id && this._isDungeonCreationRequest(raw)) {
+      this._setGmPendingMessage('Starting a new district draft for this request…');
+      this._setGmState('Starting a new district draft for this request…', 'info');
+      try {
+        await this.newDungeon();
+      } catch (error) {
+        this._appendGmMessage(
+          'error',
+          `Could not start a new district draft: ${error?.message || 'unknown error'}`,
+        );
+        return;
+      }
+    }
     if (!this.draft?.draft_id) {
       this._appendGmMessage('error', 'Load or create a dungeon before using the assistant.');
       return;
@@ -3661,6 +3756,18 @@ export class DungeonEditorShell {
       return;
     }
     await this._invokeGmTool(parsed.toolName, parsed.args, !!this._dom.gmDryRun?.checked);
+  }
+
+  _isDungeonCreationRequest(raw) {
+    const text = String(raw || '').trim().toLowerCase();
+    if (!text) {
+      return false;
+    }
+    const createVerb = /\b(?:create|new|start|build|make)\b/u.test(text);
+    if (!createVerb) {
+      return false;
+    }
+    return /\b(?:district|dungeon|site|map|village|town|cottage|road)\b/u.test(text);
   }
 
   async _submitNaturalLanguageMessage(utterance) {

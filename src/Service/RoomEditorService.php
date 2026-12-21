@@ -28,7 +28,7 @@ class RoomEditorService {
     'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
     'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'stairs',
     // Keep legacy labels valid for already-published room aggregates.
-    'stairs_up', 'stairs_down', 'noplatform', 'open_air', 'void', 'wall',
+    'stairs_up', 'stairs_down', 'noplatform', 'open_air', 'void', 'wall', 'fence',
   ];
 
   private const FLOORLESS_TERRAINS = ['noplatform', 'open_air', 'void'];

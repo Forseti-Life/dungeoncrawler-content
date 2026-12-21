@@ -17,7 +17,9 @@ import {
   renderEditorGmToolset,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261118-format-5';
+  bindEditorGmComposer,
+  rememberEditorGmMessage,
+} from './EditorGmChatClient.js?v=20261221-chat-history-1';
 
 function clearElement(el) {
   while (el && el.firstChild) {
@@ -266,6 +268,7 @@ export class EditorSuiteShell {
 
   async _submitGmMessage() {
     const raw = this._dom.gmInput.value || '';
+    rememberEditorGmMessage(this._dom.gmInput);
     let parsed = null;
     try {
       parsed = this._parseGmMessage(raw);
@@ -391,12 +394,7 @@ export class EditorSuiteShell {
       event.preventDefault();
       this._submitGmMessage();
     });
-    this._on(this._dom.gmInput, 'keydown', (event) => {
-      if (shouldSubmitEditorGmKey(event)) {
-        event.preventDefault();
-        this._submitGmMessage();
-      }
-    });
+    bindEditorGmComposer(this._dom.gmInput, () => this._submitGmMessage());
     this._on(this.root, 'click', (event) => {
       if (selectEditorGmTool(event, this._dom.gmInput)) {
         return;

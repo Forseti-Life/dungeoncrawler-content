@@ -14,7 +14,9 @@ import {
   renderEditorGmToolset,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
+  bindEditorGmComposer,
+  rememberEditorGmMessage,
+} from './EditorGmChatClient.js?v=20261221-chat-history-1';
 
 function makeEl(tag, className = null, text = null) {
   const el = document.createElement(tag);
@@ -125,6 +127,7 @@ export class DefinitionEditorShell {
   async _submitGmMessage() {
     let parsed;
     const raw = this._dom.gmInput.value || '';
+    rememberEditorGmMessage(this._dom.gmInput);
     try {
       parsed = this._parseGmMessage(raw);
     } catch (err) {
@@ -438,12 +441,7 @@ export class DefinitionEditorShell {
       }
     });
     this._on(this._dom.generateFamily, 'change', () => this._renderGenerationForm());
-    this._on(this._dom.gmInput, 'keydown', (event) => {
-      if (shouldSubmitEditorGmKey(event)) {
-        event.preventDefault();
-        this._submitGmMessage();
-      }
-    });
+    bindEditorGmComposer(this._dom.gmInput, () => this._submitGmMessage());
   }
 
   _toggle(button, body) {

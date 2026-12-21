@@ -47,8 +47,13 @@ assert(
     && script.includes('dataset.deferContentId = check.id')
     && script.includes("className = 'btn btn-sm gm-storyline-status__defer'")
     && script.includes('recommendedDisabledReason')
-    && script.includes("tool_name: 'apply_storyline_draft_operations'")
-    && script.includes("path: '/process_flow/narrative_architecture/deferred_checks'"),
+    && script.includes('payload.process_flow.narrative_architecture.deferred_checks = deferred')
+    && script.includes("resolveDraftUrl(draftsSettings.saveUrlTemplate, draftId)")
+    && script.includes("method: 'POST'")
+    && script.includes('button.disabled = false')
+    && script.includes('processRecommendedDeferQueue')
+    && script.includes('response.status === 409')
+    && script.includes('recommendedDeferQueue.length'),
   'recommended content exposes revision-safe defer actions',
 );
 assert(
@@ -80,7 +85,7 @@ assert(
 assert(
   script.includes("status.setAttribute('data-step-tab-status', '')")
     && script.includes('tab.classList.toggle(\'is-complete\', complete)')
-    && script.includes("9: []")
+    && script.includes('Stage ${currentStage} of 8')
     && !script.includes('data-step-tab-findings')
     && script.includes('Complete'),
   'each process menu item reflects its completion state without duplicating reviewable warnings',
@@ -106,7 +111,12 @@ assert(
     && script.includes("districtHeading.textContent = 'District and rooms'")
     && script.includes("unplacedHeading.textContent = 'Unplaced'")
     && script.includes('data-storyline-district-rooms')
-    && stylesheet.includes('.gm-storyline-step__district-rooms'),
+    && script.includes("addDistrictLink.textContent = 'Add district'")
+    && script.includes("destination.searchParams.set('adjoining_action', '1')")
+    && stylesheet.includes('.gm-storyline-step__district-rooms')
+    && stylesheet.includes('grid-column: 1 / -1')
+    && script.includes('payload.process_flow.narrative_architecture.deferred_checks = deferred')
+    && !script.includes("tool_name: 'apply_storyline_draft_operations'"),
   'combined state summary and per-step status have distinct menu styling',
 );
 

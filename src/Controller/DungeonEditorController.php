@@ -71,6 +71,25 @@ class DungeonEditorController extends ControllerBase {
     $placement_item_id = trim((string) $request->query->get('item_id', ''));
     $placement_mode = trim((string) $request->query->get('placement_mode', ''));
     $active_storyline_draft_id = $selected_storyline_draft_id;
+    if ($selected_storyline_draft_id !== '') {
+      if ($placement_item_id !== '') {
+        $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_item_editor', [
+          'definition_id' => $placement_item_id,
+        ], [
+          'query' => [
+            'draft_id' => $selected_storyline_draft_id,
+            'storyline_draft_id' => $selected_storyline_draft_id,
+          ],
+        ])->toString();
+        $back_label = 'Back to Storyline Item Editor';
+      }
+      else {
+        $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], [
+          'query' => ['draft_id' => $selected_storyline_draft_id],
+        ])->toString();
+        $back_label = 'Back to Storyline Editor';
+      }
+    }
     if ($dungeon_id !== NULL) {
       $storylines = $this->dungeonEditor->storylineParents($dungeon_id);
       $requested = $selected_storyline_draft_id;
@@ -102,7 +121,7 @@ class DungeonEditorController extends ControllerBase {
         }
       }
     }
-    if ($request->query->get('return_to') === 'world') {
+    if ($request->query->get('return_to') === 'world' && $selected_storyline_draft_id === '') {
       $back_url = Url::fromRoute('dungeoncrawler_content.world_management', [], [
         'query' => [
           'cell' => (string) $request->query->get('world_cell', ''),
@@ -116,6 +135,9 @@ class DungeonEditorController extends ControllerBase {
     $storyline_items = $active_storyline_draft_id !== ''
       ? $this->dungeonEditor->storylineItemPlacementCatalog($active_storyline_draft_id)
       : ['draft_id' => '', 'revision' => 0, 'items' => []];
+    $storyline_actors = $active_storyline_draft_id !== ''
+      ? $this->dungeonEditor->storylineActorPlacementCatalog($active_storyline_draft_id)
+      : ['draft_id' => '', 'revision' => 0, 'actors' => []];
     return [
       '#theme' => 'dungeon_editor',
       // Carries a session-bound CSRF token, so it must never be cached.
@@ -137,6 +159,7 @@ class DungeonEditorController extends ControllerBase {
               'selectedDungeonId' => $dungeon_id,
               'selectedStorylineDraftId' => $active_storyline_draft_id,
               'storylineItems' => $storyline_items,
+              'storylineActors' => $storyline_actors,
               'placementItemId' => $placement_item_id,
               'placementMode' => $placement_mode,
               'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
@@ -595,7 +618,16 @@ class DungeonEditorController extends ControllerBase {
       return $csrf;
     }
     try {
-      $result = $this->dungeonEditor->applyCommand($draft_id, $this->decodeBody($request));
+      $body = $this->decodeBody($request);
+      if (array_key_exists('commands', $body)) {
+        $commands = $body['commands'] ?? NULL;
+        if (!is_array($commands)) {
+          throw new \InvalidArgumentException('dungeon_command_list_invalid');
+        }
+        $result = $this->dungeonEditor->applyCommands($draft_id, $commands);
+        return new JsonResponse(['data' => $result], 201);
+      }
+      $result = $this->dungeonEditor->applyCommand($draft_id, $body);
       return new JsonResponse(['data' => $result], $result['idempotent'] ? 200 : 201);
     }
     catch (\Throwable $exception) {

@@ -69,7 +69,7 @@
         "r": {"type": "integer", "minimum": -1000, "maximum": 1000}
       }
     },
-    "terrain": {"enum": ["stone_floor", "rough_stone", "smooth_stone", "dirt", "mud", "sand", "snow", "water_shallow", "water_deep", "ice", "lava", "fungal_growth", "bone", "crystal", "metal_grate", "wooden_floor", "carpet", "rubble", "stairs", "stairs_up", "stairs_down", "noplatform", "open_air", "void", "wall"]},
+    "terrain": {"enum": ["stone_floor", "rough_stone", "smooth_stone", "dirt", "mud", "sand", "snow", "water_shallow", "water_deep", "ice", "lava", "fungal_growth", "bone", "crystal", "metal_grate", "wooden_floor", "carpet", "rubble", "stairs", "stairs_up", "stairs_down", "noplatform", "open_air", "void", "wall", "fence"]},
     "hex": {
       "type": "object",
       "additionalProperties": false,

@@ -163,6 +163,56 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     }
   }
 
+  public function testStorylineWriteIntentTreatsGenerateAsMutation(): void {
+    $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod($harness, 'storylineDraftWriteIntent');
+
+    $this->assertTrue($method->invoke($harness, 'Generate the Elf Prostitute named Samantha'));
+    $this->assertTrue($method->invoke($harness, 'Build Samantha as a tavern contact for this storyline.'));
+    $this->assertFalse($method->invoke($harness, 'Preview generate the Elf Prostitute named Samantha'));
+  }
+
+  public function testStorylineRenamePlanUsesTitleDirective(): void {
+    $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod($harness, 'storylineRenamePlan');
+    $snapshot = ['draft' => ['revision' => 25]];
+
+    $plan = $method->invoke($harness, 'Rename the storyline to "Talk to Samantha"', $snapshot);
+    $this->assertSame(25, $plan['expected_revision']);
+    $this->assertSame('/title', $plan['operations'][0]['path']);
+    $this->assertSame('Talk to Samantha', $plan['operations'][0]['value']);
+  }
+
+  public function testStorylineNamedActorRepairPlanUsesNamedDirective(): void {
+    $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod($harness, 'storylineNamedActorRepairPlan');
+    $snapshot = [
+      'draft' => ['revision' => 21],
+      'storyline' => [
+        'objects' => [
+          'actors' => [
+            'generation_specs' => [[
+              'actor_id' => 'actor-1',
+              'display_name' => '',
+              'role' => '',
+            ]],
+          ],
+        ],
+      ],
+    ];
+
+    $plan = $method->invoke($harness, 'Generate the Elf Prostitute named Samantha', $snapshot);
+    $this->assertSame(21, $plan['expected_revision']);
+    $this->assertSame('actor-1', $plan['actor_id']);
+    $this->assertSame('/objects/actors/generation_specs/0/display_name', $plan['operations'][0]['path']);
+    $this->assertSame('Samantha', $plan['operations'][0]['value']);
+    $this->assertSame('/objects/actors/generation_specs/0/role', $plan['operations'][1]['path']);
+    $this->assertSame('Elf Prostitute', $plan['operations'][1]['value']);
+
+    $snapshot['storyline']['objects']['actors']['generation_specs'][0]['display_name'] = 'Already Named';
+    $this->assertNull($method->invoke($harness, 'Generate the Elf Prostitute named Samantha', $snapshot));
+  }
+
   /**
    * @dataProvider roomSearchIntentProvider
    */

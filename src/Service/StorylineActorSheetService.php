@@ -175,11 +175,14 @@ class StorylineActorSheetService {
       }
       catch (\Throwable $exception) {
         $transaction->rollBack();
+        $status = in_array($exception->getCode(), [400, 401, 403, 404, 409, 410, 412, 422, 429], TRUE)
+          ? (int) $exception->getCode()
+          : (($exception instanceof \InvalidArgumentException || $exception instanceof \DomainException) ? 422 : 500);
         throw new \RuntimeException(
           'storyline_actor_sheet_build_failed:' . $draft_id . ':' . $id
           . '; completed=' . implode(',', array_column($completed, 'actor_id'))
           . '; failed actor changes rolled back; ' . $exception->getMessage(),
-          is_int($exception->getCode()) ? $exception->getCode() : 500,
+          $status,
           $exception,
         );
       }

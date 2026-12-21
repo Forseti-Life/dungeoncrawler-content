@@ -36,6 +36,8 @@ async function run() {
     gmDryRun: { checked: false },
   };
   shell._setGmState = () => {};
+  shell._setGmPendingMessage = () => {};
+  shell._clearGmPendingMessage = () => {};
   shell._appendGmMessage = (kind, text) => messages.push({ kind, text });
   shell._parseGmMessage = (raw) => ({ kind: 'natural_language', utterance: raw });
   shell._sendGmRequest = async (intent) => requests.push(intent);
@@ -43,7 +45,11 @@ async function run() {
   const submission = shell._submitGmMessage();
   await Promise.resolve();
   assert.equal(requests.length, 0, 'the assistant must not inspect an ungrounded draft');
-  assert.equal(messages.length, 0, 'a normal automatic load must not emit a false warning');
+  assert.equal(
+    messages.some(({ text }) => text === 'Load or create a dungeon before using the assistant.'),
+    false,
+    'a normal automatic load must not emit a false warning',
+  );
 
   shell.draft = { draft_id: 'draft-after-load' };
   finishLoad();
@@ -80,6 +86,31 @@ async function run() {
 
   await shell._submitGmMessage();
   assert.equal(draftStarts, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(messages.some(({ text }) => (
+    text === 'Load or create a dungeon before using the assistant.'
+  )), false);
+
+  messages.length = 0;
+  requests.length = 0;
+  shell._draftLoadPromise = null;
+  shell.draft = null;
+  shell.model = null;
+  shell._dom.gmInput.value = 'Lets create a cottage in the woods district along a road';
+  shell._dom.dungeonSelect.value = '';
+  let newDraftStarts = 0;
+  shell.newDungeon = async () => {
+    newDraftStarts += 1;
+    shell.draft = {
+      draft_id: 'fresh-draft-from-create-intent',
+      dungeon_id: 'new-dungeon-1',
+      status: 'active',
+    };
+    return shell.draft;
+  };
+
+  await shell._submitGmMessage();
+  assert.equal(newDraftStarts, 1);
   assert.equal(requests.length, 1);
   assert.equal(messages.some(({ text }) => (
     text === 'Load or create a dungeon before using the assistant.'

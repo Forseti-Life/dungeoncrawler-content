@@ -335,12 +335,16 @@
 .gm-storyline-step__district-room {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.25rem 0.5rem;
-  align-items: baseline;
+  gap: 0.15rem 0.5rem;
+  align-items: start;
+  padding: 0.35rem 0;
 }
 
 .gm-storyline-step__district-room-status {
+  grid-column: 1 / -1;
   color: rgba(255, 248, 230, 0.72);
+  font-size: 0.78rem;
+  line-height: 1.35;
 }
 
 .character-setup-page__tab-status {

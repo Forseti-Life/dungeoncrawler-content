@@ -264,14 +264,20 @@ if (helpers) {
     'cached inherited image targets need no fetch',
   );
 
+  const passingActorChecks = ['canon', 'dependency', 'flow', 'image'].map((checkType) => ({
+    check_id: `${checkType}:actor:a1`,
+    state: 'pass',
+    applicable: true,
+    counts_toward_completion: true,
+  }));
   const hierarchy = {
-    actors: [{ actor_id: 'a1', completion_percent: 50, validation_checks: checks }],
+    actors: [{ actor_id: 'a1', completion_percent: 0, validation_checks: passingActorChecks }],
     objectives: [actorRow],
   };
   assert(
     helpers.hierarchyRowForObject(hierarchy, 'actor', 'a1')?.actor_id === 'a1'
       && helpers.hierarchyRowForObject(hierarchy, 'objective', 'missing') === null
-      && helpers.validationPercentForRow(hierarchy.actors[0]) === 50
+      && helpers.validationPercentForRow(hierarchy.actors[0]) === 100
       && helpers.validationPercentForRow(actorRow) === 0,
     'hierarchy rows resolve validation percentages for object cards',
   );

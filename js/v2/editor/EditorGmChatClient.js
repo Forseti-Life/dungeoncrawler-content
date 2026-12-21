@@ -30,6 +30,34 @@ export function shouldSubmitEditorGmKey(event) {
   return event.key === 'Enter' && !event.shiftKey && !event.isComposing;
 }
 
+const editorGmMessageHistory = new WeakMap();
+
+export function rememberEditorGmMessage(input) {
+  const message = String(input?.value || '').trim();
+  if (!message) return '';
+  editorGmMessageHistory.set(input, message);
+  return message;
+}
+
+export function bindEditorGmComposer(input, send) {
+  if (!input || typeof send !== 'function') return;
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowUp' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing) {
+      const lastMessage = editorGmMessageHistory.get(input);
+      if (lastMessage && String(input.value || '').trim() === '') {
+        event.preventDefault();
+        input.value = lastMessage;
+        input.setSelectionRange(lastMessage.length, lastMessage.length);
+      }
+      return;
+    }
+    if (!shouldSubmitEditorGmKey(event)) return;
+    event.preventDefault();
+    rememberEditorGmMessage(input);
+    send();
+  });
+}
+
 export function isKnownEditorGmTool(manifest, name) {
   return !!manifest
     && Object.values(manifest.families || {})

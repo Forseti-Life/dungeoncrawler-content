@@ -268,6 +268,20 @@ class StorylineActorSheetServiceTest extends TestCase {
     $service->build($this->draft['draft_id'], 3);
   }
 
+  public function testInvalidActorDisplayNameReturnsContractStatusNotInternal(): void {
+    $service = $this->service();
+    $this->draft['payload']['objects']['actors']['generation_specs'][0]['display_name'] = '';
+
+    try {
+      $service->build($this->draft['draft_id'], 3, ['original-guard']);
+      $this->fail('Missing actor display names must fail with a contract status.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame(422, $exception->getCode());
+      $this->assertStringContainsString('storyline_actor_sheet_name_invalid:original-guard', $exception->getMessage());
+    }
+  }
+
   public function testStaleRevisionDoesNotCreateSheets(): void {
     $service = $this->service();
     $this->expectExceptionMessage('storyline_actor_sheet_revision_conflict');

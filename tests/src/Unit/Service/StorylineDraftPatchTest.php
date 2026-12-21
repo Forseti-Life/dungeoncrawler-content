@@ -188,6 +188,98 @@ class StorylineDraftPatchTest extends UnitTestCase {
   }
 
   /**
+   * Saving a brand-new storyline draft must never keep a shared generic ID.
+   */
+  public function testSaveDraftReplacesGenericStorylineIdentityForNewDraft(): void {
+    [, $draft] = $this->fixture(static function (array $draft): array {
+      $draft['payload']['storyline_id'] = 'storyline';
+      return $draft;
+    });
+    $payload = $draft['payload'];
+
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT, owner_uid INTEGER, source_template_id TEXT, revision INTEGER, status TEXT, active_storyline_key TEXT, updated_at INTEGER, draft_payload TEXT, payload_hash TEXT, last_validation_run TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_draft_revisions} (draft_id TEXT, revision INTEGER, owner_uid INTEGER, draft_payload TEXT, payload_hash TEXT, created_at INTEGER)');
+    $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+      'draft_id' => 'draft-1',
+      'owner_uid' => 1,
+      'source_template_id' => NULL,
+      'revision' => 12,
+      'status' => 'editing',
+      'active_storyline_key' => hash('sha256', 'storyline'),
+      'updated_at' => 1,
+      'draft_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+      'payload_hash' => '',
+    ])->execute();
+
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+
+    $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
+      ->setConstructorArgs([
+        $database,
+        $this->createMock(StorylineManagerService::class),
+        $account,
+        $this->createMock(UuidInterface::class),
+        $time,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        $this->createMock(ActorDefinitionMirror::class),
+      ])
+      ->onlyMethods(['getDraft', 'summarizeDraftStatus', 'persistedDraftStatus'])
+      ->getMock();
+    $service->method('getDraft')->willReturnCallback(static function () use ($database): array {
+      $row = $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')->fields('d')->execute()->fetchAssoc();
+      $row['payload'] = json_decode($row['draft_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+      return $row;
+    });
+    $service->method('summarizeDraftStatus')->willReturn([]);
+    $service->method('persistedDraftStatus')->willReturn([]);
+
+    $saved = $service->saveDraft('draft-1', 12, $payload);
+    $this->assertSame('storyline-draft-1', $saved['payload']['storyline_id']);
+    $stored_key = $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')
+      ->fields('d', ['active_storyline_key'])
+      ->condition('draft_id', 'draft-1')
+      ->execute()
+      ->fetchField();
+    $this->assertSame(hash('sha256', 'storyline-draft-1'), $stored_key);
+  }
+
+  /**
+   * Planned operations must not keep generic IDs on standalone new drafts.
+   */
+  public function testPlanDraftOperationsReplacesGenericStorylineIdentityForNewDraft(): void {
+    [$service] = $this->fixture(static function (array $draft): array {
+      $draft['payload']['storyline_id'] = 'storyline';
+      $draft['source_template_id'] = '';
+      return $draft;
+    });
+
+    $plan = $service->planDraftOperations('draft-1', 12, [[
+      'type' => 'set',
+      'path' => '/title',
+      'value' => 'Updated title',
+    ]]);
+
+    $this->assertSame('storyline-draft-1', $plan['payload']['storyline_id']);
+    $id_changes = array_values(array_filter(
+      $plan['changes'],
+      static fn(array $change): bool => ($change['path'] ?? '') === '/storyline_id'
+    ));
+    $this->assertNotSame([], $id_changes);
+    $this->assertSame('storyline-draft-1', $id_changes[0]['after'] ?? '');
+  }
+
+  /**
    * Selects the latest edited draft when timestamps tie.
    */
   public function testLatestDraftUsesMostRecentRevisionWhenEditsShareASecond(): void {
@@ -261,6 +353,17 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $database->update('dungeoncrawler_content_storyline_authoring_drafts')
       ->fields(['source_template_id' => NULL, 'published_template_id' => 'story', 'updated_at' => 101])
       ->condition('draft_id', 'newer-draft')->execute();
+    $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+      'id' => 3,
+      'draft_id' => 'standalone-draft',
+      'source_template_id' => NULL,
+      'published_template_id' => NULL,
+      'revision' => 1,
+      'status' => 'editing',
+      'active_storyline_key' => hash('sha256', 'story'),
+      'draft_payload' => json_encode(['storyline_id' => 'story', 'title' => 'Standalone collision'], JSON_THROW_ON_ERROR),
+      'updated_at' => 102,
+    ])->execute();
     $this->assertSame('newer-draft', $service->findLatestDraftForTemplate('story', TRUE)['draft_id']);
     $this->assertNull($service->findLatestDraftForTemplate('unrelated', TRUE));
   }
@@ -2339,6 +2442,59 @@ class StorylineDraftPatchTest extends UnitTestCase {
       ['scout' => 'actor_placement_missing', 'exile' => 'actor_placement_unknown'],
       array_column($findings, 'code', 'actor_id'),
     );
+  }
+
+  /**
+   * One actor ID or canonical character sheet may not have duplicate copies
+   * in one storyline across districts.
+   */
+  public function testActorCopiesCannotBeDuplicatedAcrossStorylineDistricts(): void {
+    [$service] = $this->fixture();
+    $statement = new class {
+      public function fetchCol(): array {
+        return [];
+      }
+    };
+    $select = $this->createMock(\Drupal\Core\Database\Query\SelectInterface::class);
+    $select->method('fields')->willReturnSelf();
+    $select->method('condition')->willReturnSelf();
+    $select->method('execute')->willReturn($statement);
+    $database = $this->createMock(\Drupal\Core\Database\Connection::class);
+    $database->method('select')->willReturn($select);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'database'))->setValue($service, $database);
+    $method = new \ReflectionMethod($service, 'actorPlacementFindings');
+
+    $findings = $method->invoke($service, [
+      'created_at' => 100,
+      'payload' => [
+        'objects' => [
+          'rooms' => [
+            'generation_specs' => [
+              ['room_id' => 'hall-a'],
+              ['room_id' => 'hall-b'],
+            ],
+          ],
+          'dungeons' => [
+            'generation_specs' => [
+              ['dungeon_id' => 'district-a'],
+              ['dungeon_id' => 'district-b'],
+            ],
+          ],
+          'actors' => [
+            'generation_specs' => [
+              ['actor_id' => 'eldric', 'character_id' => 42, 'display_name' => 'Eldric', 'location_id' => 'district-a'],
+              ['actor_id' => 'eldric', 'character_id' => 42, 'display_name' => 'Eldric', 'location_id' => 'district-b'],
+              ['actor_id' => 'eldric-copy-a', 'character_id' => 43, 'display_name' => 'Eldric Alternate', 'location_id' => 'district-a'],
+              ['actor_id' => 'eldric-copy-b', 'character_id' => 43, 'display_name' => 'Eldric Alternate', 'location_id' => 'district-b'],
+            ],
+          ],
+        ],
+      ],
+    ]);
+
+    $codes = array_column($findings, 'code');
+    $this->assertContains('storyline_actor_duplicate_across_districts', $codes);
+    $this->assertContains('storyline_actor_canonical_sheet_duplicate', $codes);
   }
 
   /**

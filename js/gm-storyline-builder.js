@@ -6,7 +6,9 @@ import {
   renderEditorGmClarification,
   renderEditorGmToolCalls,
   shouldSubmitEditorGmKey,
-} from './v2/editor/EditorGmChatClient.js?v=20261118-format-5';
+  bindEditorGmComposer,
+  rememberEditorGmMessage,
+} from './v2/editor/EditorGmChatClient.js?v=20261221-chat-history-1';
 import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119-object-editor-cleanup-1';
 
 (function (Drupal, once, drupalSettings) {
@@ -25,16 +27,16 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
     if (refType === 'institution') return 3;
     if (['actor', 'contact'].includes(refType)) return 4;
     if (['district', 'room', 'dungeon'].includes(refType)) return 5;
-    if (refType === 'world') return 6;
-    if (refType === 'item') return 7;
+    if (refType === 'world') return 5;
+    if (refType === 'item') return 6;
     const path = String(finding?.path || '');
     if (path.startsWith('/process_flow') || path.startsWith('/objectives')) return 2;
     if (path.startsWith('/institutions')) return 3;
     if (path.startsWith('/actors')) return 4;
     if (path.startsWith('/districts') || path.startsWith('/rooms') || path.startsWith('/dungeons')) return 5;
-    if (path.startsWith('/world')) return 6;
-    if (path.startsWith('/items')) return 7;
-    return 8;
+    if (path.startsWith('/world')) return 5;
+    if (path.startsWith('/items')) return 6;
+    return 7;
   }
 
   function matchReviewableWarning(status, message, finding) {
@@ -62,14 +64,13 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
       2: ['questline_progression', 'narrative_analysis', 'navigation_progression', 'objective_control_chain', 'task_contracts', 'objective_playability', 'authored_questline_edges'],
       3: ['actor_character_sheets'],
       4: ['actor_character_sheets'],
-      5: ['district_contracts', 'authored_room_district_bindings', 'district_room_validation'],
-      6: ['world_placement'],
-      7: ['cross_references', 'entity_type_contracts', 'entity_linkage'],
+      5: ['district_contracts', 'authored_room_district_bindings', 'district_room_validation', 'world_placement'],
+      6: ['cross_references', 'entity_type_contracts', 'entity_linkage'],
+      7: [],
       8: [],
-      9: [],
     };
     const ownedStages = new Set(Object.values(mapping).flat());
-    mapping[8] = stages
+    mapping[7] = stages
       .map((stage) => String(stage?.stage || ''))
       .filter((stage) => stage && !ownedStages.has(stage));
     const messages = [];
@@ -111,7 +112,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
     Object.values(status?.reviewable_warnings || {}).forEach((row) => {
       if (typeof row?.message !== 'string') return;
       const message = row.message;
-      if (Number(step) !== 8 && scopedFindingStep(row) !== Number(step)) return;
+      if (Number(step) !== 7 && scopedFindingStep(row) !== Number(step)) return;
       if (messages.some((entry) => String(entry.message).trim() === message.trim())) return;
       messages.push({ severity: 'warning', message, finding: row });
     });
@@ -169,9 +170,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
       const activeStage = stageRows.find((row) => Number(row?.stage || 0) === currentStage);
       storylineStatusFocus.textContent = current.draft_id
         ? (activeStage
-          ? `Stage ${currentStage} of 9: ${String(activeStage.label || '')}`
-          : `Stage ${currentStage} of 9`)
-        : 'Stage 1 of 9: Title, Description, Premise';
+          ? `Stage ${currentStage} of 8: ${String(activeStage.label || '')}`
+          : `Stage ${currentStage} of 8`)
+        : 'Stage 1 of 8: Title, Description, Premise';
     }
     if (storylineStatusCounts) {
       const counts = current.counts || {};
@@ -205,7 +206,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
         if (status) {
           if (stage) {
             let statusText = `${Number(stage.completion_percent || 0)}% · ${complete ? 'Complete' : (step === currentStage ? 'Current' : 'In progress')}`;
-            if (step === 8) {
+            if (step === 7) {
               const acceptedWarnings = Number(current.accepted_warning_count || 0);
               const openWarnings = Number(current.open_warning_count || 0);
               const totalWarnings = acceptedWarnings + openWarnings;
@@ -215,7 +216,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             }
             status.textContent = statusText;
           } else {
-            status.textContent = step === 9
+            status.textContent = step === 8
               ? (current.canonical_valid ? 'Ready to review' : 'Review pending')
               : 'Not started';
           }
@@ -279,22 +280,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'btn btn-sm gm-storyline-status__defer';
-          button.textContent = elements.recommendedBusy ? 'Deferring…' : 'Defer';
+          button.textContent = 'Defer';
           button.dataset.deferContentId = check.id;
-          button.disabled = elements.recommendedBusy === true
-            || elements.isRecommendedDeferredDisabled?.(current) === true;
-          const disabledReason = elements.recommendedDisabledReason?.(current) || '';
-          if (button.disabled && disabledReason) {
-            button.title = disabledReason;
-          }
+          button.disabled = false;
           button.addEventListener('click', () => elements.onDeferRecommended(check, current));
           row.appendChild(button);
-          if (button.disabled && disabledReason) {
-            const notice = document.createElement('small');
-            notice.className = 'gm-storyline-status__recommendation-wait';
-            notice.textContent = disabledReason;
-            row.appendChild(notice);
-          }
         }
         item.appendChild(row);
         storylineStatusMissing.appendChild(item);
@@ -755,12 +745,15 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
 
   function validationPercentForRow(row) {
     if (!row) return 0;
+    const summary = summarizeValidationChecks(row);
+    if (summary.total > 0) {
+      return summary.percent;
+    }
     const raw = row.completion_percent;
     if (raw !== undefined && raw !== null && raw !== '' && Number.isFinite(Number(raw))) {
       return Number(raw);
     }
-    const summary = summarizeValidationChecks(row);
-    return summary.total > 0 ? summary.percent : 0;
+    return 0;
   }
 
   function collectValidationSeverityEntries(validation, severity, formatFinding, isImageEntry) {
@@ -1369,6 +1362,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
         const warningQueue = [];
         const pendingWarningIds = new Set();
         let recommendedContentBusy = false;
+        const recommendedDeferQueue = [];
+        let recommendedDeferRunning = false;
         const dungeonEditorHref = (template, id) => {
           const href = String(template || '').replace('{object_id}', encodeURIComponent(String(id || '')));
           if (!href || !draftId) {
@@ -1585,11 +1580,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           2: 'Journal/Task Objective Flow',
           3: 'Institutions',
           4: 'Actors Framework',
-          5: 'Districts & Room Placements',
-          6: 'World Placement',
-          7: 'Items Framework',
-          8: 'Automatic Validation',
-          9: 'Review Storyline',
+          5: 'Districts, Rooms & World Placement',
+          6: 'Items Framework',
+          7: 'Automatic Validation',
+          8: 'Review Storyline',
         };
 
         function setDraftStatus(text) {
@@ -2935,7 +2929,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
         }
 
         function renderSectionValidation(status) {
-          for (let step = 1; step <= 9; step += 1) {
+          for (let step = 1; step <= 8; step += 1) {
             const panel = wizard.querySelector(`[data-step-panel="${step}"]`);
             if (!panel) continue;
             let section = panel.querySelector(':scope > [data-section-validation]');
@@ -2949,14 +2943,14 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             section.replaceChildren();
             section.hidden = unique.length === 0;
             if (!unique.length) continue;
-            if (step === 8) {
+            if (step === 7) {
               const acceptedWarnings = Number(status?.accepted_warning_count || 0);
               const openWarnings = Number(status?.open_warning_count || 0);
               const totalWarnings = acceptedWarnings + openWarnings;
               if (Number(status?.error_count || 0) === 0 && totalWarnings > 0) {
                 const note = document.createElement('p');
                 note.className = 'gm-storyline-wizard__section-validation-note';
-                note.textContent = `Automatic validation is ${Number(status?.stages?.find((row) => Number(row?.stage || 0) === 8)?.completion_percent || 0)}% because warning review is ${acceptedWarnings}/${totalWarnings}.`;
+                note.textContent = `Automatic validation is ${Number(status?.stages?.find((row) => Number(row?.stage || 0) === 7)?.completion_percent || 0)}% because warning review is ${acceptedWarnings}/${totalWarnings}.`;
                 section.appendChild(note);
               }
             }
@@ -3050,7 +3044,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             });
             section.append(heading, list);
           }
-          const tombstonePanel = wizard.querySelector('[data-step-panel="8"]');
+          const tombstonePanel = wizard.querySelector('[data-step-panel="7"]');
           const tombstoneSection = tombstonePanel?.querySelector(':scope > [data-section-validation]');
           const tombstones = identityTombstones();
           if (!tombstoneSection || !tombstones.length) return;
@@ -4604,7 +4598,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 ? `Linked in storyline · checking district placement status${entry.context ? ` · ${entry.context}` : ''}.`
                 : canConfirmPlacement
                   ? `Unplaced · linked in storyline${entry.context ? ` · ${entry.context}` : ''}.`
-                  : `Linked in storyline · district placement status unavailable${entry.context ? ` · ${entry.context}` : ''}.`;
+                  : `Linked in storyline · placement pending${entry.context ? ` · ${entry.context}` : ''}.`;
               unplaced.push({
                 roomId: entry.roomId,
                 roomName: entry.roomName,
@@ -4893,6 +4887,32 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             list.appendChild(item);
             list.hidden = false;
           };
+          const addDistrictItem = document.createElement('li');
+          const addDistrictLink = document.createElement('a');
+          const worldSource = wizard.querySelector('[data-storyline-world-link] a');
+          if (worldSource?.href) {
+            const worldUrl = new URL(worldSource.href, window.location.href);
+            if (draftId) worldUrl.searchParams.set('storyline_draft_id', draftId);
+            worldUrl.searchParams.set('adjoining_action', '1');
+            addDistrictLink.href = worldUrl.toString();
+          } else {
+            addDistrictLink.href = '/dungeoncrawler/world-editor';
+            if (draftId) addDistrictLink.href += `?storyline_draft_id=${encodeURIComponent(draftId)}&adjoining_action=1`;
+          }
+          addDistrictLink.textContent = 'Add district';
+          addDistrictLink.addEventListener('click', (event) => {
+            event.preventDefault();
+            activateStep(5);
+            const destination = new URL(addDistrictLink.href, window.location.href);
+            Promise.resolve().then(async () => {
+              if (!draftId || draftDirty) await saveDraft();
+              destination.searchParams.set('storyline_draft_id', draftId);
+              destination.searchParams.set('adjoining_action', '1');
+              window.location.assign(destination.toString());
+            }).catch((error) => setDraftStatus(`Cannot open district selector: ${error.message}`));
+          });
+          addDistrictItem.appendChild(addDistrictLink);
+          appendStageLink(5, addDistrictItem);
           const blueprint = buildBlueprint();
           refreshReferenceLists(blueprint);
           refreshReferenceSelects(blueprint);
@@ -4960,6 +4980,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             const roomName = String(room?.narrative || '').trim() || labelFor('room', roomId) || roomId;
             const context = [room?.chapter_id, room?.scene_id]
               .map((value) => String(value || '').trim())
+              .map((value) => humanizeOutlineLabel(value, value))
               .filter(Boolean)
               .join(' · ');
             storylineRoomsByDistrict.set(
@@ -5009,19 +5030,29 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             const addItem = document.createElement('li');
             addItem.className = 'gm-storyline-wizard__district-link-add';
             const addLink = document.createElement('a');
-            addLink.href = '#';
+            const worldSource = wizard.querySelector('[data-storyline-world-link] a');
+            if (worldSource?.href) {
+              const worldUrl = new URL(worldSource.href, window.location.href);
+              if (draftId) worldUrl.searchParams.set('storyline_draft_id', draftId);
+              worldUrl.searchParams.set('adjoining_action', '1');
+              addLink.href = worldUrl.toString();
+            } else {
+              addLink.href = '/dungeoncrawler/world-editor';
+              if (draftId) addLink.href += `?storyline_draft_id=${encodeURIComponent(draftId)}&adjoining_action=1`;
+            }
             addLink.textContent = districtLinks.children.length
               ? 'Add another district'
               : 'Add a district';
             addLink.addEventListener('click', (event) => {
               event.preventDefault();
-              const row = addCollectionRow('dungeon_entries');
-              if (!row) {
-                return;
-              }
-              markDraftDirty();
-              refreshObjectEditorLinks();
-              setDraftStatus('Added a district. Unsaved changes.');
+              activateStep(5);
+              const destination = new URL(addLink.href, window.location.href);
+              Promise.resolve().then(async () => {
+                if (!draftId || draftDirty) await saveDraft();
+                destination.searchParams.set('storyline_draft_id', draftId);
+                destination.searchParams.set('adjoining_action', '1');
+                window.location.assign(destination.toString());
+              }).catch((error) => setDraftStatus(`Cannot open district selector: ${error.message}`));
               showRow(row);
               const firstField = row.querySelector('[data-col-field="purpose"], [data-col-field="dungeon_id"]');
               if (firstField instanceof HTMLElement && !(firstField instanceof HTMLInputElement && firstField.type === 'hidden')) {
@@ -5146,7 +5177,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                   create.title = `Create the canonical item ${object.id}, required by this storyline's tasks or quests. The form is prefilled from the item spec.`;
                   create.dataset.editorShortcut = `${object.kind}:${object.id}`;
                   item.append(create, itemValidationBadge(object.id), itemImageBadge(object.id, object.label));
-                  appendStageLink(7, item);
+                  appendStageLink(6, item);
                   return;
                 }
                 const pending = document.createElement('span');
@@ -5155,7 +5186,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 pending.title = `The canonical item for ${object.id} is created when this storyline is published. Edit its item row in the Items Framework step.`;
                 pending.dataset.editorShortcut = `${object.kind}:${object.id}`;
                 item.append(pending, itemValidationBadge(object.id), itemImageBadge(object.id, object.label));
-                appendStageLink(7, item);
+                appendStageLink(6, item);
                 return;
               }
             }
@@ -5230,7 +5261,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               item.className = 'editor-page__linked-entity';
               item.append(itemValidationBadge(object.id), itemImageBadge(object.id, object.label));
             }
-            appendStageLink(object.kind === 'dungeon' ? 5 : 7, item);
+            appendStageLink(object.kind === 'dungeon' ? 5 : 6, item);
           });
           refreshSiteProgress();
         }
@@ -6259,7 +6290,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               `Content: ${Number(counts.scenes || 0)} scenes, ${Number(counts.tasks || 0)} tasks, ${Number(counts.objectives || 0)} objectives, ${Number(counts.conflicts || 0)} conflicts, ${Number(counts.institutions || 0)} institutions, ${Number(counts.actors || 0)} actors, ${Number(counts.dungeons || 0)} districts, ${Number(counts.rooms || 0)} placed rooms, and ${Number(counts.items || 0)} items.`,
               Number(result.current_stage || 1) <= 7
                 ? `Current focus: Stage ${Number(result.current_stage || 1)}.`
-                : 'All seven authoring stages are complete; final review is next.',
+                : 'All authoring stages are complete; final review is next.',
             ];
             const missing = Array.isArray(result.missing_content) ? result.missing_content : [];
             if (missing.length > 0) {
@@ -6633,64 +6664,112 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           if (message) setAssistantStatus(message);
         }
 
+        async function processRecommendedDeferQueue() {
+          if (recommendedDeferRunning) return;
+          recommendedDeferRunning = true;
+          try {
+            while (recommendedDeferQueue.length > 0) {
+              const batch = recommendedDeferQueue.splice(0);
+              const deferIds = new Set(batch.map((entry) => entry.id));
+              const saveUrl = resolveDraftUrl(draftsSettings.saveUrlTemplate, draftId);
+              if (!saveUrl) {
+                throw new Error('storyline_draft_save_url_unavailable');
+              }
+              if (!csrfToken) {
+                csrfToken = await fetchCsrfToken();
+              }
+
+              const savePayload = async (payload, expectedRevision) => fetch(saveUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-CSRF-Token': csrfToken,
+                },
+                body: JSON.stringify({
+                  expected_revision: expectedRevision,
+                  payload,
+                }),
+              });
+
+              let payload = buildBlueprint();
+              let deferred = (Array.isArray(payload.process_flow?.narrative_architecture?.deferred_checks)
+                ? payload.process_flow.narrative_architecture.deferred_checks
+                : []);
+              deferIds.forEach((id) => {
+                if (!deferred.includes(id)) deferred.push(id);
+              });
+              payload.process_flow.narrative_architecture.deferred_checks = deferred;
+
+              let response = await savePayload(payload, draftRevision);
+              let result = await response.json().catch(() => ({}));
+              if (response.status === 409) {
+                const loadUrl = resolveDraftUrl(draftsSettings.loadUrlTemplate, draftId);
+                if (loadUrl) {
+                  const loadResponse = await fetch(loadUrl, { credentials: 'same-origin', cache: 'no-store' });
+                  const loadResult = await loadResponse.json().catch(() => ({}));
+                  if (loadResponse.ok && loadResult?.data?.payload) {
+                    draftRevision = Number(loadResult.data.revision || draftRevision);
+                    payload = loadResult.data.payload;
+                    deferred = (Array.isArray(payload.process_flow?.narrative_architecture?.deferred_checks)
+                      ? payload.process_flow.narrative_architecture.deferred_checks
+                      : []);
+                    deferIds.forEach((id) => {
+                      if (!deferred.includes(id)) deferred.push(id);
+                    });
+                    payload.process_flow.narrative_architecture.deferred_checks = deferred;
+                    response = await savePayload(payload, draftRevision);
+                    result = await response.json().catch(() => ({}));
+                  }
+                }
+              }
+              if (!response.ok) {
+                throw new Error(result?.error?.message || result?.error?.code || `defer_${response.status}`);
+              }
+              const saved = result?.data;
+              if (!saved?.payload) {
+                throw new Error('The server did not confirm the deferred content update.');
+              }
+              draftRevision = Number(saved.revision ?? draftRevision);
+              draftDirty = false;
+              hydrateFromPayload(saved.payload);
+              await refreshCurrentDraftState();
+              const labels = batch.map((entry) => entry.label).filter(Boolean).join(', ');
+              setDraftStatus(labels ? `Deferred “${labels}” (rev ${draftRevision})` : `Deferred content (rev ${draftRevision})`);
+            }
+          } catch (error) {
+            setAssistantStatus(`Could not defer recommended content: ${error.message}`);
+            pushAssistantLog('error', `Recommended content was not deferred: ${error.message}`);
+            await refreshCurrentDraftState();
+          } finally {
+            recommendedDeferRunning = false;
+          }
+        }
+
         async function deferRecommendedContent(check, snapshot) {
-          if (recommendedContentBusy
-            || !draftId
-            || draftDirty
-            || !draftCanEdit
-            || Number(snapshot?.revision) !== draftRevision
-            || !check?.id) {
+          if (!draftId || !draftCanEdit || !check?.id) {
+            setAssistantStatus('Open an editable storyline draft before deferring content.');
             return;
           }
-          recommendedContentBusy = true;
-          storylineStatusElements.recommendedBusy = true;
-          let recommendationState = snapshot;
-          setAssistantBusy(true);
-          renderCurrentState(recommendationState, storylineStatusElements);
-          setAssistantStatus(`Deferring “${check.label}”…`);
-          try {
-            const deferred = (Array.isArray(snapshot.checklist) ? snapshot.checklist : [])
-              .filter((row) => row?.deferrable === true && row.deferred === true)
-              .map((row) => String(row.id));
-            if (!deferred.includes(check.id)) {
-              deferred.push(check.id);
-            }
-            const payload = await sendAssistantIntent({
-              type: 'tool_call',
-              tool_name: 'apply_storyline_draft_operations',
-              arguments: {
-                expected_revision: draftRevision,
-                operation_id: `storyline-defer-${draftRevision}-${Date.now()}`,
-                operations: [{
-                  type: 'set',
-                  path: '/process_flow/narrative_architecture/deferred_checks',
-                  value: deferred,
-                }],
-              },
-            });
-            const result = payload?.data?.tool_result;
-            const saved = result?.saved;
-            const state = payload?.data?.context_snapshot?.current_state;
-            if (!saved?.payload || !state
-              || Number(result?.result_revision ?? saved?.revision) <= draftRevision) {
-              throw new Error('The server did not confirm the deferred content update.');
-            }
-            draftRevision = Number(result.result_revision ?? saved.revision);
-            draftDirty = false;
-            hydrateFromPayload(saved.payload);
-            recommendationState = state;
-            renderCurrentState(recommendationState, storylineStatusElements);
-            setDraftStatus(`Deferred “${check.label}” (rev ${draftRevision})`);
-            setAssistantStatus('');
-          } catch (error) {
-            setAssistantStatus(`Could not defer “${check.label}”: ${error.message}`);
-            pushAssistantLog('error', `Recommended content was not deferred: ${error.message}`);
-          } finally {
-            recommendedContentBusy = false;
-            storylineStatusElements.recommendedBusy = false;
-            setAssistantBusy(false);
-            renderCurrentState(recommendationState, storylineStatusElements);
+          const deferred = (Array.isArray(snapshot.checklist) ? snapshot.checklist : [])
+            .filter((row) => row?.deferrable === true && row.deferred === true)
+            .map((row) => String(row.id));
+          if (!deferred.includes(check.id)) {
+            deferred.push(check.id);
           }
+
+          const optimistic = {
+            ...snapshot,
+            checklist: (Array.isArray(snapshot.checklist) ? snapshot.checklist : []).map((row) => (
+              row?.id === check.id ? { ...row, deferred: true, complete: false } : row
+            )),
+          };
+          renderCurrentState(optimistic, storylineStatusElements);
+          setDraftStatus(`Deferred “${check.label}”`);
+          setAssistantStatus('');
+
+          recommendedDeferQueue.push({ id: check.id, label: check.label });
+          void processRecommendedDeferQueue();
         }
 
         async function refreshSceneReview() {
@@ -8529,17 +8608,12 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             if (!message.trim()) {
               return;
             }
+            rememberEditorGmMessage(assistantInput);
             assistantInput.value = '';
             askAssistant(message);
           };
           assistantSend.addEventListener('click', submitAssistantMessage);
-          assistantInput.addEventListener('keydown', (event) => {
-            if (!shouldSubmitEditorGmKey(event)) {
-              return;
-            }
-            event.preventDefault();
-            submitAssistantMessage();
-          });
+          bindEditorGmComposer(assistantInput, submitAssistantMessage);
         }
 
         Object.entries(initialFields).forEach(([key, value]) => {

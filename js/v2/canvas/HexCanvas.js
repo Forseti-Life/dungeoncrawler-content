@@ -1530,6 +1530,20 @@ export class HexCanvas {
       token.name = 'mapObjectToken';
       token.eventMode = 'none';
       token.position.set(anchor.x, anchor.y + this.elevationVisualOffset(object?.elevation_ft));
+      if (family === 'actor' && String(object?.portraitUrl || '').trim() !== '') {
+        const portrait = new PIXI.Sprite(PIXI.Texture.from(String(object.portraitUrl)));
+        portrait.name = 'mapActorPortrait';
+        portrait.anchor?.set?.(0.5);
+        portrait.width = hexSize * 0.64;
+        portrait.height = hexSize * 0.64;
+        const portraitMask = new PIXI.Graphics();
+        portraitMask.beginFill(0xffffff);
+        portraitMask.drawCircle(0, 0, hexSize * 0.32);
+        portraitMask.endFill();
+        portrait.mask = portraitMask;
+        token.addChild(portraitMask);
+        token.addChild(portrait);
+      }
       const face = new PIXI.Graphics();
       face.lineStyle(1.5, 0x0f172a, 1);
       face.beginFill(color, 0.9);
@@ -1547,7 +1561,10 @@ export class HexCanvas {
       ]);
       face.endFill();
       token.addChild(face);
-      const label = new PIXI.Text(family.slice(0, 1).toUpperCase() || '?', {
+      const labelText = family === 'actor'
+        ? String(object?.name || family.slice(0, 1).toUpperCase() || '?').trim()
+        : family.slice(0, 1).toUpperCase() || '?';
+      const label = new PIXI.Text(labelText, {
         fontFamily: 'Arial',
         fontSize: Math.max(10, hexSize * 0.28),
         fill: 0xf8fafc,
@@ -2661,6 +2678,7 @@ const TERRAIN_HEX_STYLES = {
   open_air: { fillColor: 0x111827, lineColor: 0xef4444 },
   void: { fillColor: 0x0b1020, lineColor: 0x334155 },
   wall: { fillColor: 0x1f2937, lineColor: 0x94a3b8 },
+  fence: { fillColor: 0x8d6e63, lineColor: 0xd7ccc8 },
 };
 
 const MAP_PORT_HIGHLIGHT = { source: 0xfacc15, legal: 0x22c55e, illegal: 0xef4444 };

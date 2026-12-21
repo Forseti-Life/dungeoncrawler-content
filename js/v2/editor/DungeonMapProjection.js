@@ -176,6 +176,43 @@ export function projectDungeonMap(model, {
     });
   });
 
+  (model?.storyline_actors || []).forEach((actor) => {
+    const q = Number(actor?.q);
+    const r = Number(actor?.r);
+    if (!Number.isInteger(q) || !Number.isInteger(r)) {
+      throw new Error(`storyline_actor_map_position_invalid:${actor?.actor_id || '?'}`);
+    }
+    const actorId = String(actor?.actor_id || '').trim();
+    if (!actorId) {
+      throw new Error('storyline_actor_map_identity_missing');
+    }
+    let elevation = 0;
+    for (const placement of projectedPlacements.values()) {
+      const hex = placement.localHexes.find((candidate) => (
+        Number(candidate.q) === q && Number(candidate.r) === r
+      ));
+      if (hex) {
+        elevation = Number(hex.elevation_ft || 0);
+        break;
+      }
+    }
+    const name = String(actor?.name || actorId).trim() || actorId;
+    const portraitUrl = String(actor?.portrait_url || '').trim();
+    objects.push({
+      placementId: null,
+      instanceId: `storyline-actor:${actorId}`,
+      family: 'actor',
+      definitionId: actorId,
+      name,
+      portraitUrl,
+      facing: 0,
+      q,
+      r,
+      elevation_ft: elevation,
+      hexes: [{ q, r, elevation_ft: elevation }],
+    });
+  });
+
   const start = model?.start_location || null;
   if (start && Number.isInteger(Number(start.q)) && Number.isInteger(Number(start.r))) {
     const q = Number(start.q);

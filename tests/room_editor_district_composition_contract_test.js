@@ -16,6 +16,14 @@ const roomTemplate = read('templates/room-editor.html.twig');
 const projection = read('js/v2/editor/DungeonMapProjection.js');
 const entry = read('js/room-editor.js');
 const statusCard = read('js/v2/editor/EditorDraftStatusCard.js');
+const terrainTypes = read('js/v2/editor/terrainTypes.js');
+
+assert(
+  terrainTypes.includes("'fence'")
+    && roomService.includes("'fence'")
+    && read('config/schemas/canonical_room_aggregate.schema.json').includes('"fence"'),
+  'Fence is a canonical room terrain type.',
+);
 
 assert(roomService.includes("['district_drafts'] ="), 'street room drafts expose editable parent district drafts');
 assert(dungeonService.includes('districtDraftsForRoom'), 'district draft discovery is owned by DungeonEditorService');

@@ -253,6 +253,69 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       $dry_run = $dry_run || $scope['storyline_draft_write_intent'] === FALSE;
       $progress_deferral_request = $scope['storyline_draft_write_intent'] === TRUE
         && preg_match("/^(?:please |let'?s |(?:can|could|would|will) you (?:please )?)*(?:defer|restore)\\b/u", $this->normalizeStorylineDraftApproval($author_message)) === 1;
+      if (($scope['storyline_request_mode'] ?? '') === 'mutation') {
+        $storyline_name_plan = $this->storylineRenamePlan($author_message, $snapshot);
+        if ($storyline_name_plan !== NULL) {
+          return $this->executeTool(
+            $surface,
+            $draft_id,
+            $profile,
+            'plan_storyline_draft_operations',
+            [
+              'expected_revision' => (int) $storyline_name_plan['expected_revision'],
+              'operations' => (array) $storyline_name_plan['operations'],
+            ],
+            $dry_run,
+            'Apply the requested storyline title directly.',
+            $scope,
+            [],
+            $author_message,
+          );
+        }
+        $named_actor_plan = $this->storylineNamedActorRepairPlan($author_message, $snapshot);
+        if ($named_actor_plan !== NULL) {
+          $planned = $this->executeTool(
+            $surface,
+            $draft_id,
+            $profile,
+            'plan_storyline_draft_operations',
+            [
+              'expected_revision' => (int) $named_actor_plan['expected_revision'],
+              'operations' => (array) $named_actor_plan['operations'],
+            ],
+            $dry_run,
+            'Apply the requested actor name to the pending cast entry before sheet generation.',
+            $scope,
+            [],
+            $author_message,
+          );
+          if ($dry_run || !($planned['tool_result']['saved'] ?? FALSE)) {
+            return $planned;
+          }
+          $revision = (int) (($planned['tool_result']['final_revision'] ?? 0)
+            ?: ($planned['tool_result']['draft']['revision'] ?? 0));
+          if ($revision <= 0) {
+            return $planned;
+          }
+          $build_arguments = ['expected_revision' => $revision];
+          $actor_id = trim((string) ($named_actor_plan['actor_id'] ?? ''));
+          if ($actor_id !== '') {
+            $build_arguments['actor_ids'] = [$actor_id];
+          }
+          return $this->executeTool(
+            $surface,
+            $draft_id,
+            $profile,
+            'build_storyline_actor_sheets',
+            $build_arguments,
+            FALSE,
+            'Build the named actor sheet after applying the requested actor identity.',
+            $scope,
+            [],
+            $author_message,
+          );
+        }
+      }
       $troubleshooting = is_array($snapshot['troubleshooting'] ?? NULL) ? $snapshot['troubleshooting'] : [];
       $warning_request = preg_match('/\b(?:fix|resolve|repair|correct|address)\s+(?:all\s+|the\s+|these\s+|those\s+)?warnings?\b/iu', $author_message) === 1
         || (preg_match('/\b(?:fix|resolve|repair|correct|address)\s+them[.!]?\s*$/iu', $author_message) === 1
@@ -1259,6 +1322,87 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         ($snapshot['authoring_workflow']['bounded_work']['active_work'] ?? NULL) !== NULL
         && $tool_name === 'apply_storyline_work'
       );
+  }
+
+  /**
+   * Builds a direct title patch for explicit storyline rename requests.
+   */
+  private function storylineRenamePlan(string $author_message, array $snapshot): ?array {
+    $text = trim($author_message);
+    if (preg_match('/\brename\b.*?\b(?:storyline|draft|title)\b.*?\b(?:to|as)\b\s*(.+)$/iu', $text, $match) !== 1
+      && preg_match('/\brename\b\s+(?:the\s+)?(?:storyline|draft)\s+(?:to|as)\s+(.+)$/iu', $text, $match) !== 1
+      && preg_match('/\brename\b\s+(?:to|as)\s+(.+)$/iu', $text, $match) !== 1) {
+      return NULL;
+    }
+    $title = trim(trim((string) ($match[1] ?? '')), "\"' ");
+    if ($title === '' || mb_strlen($title) > 255) {
+      return NULL;
+    }
+    if (!isset($snapshot['draft']['revision'])) {
+      return NULL;
+    }
+    return [
+      'expected_revision' => (int) $snapshot['draft']['revision'],
+      'operations' => [[
+        'type' => 'set',
+        'path' => '/title',
+        'value' => $title,
+      ]],
+    ];
+  }
+
+  /**
+   * Builds a direct actor naming patch when one pending actor lacks a name.
+   */
+  private function storylineNamedActorRepairPlan(string $author_message, array $snapshot): ?array {
+    if (preg_match('/\b(?:generate|create|add|make|build)\b/iu', $author_message) !== 1) {
+      return NULL;
+    }
+    if (preg_match('/\bnamed\s+([A-Za-z][A-Za-z\' -]{0,99})\b/u', $author_message, $name_match) !== 1) {
+      return NULL;
+    }
+    $name = trim($name_match[1]);
+    if ($name === '') {
+      return NULL;
+    }
+    $actors = (array) ($snapshot['storyline']['objects']['actors']['generation_specs'] ?? []);
+    $missing_name_indexes = [];
+    foreach ($actors as $index => $actor) {
+      if (!is_array($actor)) {
+        continue;
+      }
+      if (trim((string) ($actor['display_name'] ?? '')) === '') {
+        $missing_name_indexes[] = $index;
+      }
+    }
+    if (count($missing_name_indexes) !== 1 || !isset($snapshot['draft']['revision'])) {
+      return NULL;
+    }
+    $index = $missing_name_indexes[0];
+    $operations = [[
+      'type' => 'set',
+      'path' => '/objects/actors/generation_specs/' . $index . '/display_name',
+      'value' => $name,
+    ]];
+    $actor_id = trim((string) ($actors[$index]['actor_id'] ?? ''));
+    $role = '';
+    if (preg_match('/\b(?:generate|create|add|make|build)\s+(?:the\s+|an?\s+)?(.+?)\s+named\b/iu', $author_message, $role_match) === 1) {
+      $role = trim((string) preg_replace('/\s+/', ' ', (string) ($role_match[1] ?? '')));
+      $role = trim((string) preg_replace('/[^\p{L}\p{N}\s\'-]+/u', '', $role));
+      $role = trim(preg_replace('/^(?:a|an|the)\s+/iu', '', $role) ?? $role);
+    }
+    if ($role !== '' && trim((string) ($actors[$index]['role'] ?? '')) === '') {
+      $operations[] = [
+        'type' => 'set',
+        'path' => '/objects/actors/generation_specs/' . $index . '/role',
+        'value' => $role,
+      ];
+    }
+    return [
+      'expected_revision' => (int) $snapshot['draft']['revision'],
+      'operations' => $operations,
+      'actor_id' => $actor_id,
+    ];
   }
 
   /**
@@ -3778,7 +3922,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       || preg_match('/\b(?:review and (?:create|publish)|finalize the storyline|publish the (?:storyline|draft))\b/', $text) === 1
       || preg_match("/^{$polite}(?:build|generate)\\b.*\\b(?:characters?|actors?|character sheets?|actor sheets?)\\b/u", $text) === 1
       || preg_match("/^{$polite}(?:defer|restore)\\b.*\\b(?:checks?|requirements?|beats?|conflicts?|decisions?|scaffolding|elements?)\\b/u", $text) === 1
-      || preg_match("/(?:^|[.!?]\\s+){$polite}(?:fix|resolve|repair|correct|address|apply|save|edit|update|change|add|remove|replace|set|record|link|create|write|implement)\\s+\\S/u", $text) === 1) {
+      || preg_match("/(?:^|[.!?]\\s+){$polite}(?:fix|resolve|repair|correct|address|apply|save|edit|update|change|add|remove|replace|set|record|link|create|generate|build|write|implement)\\s+\\S/u", $text) === 1) {
       return TRUE;
     }
     return NULL;
