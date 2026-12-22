@@ -1878,7 +1878,7 @@ HTML;
           <h4>Linked districts and sites</h4>
           <ul data-storyline-district-links><li>No districts or sites linked to this storyline.</li></ul>
           <div class="gm-storyline-wizard__collection" data-collection="dungeon_entries">
-            <div class="gm-storyline-wizard__collection-header"><h4>Districts</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="dungeon_entries">Add district</button></div>
+            <div class="gm-storyline-wizard__collection-header"><h4>Districts</h4></div>
             <div class="gm-storyline-wizard__rows" data-rows="dungeon_entries"></div>
             <template data-row-template="dungeon_entries"><div class="gm-storyline-wizard__row">
               <input type="hidden" data-col-field="dungeon_id">

@@ -126,6 +126,12 @@ assert(
 );
 
 assert(
+  !controller.includes('data-add-row="dungeon_entries"')
+    && script.includes("addDistrictLink.textContent = 'Add district'"),
+  'step 5 relies on the existing Add district link instead of a duplicate button',
+);
+
+assert(
   routing.includes('/game-master/storyline-builder/institution/{institution_id}')
     && controller.includes('institutionEditor(Request $request, string $institution_id)')
     && institutionEditor.includes('institution-editor-form')
