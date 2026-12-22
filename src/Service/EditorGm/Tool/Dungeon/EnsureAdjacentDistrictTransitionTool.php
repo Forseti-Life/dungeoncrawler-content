@@ -70,7 +70,8 @@ final class EnsureAdjacentDistrictTransitionTool implements EditorGmToolInterfac
       $context->dungeonEditor->districtLocationCatalog(TRUE),
       static fn(array $district): bool => ($district['world_id'] ?? NULL) === $world_id
         && ($district['level_id'] ?? NULL) === $target_level
-        && strtolower((string) ($district['h3_cell'] ?? '')) === $cell,
+        && strtolower((string) ($district['h3_cell'] ?? '')) === $cell
+        && trim((string) ($district['map_context_id'] ?? '')) === $context_id,
     ));
     if (count($matches) > 1) {
       throw new \DomainException('adjacent_district_ambiguous:' . $target_level);
@@ -128,8 +129,6 @@ final class EnsureAdjacentDistrictTransitionTool implements EditorGmToolInterfac
       $context->dungeonEditor,
       $context->definitions,
     );
-    $current_ground = $this->groundPlacement($context);
-    $other_ground = $this->groundPlacement($other_context);
     $h3_cells = array_key_exists('h3_cells', $arguments)
       ? $arguments['h3_cells']
       : array_map(
@@ -138,8 +137,6 @@ final class EnsureAdjacentDistrictTransitionTool implements EditorGmToolInterfac
       );
     $paired = (new CreatePairedDistrictStairsTool($this->rooms, $this->connectors, $this->uuid))->execute([
       'other_district_draft_id' => $other_draft_id,
-      'current_ground_placement_id' => $current_ground,
-      'other_ground_placement_id' => $other_ground,
       'h3_cells' => $h3_cells,
     ], $context);
     return [
@@ -149,18 +146,5 @@ final class EnsureAdjacentDistrictTransitionTool implements EditorGmToolInterfac
       'target_level_id' => $target_level,
       'paired_transition' => $paired,
     ];
-  }
-
-  private function groundPlacement(DungeonEditorGmToolContext $context): string {
-    $grounds = array_values(array_filter(
-      (array) ($context->model()['placements'] ?? []),
-      fn(array $placement): bool => trim((string) ($context->roomVersion(
-        (string) ($placement['version_id'] ?? '')
-      )['metadata']['district_footprint_anchor'] ?? '')) !== '',
-    ));
-    if (count($grounds) !== 1) {
-      throw new \DomainException('adjacent_district_ground_unresolved');
-    }
-    return (string) $grounds[0]['placement_id'];
   }
 }

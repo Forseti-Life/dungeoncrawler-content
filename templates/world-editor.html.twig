@@ -33,14 +33,17 @@
           <select data-world-resolution><option value="10" selected>R10</option></select>
           <button type="button" data-world-resolution-in>{{ 'Smaller H3 cells'|t }}</button>
         </div>
-        <p class="room-editor__hint">{{ 'Region: Absalom · Level 0 · R10 districts. A new district starts with every tactical hex as wall and no automatic stairs or elevation changes.'|t }}</p>
+        <p class="room-editor__hint" data-world-level-hint>{{ 'Region: Absalom · Level 0 · R10 districts. A new district starts with every tactical hex as wall and no automatic stairs or elevation changes.'|t }}</p>
         <div class="room-editor__status" data-world-status role="status" aria-live="polite"></div>
       </header>
       <div class="world-editor__workspace">
         <div class="world-editor__primary-action world-editor__primary-action--map">
           <button type="button" class="room-editor__button room-editor__button--primary" data-world-create>{{ 'Add district to storyline'|t }}</button>
           <input type="hidden" value="Forseti" data-world-id>
-          <input type="hidden" value="0" data-world-level>
+          <label class="world-editor__level-field">
+            {{ 'Level'|t }}
+            <input type="number" step="1" min="-1000" max="1000" value="0" data-world-level aria-label="{{ 'District level'|t }}">
+          </label>
         </div>
         <section class="world-editor__map" aria-label="{{ 'District map'|t }}">
           <p data-world-selection>{{ 'Select a district or map cell.'|t }}</p>

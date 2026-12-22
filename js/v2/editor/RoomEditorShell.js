@@ -53,7 +53,7 @@ import {
   bindEditorGmComposer,
   rememberEditorGmMessage,
 } from './EditorGmChatClient.js?v=20261221-chat-history-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261221-nine-stage-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261222-district-room-dedup-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,

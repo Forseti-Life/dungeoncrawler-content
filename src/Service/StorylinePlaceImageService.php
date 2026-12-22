@@ -59,7 +59,11 @@ final class StorylinePlaceImageService {
       default => $this->roomPrompt($id, $payload),
     };
     if ($row === []) {
-      throw new \OutOfBoundsException('storyline_place_not_found');
+      return [
+        'stored' => FALSE,
+        'reason' => 'storyline_place_not_found',
+        'message' => sprintf('No %s named "%s" is linked to this storyline draft.', $kind, $id),
+      ];
     }
     $result = $this->images->generateImage([
       'prompt' => $prompt,

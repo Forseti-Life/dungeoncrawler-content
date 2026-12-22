@@ -26,7 +26,7 @@ final class DungeonValidationTroubleshootingGuide {
     'district_level_transition_endpoint_missing' => 'create_paired_district_stairs',
     'district_surface_not_compiled' => 'publish_dungeon_version',
     'district_surface_not_published' => 'publish_dungeon_version',
-    'district_surface_compile_failed' => 'build_district_street',
+    'district_surface_compile_failed' => 'plan_dungeon_commands',
     'placement_version_unresolved' => 'plan_dungeon_commands',
     'room_validation_failed' => 'delegate_room_editor_task',
     'site_contents_empty' => 'delegate_room_editor_task',
@@ -77,6 +77,28 @@ final class DungeonValidationTroubleshootingGuide {
         self::REQUIRED_TOOLS[$code],
         $code,
       );
+    }
+    if ($code === 'district_surface_not_compiled'
+      || $code === 'district_surface_not_published') {
+      $packet['workflow'] = 'surface_publication_gate';
+      $packet['required_first_tool'] = NULL;
+      $packet['required_tool'] = 'publish_dungeon_version';
+      $packet['prerequisites'] = [
+        'Resolve every placed-room validation finding.',
+        'Resolve every district H3 or surface compile finding.',
+        'Revalidate with no remaining compile or room errors.',
+      ];
+      $packet['verification'] = 'Publish only after all compile and room findings are clear; revalidate after publication and confirm the campaign surface is current.';
+    }
+    if ($code === 'district_surface_compile_failed') {
+      $packet['workflow'] = 'surface_geometry_repair';
+      $packet['required_tool'] = 'plan_dungeon_commands';
+      $packet['required_first_tool'] = 'plan_dungeon_commands';
+      $packet['prerequisites'] = [
+        'Identify the placed room or H3 hex outside the district R10 parent.',
+        'Move or resize the placement within the district R10 cell.',
+      ];
+      $packet['verification'] = 'Revalidate; publish only after surface compilation succeeds and no room-validation errors remain.';
     }
     if ($code === 'district_level_transition_missing') {
       $subject = $finding['subjects'][0] ?? [];

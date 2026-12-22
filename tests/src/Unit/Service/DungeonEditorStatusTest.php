@@ -718,6 +718,75 @@ class DungeonEditorStatusTest extends TestCase {
     ], DungeonEditorService::districtStarterProfile(-1));
   }
 
+  public function testDistrictNextActionDifferentiatesCompileAndPublishFindings(): void {
+    $this->assertSame([
+      'Move or resize the placed rooms so every hex stays inside the district R10 cell, then revalidate.',
+    ], DungeonEditorService::recommendNextAuthoringAction([
+      'status' => 'active',
+      'missing_content' => [],
+      'error_count' => 1,
+      'findings' => [[
+        'severity' => 'error',
+        'code' => 'district_surface_compile_failed',
+      ]],
+    ]));
+    $this->assertSame([
+      'After compile and room-validation findings are clear, publish this district draft to update the campaign surface.',
+    ], DungeonEditorService::recommendNextAuthoringAction([
+      'status' => 'active',
+      'missing_content' => [],
+      'error_count' => 1,
+      'findings' => [[
+        'severity' => 'error',
+        'code' => 'district_surface_not_published',
+      ]],
+    ]));
+  }
+
+  public function testAdjoiningDistrictRequiresExactMapContextTuple(): void {
+    $origin = ['latitude' => 90.0, 'longitude' => 0.0];
+    $anchor = H3SpatialHelper::latLngToH3Index(90.0, 0.0, H3SpatialHelper::TACTICAL_RESOLUTION);
+    $cell = H3SpatialHelper::h3CellParent($anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
+    $service = $this->service([], [
+      [
+        'dungeon_id' => 'wrong-context',
+        'name' => 'Wrong context',
+        'status' => 'published',
+        'world_id' => 'Forseti',
+        'level_id' => -2,
+        'map_context_id' => 'other-context',
+        'h3_cell' => $cell,
+      ],
+      [
+        'dungeon_id' => 'exact-context',
+        'name' => 'Exact context',
+        'status' => 'published',
+        'world_id' => 'Forseti',
+        'level_id' => -2,
+        'map_context_id' => 'absalom',
+        'h3_cell' => $cell,
+      ],
+    ]);
+    $rows = $service->adjoiningDistricts([
+      'dungeon_id' => 'source',
+      'kind' => 'district',
+      'metadata' => [
+        'h3_origin' => $origin,
+        'world_id' => 'Forseti',
+        'level_id' => -1,
+        'map_context_id' => 'absalom',
+      ],
+    ]);
+    $lower = array_values(array_filter(
+      $rows,
+      static fn(array $row): bool => ($row['relationship'] ?? '') === 'level'
+        && ($row['level_id'] ?? NULL) === -2,
+    ));
+    $this->assertCount(1, $lower);
+    $this->assertTrue($lower[0]['exists']);
+    $this->assertSame('exact-context', $lower[0]['dungeon_id']);
+  }
+
   public function testLocatedDistrictEndpointPassesCanonicalLayerIdentity(): void {
     $cell = H3SpatialHelper::h3CellParent(H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14), 10);
     $editor = $this->createMock(DungeonEditorService::class);
@@ -2420,6 +2489,17 @@ class DungeonEditorStatusTest extends TestCase {
       ['stage' => 8, 'completion_percent' => 100],
     ];
     $this->assertSame(99, EditorDraftStatusProjection::authoringCompletionPercent($stages, 8));
+  }
+
+  public function testPublicationAttestationIsBinary(): void {
+    $this->assertSame('draft_changes_pending', EditorDraftStatusProjection::publicationAttestation([
+      'status' => 'active',
+      'published_version_id' => NULL,
+    ]));
+    $this->assertSame('published', EditorDraftStatusProjection::publicationAttestation([
+      'status' => 'published',
+      'published_version_id' => 'version-1',
+    ]));
   }
 
   /**

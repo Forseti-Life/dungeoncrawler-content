@@ -146,6 +146,17 @@
   margin-bottom: 0.75rem;
 }
 
+.world-editor__level-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 700;
+}
+
+.world-editor__level-field input {
+  width: 7.5rem;
+}
+
 .world-editor__action-wait {
   color: #6b5a34;
 }

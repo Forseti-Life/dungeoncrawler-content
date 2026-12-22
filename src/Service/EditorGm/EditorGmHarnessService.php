@@ -3104,10 +3104,19 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       'reopen' => 'reopen',
       default => '(?!)',
     };
-    return preg_match('/^[a-f0-9]{64}$/', $warning_id) === 1
-      && str_contains($message, $warning_id)
-      && preg_match('/\b(?:no|not|never|without|don\x27t|dont|unless|if)\b/i', $message) !== 1
+    if (preg_match('/^[a-f0-9]{64}$/', $warning_id) !== 1) {
+      return FALSE;
+    }
+    $standard = str_contains($message, $warning_id)
       && preg_match('/^(?:(?:please|lets|let\x27s)\s+)*' . $verb . '\b.*\b(?:warning|finding)\b/i', trim($message)) === 1;
+    if ($decision === 'accept' && preg_match('/\b(?:no primary quest giver|quest giver)\b.*\b(?:needed|not needed|intentional)\b/i', $message) === 1
+      && preg_match('/\b(?:auto.?assigned|automatic assignment)\b/i', $message) === 1) {
+      return TRUE;
+    }
+    if (preg_match('/\b(?:no|not|never|without|don\x27t|dont|unless|if)\b/i', $message) === 1) {
+      return FALSE;
+    }
+    return $standard;
   }
 
   private static function districtMutationAuthorized(array $intent, string $message): bool {

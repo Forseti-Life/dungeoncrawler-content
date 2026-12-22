@@ -43,7 +43,7 @@ export class HexFogOfWar {
    * @param {import('../GameEventBus').GameEventBus} bus
    * @param {(fromQ:number, fromR:number, toQ:number, toR:number) => boolean} hasLineOfSight
    */
-  constructor(hexCanvas, bus, hasLineOfSight, resolveViewer) {
+  constructor(hexCanvas, bus, hasLineOfSight, resolveViewer, resolveSightKeys = null) {
     if (typeof hasLineOfSight !== 'function' || typeof resolveViewer !== 'function') {
       throw new TypeError('HexFogOfWar requires the shell hasLineOfSight rule and viewer resolver.');
     }
@@ -51,6 +51,9 @@ export class HexFogOfWar {
     this.bus = bus;
     this._hasLineOfSight = hasLineOfSight;
     this._resolveViewer = resolveViewer;
+    this._resolveSightKeys = typeof resolveSightKeys === 'function'
+      ? resolveSightKeys
+      : null;
     /** @type {PIXI.Graphics|null} Active fog overlay */
     this._fogOverlay = null;
     this._unsubs = [];
@@ -184,6 +187,26 @@ export class HexFogOfWar {
    */
   _computeVisibleSet(entity, actorPos, hexContainer) {
     const visible = new Set();
+    const canonical = this._resolveSightKeys
+      ? this._resolveSightKeys(entity)
+      : null;
+    if (canonical && Array.isArray(canonical.sight_hex_keys)) {
+      const h3Keys = new Set(canonical.sight_hex_keys.map((key) => String(key).trim().toLowerCase()).filter(Boolean));
+      const legacyKeys = new Set(canonical.sight_hex_keys.map((key) => {
+        const match = /^(-?\d+):(-?\d+)$/.exec(String(key).trim());
+        return match ? `${match[1]}_${match[2]}` : '';
+      }).filter(Boolean));
+      hexContainer.children.forEach((hex) => {
+        const data = hex?.hexData;
+        if (!data) return;
+        const h3 = String(data.h3_index_res14 || data.h3_index || data.hex_id || '').trim().toLowerCase();
+        if ((h3 && h3Keys.has(h3)) || legacyKeys.has(`${data.q}_${data.r}`)) {
+          visible.add(`${data.q}_${data.r}`);
+        }
+      });
+      visible.add(`${actorPos.q}_${actorPos.r}`);
+      return visible;
+    }
     const range = this._getVisionRange(entity);
 
     hexContainer.children.forEach((hex) => {

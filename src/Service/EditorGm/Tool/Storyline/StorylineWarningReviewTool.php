@@ -84,6 +84,29 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
       throw new \DomainException('storyline_draft_revision_conflict');
     }
     $this->review->save('storyline', $context->draftId, [$id => $decision === 'accept'], (int) $this->account->id());
+    if ($decision === 'accept'
+      && (($warnings[$id]['code'] ?? '') === 'storyline_optional_items_missing')) {
+      $payload = $draft['payload'] ?? [];
+      $architecture = is_array($payload['process_flow']['narrative_architecture'] ?? NULL)
+        ? $payload['process_flow']['narrative_architecture']
+        : [];
+      $deferred = is_array($architecture['deferred_checks'] ?? NULL)
+        ? $architecture['deferred_checks']
+        : [];
+      $deferred = array_values(array_unique(array_merge(
+        array_values(array_filter(array_map(
+          static fn(mixed $value): string => is_string($value) ? trim($value) : '',
+          $deferred,
+        ))),
+        ['content_items'],
+      )));
+      $payload['process_flow']['narrative_architecture']['deferred_checks'] = $deferred;
+      $context->drafts->saveDraft(
+        $context->draftId,
+        (int) $draft['revision'],
+        $payload,
+      );
+    }
     $context->drafts->validateAndStoreDraft($context->draftId, 'editing');
     $status = $context->drafts->persistedDraftStatus($context->draftId);
     if ($status === NULL) {

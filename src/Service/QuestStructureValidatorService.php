@@ -1873,7 +1873,7 @@ class QuestStructureValidatorService {
         'quest_metadata_default_used',
         'error',
         'process_flow.tasks.quest_metadata',
-        "Task '$task_id' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",
+        "Task '$task_id' needs quest metadata. Set a quest type, level range, duration, and rewards/prerequisites/story impact where applicable; use a storyline quest_defaults block or task.quest_metadata.",
         'task',
         $task_id
       ));

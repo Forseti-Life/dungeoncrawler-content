@@ -220,6 +220,7 @@ final class EditorDraftStatusProjection {
       'status' => (string) $draft['status'],
       'validation_profile' => (string) $validation['profile'],
       'completion_percent' => self::authoringCompletionPercent($stage_rows, $last_stage),
+      'object_publication_attestation' => self::publicationAttestation($draft),
       'completed_checks' => count(array_filter($applicable, static fn(array $item): bool => $item['complete'])),
       'total_checks' => count($applicable),
       'deferred_checks' => count($checklist) - count($applicable),
@@ -321,6 +322,25 @@ final class EditorDraftStatusProjection {
 
   public static function validationChecks(bool $valid, array $review): array {
     return isset($review['warning_review_fraction']) ? [$valid, $review['warning_review_fraction']] : [$valid];
+  }
+
+  /**
+   * Binary attestation for the object represented by one draft.
+   */
+  public static function publicationAttestation(array $draft): string {
+    $status = trim((string) ($draft['status'] ?? ''));
+    $published_version_id = trim((string) (
+      $draft['published_version_id']
+      ?? $draft['published_template_id']
+      ?? ''
+    ));
+    if ($status === 'published' && $published_version_id !== '') {
+      return 'published';
+    }
+    if ($draft !== [] && in_array($status, ['editing', 'active', 'draft', 'unpublished'], TRUE)) {
+      return 'draft_changes_pending';
+    }
+    return 'not_available';
   }
 
   public static function authoringCompletionPercent(array $stage_rows, int $publication_stage): int {

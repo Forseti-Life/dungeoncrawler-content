@@ -5,6 +5,8 @@ namespace Drupal\dungeoncrawler_content\Controller;
 use Drupal\dungeoncrawler_content\Service\InstitutionNormalizationService;
 use Drupal\dungeoncrawler_content\Service\RelationshipAttitudeService;
 use Drupal\Component\Utility\Html;
+use Drupal\Core\Access\CsrfRequestHeaderAccessCheck;
+use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Link;
 use Drupal\Core\Render\Markup;
@@ -17,6 +19,8 @@ use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
+use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -30,6 +34,8 @@ class GmStorylineBuilderController extends ControllerBase {
     protected RoomEditorService $roomEditor,
     protected DungeonEditorService $dungeonEditor,
     protected CanonicalDefinitionService $definitions,
+    protected CsrfTokenGenerator $csrfToken,
+    protected ?GeneratedImageRepository $generatedImages = NULL,
   ) {}
 
   /**
@@ -42,6 +48,8 @@ class GmStorylineBuilderController extends ControllerBase {
       $container->get('dungeoncrawler_content.room_editor'),
       $container->get('dungeoncrawler_content.dungeon_editor'),
       $container->get('dungeoncrawler_content.canonical_definitions'),
+      $container->get('csrf_token'),
+      $container->get('dungeoncrawler_content.generated_image_repository'),
     );
   }
 
@@ -391,6 +399,11 @@ TWIG,
       $review[] = $link($id) + [
         'depth' => $depth,
         'kind' => InstitutionNormalizationService::AUTHORABLE_DOMAINS[(string) $institution['domain']],
+        'edit_url' => Url::fromRoute(
+          'dungeoncrawler_content.gm_storyline_institution_editor',
+          ['institution_id' => $id],
+          ['query' => ['draft_id' => $draft_id]],
+        )->toString(),
         'description' => trim((string) ($institution['description'] ?? '')),
         'purpose' => trim((string) ($institution['purpose'] ?? '')),
         'seat' => trim((string) ($institution['seat_id'] ?? '')),
@@ -453,6 +466,9 @@ TWIG,
         <section class="scene-review__scene scene-review__scene--depth-{{ min(institution.depth, 3) }}" id="{{ institution.anchor }}" style="margin-left: {{ min(institution.depth, 3) * 24 }}px">
           <p class="scene-review__number">{{ institution.kind }}{% for step in institution.path %} · in <a href="#{{ step.anchor }}">{{ step.name }}</a>{% endfor %}</p>
           <h3 class="scene-review__scene-title">{{ institution.name }}</h3>
+          {% if institution.edit_url %}
+            <p><a class="btn btn-secondary btn-sm" href="{{ institution.edit_url }}">Edit institution</a></p>
+          {% endif %}
           {% if institution.description %}<p class="scene-review__summary">{{ institution.description }}</p>{% endif %}
           <dl class="scene-review__facts">
             <dt>Purpose</dt><dd>{{ institution.purpose ?: 'Not written' }}</dd>
@@ -601,6 +617,23 @@ TWIG,
         $snapshot = $placement['definition_snapshot']['payload']
           ?? $this->definitions->definitionPayload('actor', $id);
         $state = $snapshot['state_data'] ?? [];
+        $portrait_url = trim((string) (
+          $state['portrait_url']
+          ?? $state['portrait']
+          ?? ''
+        ));
+        if ($portrait_url === '' && $this->generatedImages !== NULL) {
+          $portrait_rows = $this->generatedImages->loadImagesForObject(
+            'dc_canonical_actors',
+            $id,
+            NULL,
+            'portrait',
+            'original',
+          );
+          if (!empty($portrait_rows)) {
+            $portrait_url = (string) ($this->generatedImages->resolveClientUrl($portrait_rows[0]) ?? '');
+          }
+        }
         if (strtolower(trim((string) ($state['class'] ?? ''))) !== 'creature') {
           continue;
         }
@@ -614,6 +647,7 @@ TWIG,
             'ancestry' => $state['ancestry'] ?? '',
             'alignment' => $state['alignment'] ?? '',
             'motivation' => $state['motivations'] ?? '',
+            'portrait_url' => $portrait_url !== '' ? $portrait_url : NULL,
             'affiliations' => [],
             'cast_spec' => [
               'contact_id' => $id,
@@ -812,6 +846,181 @@ TWIG,
             ],
           ],
         ],
+    ];
+  }
+
+  /**
+   * Dedicated institution editor in the shared editor page format.
+   */
+  public function institutionEditor(Request $request, string $institution_id): array {
+    $draft_id = trim((string) $request->query->get('draft_id', ''));
+    if ($draft_id === '') {
+      throw new \OutOfBoundsException('storyline_draft_id_required');
+    }
+    $draft = $this->storylineDrafts->getDraft($draft_id);
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $institution = NULL;
+    foreach ((array) ($payload['objects']['institutions'] ?? []) as $candidate) {
+      if (is_array($candidate) && (string) ($candidate['institution_id'] ?? '') === $institution_id) {
+        $institution = $candidate;
+        break;
+      }
+    }
+    if (!is_array($institution)) {
+      throw new \OutOfBoundsException('storyline_institution_not_found:' . $institution_id);
+    }
+    $status = $this->storylineDrafts->institutionStatus($draft_id, $institution_id);
+
+    $draft_route = ['draft_id' => $draft_id];
+    $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], [
+      'query' => ['draft_id' => $draft_id],
+    ])->toString();
+    $review_url = Url::fromRoute(
+      'dungeoncrawler_content.gm_storyline_institution_review',
+      [],
+      ['query' => ['draft_id' => $draft_id]],
+    )->toString();
+    $load_url = Url::fromRoute(
+      'dungeoncrawler_content.api.storyline_builder_draft_get',
+      $draft_route,
+    )->toString();
+    $save_url = Url::fromRoute(
+      'dungeoncrawler_content.api.storyline_builder_draft_save',
+      $draft_route,
+    )->toString();
+    $image_endpoint = Url::fromRoute('dungeoncrawler_content.object_image', [
+      'kind' => 'institution',
+      'object_id' => $institution_id,
+    ])->toString();
+    $gm_describe_url = Url::fromRoute(
+      'dungeoncrawler_content.storyline_builder_gm_describe',
+      $draft_route,
+    )->toString();
+    $gm_execute_url = Url::fromRoute(
+      'dungeoncrawler_content.storyline_builder_gm_execute',
+      $draft_route,
+    )->toString();
+
+    $actors = array_values(array_filter(
+      (array) ($payload['objects']['actors']['generation_specs'] ?? []),
+      'is_array',
+    ));
+    $rooms = array_values(array_filter(
+      (array) ($payload['objects']['rooms']['generation_specs'] ?? []),
+      'is_array',
+    ));
+    $institutions = array_values(array_filter(
+      (array) ($payload['objects']['institutions'] ?? []),
+      'is_array',
+    ));
+
+    $institution_label = trim((string) ($institution['name'] ?? ''));
+    if ($institution_label === '') {
+      $institution_label = $institution_id;
+    }
+    $domain = trim((string) ($institution['domain'] ?? ''));
+    $domain_label = (string) (InstitutionNormalizationService::AUTHORABLE_DOMAINS[$domain] ?? ($domain !== '' ? $domain : $this->t('Not set')));
+    $leader_id = trim((string) ($institution['leader_actor_id'] ?? ''));
+    $leader_label = $leader_id !== '' ? $leader_id : (string) $this->t('Not set');
+    foreach ($actors as $actor) {
+      if ((string) ($actor['actor_id'] ?? '') === $leader_id) {
+        $leader_label = trim((string) ($actor['display_name'] ?? '')) ?: $leader_id;
+        break;
+      }
+    }
+    $seat_id = trim((string) ($institution['seat_id'] ?? ''));
+    $seat_label = $seat_id !== '' ? $seat_id : (string) $this->t('Not set');
+    foreach ($rooms as $room) {
+      if ((string) ($room['room_id'] ?? '') === $seat_id) {
+        $seat_label = trim((string) ($room['narrative'] ?? '')) ?: $seat_id;
+        break;
+      }
+    }
+    $parent_id = trim((string) ($institution['parent_institution_id'] ?? ''));
+    $parent_label = $parent_id !== '' ? $parent_id : (string) $this->t('None');
+    foreach ($institutions as $candidate) {
+      if ((string) ($candidate['institution_id'] ?? '') === $parent_id) {
+        $parent_label = trim((string) ($candidate['name'] ?? '')) ?: $parent_id;
+        break;
+      }
+    }
+    $stances = is_array($institution['stances'] ?? NULL) ? $institution['stances'] : [];
+
+    $facts = [
+      ['label' => $this->t('Institution'), 'value' => $institution_label],
+      ['label' => $this->t('Domain'), 'value' => $domain_label],
+      ['label' => $this->t('Revision'), 'value' => (string) ($draft['revision'] ?? 0)],
+      ['label' => $this->t('Stances'), 'value' => (string) count($stances)],
+      ['label' => $this->t('Leader'), 'value' => $leader_label],
+      ['label' => $this->t('Seat'), 'value' => $seat_label],
+      ['label' => $this->t('Parent institution'), 'value' => $parent_label],
+    ];
+    $quick_links = [
+      ['label' => $this->t('Canonical Library'), 'url' => Url::fromRoute('dungeoncrawler_content.definition_index')->toString()],
+      ['label' => $this->t('Storyline Manager'), 'url' => Url::fromRoute('dungeoncrawler_content.storyline_management')->toString()],
+      ['label' => $this->t('Dungeon Manager'), 'url' => Url::fromRoute('dungeoncrawler_content.dungeon_management')->toString()],
+      ['label' => $this->t('Room Manager'), 'url' => Url::fromRoute('dungeoncrawler_content.room_management')->toString()],
+    ];
+    $here_links = [
+      ['label' => $this->t('Storyline Builder'), 'url' => $back_url],
+      ['label' => $this->t('Storyline institutions and members'), 'url' => $review_url],
+    ];
+
+    $csrf_token = $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY);
+    $page = EditorPageShell::split('@dungeoncrawler_content/storyline-institution-editor-page.html.twig', [
+      'title' => $this->t('Storyline Institution Editor'),
+      'intro' => $this->t('Edit one institution and its image in the shared storyline editor format.'),
+      'back_url' => $back_url,
+      'back_label' => $this->t('Back to Storyline Builder'),
+      'stages_title' => $this->t('Institution validation checks'),
+      'panel_meta' => $this->t('Ask the Game Master Agent, or edit the fields below'),
+      'heading' => $institution_label,
+      'percent' => (int) ($status['percent_complete'] ?? 0),
+      'pass_fail' => (string) ($status['pass_fail'] ?? 'FAIL'),
+      'status_label' => (string) ($status['status_label'] ?? 'Error'),
+      'error_count' => (int) ($status['error_count'] ?? 0),
+      'warning_count' => (int) ($status['warning_count'] ?? 0),
+      'checks' => $status['checks'] ?? [],
+      'needed' => $status['needed'] ?? [],
+      'needed_items' => $status['needed_items'] ?? [],
+      'facts' => $facts,
+      'quick_links' => $quick_links,
+      'here_links' => $here_links,
+      'institution_id' => $institution_id,
+      'draft_id' => $draft_id,
+      'institution' => $institution,
+      'institution_label' => $institution_label,
+      'image_endpoint' => $image_endpoint,
+      'csrf_token' => $csrf_token,
+      'actors' => $actors,
+      'rooms' => $rooms,
+      'institutions' => $institutions,
+      'domains' => InstitutionNormalizationService::AUTHORABLE_DOMAINS,
+      'attitudes' => RelationshipAttitudeService::ATTITUDES,
+    ]);
+
+    return [
+      '#type' => 'container',
+      '#attached' => [
+        'library' => [
+          'dungeoncrawler_content/institution-editor',
+          'dungeoncrawler_content/character-setup-tabs',
+        ],
+        'drupalSettings' => [
+          'dungeoncrawlerInstitutionEditor' => [
+            'draftId' => $draft_id,
+            'institutionId' => $institution_id,
+            'loadUrl' => $load_url,
+            'saveUrl' => $save_url,
+            'csrfToken' => $csrf_token,
+            'gmDescribeUrl' => $gm_describe_url,
+            'gmExecuteUrl' => $gm_execute_url,
+          ],
+        ],
+      ],
+      '#cache' => ['max-age' => 0],
+      '#prefix' => Markup::create($page['prefix']),
+      '#suffix' => Markup::create($page['suffix']),
     ];
   }
 
@@ -1256,17 +1465,6 @@ HTML;
       <div class="gm-storyline-wizard" data-gm-storyline-wizard aria-busy="true" inert>
         {$assistant_markup}
 
-        <div class="gm-storyline-wizard__top-actions">
-          <label class="visually-hidden" for="gm-storyline-shared-draft">Load storyline</label>
-          <select id="gm-storyline-shared-draft" class="form-select" data-gm-draft-picker><option value="">Load a storyline…</option></select>
-          <span class="gm-storyline-wizard__draft-count" data-gm-draft-count>0 drafts</span>
-          <label class="visually-hidden" for="gm-storyline-draft-revision">View draft revision</label>
-          <select id="gm-storyline-draft-revision" class="form-select" data-gm-draft-revision disabled><option value="">Current revision</option></select>
-          <button type="button" class="btn btn-secondary" data-gm-draft-create>Create draft</button>
-          <button type="button" class="btn btn-primary" data-gm-draft-save>Save draft</button>
-          <button type="button" class="btn btn-danger" data-gm-draft-delete disabled>Delete draft</button>
-          <span class="gm-storyline-wizard__draft-status" data-gm-draft-status role="status" aria-live="polite">No draft loaded</span>
-        </div>
         <section class="object-image-panel" data-object-image-panel data-storyline-image-panel>
           <h3>Storyline cover image</h3>
           <img class="object-image-panel__preview" data-object-image-preview alt="Storyline cover preview" hidden>
@@ -1445,6 +1643,14 @@ HTML;
               <select class="form-select" aria-label="Quest status" data-col-field="status"><option value="available">Available</option><option value="active">Active</option><option value="completed">Completed</option><option value="locked">Locked</option></select>
               <input type="text" class="form-text" placeholder="Goal: what the players are trying to achieve" aria-label="Quest goal" data-col-field="goal_text">
               <input type="text" class="form-text" placeholder="GM notes on the goal (never shown to players)" aria-label="GM notes" data-col-field="gm_notes">
+              <select class="form-select" aria-label="Quest assignment" data-col-field="assignment_mode"><option value="available">Available when attached</option><option value="offered">Offered at the scene</option><option value="lead">Lead only</option><option value="locked">Locked</option><option value="auto_at_attachment">Automatically assigned at attachment</option></select>
+              <select class="form-select" aria-label="Quest type" data-col-field="quest_type" data-blank-label="— storyline default —"><option value="">Storyline default</option><option value="module_story">Module story</option></select>
+              <input type="number" min="1" max="20" class="form-number" placeholder="Minimum level" aria-label="Minimum quest level" data-col-field="level_min">
+              <input type="number" min="1" max="20" class="form-number" placeholder="Maximum level" aria-label="Maximum quest level" data-col-field="level_max">
+              <input type="number" min="1" class="form-number" placeholder="Estimated duration in minutes" aria-label="Quest duration" data-col-field="estimated_duration_minutes">
+              <input type="text" class="form-text" placeholder="Quest tags, comma separated" aria-label="Quest tags" data-col-field="tags">
+              <input type="number" min="0" class="form-number" placeholder="Reward XP" aria-label="Quest reward XP" data-col-field="reward_xp">
+              <input type="number" min="0" class="form-number" placeholder="Reward gold" aria-label="Quest reward gold" data-col-field="reward_gold">
               <select class="form-select" multiple aria-label="Quests this one leads to" title="Used when the quest has no ways or choices. Blank: the next quest in the list." data-col-field="unlocks_to" data-reference-key="unlocks_to"></select>
               <select class="form-select" aria-label="When several quests lead here" data-col-field="prerequisite_mode"><option value="any">Opens after any one quest that leads here</option><option value="all">Opens only after every quest that leads here</option></select>
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>

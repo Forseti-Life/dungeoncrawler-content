@@ -56,11 +56,31 @@
           status.textContent = message;
           status.classList.toggle('is-error', isError);
         };
-        const actors = () => [
-          ...draft.payload.objects.actors.generation_specs,
-          ...(settings.placedActors || []).filter((placed) =>
-            !draft.payload.objects.actors.generation_specs.some((actor) => actor.actor_id === placed.definition_id)),
-        ];
+        const actors = () => {
+          const placedActors = Array.isArray(settings.placedActors) ? settings.placedActors : [];
+          const draftActors = (draft.payload.objects.actors.generation_specs || []).map((actor) => {
+            const placed = placedActors.find((candidate) =>
+              candidate.actor_id === actor.actor_id
+              || candidate.definition_id === actor.actor_id,
+            );
+            return placed
+              ? {
+                  ...actor,
+                  portrait_url: actor.portrait_url || placed.portrait_url || '',
+                  placed_in_rooms: placed.placed_in_rooms || [],
+                }
+              : actor;
+          });
+          return [
+            ...draftActors,
+            ...placedActors.filter((placed) =>
+              !draftActors.some((actor) =>
+                actor.actor_id === placed.actor_id
+                || actor.actor_id === placed.definition_id,
+              ),
+            ),
+          ];
+        };
         const relationships = () => draft.payload.objects.actors.relationships || [];
         // Institutions are defined in the builder's Institutions stage.
         const institutions = () => draft.payload.objects.institutions || [];

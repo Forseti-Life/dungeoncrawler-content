@@ -345,6 +345,38 @@ class StorylineValidationTroubleshootingGuideTest extends UnitTestCase {
     ], $packet['suggested_operations']);
   }
 
+  public function testQuestMetadataFindingReturnsRecommendedTaskPacket(): void {
+    $payload = [
+      'process_flow' => [
+        'tasks' => [[
+          'task_id' => 'task-available',
+          'goal' => ['text' => 'Talk to Samantha'],
+          'quest_metadata' => [],
+        ]],
+      ],
+    ];
+    $finding = [
+      'severity' => 'error',
+      'code' => 'quest_metadata_default_used',
+      'task_id' => 'task-available',
+      'message' => "Task 'task-available' needs quest metadata.",
+    ];
+    $packet = StorylineValidationTroubleshootingGuide::packet($payload, [
+      'stages' => [[
+        'stage' => 'task_contracts',
+        'route' => 'draft_operation',
+        'errors' => ["Task 'task-available' needs quest metadata."],
+        'findings' => [$finding],
+      ]],
+    ], []);
+    $this->assertSame('storyline_quest_metadata', $packet['resolver']);
+    $this->assertSame('task-available', $packet['object']['id']);
+    $this->assertSame('module_story', $packet['object']['recommended_metadata']['quest_type']);
+    $this->assertSame(1, $packet['object']['recommended_metadata']['level_min']);
+    $this->assertSame(25, $packet['object']['recommended_metadata']['rewards']['xp']);
+    $this->assertSame('/process_flow/tasks', $packet['editable']['path']);
+  }
+
   public function testMissingActorSheetUsesNativeBuildAuthority(): void {
     $warning = "Actor 'Eldric' has no character sheet linked to the storyline.";
     $finding = [

@@ -204,7 +204,7 @@ class QuestStructureValidatorServiceTest extends UnitTestCase {
     $metadata = $this->findFinding($result, 'quest_metadata_default_used', 'process_flow.tasks.quest_metadata');
     $this->assertNotNull($metadata);
     $this->assertSame(
-      "Task 'available' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",
+      "Task 'available' needs quest metadata. Set a quest type, level range, duration, and rewards/prerequisites/story impact where applicable; use a storyline quest_defaults block or task.quest_metadata.",
       $metadata['message'],
     );
     $quantity = $this->findFinding(

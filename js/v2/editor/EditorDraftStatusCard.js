@@ -43,7 +43,6 @@ function adjoiningDistrictLink(row, options) {
   url.searchParams.set('name', name);
   if (options.storylineDraftId) {
     url.searchParams.set('storyline_draft_id', options.storylineDraftId);
-    url.searchParams.set('adjoining_action', '1');
   }
   return [
     link(url.toString(), row.exists ? `Open ${name}` : `Create district ${relationship}`),
@@ -403,7 +402,6 @@ export function renderEditorDraftStatus(card, status, options = {}) {
   listItems(
     part('contents'),
     [
-      ...districtRooms,
       ...(status.contents || []).map((entry) => [
         link(`/dungeoncrawler/canonical-library/${encodeURIComponent(entry.family)}/${encodeURIComponent(entry.definition_id)}`, entry.name),
         ` (${entry.family}${entry.count > 1 ? ` ×${entry.count}` : ''}${entry.valid === false ? ' · invalid' : ''})`,

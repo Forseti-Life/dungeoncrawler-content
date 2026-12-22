@@ -1295,34 +1295,11 @@ final class SensoryPerceptionService {
         }
       }
     }
-    $barriers = [];
-    foreach ((array) ($room['obstacles'] ?? []) as $obstacle) {
-      try {
-        $covered = PlacementRules::runtimeObstacleHexes($obstacle);
-        if (!PlacementRules::blocksSight($covered['definition'])) {
-          continue;
-        }
-        foreach ($covered['hexes'] as $hex) {
-          $barriers[RoomPlacementTransformer::hexKey($hex)] = TRUE;
-        }
-      }
-      catch (\Throwable $e) {
-        // Runtime objects with incomplete legacy definitions do not block sight.
-      }
-    }
-    $sight_barriers = $barriers;
+    $sight_barriers = [];
     foreach ((array) ($room['hexes'] ?? []) as $hex) {
       $key = ((int) $hex['q']) . ':' . ((int) $hex['r']);
-      if (in_array(strtolower((string) ($hex['terrain_type'] ?? '')), ['wall', 'void'], TRUE)) {
+      if (strtolower((string) ($hex['terrain_type'] ?? '')) === 'wall') {
         $sight_barriers[$key] = TRUE;
-      }
-      foreach ((array) ($hex['objects'] ?? []) as $object) {
-        $placement = (string) ($object['definition_snapshot']['placeable']['placement_constraints']['occupancy'] ?? '');
-        $payload = (array) ($object['definition_snapshot']['payload'] ?? []);
-        $blocks = (bool) ($payload['blocks_sight'] ?? $payload['movement']['blocks_sight'] ?? FALSE);
-        if ($blocks || ($placement === 'solid' && ($payload['category'] ?? '') === 'wall')) {
-          $sight_barriers[$key] = TRUE;
-        }
       }
     }
     $max_steps = intdiv($radius_ft, self::HEX_FEET);
@@ -1740,7 +1717,9 @@ final class SensoryPerceptionService {
       'hex_keys' => $sight['hex_keys'],
       'sight_hex_keys' => $sight['hex_keys'],
       'hearing_hex_keys' => array_keys($hearing_keys),
+      'scent_hex_keys' => array_keys($scent_keys),
       'barriers' => $sight['barriers'],
+      'barrier_hex_keys' => $sight['barriers'],
       'sensory_config' => $profile,
       'sensed_actors' => $sensed_actors,
       'sensed_objects' => $sensed_objects,

@@ -754,8 +754,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(75, $state['hierarchy']['completion_percent']);
     $this->assertSame(100, $stages[5]['completion_percent']);
     $this->assertTrue($stages[5]['complete']);
-    $this->assertSame(4, $stages[5]['complete_checks']);
-    $this->assertSame(4, $stages[5]['total_checks']);
+    $this->assertSame(5, $stages[5]['complete_checks']);
+    $this->assertSame(5, $stages[5]['total_checks']);
     $this->assertSame(2, $stages[5]['metrics']['dungeons']);
     $this->assertSame(63, $stages[7]['completion_percent']);
     $this->assertFalse($stages[7]['complete']);
@@ -2408,6 +2408,69 @@ class StorylineDraftPatchTest extends UnitTestCase {
   /**
    * A character new to the story is placed; a library character need not be.
    */
+  public function testH3ActorPlacementIsValidInsideAttachedDistrictSurface(): void {
+    [$service] = $this->fixture();
+    $statement = new class {
+      public function fetchCol(): array {
+        return [json_encode([
+          'metadata' => [
+            'compiled_surface' => [
+              'hexes' => [[
+                'h3_index_res14' => '8e2a134d4590747',
+                'h3_index' => '8e2a134d4590747',
+              ]],
+            ],
+          ],
+        ], JSON_THROW_ON_ERROR)];
+      }
+      public function fetchAll(): array {
+        return [];
+      }
+    };
+    $select = $this->createMock(\Drupal\Core\Database\Query\SelectInterface::class);
+    $select->method('fields')->willReturnSelf();
+    $select->method('condition')->willReturnSelf();
+    $select->method('execute')->willReturn($statement);
+    $database = $this->createMock(\Drupal\Core\Database\Connection::class);
+    $database->method('select')->willReturn($select);
+    $schema = $this->createMock(\Drupal\Core\Database\Schema::class);
+    $schema->method('tableExists')->willReturn(TRUE);
+    $database->method('schema')->willReturn($schema);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'database'))->setValue($service, $database);
+    $method = new \ReflectionMethod($service, 'actorPlacementFindings');
+    $findings = $method->invoke($service, ['payload' => [
+      'objects' => [
+        'dungeons' => ['generation_specs' => [['dungeon_id' => 'district-1']]],
+        'rooms' => ['generation_specs' => []],
+        'actors' => ['generation_specs' => [[
+          'actor_id' => 'samantha',
+          'display_name' => 'Samantha',
+          'storyline_location_h3' => '8e2a134d4590747',
+        ]]],
+      ],
+    ]]);
+    $this->assertSame([], $findings);
+  }
+
+  public function testH3ActorPlacementSatisfiesHomeWarning(): void {
+    [$service] = $this->fixture();
+    $payload = [
+      'objects' => [
+        'actors' => ['generation_specs' => [[
+          'actor_id' => 'actor-1',
+          'display_name' => 'Samantha',
+          'storyline_location_h3' => '8e2a134d4590747',
+        ]]],
+        'institutions' => [],
+      ],
+    ];
+    $findings = (new \ReflectionMethod(
+      StorylineAuthoringDraftService::class,
+      'actorHomeFindings',
+    ))->invoke($service, $payload);
+    $this->assertSame([], $findings);
+  }
+
   public function testNewCharactersMustBePlacedInTheStory(): void {
     [$service] = $this->fixture();
     $statement = new class {
@@ -2874,6 +2937,96 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->expectException(\InvalidArgumentException::class);
     $this->expectExceptionMessage('storyline_draft_batch_key_invalid_or_duplicate:1');
     $service->planDraftOperations('draft-1', 12, [$append, $append]);
+  }
+
+  /**
+   * One-task approaches become terminal choices automatically.
+   */
+  public function testQuestApproachNormalizesToTerminalBranchChoice(): void {
+    [$service] = $this->fixture();
+    $payload = [
+      'storyline_id' => 'storyline-test',
+      'schema_version' => 'journal-model-v1',
+      'process_flow' => [
+        'tasks' => [[
+          'task_id' => 'task-talk',
+          'scene_id' => 'scene-opening',
+          'chapter_id' => 'chapter-one',
+          'goal' => ['text' => 'Talk to Samantha', 'completion' => 'any_approach'],
+          'approaches' => [[
+            'approach_id' => 'approach-talk',
+            'label' => 'Speak with Samantha',
+            'outcome_label' => 'The conversation is complete.',
+            'objective_ids' => ['objective-talk'],
+          ]],
+          'unlocks_to' => [],
+        ]],
+        'branch_choices' => [],
+        'objectives' => [],
+      ],
+      'objects' => [
+        'actors' => ['generation_specs' => []],
+        'dungeons' => ['generation_specs' => []],
+        'rooms' => ['generation_specs' => []],
+        'items' => ['generation_specs' => []],
+      ],
+    ];
+    $method = new \ReflectionMethod($service, 'normalizeBranchChoicesFromTaskFlow');
+    $normalized = $method->invoke($service, $payload);
+    $choice = $normalized['process_flow']['branch_choices'][0];
+    $approach = $normalized['process_flow']['tasks'][0]['approaches'][0];
+
+    $this->assertSame('task-talk', $choice['source_task_id']);
+    $this->assertSame('approach-talk', $choice['approach_id']);
+    $this->assertTrue($choice['terminal']);
+    $this->assertSame('', $choice['target_task_id']);
+    $this->assertSame('', $choice['target_scene_id']);
+    $this->assertSame($choice['choice_id'], $approach['decision_choice_id']);
+    $this->assertLessThanOrEqual(96, strlen($choice['decision_id']));
+    $this->assertLessThanOrEqual(96, strlen($choice['choice_id']));
+    $this->assertTrue($approach['terminal']);
+    $this->assertSame('', $approach['target_task_id']);
+    $this->assertSame('', $approach['target_scene_id']);
+  }
+
+  /**
+   * Missing continuation targets are filled from the next task and scene.
+   */
+  public function testNonTerminalChoiceGetsNextTaskAndSceneAutomatically(): void {
+    [$service] = $this->fixture();
+    $payload = [
+      'storyline_id' => 'storyline-test',
+      'schema_version' => 'journal-model-v1',
+      'process_flow' => [
+        'tasks' => [
+          ['task_id' => 'task-one', 'scene_id' => 'scene-one', 'approaches' => [[
+            'approach_id' => 'approach-one',
+            'label' => 'Open the gate',
+            'decision_choice_id' => 'choice-one',
+          ]], 'unlocks_to' => ['task-two']],
+          ['task_id' => 'task-two', 'scene_id' => 'scene-two', 'approaches' => [], 'unlocks_to' => []],
+        ],
+        'branch_choices' => [[
+          'decision_id' => 'decision-one',
+          'source_task_id' => 'task-one',
+          'choice_id' => 'choice-one',
+          'label' => 'Open the gate',
+          'approach_id' => 'approach-one',
+          'trigger' => ['type' => 'objective_result', 'condition' => 'completed', 'source_id' => 'objective-one'],
+          'effects' => ['summary' => 'The gate opens.'],
+          'terminal' => FALSE,
+          'target_task_id' => '',
+          'target_scene_id' => '',
+        ]],
+      ],
+    ];
+    $method = new \ReflectionMethod($service, 'normalizeBranchChoicesFromTaskFlow');
+    $normalized = $method->invoke($service, $payload);
+    $choice = $normalized['process_flow']['branch_choices'][0];
+
+    $this->assertSame('task-two', $choice['target_task_id']);
+    $this->assertSame('scene-two', $choice['target_scene_id']);
+    $this->assertFalse($choice['terminal']);
   }
 
   /**
@@ -3421,6 +3574,12 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('storyline-draft-status-v1', $state['schema_version']);
     $this->assertSame($findings[0], $state['hierarchy']['findings'][0]);
     $this->assertSame('storyline_district_invalid', $state['hierarchy']['findings'][1]['code']);
+    $state_stage_5 = array_values(array_filter(
+      $state['stages'],
+      static fn(array $row): bool => (int) ($row['stage'] ?? 0) === 5,
+    ))[0];
+    $this->assertSame('0%', $state_stage_5['metrics']['districts_published']);
+    $this->assertSame('draft_changes_pending', $state['object_publication_attestation']);
 
     $service->setOwnerStatus([
       'valid' => FALSE,
@@ -3447,10 +3606,25 @@ class StorylineDraftPatchTest extends UnitTestCase {
   public function testDraftStatusSeparatesAuthoringFromObjectAttestation(): void {
     [$service] = $this->fixture();
     foreach (['editing', 'published'] as $status) {
-      $state = $service->summarizeDraftState(['status' => $status, 'payload' => []], []);
+      $validation = [
+        'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
+        'hierarchy' => ['dungeons' => [], 'unique_rooms' => [], 'rooms' => [], 'group_completion_percent' => ['actors' => 100, 'items' => 100]],
+        'pending_publication' => [],
+      ];
+      $state = $service->summarizeDraftState(['status' => $status, 'payload' => []], $validation);
       $this->assertSame('authoring', $state['completion_scope']);
-      $this->assertSame('not_available', $state['object_publication_attestation']);
+      $this->assertSame('draft_changes_pending', $state['object_publication_attestation']);
     }
+    $published = $service->summarizeDraftState([
+      'status' => 'published',
+      'published_template_id' => 'storyline-published',
+      'payload' => [],
+    ], [
+      'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
+      'hierarchy' => ['dungeons' => [], 'unique_rooms' => [], 'rooms' => [], 'group_completion_percent' => ['actors' => 100, 'items' => 100]],
+      'pending_publication' => [],
+    ]);
+    $this->assertSame('published', $published['object_publication_attestation']);
   }
 
   public function testActorStageUsesValidatedChildCompletion(): void {
@@ -5212,7 +5386,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(1, $service->validations);
     $this->assertSame(100, $stage['completion_percent']);
     $this->assertTrue($stage['complete']);
-    $this->assertSame(4, $stage['complete_checks']);
+    $this->assertSame(5, $stage['complete_checks']);
     $stored = json_decode((string) $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')
       ->fields('d', ['last_validation_run'])->condition('draft_id', 'draft-1')->execute()->fetchField(), TRUE);
     $this->assertSame(100, $stored['validation']['hierarchy']['completion_percent']);
@@ -6524,9 +6698,9 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $task_check = $this->placementCheckById($unlocated['tasks'][0]['validation_checks'], 'placement:task:task-rock');
     $objective_check = $this->placementCheckById($unlocated['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
     $this->assertSame('fail', $task_check['state']);
-    $this->assertSame("Scene 'scene-one' has no district or room location binding for task 'task-rock'.", $task_check['detail']);
+    $this->assertSame("Scene 'scene-one' is not linked to a district. Select an existing district and link it to this scene, or create and link a new district.", $task_check['detail']);
     $this->assertSame('fail', $objective_check['state']);
-    $this->assertSame("Objective 'objective-rock' is owned by task 'task-rock', whose scene 'scene-one' has no district or room location binding.", $objective_check['detail']);
+    $this->assertSame("Scene 'scene-one' is not linked to a district. Select an existing district and link it to this scene, or create and link a new district.", $objective_check['detail']);
 
     $two_scenes = $this->placementFlow(['scene_id' => 'scene-two']);
     $two_scenes['scenes'][] = [

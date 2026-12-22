@@ -9445,6 +9445,10 @@ function _dungeoncrawler_content_actor_perception_areas_schema(): array {
       'district_description' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'sensory_config' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'hex_keys' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'sight_hex_keys' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'hearing_hex_keys' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'scent_hex_keys' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+      'barrier_hex_keys' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'sensed_actors' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'sensed_objects' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'perception_narrative' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
@@ -9504,4 +9508,52 @@ function dungeoncrawler_content_update_10298(): string {
     'default' => '',
   ]);
   return 'Widened dc_room_view_gallery.dungeon_id to 128 characters.';
+}
+
+/**
+ * Stores separate sight, hearing, scent and barrier hex sets per perception area.
+ */
+function dungeoncrawler_content_update_10299(): string {
+  $schema = \Drupal::database()->schema();
+  $table = 'dc_actor_perception_areas';
+  if (!$schema->tableExists($table)) {
+    return 'Perception area table does not exist; nothing to migrate.';
+  }
+  $fields = [
+    'sight_hex_keys' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+    'hearing_hex_keys' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+    'scent_hex_keys' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+    'barrier_hex_keys' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+  ];
+  foreach ($fields as $name => $definition) {
+    if (!$schema->fieldExists($table, $name)) {
+      $schema->addField($table, $name, $definition);
+    }
+  }
+
+  $database = \Drupal::database();
+  $rows = $database->select($table, 'a')
+    ->fields('a', ['id', 'hex_keys', 'state_data'])
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+  foreach ($rows as $row) {
+    $hex_keys = json_decode((string) ($row['hex_keys'] ?? '[]'), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($hex_keys)) {
+      $hex_keys = [];
+    }
+    $state = json_decode((string) ($row['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($state)) {
+      $state = [];
+    }
+    $database->update($table)
+      ->fields([
+        'sight_hex_keys' => json_encode($hex_keys, JSON_UNESCAPED_SLASHES),
+        'hearing_hex_keys' => json_encode($state['hearing_hex_keys'] ?? [], JSON_UNESCAPED_SLASHES),
+        'scent_hex_keys' => json_encode($state['scent_hex_keys'] ?? [], JSON_UNESCAPED_SLASHES),
+        'barrier_hex_keys' => json_encode($state['barriers'] ?? $state['sight_barriers'] ?? [], JSON_UNESCAPED_SLASHES),
+      ])
+      ->condition('id', (int) $row['id'])
+      ->execute();
+  }
+  return 'Separated sight, hearing, scent, and barrier perception keys.';
 }

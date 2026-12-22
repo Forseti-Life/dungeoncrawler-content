@@ -349,6 +349,7 @@
     },
     "cockroach_swarm": {
       "name": "Skitterroach Swarm",
+      "portrait": "/modules/custom/dungeoncrawler_content/images/actors/cockroach-swarm.svg",
       "species": "animal",
       "size": "Large",
       "rarity": "common",

@@ -33,8 +33,8 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
       'CanonicalRoomBuildService::createSlopeSet() on both district ground rooms',
       [
         EditorGmToolDefinition::argument('other_district_draft_id', 'string', TRUE, 'Draft ID for the other district; the current District Editor draft is one endpoint.'),
-        EditorGmToolDefinition::argument('current_ground_placement_id', 'string', TRUE, 'Ground placement ID in the current district draft.'),
-        EditorGmToolDefinition::argument('other_ground_placement_id', 'string', TRUE, 'Ground placement ID in the other district draft.'),
+        EditorGmToolDefinition::argument('current_ground_placement_id', 'string', FALSE, 'Optional legacy ground placement ID for a district with a room ground.'),
+        EditorGmToolDefinition::argument('other_ground_placement_id', 'string', FALSE, 'Optional legacy ground placement ID for the other district ground.'),
         EditorGmToolDefinition::argument('h3_cells', 'array', TRUE, 'Exactly five distinct H3 R14 cell IDs, ordered from the higher-level landing down to the lower-level landing.'),
         EditorGmToolDefinition::argument('other_h3_cells', 'array', FALSE, 'Optional five H3 R14 cells on the other district, in corresponding order. Defaults to h3_cells only for an explicit same-H3 mapping.'),
       ],
@@ -74,8 +74,8 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
       throw new \DomainException('paired_stair_district_cell_mismatch');
     }
 
-    $current_ground_id = EditorGmToolContext::requireString($arguments, 'current_ground_placement_id');
-    $other_ground_id = EditorGmToolContext::requireString($arguments, 'other_ground_placement_id');
+    $current_ground_id = trim((string) ($arguments['current_ground_placement_id'] ?? ''));
+    $other_ground_id = trim((string) ($arguments['other_ground_placement_id'] ?? ''));
     $current = $this->prepareLayer($context, $current_ground_id, $current_path, $current_parent);
     $other = $this->prepareLayer($other_context, $other_ground_id, $other_path, $other_parent);
     if ($current_level > $other_level) {
@@ -93,24 +93,34 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
 
     $upper_profile = $this->profile($upper['local_hexes'], 0, -5);
     $lower_profile = $this->profile($lower['local_hexes'], 20, -5);
-    $upper_changed = $this->profileNeedsChanges($upper['room'], $upper_profile, $upper['dungeon_id']);
-    $lower_changed = $this->profileNeedsChanges($lower['room'], $lower_profile, $lower['dungeon_id']);
-    if ($upper_changed || $lower_changed) {
-      $built = $this->rooms->createPairedSlopeSets(
-        $upper['room_id'],
-        $upper_profile,
-        $lower['room_id'],
-        $lower_profile,
-        'Paired five-foot stairs between adjacent world levels.',
-      );
-      $upper_result = $this->repinPlan($upper_context, $upper, $built['upper']);
-      $lower_result = $this->repinPlan($lower_context, $lower, $built['lower']);
-      $upper_result['applied_command_plan'] = $this->applyRepinPlan($upper_context, $upper_result);
-      $lower_result['applied_command_plan'] = $this->applyRepinPlan($lower_context, $lower_result);
+    if (!empty($upper['base']) || !empty($lower['base'])) {
+      $upper_result = !empty($upper['base'])
+        ? $this->applyBaseProfile($upper_context, $upper, $upper_profile)
+        : $this->unchangedProfileResult($upper);
+      $lower_result = !empty($lower['base'])
+        ? $this->applyBaseProfile($lower_context, $lower, $lower_profile)
+        : $this->unchangedProfileResult($lower);
     }
     else {
-      $upper_result = $this->unchangedProfileResult($upper);
-      $lower_result = $this->unchangedProfileResult($lower);
+      $upper_changed = $this->profileNeedsChanges($upper['room'], $upper_profile, $upper['dungeon_id']);
+      $lower_changed = $this->profileNeedsChanges($lower['room'], $lower_profile, $lower['dungeon_id']);
+      if ($upper_changed || $lower_changed) {
+        $built = $this->rooms->createPairedSlopeSets(
+          $upper['room_id'],
+          $upper_profile,
+          $lower['room_id'],
+          $lower_profile,
+          'Paired five-foot stairs between adjacent world levels.',
+        );
+        $upper_result = $this->repinPlan($upper_context, $upper, $built['upper']);
+        $lower_result = $this->repinPlan($lower_context, $lower, $built['lower']);
+        $upper_result['applied_command_plan'] = $this->applyRepinPlan($upper_context, $upper_result);
+        $lower_result['applied_command_plan'] = $this->applyRepinPlan($lower_context, $lower_result);
+      }
+      else {
+        $upper_result = $this->unchangedProfileResult($upper);
+        $lower_result = $this->unchangedProfileResult($lower);
+      }
     }
     $upper_context->invalidate();
     $lower_context->invalidate();
@@ -141,6 +151,49 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
       'lower' => $lower_result,
       'connector_ids' => $connector_ids,
       'next_step' => 'Validate both district drafts and their paired level transition.',
+    ];
+  }
+
+  private function applyBaseProfile(
+    DungeonEditorGmToolContext $context,
+    array $layer,
+    array $profile,
+  ): array {
+    $revision = (int) ($context->model()['revision'] ?? 0);
+    $receipts = [];
+    foreach ($profile as $point) {
+      $receipt = $context->dungeonEditor->applyCommand($context->draftId, [
+        'command_id' => $this->uuid->generate(),
+        'expected_revision' => $revision,
+        'type' => 'set_district_hex_properties',
+        'payload' => [
+          'placement_id' => '',
+          'q' => (int) $point['q'],
+          'r' => (int) $point['r'],
+          'changes' => [
+            'terrain_type' => 'stairs',
+            'elevation_ft' => (int) $point['elevation_ft'],
+          ],
+        ],
+        'issued_at' => gmdate(DATE_RFC3339),
+      ]);
+      $revision = (int) $receipt['result_revision'];
+      $receipts[] = [
+        'command_type' => 'set_district_hex_properties',
+        'result_revision' => $revision,
+      ];
+    }
+    $context->invalidate();
+    return [
+      'dungeon_id' => $layer['dungeon_id'],
+      'level_id' => $layer['level_id'],
+      'room_id' => $layer['room_id'],
+      'version_id' => '',
+      'applied_command_plan' => [
+        'applied_count' => count($receipts),
+        'final_revision' => $revision,
+        'receipts' => $receipts,
+      ],
     ];
   }
 
@@ -241,6 +294,32 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
         H3SpatialHelper::DISTRICT_RESOLUTION,
       ) !== $district_cell) {
       throw new \DomainException('paired_stair_dungeon_cell_mismatch');
+    }
+    if ($ground_placement_id === '') {
+      $anchor = H3SpatialHelper::latLngToH3Index(
+        (float) $origin['latitude'],
+        (float) $origin['longitude'],
+        H3SpatialHelper::TACTICAL_RESOLUTION,
+      );
+      $local_hexes = [];
+      $level_hexes = [];
+      foreach ($path as $cell) {
+        $local = H3SpatialHelper::h3CellOffset($anchor, $cell);
+        $local_hexes[] = $local;
+        $level_hexes[] = $local;
+      }
+      return [
+        'district_id' => (string) $dungeon['dungeon_id'],
+        'dungeon_id' => (string) $dungeon['dungeon_id'],
+        'level_id' => $this->districtLevel($dungeon),
+        'base' => TRUE,
+        'placement' => NULL,
+        'room' => NULL,
+        'room_id' => (string) $dungeon['dungeon_id'],
+        'local_hexes' => $local_hexes,
+        'level_hexes' => $level_hexes,
+        'h3_cells' => $path,
+      ];
     }
     $placement = DungeonPlanSteps::placement($context->model(), $ground_placement_id);
     if (empty($placement['resolved'])) {

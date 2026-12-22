@@ -31,7 +31,7 @@
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
 import { HexCanvas } from '../canvas/HexCanvas.js?v=20261221-actor-portrait-token-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261221-storyline-actor-independent-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261222-blank-district-publication-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -48,7 +48,7 @@ import {
   bindEditorGmComposer,
   rememberEditorGmMessage,
 } from './EditorGmChatClient.js?v=20261221-chat-history-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261221-nine-stage-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261222-district-room-dedup-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
@@ -1393,7 +1393,33 @@ export class DungeonEditorShell {
 
   _hexEditTarget(axial) {
     const claimants = this.model?.occupancy?.[transform.hexKey(axial)];
-    if (!Array.isArray(claimants) || claimants.length === 0) return null;
+    if (!Array.isArray(claimants) || claimants.length === 0) {
+      if (this.model?.kind === 'district' && Array.isArray(this.model?.base_hexes)) {
+        const baseHex = this.model.base_hexes.find((hex) => (
+          Number(hex?.q) === Number(axial.q)
+          && Number(hex?.r) === Number(axial.r)
+        ));
+        if (baseHex) {
+          return {
+            placement: {
+              placement_id: '',
+              room_id: 'district-base',
+              origin: { q: 0, r: 0 },
+              rotation_steps: 0,
+              resolved: true,
+              room: {
+                name: 'District wall',
+                hexes: this.model.base_hexes,
+              },
+            },
+            local: { q: Number(axial.q), r: Number(axial.r) },
+            roomHex: baseHex,
+            axial,
+          };
+        }
+      }
+      return null;
+    }
     const nested = claimants.filter((id) => !this._isDistrictGround(id));
     const placementId = (nested.length ? nested : claimants)
       .slice()
@@ -2026,6 +2052,19 @@ export class DungeonEditorShell {
       occupancy: this._conflictOccupancy(),
       portHighlight: (key) => this._portHighlight(key),
     });
+    if (this.model.kind === 'district'
+      && Array.isArray(this.model.base_hexes)
+      && this.model.base_hexes.length) {
+      projection.placements.push({
+        placementId: null,
+        baseLayer: true,
+        label: 'Wall',
+        roomName: 'Wall',
+        displayLabel: 'Wall',
+        tint: 0x475569,
+        hexes: this.model.base_hexes,
+      });
+    }
     this._hexSaveTrace('map-projected', {
       revision: this.model.revision ?? null,
       placements: projection.placements.length,
@@ -2065,7 +2104,9 @@ export class DungeonEditorShell {
       return;
     }
     const hexSize = Number(this.hexCanvas.config.hexSize || 24);
-    const keys = Object.keys(this.model.occupancy || {});
+    const keys = this.model.kind === 'district' && Array.isArray(this.model.base_hexes)
+      ? this.model.base_hexes.map((hex) => `${Number(hex.q)}:${Number(hex.r)}`)
+      : Object.keys(this.model.occupancy || {});
     if (keys.length === 0) {
       this.hexCanvas.setWorldScale(1);
       const w = Number(this.hexCanvas.app.screen?.width || 800);
@@ -2462,6 +2503,15 @@ export class DungeonEditorShell {
       const label = field.closest('label');
       if (label) label.hidden = this.model?.kind !== 'district';
     });
+    form.querySelectorAll('[data-dungeon-editor-dungeon-only]').forEach((field) => {
+      field.hidden = this.model?.kind === 'district';
+    });
+    const tupleField = form.querySelector('[data-dungeon-editor-district-tuple]');
+    const tupleValue = form.querySelector('[data-dungeon-editor-district-tuple-value]');
+    if (tupleField) tupleField.hidden = this.model?.kind !== 'district';
+    if (tupleValue) {
+      tupleValue.value = this.model?.district_tuple || '';
+    }
     form.querySelectorAll('[data-dungeon-editor-meta]').forEach((field) => {
       const key = field.getAttribute('data-dungeon-editor-meta');
       const metadataField = ['map_context_id', 'world_id', 'level_id', 'ceiling_height_ft'].includes(key);

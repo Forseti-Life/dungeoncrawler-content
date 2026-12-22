@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Skitterroach Swarm</title>
+  <desc id="desc">Original neutral illustration of a dark insect swarm.</desc>
+  <rect width="256" height="256" rx="24" fill="#17202a"/>
+  <ellipse cx="128" cy="138" rx="48" ry="70" fill="#2f1d18" stroke="#a26f45" stroke-width="8"/>
+  <ellipse cx="128" cy="68" rx="30" ry="24" fill="#3b251d" stroke="#a26f45" stroke-width="6"/>
+  <g fill="#a26f45" opacity=".9">
+    <circle cx="92" cy="116" r="10"/><circle cx="164" cy="116" r="10"/>
+    <circle cx="76" cy="164" r="10"/><circle cx="180" cy="164" r="10"/>
+  </g>
+  <g stroke="#a26f45" stroke-width="7" fill="none" stroke-linecap="round">
+    <path d="M92 114L48 92M92 138L42 138M92 162L50 188"/>
+    <path d="M164 114L208 92M164 138L214 138M164 162L206 188"/>
+  </g>
+  <g fill="#d6a46f">
+    <circle cx="118" cy="62" r="4"/><circle cx="138" cy="62" r="4"/>
+  </g>
+</svg>

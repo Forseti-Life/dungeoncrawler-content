@@ -50,7 +50,94 @@ final class DistrictSurfaceCompiler {
     }
     $placements = array_values(array_filter((array) ($dungeon['room_placements'] ?? []), 'is_array'));
     if ($placements === []) {
-      throw new \UnexpectedValueException('district_surface_no_placements');
+      $origin_index = H3SpatialHelper::latLngToH3Index(
+        (float) $origin['latitude'],
+        (float) $origin['longitude'],
+        H3SpatialHelper::TACTICAL_RESOLUTION,
+      );
+      $hexes = [];
+      $base_overrides = is_array($dungeon['metadata']['district_hex_overrides'][''] ?? NULL)
+        ? $dungeon['metadata']['district_hex_overrides']['']
+        : [];
+      foreach (H3SpatialHelper::districtTacticalCells($origin_index) as $cell) {
+        $offset = H3SpatialHelper::h3CellOffset($origin_index, $cell);
+        $key = (int) $offset['q'] . ':' . (int) $offset['r'];
+        $override = is_array($base_overrides[$key] ?? NULL) ? $base_overrides[$key] : [];
+        $projected = H3SpatialHelper::projectDungeonLevelCell(
+          $district_id,
+          (int) $offset['q'],
+          (int) $offset['r'],
+          'district',
+          $origin,
+        );
+        $hexes[RoomPlacementTransformer::hexKey(['q' => (int) $offset['q'], 'r' => (int) $offset['r']])] = [
+          'q' => (int) $offset['q'],
+          'r' => (int) $offset['r'],
+          'terrain_type' => (string) ($override['terrain_type'] ?? 'wall'),
+          'elevation_ft' => is_int($override['elevation_ft'] ?? NULL) ? $override['elevation_ft'] : 0,
+          'lighting' => (string) ($override['lighting'] ?? 'bright_light'),
+          'h3_index_res14' => $projected['h3_index'],
+          'h3_index' => $projected['h3_index'],
+          'lat' => $projected['latitude'],
+          'lng' => $projected['longitude'],
+          'objects' => [],
+        ];
+      }
+      return [
+        'schema_version' => self::SCHEMA_VERSION,
+        'surface_id' => $surface_id,
+        'district_id' => $district_id,
+        'name' => (string) ($dungeon['name'] ?? ''),
+        'description' => (string) ($dungeon['description'] ?? ''),
+        'size_category' => 'gargantuan',
+        'hexes' => array_values($hexes),
+        'terrain' => ['type' => 'wall'],
+        'lighting' => ['level' => 'bright_light', 'light_sources' => []],
+        'environmental_effects' => [],
+        'gameplay_defaults' => [],
+        'entry_ports' => [],
+        'exit_ports' => [],
+        'groups' => [],
+        'entrance_group_id' => '',
+        'metadata' => [
+          'tags' => ['district'],
+          'provenance' => ['source' => 'district_surface_compiler'],
+        ],
+      ];
+    }
+
+    $origin_index = H3SpatialHelper::latLngToH3Index(
+      (float) $origin['latitude'],
+      (float) $origin['longitude'],
+      H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    $hexes = [];
+    $base_overrides = is_array($dungeon['metadata']['district_hex_overrides'][''] ?? NULL)
+      ? $dungeon['metadata']['district_hex_overrides']['']
+      : [];
+    foreach (H3SpatialHelper::districtTacticalCells($origin_index) as $cell) {
+      $offset = H3SpatialHelper::h3CellOffset($origin_index, $cell);
+      $key = (int) $offset['q'] . ':' . (int) $offset['r'];
+      $override = is_array($base_overrides[$key] ?? NULL) ? $base_overrides[$key] : [];
+      $projected = H3SpatialHelper::projectDungeonLevelCell(
+        $district_id,
+        (int) $offset['q'],
+        (int) $offset['r'],
+        'district',
+        $origin,
+      );
+      $hexes[RoomPlacementTransformer::hexKey(['q' => (int) $offset['q'], 'r' => (int) $offset['r']])] = [
+        'q' => (int) $offset['q'],
+        'r' => (int) $offset['r'],
+        'terrain_type' => (string) ($override['terrain_type'] ?? 'wall'),
+        'elevation_ft' => is_int($override['elevation_ft'] ?? NULL) ? $override['elevation_ft'] : 0,
+        'lighting' => (string) ($override['lighting'] ?? 'bright_light'),
+        'h3_index_res14' => $projected['h3_index'],
+        'h3_index' => $projected['h3_index'],
+        'lat' => $projected['latitude'],
+        'lng' => $projected['longitude'],
+        'objects' => [],
+      ];
     }
 
     // Larger rooms first so smaller (inner) rooms overwrite them.
@@ -71,7 +158,6 @@ final class DistrictSurfaceCompiler {
     usort($ordered, static fn(array $a, array $b): int =>
       [count($b['room']['hexes']), $a['index']] <=> [count($a['room']['hexes']), $b['index']]);
 
-    $hexes = [];
     $owner = [];
     $groups = [];
     $district_ground = NULL;

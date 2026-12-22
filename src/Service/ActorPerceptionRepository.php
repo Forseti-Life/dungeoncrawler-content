@@ -485,9 +485,21 @@ final class ActorPerceptionRepository {
         'district_description' => (string) ($stored['district_description'] ?? ''),
         'environment_tags' => [],
         'hex_keys' => $this->decodeJson($stored['hex_keys'] ?? NULL) ?: [],
-        'sight_hex_keys' => $this->decodeJson($stored['hex_keys'] ?? NULL) ?: [],
-        'hearing_hex_keys' => [],
-        'barriers' => [],
+        'sight_hex_keys' => array_key_exists('sight_hex_keys', $stored)
+          ? ($this->decodeJson($stored['sight_hex_keys'] ?? NULL) ?: [])
+          : ($this->decodeJson($stored['hex_keys'] ?? NULL) ?: []),
+        'hearing_hex_keys' => array_key_exists('hearing_hex_keys', $stored)
+          ? ($this->decodeJson($stored['hearing_hex_keys'] ?? NULL) ?: [])
+          : [],
+        'scent_hex_keys' => array_key_exists('scent_hex_keys', $stored)
+          ? ($this->decodeJson($stored['scent_hex_keys'] ?? NULL) ?: [])
+          : [],
+        'barrier_hex_keys' => array_key_exists('barrier_hex_keys', $stored)
+          ? ($this->decodeJson($stored['barrier_hex_keys'] ?? NULL) ?: [])
+          : [],
+        'barriers' => array_key_exists('barrier_hex_keys', $stored)
+          ? ($this->decodeJson($stored['barrier_hex_keys'] ?? NULL) ?: [])
+          : [],
         'sensed_actors' => $this->decodeJson($stored['sensed_actors'] ?? NULL) ?: [],
         'sensed_objects' => $this->decodeJson($stored['sensed_objects'] ?? NULL) ?: [],
         'perception_narrative' => (string) ($stored['perception_narrative'] ?? ''),
@@ -854,6 +866,12 @@ final class ActorPerceptionRepository {
       'state_data' => json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
       'updated_at' => $now,
     ];
+    if ($this->database->schema()->fieldExists('dc_actor_perception_areas', 'sight_hex_keys')) {
+      $fields['sight_hex_keys'] = json_encode($area['sight_hex_keys'] ?? $area['hex_keys'] ?? [], JSON_UNESCAPED_SLASHES);
+      $fields['hearing_hex_keys'] = json_encode($area['hearing_hex_keys'] ?? [], JSON_UNESCAPED_SLASHES);
+      $fields['scent_hex_keys'] = json_encode($area['scent_hex_keys'] ?? [], JSON_UNESCAPED_SLASHES);
+      $fields['barrier_hex_keys'] = json_encode($area['barrier_hex_keys'] ?? $area['barriers'] ?? $area['sight_barriers'] ?? [], JSON_UNESCAPED_SLASHES);
+    }
     if (is_array($existing)) {
       $this->database->update('dc_actor_perception_areas')
         ->fields($fields)
@@ -901,6 +919,7 @@ final class ActorPerceptionRepository {
       $area['hex_keys'] ?? [],
       $area['sight_hex_keys'] ?? [],
       $area['hearing_hex_keys'] ?? [],
+      $area['scent_hex_keys'] ?? [],
       $area['barriers'] ?? [],
       $area['perception_narrative'] ?? '',
     ]));

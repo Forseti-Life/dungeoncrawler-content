@@ -863,6 +863,63 @@ class HexMapController extends ControllerBase {
     $stage_started_at = microtime(TRUE);
     $launch_character = $this->loadLaunchCharacterSummary($launch_context);
     $timings['load_launch_character_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
+    $campaign_id = (int) ($launch_context['campaign_id'] ?? 0);
+    $actor_ref = trim((string) (
+      $launch_character['instance_id']
+      ?? $launch_character['instanceId']
+      ?? $launch_character['actor_ref']
+      ?? ''
+    ));
+    if ($campaign_id > 0 && $actor_ref !== '') {
+      try {
+        $perception_repository = \Drupal::service('dungeoncrawler_content.actor_perception');
+        if ($perception_repository instanceof \Drupal\dungeoncrawler_content\Service\ActorPerceptionRepository) {
+          $actor = [
+            'campaign_id' => $campaign_id,
+            'id' => (int) ($launch_character['id'] ?? 0),
+            'instance_id' => $actor_ref,
+            'position_h3' => (string) ($launch_context['position_h3'] ?? ''),
+            'position_world_id' => (string) ($launch_context['position_world_id'] ?? ''),
+            'position_level_id' => is_numeric($launch_context['position_level_id'] ?? NULL)
+              ? (int) $launch_context['position_level_id']
+              : NULL,
+          ];
+          $launch_character['perception_area'] = $perception_repository->getPerceptionArea($campaign_id, $actor);
+        }
+      }
+      catch (\Throwable) {
+        $launch_character['perception_area'] = [];
+      }
+    }
+    $campaign_id = (int) ($launch_context['campaign_id'] ?? 0);
+    $actor_ref = trim((string) (
+      $launch_character['instance_id']
+      ?? $launch_character['instanceId']
+      ?? $launch_character['actor_ref']
+      ?? ''
+    ));
+    if ($campaign_id > 0 && $actor_ref !== '') {
+      try {
+        $perception_repository = \Drupal::service('dungeoncrawler_content.actor_perception');
+        if ($perception_repository instanceof \Drupal\dungeoncrawler_content\Service\ActorPerceptionRepository) {
+          $launch_character['perception_area'] = $perception_repository->getPerceptionArea(
+            $campaign_id,
+            [
+              'campaign_id' => $campaign_id,
+              'id' => (int) ($launch_character['id'] ?? 0),
+              'instance_id' => $actor_ref,
+              'character_id' => (int) ($launch_character['character_id'] ?? $launch_character['sheet_character_id'] ?? 0),
+              'position_h3' => (string) ($launch_context['position_h3'] ?? ''),
+              'position_world_id' => (string) ($launch_context['position_world_id'] ?? ''),
+              'position_level_id' => $launch_context['position_level_id'] ?? NULL,
+            ],
+          );
+        }
+      }
+      catch (\Throwable) {
+        $launch_character['perception_area'] = [];
+      }
+    }
 
     $stage_started_at = microtime(TRUE);
     $quest_summary = $this->loadQuestSummary($launch_context);
@@ -1643,6 +1700,19 @@ class HexMapController extends ControllerBase {
       (int) ($record['id'] ?? $character_id)
     );
 
+    $perception_area = [];
+    try {
+      $perception_repository = \Drupal::service('dungeoncrawler_content.actor_perception');
+      if ($perception_repository instanceof \Drupal\dungeoncrawler_content\Service\ActorPerceptionRepository) {
+        $actor = is_array($record) ? $record : [];
+        $actor['campaign_id'] = $campaign_id;
+        $perception_area = $perception_repository->getPerceptionArea($campaign_id, $actor);
+      }
+    }
+    catch (\Throwable) {
+      $perception_area = [];
+    }
+
     return [
       'id' => (int) $record['id'],
       'sheet_character_id' => $sheet_character_id,
@@ -1688,6 +1758,7 @@ class HexMapController extends ControllerBase {
       'conditions' => $conditions,
       'portrait_url' => $portrait_url,
       'portrait' => $portrait_url,
+      'perception_area' => $perception_area,
       'followers' => $followers,
     ];
   }

@@ -273,7 +273,8 @@ class RuntimeCanonicalContentResolver {
       (array) ($aggregate['room_placements'] ?? []),
       static fn($placement): bool => is_array($placement) && !empty($placement['is_level_entrance'])
     ));
-    if (count($entrances) !== 1) {
+    $is_district = ($aggregate['kind'] ?? NULL) === 'district';
+    if (!$is_district && count($entrances) !== 1) {
       throw new RuntimeGenerationException('campaign_source_entrance_ambiguous', [
         $this->finding('campaign_source_entrance_ambiguous', '/room_placements', sprintf('Expected exactly one level entrance, found %d.', count($entrances))),
       ]);
@@ -281,7 +282,6 @@ class RuntimeCanonicalContentResolver {
 
     $room_versions_by_placement = [];
     $seen_placements = [];
-    $is_district = ($aggregate['kind'] ?? NULL) === 'district';
     foreach ((array) ($aggregate['room_placements'] ?? []) as $placement) {
       if (!is_array($placement)) {
         throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [

@@ -99,6 +99,7 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
     $id = str_repeat('a', 64);
     $this->assertTrue($method->invoke(NULL, "Accept warning $id", 'accept', $id));
     $this->assertTrue($method->invoke(NULL, "Reopen warning $id", 'reopen', $id));
+    $this->assertTrue($method->invoke(NULL, 'No primary quest giver is needed because the quest is auto-assigned.', 'accept', $id));
     $this->assertFalse($method->invoke(NULL, 'Fix all warnings', 'accept', $id));
     $this->assertFalse($method->invoke(NULL, 'Accept the warning', 'accept', $id));
     $this->assertFalse($method->invoke(NULL, "Reopen warning $id", 'accept', $id));

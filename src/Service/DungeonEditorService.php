@@ -77,7 +77,7 @@ class DungeonEditorService {
   public const STREET_EDGE_MARGIN = 3;
 
   /** Bumped when retired findings or the stage layout invalidate cached validation runs. */
-  private const VALIDATION_RULES_VERSION = 4;
+  private const VALIDATION_RULES_VERSION = 5;
 
   private const METADATA_KEYS = ['name', 'description', 'depth', 'theme', 'kind', 'metadata'];
   private const PLACEMENT_METADATA_KEYS = ['label', 'tags', 'is_level_entrance'];
@@ -1084,7 +1084,7 @@ class DungeonEditorService {
   }
 
   /**
-   * Create a new district with a standard R10 ground room.
+   * Create a blank district with canonical world-layer identity.
    */
   public function createDistrictDraft(
     ?array $origin = NULL,
@@ -1094,12 +1094,12 @@ class DungeonEditorService {
     int $level_id = 0,
   ): array {
     $origin ??= ['latitude' => 0.0, 'longitude' => 0.0];
-    $starter = self::districtStarterProfile($level_id);
     if ($world_id === '' || trim($world_id) !== $world_id) {
       throw new \InvalidArgumentException('district_world_id_invalid');
     }
     H3SpatialHelper::districtOrigin(['kind' => 'district', 'metadata' => ['h3_origin' => $origin]]);
     $metadata = $this->initialDistrictMetadata($origin, $map_context_id, $world_id, $level_id);
+    $metadata['base_terrain_type'] = 'wall';
     $transaction = $this->database->startTransaction();
     try {
       $draft = $this->createDraft();
@@ -1123,47 +1123,6 @@ class DungeonEditorService {
           'kind' => 'district',
           'metadata' => $metadata,
         ],
-      ]);
-
-      $room_editor = $this->roomEditor();
-      $room = $room_editor->createDraft(NULL, 'District Ground');
-      $room_draft_id = $room['draft_id'];
-      $room_revision = (int) $room['revision'];
-      $room_command = function (string $type, array $payload) use ($room_editor, $room_draft_id, &$room_revision): void {
-        $result = $room_editor->applyCommand($room_draft_id, [
-          'command_id' => $this->uuid->generate(),
-          'expected_revision' => $room_revision,
-          'type' => $type,
-          'payload' => $payload,
-          'issued_at' => gmdate(DATE_RFC3339),
-        ]);
-        $room_revision = (int) $result['draft']['revision'];
-      };
-      $room_command('set_room_metadata', [
-        'changes' => [
-          'description' => $starter['description'],
-          'room_type' => 'entrance',
-        ],
-      ]);
-      $room_command('set_district_footprint', [
-        'h3_origin' => $origin,
-        'terrain_type' => $starter['terrain_type'],
-      ]);
-      $published = $room_editor->publish($room_draft_id, [
-        'version' => '1.0.0',
-        'expected_revision' => $room_revision,
-        'expected_base_version_id' => NULL,
-        'publication_note' => 'Initial district ground.',
-      ]);
-      $placed = $command('place_room', [
-        'room_id' => $published['room_id'],
-        'version_id' => $published['version_id'],
-        'origin' => ['q' => 0, 'r' => 0],
-        'rotation_steps' => 0,
-      ]);
-      $command('set_placement_metadata', [
-        'placement_id' => $placed['placement_id'],
-        'changes' => ['is_level_entrance' => TRUE],
       ]);
       $draft = $this->getDraft($draft_id);
     }
@@ -1536,6 +1495,7 @@ class DungeonEditorService {
     if ($context === '' || strlen($context) > 100 || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/', $context)
       || $world_id === '' || trim($world_id) !== $world_id
       || $name === '' || mb_strlen($name) > 200
+      || $level_id < -1000 || $level_id > 1000
       || !preg_match('/^[0-9a-f]{1,16}$/', $cell)
       || H3SpatialHelper::h3CellResolution($cell) !== H3SpatialHelper::DISTRICT_RESOLUTION) {
       throw new \InvalidArgumentException('district_location_invalid');
@@ -1961,6 +1921,41 @@ class DungeonEditorService {
       (float) $district_origin['longitude'],
       H3SpatialHelper::TACTICAL_RESOLUTION,
     );
+    $district_tuple = NULL;
+    if (($dungeon['kind'] ?? 'dungeon') === 'district') {
+      $district_tuple = sprintf(
+        '%s / level %d / %s / %s',
+        (string) ($dungeon['metadata']['world_id'] ?? 'unknown world'),
+        (int) ($dungeon['metadata']['level_id'] ?? 0),
+        (string) ($dungeon['metadata']['map_context_id'] ?? 'no context'),
+        H3SpatialHelper::h3CellParent($origin_index, H3SpatialHelper::DISTRICT_RESOLUTION),
+      );
+    }
+    $base_hexes = [];
+    if (($dungeon['kind'] ?? 'dungeon') === 'district') {
+      $base_overrides = is_array($dungeon['metadata']['district_hex_overrides'] ?? NULL)
+        ? $dungeon['metadata']['district_hex_overrides']['']
+        : [];
+      if (!is_array($base_overrides)) {
+        $base_overrides = [];
+      }
+      foreach (H3SpatialHelper::districtTacticalCells($origin_index) as $cell) {
+        $offset = H3SpatialHelper::h3CellOffset($origin_index, $cell);
+        $q = (int) $offset['q'];
+        $r = (int) $offset['r'];
+        $override = is_array($base_overrides[$q . ':' . $r] ?? NULL)
+          ? $base_overrides[$q . ':' . $r]
+          : [];
+        $base_hexes[] = [
+          'q' => $q,
+          'r' => $r,
+          'terrain_type' => (string) ($override['terrain_type'] ?? 'wall'),
+          'elevation_ft' => is_int($override['elevation_ft'] ?? NULL) ? $override['elevation_ft'] : 0,
+          'lighting' => (string) ($override['lighting'] ?? 'bright_light'),
+        ];
+        $occupancy[RoomPlacementTransformer::hexKey(['q' => $q, 'r' => $r])] = [];
+      }
+    }
     if ($storyline_draft_id !== '' && is_array($storyline_locations) && $this->storylines !== NULL) {
       $catalog = $this->storylines->storylineItemPlacementCatalog($storyline_draft_id);
       $names = [];
@@ -2081,6 +2076,11 @@ class DungeonEditorService {
       'storyline_items' => $storyline_items,
       'start_location' => $start_location,
       'occupancy' => $occupancy,
+      'base_terrain_type' => ($dungeon['kind'] ?? 'dungeon') === 'district'
+        ? 'wall'
+        : NULL,
+      'base_hexes' => $base_hexes,
+      'district_tuple' => $district_tuple,
       'storyline_actors' => $storyline_actors,
       'validation' => $validation,
     ];
@@ -2573,6 +2573,7 @@ class DungeonEditorService {
       static fn(array $warning): bool => $warning['code'] === 'site_contents_empty' && $warning['accepted'],
     );
     $dungeon = $draft['dungeon'];
+    $district = ($dungeon['kind'] ?? 'dungeon') === 'district';
     $placements = $dungeon['room_placements'];
     $resolved = 0;
     $with_contents = 0;
@@ -2614,7 +2615,7 @@ class DungeonEditorService {
     $is = [
       'name' => trim($dungeon['name']) !== '' && $dungeon['name'] !== self::BLANK_NAME,
       'description' => trim($dungeon['description']) !== '' && $dungeon['description'] !== self::BLANK_DESCRIPTION,
-      'theme' => trim($dungeon['theme']) !== '' && $dungeon['theme'] !== self::BLANK_THEME,
+      'theme' => $district || (trim($dungeon['theme']) !== '' && $dungeon['theme'] !== self::BLANK_THEME),
       'placed' => $placed,
       'resolved' => $placed && $resolved === count($placements),
       'entrance' => $entrances === 1,
@@ -2635,8 +2636,8 @@ class DungeonEditorService {
     $dependency = NULL;
     $dependency_graphs = [];
     $story_briefs = [];
+    $context_findings = [];
     if ($this->storylines !== NULL && $dungeon_id !== '') {
-      $context_findings = [];
       // Placement and link findings prove dependency facts without making an
       // unplaced district fail DEP.
       $dependency_codes = [
@@ -2805,16 +2806,56 @@ class DungeonEditorService {
     $checklist = [
       $item('identity_name', 'Dungeon name', $is['name'], $is['name'] ? '' : 'not set', 'minimum_content', 'name'),
       $item('identity_description', 'Dungeon description', $is['description'], $is['description'] ? '' : 'not set', 'minimum_content', 'description'),
-      $item('identity_theme', 'Dungeon theme', $is['theme'], $theme_value === '' ? 'not set' : sprintf('currently "%s"', $theme_value), 'minimum_content', 'theme'),
-      $item('rooms_placed', 'At least one room placed', $is['placed'], (string) count($placements)),
-      $item('rooms_resolved', 'Every placed room uses a published room version', $is['resolved'], sprintf('%d/%d', $resolved, count($placements))),
-      $item('entrance_single', 'Exactly one level entrance', $is['entrance'], (string) $entrances),
-      $item('rooms_reachable', 'Every room can be reached from the entrance', $is['reachable'], sprintf('%d unreachable', $unreachable)),
-      $item('exits_linked', 'Every exit is linked', $is['exits'], sprintf('%d open', $open_exits)),
-      $item('contents_present', 'At least one placed room has contents', $is['contents'], sprintf('%d/%d', $with_contents, count($placements))),
-      // A level without creatures is legitimate, so this never blocks.
-      $item('encounter_present', 'At least one placed room has an actor', $with_encounter > 0, sprintf('%d/%d', $with_encounter, count($placements)), 'optional'),
-      $item('canonical_validation', 'Validation passes', $is['valid'], sprintf('%d errors, %d warnings', $validation['counts']['error'], $validation['counts']['warning']), 'validation'),
+    ];
+    if ($district) {
+      $checklist[] = [
+        'id' => 'identity_theme',
+        'label' => 'District theme',
+        'state' => $theme_value !== '' && $theme_value !== self::BLANK_THEME ? 'pass' : 'warn',
+        'group' => 'optional',
+        'detail' => $theme_value === '' ? 'Theme is optional.' : sprintf('Currently "%s".', $theme_value),
+        'check_type' => 'identity_theme',
+        'source' => 'district_identity',
+        'evidence' => ['theme' => $theme_value],
+        'finding_code' => NULL,
+        'route' => NULL,
+        'resolution' => 'creative',
+        'blocks_publish' => FALSE,
+        'counts_toward_completion' => FALSE,
+      ];
+    }
+    else {
+      $checklist[] = $item('identity_theme', 'Dungeon theme', $is['theme'], $theme_value === '' ? 'not set' : sprintf('currently "%s"', $theme_value), 'minimum_content', 'theme');
+      $checklist[] = $item('rooms_placed', 'At least one room placed', $is['placed'], (string) count($placements));
+      $checklist[] = $item('rooms_resolved', 'Every placed room uses a published room version', $is['resolved'], sprintf('%d/%d', $resolved, count($placements)));
+      $checklist[] = $item('entrance_single', 'Exactly one level entrance', $is['entrance'], (string) $entrances);
+      $checklist[] = $item('rooms_reachable', 'Every room can be reached from the entrance', $is['reachable'], sprintf('%d unreachable', $unreachable));
+      $checklist[] = $item('exits_linked', 'Every exit is linked', $is['exits'], sprintf('%d open', $open_exits));
+      $checklist[] = $item('contents_present', 'At least one placed room has contents', $is['contents'], sprintf('%d/%d', $with_contents, count($placements)));
+    }
+    if (!$district) {
+      $checklist[] = $item(
+        'encounter_present',
+        'At least one placed room has an actor',
+        $with_encounter > 0,
+        sprintf('%d/%d', $with_encounter, count($placements)),
+        'optional',
+      );
+    }
+    $checklist[] = [
+      'id' => 'canonical_validation',
+      'label' => 'Validation passes',
+      'state' => $is['valid'] ? 'pass' : 'fail',
+      'group' => 'validation',
+      'detail' => sprintf('%d errors, %d warnings', $validation['counts']['error'], $validation['counts']['warning']),
+      'check_type' => 'canonical_validation',
+      'source' => 'dungeon_editor_validation',
+      'evidence' => ['errors' => $validation['counts']['error'], 'warnings' => $validation['counts']['warning']],
+      'finding_code' => NULL,
+      'route' => NULL,
+      'resolution' => 'automated',
+      'blocks_publish' => !$is['valid'],
+      'counts_toward_completion' => TRUE,
     ];
     if ($image !== NULL) {
       $checklist[] = [
@@ -2835,8 +2876,8 @@ class DungeonEditorService {
     // District room placement is a placeable tool. Storyline process-flow
     // and dependency resolution are validated in the Storyline Builder,
     // not while arranging rooms in the District Editor.
-    $rooms_stage_checks = [$is['placed'], $is['resolved']];
-    $rooms_stage_ids = ['rooms_placed', 'rooms_resolved'];
+    $rooms_stage_checks = $district ? [] : [$is['placed'], $is['resolved']];
+    $rooms_stage_ids = $district ? [] : ['rooms_placed', 'rooms_resolved'];
     $rooms_stage = [
       'label' => 'Rooms placed',
       'checks' => $rooms_stage_checks,
@@ -2924,18 +2965,26 @@ class DungeonEditorService {
       1 => [
         'label' => 'Identity and purpose',
         'checks' => $image === NULL
-          ? [$is['name'], $is['description'], $is['theme']]
-          : [$is['name'], $is['description'], $is['theme'], $image],
-        'check_ids' => $image === NULL
-          ? ['identity_name', 'identity_description', 'identity_theme']
-          : ['identity_name', 'identity_description', 'identity_theme', $image['check_id']],
+          ? ($district
+            ? [$is['name'], $is['description']]
+            : [$is['name'], $is['description'], $is['theme']])
+          : ($district
+            ? [$is['name'], $is['description'], $image]
+            : [$is['name'], $is['description'], $is['theme'], $image]),
+        'check_ids' => $district
+          ? ($image === NULL
+            ? ['identity_name', 'identity_description']
+            : ['identity_name', 'identity_description', $image['check_id']])
+          : ($image === NULL
+            ? ['identity_name', 'identity_description', 'identity_theme']
+            : ['identity_name', 'identity_description', 'identity_theme', $image['check_id']]),
         'metrics' => ['depth' => $dungeon['depth'], 'theme' => $dungeon['theme']],
       ],
       2 => $rooms_stage,
       3 => [
         'label' => 'Links and entrances',
-        'checks' => [$is['entrance'], $is['reachable'], $is['exits']],
-        'check_ids' => ['entrance_single', 'rooms_reachable', 'exits_linked'],
+        'checks' => $district ? [] : [$is['entrance'], $is['reachable'], $is['exits']],
+        'check_ids' => $district ? [] : ['entrance_single', 'rooms_reachable', 'exits_linked'],
         'metrics' => [
           'level_entrances' => $entrances,
           'port_links' => $counts['port_links'],
@@ -2945,8 +2994,8 @@ class DungeonEditorService {
       ],
       4 => [
         'label' => $empty_deferred ? 'Contents and encounters (deferred)' : 'Contents and encounters',
-        'checks' => $empty_deferred ? [] : [$is['contents']],
-        'check_ids' => $empty_deferred ? [] : ['contents_present'],
+        'checks' => $district || $empty_deferred ? [] : [$is['contents']],
+        'check_ids' => $district || $empty_deferred ? [] : ['contents_present'],
         'metrics' => [
           'rooms_with_contents' => $with_contents,
           'rooms_with_encounter' => $with_encounter,
@@ -3094,7 +3143,8 @@ class DungeonEditorService {
         foreach ($locations as $location) {
           if (($location['world_id'] ?? NULL) === $world_id
             && ($location['level_id'] ?? NULL) === $target['level_id']
-            && ($location['h3_cell'] ?? '') === $target['h3_cell']) {
+            && ($location['h3_cell'] ?? '') === $target['h3_cell']
+            && trim((string) ($location['map_context_id'] ?? '')) === $context) {
             $existing = $location;
             break;
           }
@@ -3597,6 +3647,27 @@ class DungeonEditorService {
   public static function recommendNextAuthoringAction(array $state): array {
     if ($state['status'] === 'published') {
       return ['Open the published dungeon.'];
+    }
+    foreach ((array) ($state['findings'] ?? []) as $finding) {
+      if (($finding['severity'] ?? '') !== 'error') {
+        continue;
+      }
+      $code = (string) ($finding['code'] ?? '');
+      if ($code === 'room_validation_failed') {
+        return ['Repair the named placed room in the Room Editor, then revalidate the district.'];
+      }
+      if ($code === 'district_surface_compile_failed') {
+        return ['Move or resize the placed rooms so every hex stays inside the district R10 cell, then revalidate.'];
+      }
+      if ($code === 'district_surface_not_published') {
+        return ['After compile and room-validation findings are clear, publish this district draft to update the campaign surface.'];
+      }
+      if ($code === 'district_surface_not_compiled') {
+        return ['Resolve surface compilation findings, then publish this district to create the campaign surface.'];
+      }
+      if (str_starts_with($code, 'district_') || str_starts_with($code, 'placement_')) {
+        return ['Address the first district placement or surface finding, then revalidate.'];
+      }
     }
     if ($state['missing_content'] !== []) {
       $label = $state['missing_content'][0];
@@ -4579,11 +4650,54 @@ class DungeonEditorService {
         $q = $payload['q'] ?? NULL;
         $r = $payload['r'] ?? NULL;
         $changes = $payload['changes'] ?? NULL;
-        if ($placement_id === '' || !is_int($q) || !is_int($r)
+        if (!is_int($q) || !is_int($r)
           || !is_array($changes) || $changes === [] || array_is_list($changes)) {
           throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
             $this->payloadFinding('/', 'District hex edits require placement_id, integer q/r and object changes.'),
           ]);
+        }
+        if (($dungeon['kind'] ?? 'dungeon') === 'district' && $placement_id === '') {
+          $origin = H3SpatialHelper::districtOrigin($dungeon);
+          if ($origin === NULL) {
+            throw new DungeonCommandPayloadException('district_hex_not_found', [
+              $this->payloadFinding('/metadata/h3_origin', 'Blank district H3 origin is missing.'),
+            ]);
+          }
+          $anchor = H3SpatialHelper::latLngToH3Index(
+            (float) $origin['latitude'],
+            (float) $origin['longitude'],
+            H3SpatialHelper::TACTICAL_RESOLUTION,
+          );
+          $valid = FALSE;
+          foreach (H3SpatialHelper::districtTacticalCells($anchor) as $cell) {
+            $offset = H3SpatialHelper::h3CellOffset($anchor, $cell);
+            if ((int) $offset['q'] === $q && (int) $offset['r'] === $r) {
+              $valid = TRUE;
+              break;
+            }
+          }
+          if (!$valid) {
+            throw new DungeonCommandPayloadException('district_hex_not_found', [
+              $this->payloadFinding('/hex', 'The selected hex is outside the district R10 surface.'),
+            ]);
+          }
+          $allowed = ['terrain_type', 'elevation_ft', 'lighting'];
+          $unknown = array_diff(array_keys($changes), $allowed);
+          if ($unknown !== []) {
+            throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
+              $this->payloadFinding('/changes/' . reset($unknown), 'Unsupported district hex property.'),
+            ]);
+          }
+          $key = $q . ':' . $r;
+          $overrides = is_array($dungeon['metadata']['district_hex_overrides'] ?? NULL)
+            ? $dungeon['metadata']['district_hex_overrides']
+            : [];
+          $overrides[''][$key] = array_replace(
+            is_array($overrides[''][$key] ?? NULL) ? $overrides[''][$key] : [],
+            $changes,
+          );
+          $dungeon['metadata']['district_hex_overrides'] = $overrides;
+          break;
         }
         $placement = NULL;
         foreach ((array) ($dungeon['room_placements'] ?? []) as $candidate) {
@@ -5609,26 +5723,28 @@ class DungeonEditorService {
     }
     foreach ($level_ports as $key => $port) {
       // A district building is entered from the street and ends there.
-      if ($port['kind'] === 'exit' && !isset($exit_use[$key]) && !$street_district) {
+      if (!$district && $port['kind'] === 'exit' && !isset($exit_use[$key]) && !$street_district) {
         [$pid, $port_id] = explode(':', $key, 2);
         $findings[] = $this->finding($profile === 'publication' ? 'error' : 'info', 'exit_port_dangling', sprintf('Exit port "%s" on "%s" is not linked.', $port_id, $port['label']), [['placement_id' => $pid], ['port_id' => $port_id]], ['q' => $port['q'], 'r' => $port['r']]);
       }
     }
 
     // Entrance cardinality: incompleteness while editing, incorrectness at publication.
-    $structural = $profile === 'publication' ? 'error' : 'warning';
-    if ($entrances === [] && ($dungeon['room_placements'] !== [] || $profile === 'publication')) {
-      $findings[] = $this->finding($structural, 'dungeon_entrance_missing', 'No placement is flagged as the level entrance.', []);
-    }
-    if (count($entrances) > 1) {
-      $findings[] = $this->finding($structural, 'dungeon_entrance_ambiguous', sprintf(
-        '%d placements are flagged as the level entrance; exactly one is allowed.',
-        count($entrances)
-      ), array_map(static fn(string $id): array => ['placement_id' => $id], $entrances));
+    if (!$district) {
+      $structural = $profile === 'publication' ? 'error' : 'warning';
+      if ($entrances === [] && ($dungeon['room_placements'] !== [] || $profile === 'publication')) {
+        $findings[] = $this->finding($structural, 'dungeon_entrance_missing', 'No placement is flagged as the level entrance.', []);
+      }
+      if (count($entrances) > 1) {
+        $findings[] = $this->finding($structural, 'dungeon_entrance_ambiguous', sprintf(
+          '%d placements are flagged as the level entrance; exactly one is allowed.',
+          count($entrances)
+        ), array_map(static fn(string $id): array => ['placement_id' => $id], $entrances));
+      }
     }
 
     // Reachability from the single entrance over links.
-    if (count($entrances) === 1) {
+    if (!$district && count($entrances) === 1) {
       $seen = [$entrances[0] => TRUE];
       $queue = [$entrances[0]];
       while ($queue) {
@@ -6063,6 +6179,7 @@ class DungeonEditorService {
     $origin = H3SpatialHelper::districtOrigin($dungeon);
     $world_id = $dungeon['metadata']['world_id'] ?? NULL;
     $level_id = $dungeon['metadata']['level_id'] ?? NULL;
+    $context = trim((string) ($dungeon['metadata']['map_context_id'] ?? ''));
     if ($origin === NULL || !is_string($world_id) || !is_int($level_id)) {
       return [];
     }
@@ -6082,7 +6199,8 @@ class DungeonEditorService {
         && ($location['world_id'] ?? NULL) === $world_id
         && is_int($location['level_id'] ?? NULL)
         && abs($location['level_id'] - $level_id) === 1
-        && strtolower(trim((string) ($location['h3_cell'] ?? ''))) === $cell) {
+        && strtolower(trim((string) ($location['h3_cell'] ?? ''))) === $cell
+        && trim((string) ($location['map_context_id'] ?? '')) === $context) {
         $candidate_ids[$other_id] = TRUE;
       }
     }
@@ -6429,22 +6547,18 @@ class DungeonEditorService {
       if (!is_array($surface)
         || ($surface['schema_version'] ?? NULL) !== DistrictSurfaceCompiler::SCHEMA_VERSION
         || !is_string($surface['surface_id'] ?? NULL) || $surface['surface_id'] === ''
-        || !is_array($surface['hexes'] ?? NULL) || $surface['hexes'] === []
-        || !is_array($surface['groups'] ?? NULL) || $surface['groups'] === []) {
+        || !is_array($surface['hexes'] ?? NULL) || $surface['hexes'] === []) {
         $findings[] = $this->finding('error', 'district_surface_not_compiled', sprintf(
-          'District "%s" has no compiled published surface. Publish the district to compile its surface before using it in a campaign.',
+          'District "%s" has no published campaign surface. Resolve any placed-room or H3 geometry findings first; only then publish this district to create the campaign surface.',
           $dungeon_id,
         ), []);
       }
       elseif ($surface['surface_id'] !== $this->districtSurfaceId($dungeon)) {
         $findings[] = $this->finding('error', 'district_surface_not_published', sprintf(
-          'District "%s" has changes that are not compiled and published. Publish this draft to update its campaign surface.',
+          'District "%s" has draft changes that are not in the published campaign surface. Resolve compile and room validation findings first; then publish this district to update the campaign surface.',
           $dungeon_id,
         ), []);
       }
-    }
-    if (!$placements_resolved) {
-      return $findings;
     }
     try {
       $this->compileDistrictSurface($dungeon);
@@ -6453,10 +6567,24 @@ class DungeonEditorService {
       if (!str_starts_with($exception->getMessage(), 'district_surface_')) {
         throw $exception;
       }
+      $detail = 'Move or resize placed rooms so every room hex stays inside this district\'s R10 H3 cell, then revalidate.';
+      if (str_starts_with($exception->getMessage(), 'district_surface_h3_identity_invalid')) {
+        $detail = 'A placed room hex falls outside this district\'s R10 H3 parent. Move or resize the out-of-bounds room placement, then revalidate.';
+      }
+      elseif (str_starts_with($exception->getMessage(), 'district_surface_room_missing')) {
+        $detail = 'A placed room version is missing or unresolved. Restore or publish the named room version, then revalidate.';
+      }
+      elseif (str_starts_with($exception->getMessage(), 'district_surface_entity_out_of_bounds')) {
+        $detail = 'A placed room object is outside the compiled room surface. Move or resize the object or its room, then revalidate.';
+      }
+      elseif (str_starts_with($exception->getMessage(), 'district_surface_entrance_unresolved')) {
+        $detail = 'The campaign entrance is unresolved. A real district entrance is needed in a placed room; alternatively keep the district wall-only until such a room is authored.';
+      }
       $findings[] = $this->finding('error', 'district_surface_compile_failed', sprintf(
-        'District "%s" surface compilation failed: %s. Fix the district and its placed rooms before publishing.',
+        'District "%s" campaign surface cannot compile: %s. %s',
         $dungeon_id,
         $exception->getMessage(),
+        $detail,
       ), []);
     }
     return $findings;

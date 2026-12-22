@@ -1,0 +1,367 @@
+{#
+/**
+ * @file
+ * The Storyline Institution Editor in the shared editor page format.
+ *
+ * Mirrors the Storyline Item Editor: same header, status/stages/quick-links
+ * sidebar, workspace panel heading, Game Master Agent, hero, image panel and
+ * Definition Editor form styling.
+ *
+ * Variables:
+ * - title, intro, back_url, back_label, panel_meta, stages_title.
+ * - heading: the institution name shown over the workspace.
+ * - percent, pass_fail, status_label, error_count, warning_count.
+ * - facts: list of { label, value } for the Current state card.
+ * - needed: list of strings still needed (fallback).
+ * - needed_items: list of { text, target } linking to the field to complete.
+ * - checks: list of { label, status, detail, target } shown as sidebar stages.
+ * - quick_links, here_links: list of { label, url }.
+ * - institution_id, draft_id, institution, institution_label, image_endpoint,
+ *   csrf_token, actors, rooms, institutions, domains, attitudes.
+ * - content_marker: where the form goes.
+ */
+#}
+{% embed '@dungeoncrawler_content/editor-page-shell.html.twig' with {
+  surface: 'definition-editor',
+  root_attribute: 'data-institution-editor',
+  title: title,
+  intro: intro,
+  back_url: back_url,
+  back_label: back_label,
+  stages_title: stages_title,
+  panel_meta: panel_meta,
+} %}
+  {% block state %}
+    <section class="character-setup-page__sidebar-card gm-storyline-status" aria-labelledby="storyline-institution-status-title">
+      <h2 id="storyline-institution-status-title" class="character-setup-page__sidebar-title">{{ 'Current state'|t }}</h2>
+      <div class="gm-storyline-status__score">
+        <strong>{{ percent }}%</strong>
+        <span>{{ 'institution checks pass'|t }}</span>
+      </div>
+      <progress max="100" value="{{ percent }}">{{ percent }}%</progress>
+      <dl>
+        <div>
+          <dt>{{ 'Validation'|t }}</dt>
+          <dd>{{ pass_fail }} · {{ status_label }} · {{ error_count }} {{ 'error'|t }}{{ error_count == 1 ? '' : 's' }} · {{ warning_count }} {{ 'warning'|t }}{{ warning_count == 1 ? '' : 's' }}</dd>
+        </div>
+      </dl>
+      {% if facts %}
+        <details class="dc-collapsed-card">
+          <summary>{{ 'Institution facts'|t }}</summary>
+          <dl>
+            {% for fact in facts %}
+              <div><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div>
+            {% endfor %}
+          </dl>
+        </details>
+      {% endif %}
+      {% set needed_items = needed_items|default([]) %}
+      {% set needed = needed|default([]) %}
+      {% if needed_items or needed %}
+        <details class="dc-collapsed-card">
+          <summary>{{ 'Still needed'|t }} ({{ needed_items ? needed_items|length : needed|length }})</summary>
+          <ul class="dc-sidebar-needed">
+            {% for item in needed_items %}
+              <li>
+                {% if item.target %}
+                  <a class="dc-sidebar-needed__link" href="#{{ item.target }}" data-dc-target="{{ item.target }}">{{ item.text }}</a>
+                {% else %}
+                  {{ item.text }}
+                {% endif %}
+              </li>
+            {% endfor %}
+            {% if not needed_items %}
+              {% for item in needed %}<li>{{ item }}</li>{% endfor %}
+            {% endif %}
+          </ul>
+        </details>
+      {% endif %}
+    </section>
+  {% endblock %}
+
+  {% block stages %}
+    {% set passed = checks|filter(check => check.status|upper == 'PASS')|length %}
+    <details class="dc-collapsed-card">
+      <summary>{{ 'Validation checks'|t }} · {{ passed }} / {{ checks|length }} {{ 'passing'|t }}</summary>
+      <ol class="character-setup-page__tabs editor-page__stages">
+        {% for check in checks %}
+          <li class="editor-page__stage{{ check.status|upper == 'PASS' ? ' is-complete' : '' }}">
+            {% if check.target %}
+              <a class="character-setup-page__tab editor-page__stage-trigger" href="#{{ check.target }}" data-dc-target="{{ check.target }}">
+            {% else %}
+              <span class="character-setup-page__tab editor-page__stage-trigger editor-page__stage-trigger--static">
+            {% endif %}
+              <span class="character-setup-page__tab-number">{{ loop.index }}</span>
+              <span class="character-setup-page__tab-copy">
+                <span class="character-setup-page__tab-name">{{ check.label }}</span>
+                <span class="character-setup-page__tab-description">{{ check.detail }}</span>
+              </span>
+              <span class="editor-page__stage-state">{{ check.status }}</span>
+            {% if check.target %}
+              </a>
+            {% else %}
+              </span>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ol>
+    </details>
+  {% endblock %}
+
+  {% block sidebar_links %}
+    {% if here_links or quick_links %}
+      <div class="character-setup-page__sidebar-card">
+        <details class="dc-collapsed-card">
+          <summary class="character-setup-page__sidebar-title">{{ 'Links and tools'|t }}</summary>
+          {% if here_links %}
+            <h3 class="character-setup-page__sidebar-title">{{ 'Here'|t }}</h3>
+            <ul class="character-setup-page__quick-links">
+              {% for link in here_links %}
+                <li><a href="{{ link.url }}">{{ link.label }}</a></li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+          {% if quick_links %}
+            <h3 class="character-setup-page__sidebar-title">{{ 'Quick launch'|t }}</h3>
+            <ul class="character-setup-page__quick-links">
+              {% for link in quick_links %}
+                <li><a href="{{ link.url }}">{{ link.label }}</a></li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+        </details>
+      </div>
+    {% endif %}
+  {% endblock %}
+
+  {% block heading %}
+    <h2 class="character-setup-page__panel-title">{{ heading }}</h2>
+  {% endblock %}
+
+  {% block gm %}
+    <details class="dc-collapsed-card gm-agent-collapsed">
+      <summary>{{ 'Game Master Agent'|t }} <span class="dc-collapsed-card__hint">{{ 'optional assistant'|t }}</span></summary>
+    {% embed '@dungeoncrawler_content/editor-gm-agent.html.twig' with {
+      surface: 'institution-editor',
+      eyebrow: 'Primary institution authoring interface'|t,
+      intro: 'Describe what this storyline institution should be, ask what is missing, or request a change. Clear requests are validated and applied; previews or unresolved choices remain proposal-only.'|t,
+      placeholder: 'Describe the institution, ask what is missing, or request a change.'|t,
+      prompts: [
+        { label: 'What is missing'|t, text: 'Review this storyline institution and tell me what is missing, invalid, or still needed.'|t },
+        { label: 'Explain the fields'|t, text: 'Describe the institution fields, which are required, and how domain, seat, leader, parent and stances work.'|t },
+        { label: 'Check relationships'|t, text: 'Check this institution\'s seat, leader, parent institution and stances for unknown or inconsistent references.'|t }
+      ],
+      dry_run: false,
+      composer_form: false,
+      plan_title: 'Proposed institution update'|t,
+      plan_actions: { preview: 'gm-preview-institution', apply: 'gm-apply-institution', discard: 'gm-discard-institution' },
+    } only %}
+    {% endembed %}
+    </details>
+  {% endblock %}
+
+  {% block editor %}
+    {% set institution_data = institution|default({}) %}
+    {% set domain_key = institution_data.domain|default('') %}
+    {% set domain_label = domain_key ? (domains[domain_key]|default(domain_key)) : 'Institution'|t %}
+    {% set name_value = institution_data.name|default('') %}
+    {% set description_value = institution_data.description|default('') %}
+    {% set purpose_value = institution_data.purpose|default('') %}
+    {% set seat_id = institution_data.seat_id|default('') %}
+    {% set leader_id = institution_data.leader_actor_id|default('') %}
+    {% set parent_id = institution_data.parent_institution_id|default('') %}
+    {% set stances = institution_data.stances|default([]) %}
+    {% set passed_checks = checks|filter(check => check.status|upper == 'PASS')|length %}
+    {% set room_ids = rooms|map(room => room.room_id|default('')) %}
+    {% set actor_ids = actors|map(actor => actor.actor_id|default('')) %}
+    {% set parent_ids = institutions|map(candidate => candidate.institution_id|default('')) %}
+    <div class="definition-editor definition-editor__content institution-editor">
+      <form class="dc-definition-form institution-editor__form" data-institution-editor-form novalidate>
+        <div class="dc-sheet__section dc-definition-hero">
+          <div id="institution-identity" class="dc-definition-hero__identity">
+            <p class="dc-definition-hero__eyebrow">{{ domain_label }}</p>
+            <h2 class="dc-definition-hero__name">{{ institution_label }}</h2>
+            <p class="dc-definition-hero__description">{{ description_value|trim ?: 'No description has been saved for this institution yet.'|t }}</p>
+          </div>
+          <details id="institution-image" class="dc-sheet__section object-image-panel dc-storyline-item-image-panel" data-object-image-panel data-kind="institution" data-object-id="{{ institution_id }}" data-endpoint="{{ image_endpoint }}" data-csrf-token="{{ csrf_token }}">
+            <summary>{{ 'Image generation (optional)'|t }}</summary>
+            <img data-object-image-preview class="object-image-panel__preview" alt="{{ institution_label }} {{ 'image'|t }}" hidden>
+            <p data-object-image-placeholder>{{ 'No generated image exists for this institution yet.'|t }}</p>
+            <p data-object-image-status aria-live="polite">{{ 'Loading image history…'|t }}</p>
+            <div class="object-image-panel__actions">
+              <textarea data-object-image-prompt rows="3" aria-label="{{ 'Generation prompt override'|t }}"></textarea>
+              <label>{{ 'Image version'|t }}</label>
+              <select data-object-image-version aria-label="{{ 'Image version'|t }}"></select>
+              <button data-object-image-generate class="dc-btn dc-btn-primary" type="button">{{ 'Generate / Regenerate'|t }}</button>
+              <button data-object-image-promote class="dc-btn dc-btn-secondary" type="button">{{ 'Use selected as current'|t }}</button>
+            </div>
+          </details>
+          <div class="dc-definition-hero__storyline-context">
+            <div class="dc-storyline-validation">
+              <p><strong>{{ 'Completion'|t }}:</strong> {{ percent }}% ({{ passed_checks }}/{{ checks|length }})</p>
+              <p><strong>{{ 'Pass/Fail'|t }}:</strong> {{ pass_fail }}</p>
+              <p><strong>{{ 'Status'|t }}:</strong> {{ status_label }} · <strong>{{ 'Errors'|t }}:</strong> {{ error_count }} · <strong>{{ 'Warnings'|t }}:</strong> {{ warning_count }}</p>
+            </div>
+            <details class="dc-collapsed-card">
+              <summary>{{ 'Validation checks'|t }} ({{ passed_checks }}/{{ checks|length }} {{ 'passing'|t }})</summary>
+              <ul class="dc-definition-hero__storyline-checks">
+                {% for check in checks %}
+                  <li><strong>{{ check.label }}:</strong> {{ check.status }}{% if check.detail %} — {{ check.detail }}{% endif %}</li>
+                {% endfor %}
+              </ul>
+            </details>
+            <details class="dc-collapsed-card">
+              <summary>{{ 'Institution context'|t }}</summary>
+              <div class="dc-storyline-context-meta">
+                {% for fact in facts %}
+                  <p><strong>{{ fact.label }}:</strong> {{ fact.value }}</p>
+                {% endfor %}
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <section class="dc-sheet__section dc-definition-form__section">
+          <h3 class="institution-editor__heading">{{ 'Identity'|t }}</h3>
+          <label>{{ 'Domain'|t }}
+            <select name="domain" data-institution-field="domain">
+              <option value="">{{ 'Not set'|t }}</option>
+              {% for key, label in domains %}
+                <option value="{{ key }}"{{ domain_key == key ? ' selected' }}>{{ label }}</option>
+              {% endfor %}
+              {% if domain_key and domain_key not in domains|keys %}
+                <option value="{{ domain_key }}" selected>{{ domain_key }}</option>
+              {% endif %}
+            </select>
+          </label>
+          <label>{{ 'Name'|t }}
+            <input type="text" name="name" maxlength="200" required data-institution-field="name" value="{{ name_value }}">
+          </label>
+          <label>{{ 'Description'|t }}
+            <textarea name="description" rows="4" data-institution-field="description">{{ description_value }}</textarea>
+          </label>
+          <label>{{ 'Purpose'|t }}
+            <textarea name="purpose" rows="3" data-institution-field="purpose">{{ purpose_value }}</textarea>
+          </label>
+        </section>
+
+        <section id="institution-role" class="dc-sheet__section dc-definition-form__section">
+          <h3 class="institution-editor__heading">{{ 'Role and hierarchy'|t }}</h3>
+          <label>{{ 'Seat'|t }}
+            <select name="seat_id" data-institution-field="seat_id">
+              <option value="">{{ 'No seat'|t }}</option>
+              {% for room in rooms %}
+                {% set room_key = room.room_id|default('') %}
+                {% if room_key %}
+                  <option value="{{ room_key }}"{{ seat_id == room_key ? ' selected' }}>{{ (room.narrative|default('')|trim) ?: room_key }}</option>
+                {% endif %}
+              {% endfor %}
+              {% if seat_id and seat_id not in room_ids %}
+                <option value="{{ seat_id }}" selected>{{ seat_id }}</option>
+              {% endif %}
+            </select>
+          </label>
+          <label>{{ 'Leader'|t }}
+            <select name="leader_actor_id" data-institution-field="leader_actor_id">
+              <option value="">{{ 'No leader'|t }}</option>
+              {% for actor in actors %}
+                {% set actor_key = actor.actor_id|default('') %}
+                {% if actor_key %}
+                  <option value="{{ actor_key }}"{{ leader_id == actor_key ? ' selected' }}>{{ (actor.display_name|default('')|trim) ?: actor_key }}</option>
+                {% endif %}
+              {% endfor %}
+              {% if leader_id and leader_id not in actor_ids %}
+                <option value="{{ leader_id }}" selected>{{ leader_id }}</option>
+              {% endif %}
+            </select>
+          </label>
+          <label>{{ 'Parent institution'|t }}
+            <select name="parent_institution_id" data-institution-field="parent_institution_id">
+              <option value="">{{ 'None'|t }}</option>
+              {% for candidate in institutions %}
+                {% set candidate_key = candidate.institution_id|default('') %}
+                {% if candidate_key and candidate_key != institution_id %}
+                  <option value="{{ candidate_key }}"{{ parent_id == candidate_key ? ' selected' }}>{{ (candidate.name|default('')|trim) ?: candidate_key }}</option>
+                {% endif %}
+              {% endfor %}
+              {% if parent_id and parent_id not in parent_ids %}
+                <option value="{{ parent_id }}" selected>{{ parent_id }}</option>
+              {% endif %}
+            </select>
+          </label>
+
+          <h3 class="institution-editor__heading">{{ 'Stances'|t }}</h3>
+          <div class="institution-editor__stances" data-institution-stances>
+            {% for stance in stances %}
+              {% set toward_id = stance.toward_institution_id|default('') %}
+              {% set stance_attitude = stance.attitude|default('indifferent') %}
+              <div class="institution-editor__stance" data-institution-stance>
+                <label>{{ 'Toward institution'|t }}
+                  <select data-stance-toward>
+                    <option value="">{{ 'Choose institution…'|t }}</option>
+                    {% for candidate in institutions %}
+                      {% set candidate_key = candidate.institution_id|default('') %}
+                      {% if candidate_key and candidate_key != institution_id %}
+                        <option value="{{ candidate_key }}"{{ toward_id == candidate_key ? ' selected' }}>{{ (candidate.name|default('')|trim) ?: candidate_key }}</option>
+                      {% endif %}
+                    {% endfor %}
+                    {% if toward_id and toward_id not in parent_ids %}
+                      <option value="{{ toward_id }}" selected>{{ toward_id }}</option>
+                    {% endif %}
+                  </select>
+                </label>
+                <label>{{ 'Attitude'|t }}
+                  <select data-stance-attitude>
+                    {% for attitude in attitudes %}
+                      <option value="{{ attitude }}"{{ stance_attitude == attitude ? ' selected' }}>{{ attitude|capitalize }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <label>{{ 'Reason'|t }}
+                  <input type="text" data-stance-reason maxlength="500" value="{{ stance.reason|default('') }}">
+                </label>
+                <button type="button" class="btn btn-secondary btn-sm" data-remove-stance>{{ 'Remove'|t }}</button>
+              </div>
+            {% endfor %}
+          </div>
+          <p class="institution-editor__empty" data-institution-stances-empty{{ stances ? ' hidden' }}>{{ 'No stances yet.'|t }}</p>
+          <template data-institution-stance-template>
+            <div class="institution-editor__stance" data-institution-stance>
+              <label>{{ 'Toward institution'|t }}
+                <select data-stance-toward>
+                  <option value="">{{ 'Choose institution…'|t }}</option>
+                  {% for candidate in institutions %}
+                    {% set candidate_key = candidate.institution_id|default('') %}
+                    {% if candidate_key and candidate_key != institution_id %}
+                      <option value="{{ candidate_key }}">{{ (candidate.name|default('')|trim) ?: candidate_key }}</option>
+                    {% endif %}
+                  {% endfor %}
+                </select>
+              </label>
+              <label>{{ 'Attitude'|t }}
+                <select data-stance-attitude>
+                  {% for attitude in attitudes %}
+                    <option value="{{ attitude }}"{{ attitude == 'indifferent' ? ' selected' }}>{{ attitude|capitalize }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <label>{{ 'Reason'|t }}
+                <input type="text" data-stance-reason maxlength="500" value="">
+              </label>
+              <button type="button" class="btn btn-secondary btn-sm" data-remove-stance>{{ 'Remove'|t }}</button>
+            </div>
+          </template>
+          <div>
+            <button type="button" class="btn btn-secondary btn-sm" data-institution-add-stance>{{ 'Add stance'|t }}</button>
+          </div>
+        </section>
+
+        <div class="dc-sheet__section dc-definition-form__actions">
+          <span class="institution-editor__status" role="status" aria-live="polite" data-institution-editor-status></span>
+          <button type="submit" class="button button--primary">{{ 'Save institution'|t }}</button>
+        </div>
+      </form>
+      {{ content_marker|raw }}
+    </div>
+  {% endblock %}
+{% endembed %}

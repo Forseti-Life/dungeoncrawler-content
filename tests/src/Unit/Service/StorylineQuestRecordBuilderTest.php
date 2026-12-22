@@ -1452,7 +1452,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
         'severity' => 'error',
         'task_id' => 'available',
         'path' => 'process_flow.tasks.quest_metadata',
-        'message' => "Task 'available' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",
+        'message' => "Task 'available' needs quest metadata. Set a quest type, level range, duration, and rewards/prerequisites/story impact as applicable; use quest_defaults or task.quest_metadata.",
       ],
     ], $builder->warnings());
     $this->assertSame('module_story', $record['quest_type']);
@@ -1685,7 +1685,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
       'severity' => 'error',
       'task_id' => 'seal-quest',
       'path' => 'process_flow.tasks.quest_metadata',
-      'message' => "Task 'seal-quest' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",
+      'message' => "Task 'seal-quest' needs quest metadata. Set a quest type, level range, duration, and rewards/prerequisites/story impact as applicable; use quest_defaults or task.quest_metadata.",
     ]];
     $build = function (array $defaults, array $metadata): array {
       $payload = $this->metadataPayload();

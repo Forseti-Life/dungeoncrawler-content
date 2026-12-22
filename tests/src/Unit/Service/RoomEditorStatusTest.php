@@ -159,6 +159,7 @@ class RoomEditorStatusTest extends TestCase {
     );
   }
 
+
   /**
    * Newly projected room hexes use distinct native H3 cells.
    */

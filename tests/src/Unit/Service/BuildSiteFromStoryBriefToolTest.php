@@ -104,6 +104,38 @@ class BuildSiteFromStoryBriefToolTest extends UnitTestCase {
     $this->assertSame($tool, $packet['required_tool']);
   }
 
+  public function testSurfaceCompileFindingOrdersGeometryRepairBeforePublication(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('validateDraft')->willReturn(['findings' => [[
+      'severity' => 'error',
+      'code' => 'district_surface_compile_failed',
+      'message' => 'District surface compilation failed: district_surface_h3_identity_invalid.',
+    ]]]);
+    $editor->method('describe')->willReturn(['kind' => 'district', 'placements' => []]);
+
+    $packet = DungeonValidationTroubleshootingGuide::packet($this->context($editor));
+
+    $this->assertSame('surface_geometry_repair', $packet['workflow']);
+    $this->assertSame('plan_dungeon_commands', $packet['required_tool']);
+    $this->assertStringContainsString('Move or resize', $packet['prerequisites'][1]);
+  }
+
+  public function testStaleSurfaceFindingRequiresCompileAndRoomClearBeforePublish(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('validateDraft')->willReturn(['findings' => [[
+      'severity' => 'error',
+      'code' => 'district_surface_not_published',
+      'message' => 'District draft changes are not in the published campaign surface.',
+    ]]]);
+    $editor->method('describe')->willReturn(['kind' => 'district', 'placements' => []]);
+
+    $packet = DungeonValidationTroubleshootingGuide::packet($this->context($editor));
+
+    $this->assertSame('surface_publication_gate', $packet['workflow']);
+    $this->assertSame('publish_dungeon_version', $packet['required_tool']);
+    $this->assertStringContainsString('placed-room', implode(' ', $packet['prerequisites']));
+  }
+
   public static function streetGuidanceCases(): array {
     return [
       [[], 'plan_dungeon_commands'],

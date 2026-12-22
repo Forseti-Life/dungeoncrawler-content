@@ -48,6 +48,11 @@ final class SchemaDrivenDefinitionForm extends FormBase {
    */
   private ?array $resolvedStorylineDraft = NULL;
 
+  /**
+   * Draft identifier resolved for the current storyline item request.
+   */
+  private ?string $resolvedStorylineDraftId = NULL;
+
   public function __construct(
     private readonly CanonicalDefinitionService $definitions,
     private readonly DefinitionFormMapper $mapper,
@@ -89,10 +94,15 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $schema = $this->definitions->schemaForFamily($family);
     $destination = $this->destinationUrl();
     $storyline_context = self::storylineItemContextFromQuery($family);
-    $this->resolvedStorylineDraft = $storyline_item_surface
-      ? $this->resolveStorylineDraftPayload($storyline_context)
-      : NULL;
+    $this->resolvedStorylineDraft = NULL;
+    $this->resolvedStorylineDraftId = NULL;
     if ($storyline_item_surface) {
+      $resolved_draft = $this->resolveStorylineDraft($storyline_context);
+      $this->resolvedStorylineDraft = $resolved_draft['payload'] ?? NULL;
+      $this->resolvedStorylineDraftId = $resolved_draft['draft_id'] ?? NULL;
+      if ($this->resolvedStorylineDraftId !== NULL) {
+        $storyline_context['draft_id'] = $this->resolvedStorylineDraftId;
+      }
       $storyline_context = self::applyStorylineItemContextIdentifiers($storyline_context, $this->resolvedStorylineDraft);
     }
 
@@ -1270,11 +1280,14 @@ final class SchemaDrivenDefinitionForm extends FormBase {
   }
 
   /**
-   * Resolves the storyline authoring draft payload for the current editor link.
+   * Resolves the storyline authoring draft payload and identifier for the editor link.
+   *
+   * @return array{draft_id: string, payload: array}
+   *   The resolved draft id and payload, or an empty array when unavailable.
    */
-  private function resolveStorylineDraftPayload(array $context): ?array {
+  private function resolveStorylineDraft(array $context): array {
     if ($this->storylineDrafts === NULL) {
-      return NULL;
+      return [];
     }
     $draft = NULL;
     $draft_id = trim((string) ($context['draft_id'] ?? $context['storyline_draft_id'] ?? ''));
@@ -1298,10 +1311,17 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       }
     }
     if (!is_array($draft)) {
-      return NULL;
+      return [];
     }
     $payload = $draft['payload'] ?? NULL;
-    return is_array($payload) ? $payload : NULL;
+    $resolved_draft_id = trim((string) ($draft['draft_id'] ?? ''));
+    if (!is_array($payload) || $resolved_draft_id === '') {
+      return [];
+    }
+    return [
+      'draft_id' => $resolved_draft_id,
+      'payload' => $payload,
+    ];
   }
 
   /**
@@ -1347,19 +1367,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       $current_container = trim((string) ($payload['storage_object_id'] ?? $context['storage_object_id'] ?? ''));
     }
 
-    $attached_district_ids = NULL;
-    if (is_array($draft) && is_array($draft['objects']['dungeons']['generation_specs'] ?? NULL)) {
-      $direct_ids = [];
-      foreach ($draft['objects']['dungeons']['generation_specs'] as $spec) {
-        if (is_array($spec)) {
-          $district_id = trim((string) ($spec['dungeon_id'] ?? ''));
-          if ($district_id !== '') {
-            $direct_ids[$district_id] = TRUE;
-          }
-        }
-      }
-      $attached_district_ids = array_keys($direct_ids);
-    }
+    $attached_district_ids = $this->storylineAttachedDistrictIds($draft);
     $districts = $this->placementDistrictOptions($attached_district_ids);
     $district_filtered = $attached_district_ids !== NULL;
     $selected_district = trim((string) ($submitted['placement_district'] ?? ''));
@@ -1385,15 +1393,32 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     $actors = $this->draftActorOptions($draft, $current_actor);
     $containers = $this->draftContainerOptions($draft, $current_container);
 
-    $district_query = [
-      'storyline_draft_id' => trim((string) ($context['draft_id'] ?? $context['storyline_draft_id'] ?? '')),
+    $resolved_draft_id = $this->resolvedStorylineDraftId
+      ?? trim((string) ($context['draft_id'] ?? $context['storyline_draft_id'] ?? ''));
+    $district_query = array_filter([
+      'storyline_draft_id' => $resolved_draft_id,
       'item_id' => trim((string) ($payload['item_id'] ?? '')),
       'placement_mode' => 'storyline_location_h3',
-    ];
-    $district_query = array_filter($district_query, static fn($value) => is_string($value) && $value !== '');
+    ], static fn($value) => is_string($value) && $value !== '');
     $district_edit_url = $selected_district !== ''
       ? Url::fromRoute('dungeoncrawler_content.dungeon_editor_edit', ['dungeon_id' => $selected_district], ['query' => $district_query])->toString()
       : Url::fromRoute('dungeoncrawler_content.dungeon_editor', [], ['query' => $district_query])->toString();
+    $attached_district_links = [];
+    foreach ($attached_district_ids ?? [] as $attached_district_id) {
+      $attached_district_url = Url::fromRoute(
+        'dungeoncrawler_content.dungeon_editor_edit',
+        ['dungeon_id' => $attached_district_id],
+        ['query' => $district_query],
+      )->toString();
+      $attached_district_label = $districts[$attached_district_id] ?? $attached_district_id;
+      $attached_district_links[] = '<li><a href="' . Html::escape($attached_district_url) . '">'
+        . Html::escape($attached_district_label) . '</a></li>';
+    }
+    $add_district_query = $resolved_draft_id !== '' ? ['storyline_draft_id' => $resolved_draft_id] : [];
+    $add_district_url = Url::fromRoute('dungeoncrawler_content.world_management', [], ['query' => $add_district_query])->toString();
+    $add_district_label = $attached_district_links !== []
+      ? (string) $this->t('Add another district')
+      : (string) $this->t('Add a district');
     $actors_url = Url::fromRoute('dungeoncrawler_content.analysis_explorer_actors')->toString();
     $items_url = Url::fromRoute('dungeoncrawler_content.analysis_explorer_items')->toString();
 
@@ -1439,13 +1464,21 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       ],
     ];
 
+    $attached_district_markup = $attached_district_links !== []
+      ? '<ul class="dc-attached-districts__list">' . implode('', $attached_district_links) . '</ul>'
+      : '<div class="dc-attached-districts__empty">' . Html::escape((string) $this->t('No districts attached to this storyline.')) . '</div>';
     $definition['storyline_location_h3'] = [
       '#type' => 'html_tag',
-      '#tag' => 'p',
+      '#tag' => 'div',
       '#value' => Markup::create(
         '<strong>' . Html::escape((string) $h3_display) . '</strong><br>'
         . '<span>' . Html::escape((string) $this->t('In order to change this item’s tactical hex location, open the District Editor and use the right-click menu on a hex.')) . '</span><br>'
         . '<a class="btn btn-secondary btn-sm" href="' . Html::escape($district_edit_url) . '">' . Html::escape((string) $this->t('Open District Editor')) . '</a>'
+        . '<div class="dc-attached-districts">'
+        . '<div class="dc-attached-districts__label">' . Html::escape((string) $this->t('Districts attached to this storyline:')) . '</div>'
+        . $attached_district_markup
+        . '<div class="dc-attached-districts__actions"><a class="dc-attached-districts__add" href="' . Html::escape($add_district_url) . '">' . Html::escape($add_district_label) . '</a></div>'
+        . '</div>'
       ),
       '#attributes' => [
         'class' => ['dc-placement-readonly', 'dc-placement-readonly--h3'],
@@ -1558,14 +1591,10 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       }
     };
 
-    $dungeon_specs = $draft['objects']['dungeons']['generation_specs'] ?? NULL;
-    if (is_array($dungeon_specs)) {
-      foreach ($dungeon_specs as $spec) {
-        if (is_array($spec)) {
-          $add($spec['dungeon_id'] ?? '');
-        }
+    foreach ((array) ($draft['objects']['dungeons']['generation_specs'] ?? []) as $spec) {
+      if (is_array($spec)) {
+        $add($spec['dungeon_id'] ?? '');
       }
-      return array_keys($ids);
     }
 
     foreach ((array) ($draft['objects']['rooms']['generation_specs'] ?? []) as $spec) {

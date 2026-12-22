@@ -1880,6 +1880,11 @@ class StorylineManagerService {
     foreach ($asset_references as $index => $reference) {
       $asset_type = strtolower(trim((string) ($reference['asset_type'] ?? '')));
       $asset_id = trim((string) ($reference['asset_id'] ?? ''));
+      // Rooms and districts are owned by their editors. A Storyline may reference
+      // a district for placement, but it must not validate canonical room templates.
+      if ($asset_type === 'room') {
+        continue;
+      }
       if ($asset_type === '' || $asset_id === '') {
         continue;
       }
@@ -5699,6 +5704,9 @@ class StorylineManagerService {
       $link = is_array($linked_quests[$quest_id] ?? NULL) ? $linked_quests[$quest_id] : [];
       $nodes[] = [
         'quest_id' => $quest_id,
+        'assignment' => is_array($node['assignment'] ?? NULL)
+          ? $node['assignment']
+          : ['mode' => 'available'],
         'chapter_id' => trim((string) ($node['chapter_id'] ?? $link['chapter_id'] ?? '')),
         'scene_id' => trim((string) ($node['scene_id'] ?? $link['scene_id'] ?? '')),
         'status' => trim((string) ($node['status'] ?? $link['status'] ?? 'available')) ?: 'available',
@@ -6908,16 +6916,16 @@ class StorylineManagerService {
   protected function branchChoiceDestinationErrors(bool $terminal, string $target_quest_id, string $target_scene_id, string $choice_key, string $owner): array {
     $errors = [];
     if ($terminal && $target_quest_id !== '') {
-      $errors[] = "Terminal branch choice '{$choice_key}' {$owner} cannot target another quest.";
+      $errors[] = "This choice ends the storyline, so it cannot continue to another quest.";
     }
     if ($terminal && $target_scene_id !== '') {
-      $errors[] = "Terminal branch choice '{$choice_key}' {$owner} cannot target another scene.";
+      $errors[] = "This choice ends the storyline, so it cannot continue to another scene.";
     }
     if (!$terminal && $target_quest_id === '') {
-      $errors[] = "Non-terminal branch choice '{$choice_key}' {$owner} must target a quest.";
+      $errors[] = "This choice needs a next quest. Link it to the task that follows, or mark the choice as ending the storyline.";
     }
     if (!$terminal && $target_scene_id === '') {
-      $errors[] = "Non-terminal branch choice '{$choice_key}' {$owner} must target a scene.";
+      $errors[] = "This choice needs a next scene. The scene is derived from the next quest automatically.";
     }
     return $errors;
   }
@@ -9064,7 +9072,30 @@ class StorylineManagerService {
       $broker_id = trim((string) ($entry_point['broker_id'] ?? ''));
       $detail_summary = trim((string) ($entry_point['detail_summary'] ?? ''));
 
-      if ($has_quests && $primary_quest_giver_id === '') {
+      $auto_assigned_quests = FALSE;
+      $assignment_sources = [];
+      $storyline_builder = is_array($definition['metadata']['storyline_builder'] ?? NULL)
+        ? $definition['metadata']['storyline_builder']
+        : [];
+      foreach ((array) ($storyline_builder['tasks'] ?? []) as $task) {
+        if (is_array($task)) {
+          $assignment_sources[] = $task;
+        }
+      }
+      foreach ((array) ($questline['quest_nodes'] ?? []) as $quest_node) {
+        if (is_array($quest_node)) {
+          $assignment_sources[] = $quest_node;
+        }
+      }
+      foreach ($assignment_sources as $source) {
+        $assignment = is_array($source['assignment'] ?? NULL) ? $source['assignment'] : [];
+        if (($assignment['mode'] ?? '') === 'auto_at_attachment') {
+          $auto_assigned_quests = TRUE;
+          break;
+        }
+      }
+
+      if ($has_quests && !$auto_assigned_quests && $primary_quest_giver_id === '') {
         $report('storyline_entry_quest_giver_missing', 'The storyline has no primary quest giver.', [
           'entity_type' => 'storyline_entry_point',
           'entity_id' => 'entry_point',

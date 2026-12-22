@@ -460,7 +460,7 @@ final class StorylineQuestRecordBuilder {
         'severity' => 'error',
         'task_id' => $task_id,
         'path' => 'process_flow.tasks.quest_metadata',
-        'message' => "Task '{$task_id}' publishes through seeded quest metadata defaults because the draft has no quest_metadata or quest_defaults.",
+        'message' => "Task '{$task_id}' needs quest metadata. Set a quest type, level range, duration, and rewards/prerequisites/story impact as applicable; use quest_defaults or task.quest_metadata.",
       ];
     }
     $metadata = $this->resolveQuestMetadata($task_id, $raw_metadata, $raw_defaults, $payload);

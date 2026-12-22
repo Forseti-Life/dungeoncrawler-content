@@ -133,8 +133,9 @@
             <form class="dungeon-editor__metadata" data-dungeon-editor-metadata-form>
               <div class="room-editor__metadata-grid dungeon-editor__metadata-grid">
                 <label class="room-editor__field">{{ 'Name'|t }}<input type="text" name="name" maxlength="200" required data-dungeon-editor-meta="name"></label>
-                <label class="room-editor__field">{{ 'Theme'|t }}<input type="text" name="theme" maxlength="100" data-dungeon-editor-meta="theme"></label>
-                <label class="room-editor__field">{{ 'Depth'|t }}<input type="number" name="depth" min="0" max="100" step="1" data-dungeon-editor-meta="depth"></label>
+                <label class="room-editor__field" data-dungeon-editor-dungeon-only>{{ 'Theme'|t }}<input type="text" name="theme" maxlength="100" data-dungeon-editor-meta="theme"></label>
+                <label class="room-editor__field" data-dungeon-editor-dungeon-only>{{ 'Depth'|t }}<input type="number" name="depth" min="0" max="100" step="1" data-dungeon-editor-meta="depth"></label>
+                <label class="room-editor__field room-editor__field--wide" data-dungeon-editor-district-tuple hidden>{{ 'District tuple'|t }}<input type="text" readonly data-dungeon-editor-district-tuple-value></label>
                 <label class="room-editor__field room-editor__field--wide">{{ 'Description'|t }}<textarea name="description" rows="3" maxlength="8000" data-dungeon-editor-meta="description"></textarea></label>
                 <label class="room-editor__field">{{ 'Shared map context'|t }}<input type="text" name="map_context_id" data-dungeon-editor-meta="map_context_id"></label>
                 <label class="room-editor__field">{{ 'World ID'|t }}<input type="text" name="world_id" required data-dungeon-editor-meta="world_id" data-dungeon-editor-district-identity></label>

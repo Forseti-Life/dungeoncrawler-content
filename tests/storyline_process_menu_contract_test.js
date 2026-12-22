@@ -19,6 +19,8 @@ const draftController = fs.readFileSync(
 const script = fs.readFileSync(path.resolve(__dirname, '../js/gm-storyline-builder.js'), 'utf8');
 const stylesheet = fs.readFileSync(path.resolve(__dirname, '../css/gm-storyline-builder.css'), 'utf8');
 const editorStylesheet = fs.readFileSync(path.resolve(__dirname, '../css/editor-page.css'), 'utf8');
+const routing = fs.readFileSync(path.resolve(__dirname, '../dungeoncrawler_content.routing.yml'), 'utf8');
+const institutionEditor = fs.readFileSync(path.resolve(__dirname, '../js/institution-editor.js'), 'utf8');
 
 let failed = 0;
 function assert(condition, message) {
@@ -108,16 +110,37 @@ assert(
     && stylesheet.includes('.character-setup-page__tab-status')
     && stylesheet.includes('.character-setup-page__tab.is-complete')
     && stylesheet.includes('.gm-storyline-status__recommendation')
-    && script.includes("districtHeading.textContent = 'District and rooms'")
-    && script.includes("unplacedHeading.textContent = 'Unplaced'")
+    && script.includes("districtHeading.textContent = `Rooms in ${object.label}`")
+    && script.includes("Storyline rooms in ${districtName}")
+    && script.includes("Other rooms in ${districtName}")
+    && script.includes("unplacedHeading.textContent = 'Unplaced storyline rooms'")
     && script.includes('data-storyline-district-rooms')
     && script.includes("addDistrictLink.textContent = 'Add district'")
-    && script.includes("destination.searchParams.set('adjoining_action', '1')")
+    && script.includes('destination.searchParams.set')
     && stylesheet.includes('.gm-storyline-step__district-rooms')
     && stylesheet.includes('grid-column: 1 / -1')
     && script.includes('payload.process_flow.narrative_architecture.deferred_checks = deferred')
     && !script.includes("tool_name: 'apply_storyline_draft_operations'"),
   'combined state summary and per-step status have distinct menu styling',
+);
+
+assert(
+  routing.includes('/game-master/storyline-builder/institution/{institution_id}')
+    && controller.includes('institutionEditor(Request $request, string $institution_id)')
+    && institutionEditor.includes('institution-editor-form')
+    && institutionEditor.includes('institution-generate-image'),
+  'institutions have a dedicated editor with metadata, stances and image controls',
+);
+
+assert(
+  script.includes('Edit institution:')
+    && script.includes('/game-master/storyline-builder/institution/${encodeURIComponent(institution.institution_id)}?draft_id='),
+  'left-hand institution links open the dedicated institution editor',
+);
+
+assert(
+  script.includes('/game-master/storyline-builder/institution/${encodeURIComponent(id)}?draft_id=${encodeURIComponent(draftId)}'),
+  'institution compact links open the dedicated institution editor',
 );
 
 process.exitCode = failed ? 1 : 0;

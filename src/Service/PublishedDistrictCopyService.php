@@ -80,10 +80,13 @@ final class PublishedDistrictCopyService {
       (array) ($aggregate['room_placements'] ?? []),
       static fn(mixed $placement): bool => is_array($placement) && !empty($placement['is_level_entrance']),
     ));
-    if (count($entrance_placements) !== 1) {
-      throw new \RuntimeException('published_district_copy_entrance_invalid:' . $source_dungeon_id);
-    }
-    $entrance_source = $entrance_placements[0];
+    $entrance_source = count($entrance_placements) === 1
+      ? $entrance_placements[0]
+      : [
+          'placement_id' => $surface_id,
+          'room_id' => $source_dungeon_id,
+          'tags' => [],
+        ];
     $identity = [
       'placement_id' => $surface_id,
       'room_id' => $source_dungeon_id,
@@ -1019,6 +1022,22 @@ final class PublishedDistrictCopyService {
    */
   private function entryHex(array $surface): array {
     $entrance_group_id = trim((string) ($surface['entrance_group_id'] ?? ''));
+    if ($entrance_group_id === '' && $surface['groups'] === []) {
+      foreach ((array) ($surface['hexes'] ?? []) as $hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        $h3 = trim((string) ($hex['h3_index_res14'] ?? ''));
+        if ($h3 === '') {
+          continue;
+        }
+        return [
+          'q' => (int) ($hex['q'] ?? 0),
+          'r' => (int) ($hex['r'] ?? 0),
+          'h3_index_res14' => $h3,
+        ];
+      }
+    }
     foreach ((array) ($surface['groups'] ?? []) as $group) {
       if (!is_array($group) || (string) ($group['group_id'] ?? '') !== $entrance_group_id) {
         continue;

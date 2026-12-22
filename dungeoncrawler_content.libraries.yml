@@ -125,7 +125,7 @@ editor-warning-review:
       css/editor-warning-review.css: {}
 
 gm-storyline-actor-graph:
-  version: 20261203-placed-actors-2
+  version: 20261222-canonical-actor-portraits-2
   css:
     theme:
       css/gm-storyline-actor-graph.css: {}
@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261221-world-district-selector-1
+  version: 20261222-institution-editor-link-3
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:
@@ -153,8 +153,22 @@ gm-storyline-builder:
     - dungeoncrawler_content/editor-gm-chat-style
     - dungeoncrawler_content/diagram-framework
     - core/drupal
+
+institution-editor:
+  version: 20261222-institution-editor-7
+  js:
+    js/institution-editor.js: { attributes: { type: module } }
+  css:
+    theme:
+      css/editor-page.css: {}
+      css/definition-editor.css: {}
+      css/institution-editor.css: {}
+  dependencies:
+    - core/drupal
     - core/once
     - core/drupalSettings
+    - dungeoncrawler_content/character-setup-tabs
+    - dungeoncrawler_content/editor-gm-chat-style
     - dungeoncrawler_content/object-image-panel
 
 district-world-map:
@@ -166,7 +180,7 @@ district-world-map:
       css/district-world-map.css: {}
 
 world-management:
-  version: 20261217-quest-model-q07-1
+  version: 20261222-explicit-district-selection-9
   js:
     js/world-management.js: { attributes: { type: module } }
   css:
@@ -294,7 +308,7 @@ hexmap:
 # All js/v2/** modules are imported inside hexmap-v2.js (ES module imports);
 # only the entry point is listed here.
 hexmap-v2:
-  version: 20261215-room-objects-map-1
+  version: 20261222-full-district-wall-payload-1
   js:
     # PixiJS CDN (version locked — same as hexmap library)
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
@@ -385,7 +399,7 @@ module-explorer:
     - core/once
 
 dungeon-editor:
-  version: 20261221-storyline-actor-independent-1
+  version: 20261222-blank-district-wall-menu-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/dungeon-editor.js: { attributes: { type: module } }

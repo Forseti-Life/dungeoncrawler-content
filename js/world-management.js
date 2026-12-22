@@ -204,11 +204,16 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
         const renderCellDistricts = () => {
           const container = find('cell-districts');
           container.replaceChildren();
-          const matching = districtGroups.filter((district) => district.h3_cell === selected);
+          const matching = districtGroups.filter((district) => district.h3_cell === selected
+            && district.map_context_id === contextInput.value.trim()
+            && district.world_id === find('id').value.trim()
+            && district.level_id === Number(find('level').value));
           const seen = new Set();
           matching.forEach((group) => {
             const district = districts.find((item) => item.dungeon_id === group.dungeon_id
-              && item.map_context_id === group.map_context_id);
+              && item.map_context_id === group.map_context_id
+              && item.world_id === group.world_id
+              && item.level_id === group.level_id);
             const key = `${group.dungeon_id}:${group.map_context_id}`;
             if (!district || seen.has(key)) return;
             seen.add(key);
@@ -311,11 +316,17 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
         };
         const refresh = () => {
           updateDistrictLink();
+          const levelHint = find('level-hint');
+          if (levelHint) {
+            const levelId = Number(find('level').value);
+            levelHint.textContent = `Region: ${contextInput.value.trim() || 'Absalom'} · Level ${Number.isInteger(levelId) ? levelId : 0} · R10 districts. A new district starts with every tactical hex as wall and no automatic stairs or elevation changes.`;
+          }
           renderStorylineDistricts();
           renderAllDistricts();
           renderCellDistricts();
           const occupiedDistrict = districts.find((district) => (
             district.h3_cell === selected
+            && district.map_context_id === contextInput.value.trim()
             && district.world_id === find('id').value.trim()
             && district.level_id === Number(find('level').value)
           )) || null;
@@ -494,7 +505,16 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           run(() => load({ cell: district.h3_cell }));
         });
         find('id').addEventListener('change', () => run(() => load()));
-        find('level').addEventListener('change', () => run(() => load()));
+        find('level').addEventListener('change', () => {
+          const levelInput = find('level');
+          const levelId = Number(levelInput.value);
+          if (!Number.isInteger(levelId) || levelId < -1000 || levelId > 1000) {
+            levelInput.value = '0';
+            showStatus('Enter an integer level from -1000 to 1000.');
+            return;
+          }
+          run(() => load());
+        });
         contextInput.addEventListener('input', () => {
           ++requestNumber;
           loading = false;
@@ -542,13 +562,23 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           }
           const cell = selected;
           const name = requestedName || `District ${cell.slice(-6).toUpperCase()}`;
+          await load({ cell });
+          if (!districts.some((district) => (
+            district.h3_cell === cell
+            && district.map_context_id === mapContext
+            && district.world_id === worldId
+            && district.level_id === levelId
+          ))) {
+            selected = cell;
+          }
           const existingDistrict = districts.find((district) => (
             district.h3_cell === cell
+            && district.map_context_id === mapContext
             && district.world_id === worldId
             && district.level_id === levelId
           )) || null;
           if (existingDistrict) {
-            await attachExistingDistrictAndNavigate(existingDistrict);
+            await attachExistingDistrictAndNavigate(existingDistrict, 'district');
             return;
           }
           const selectedOption = storylineSettings ? selectedStoryline() : null;
@@ -613,7 +643,14 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
               }),
             });
             const payload = await response.json();
-            if (!response.ok) throw new Error(payload?.error?.message || `district_create_${response.status}`);
+            if (!response.ok) {
+              const code = payload?.error?.code;
+              const message = payload?.error?.message;
+              console.error('District creation rejected', { status: response.status, code, message, payload });
+              throw new Error(code && code !== message
+                ? `${message || 'District creation failed.'} [${code}]`
+                : (message || `district_create_${response.status}`));
+            }
             const draft = payload.data.district?.dungeon || payload.data.dungeon;
             const createdId = payload.data.district?.dungeon_id || draft?.dungeon_id;
             let createdDistrict;
@@ -642,7 +679,6 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
         const parameters = new URLSearchParams(window.location.search);
         const initialCell = parameters.get('cell') || parameters.get('world_cell') || '';
         const initialContext = parameters.get('context') || parameters.get('world_context') || '';
-        const adjoiningAction = parameters.get('adjoining_action') === '1';
         contextInput.value = initialContext || 'absalom';
         if (parameters.has('world_id')) find('id').value = parameters.get('world_id');
         if (parameters.has('level_id')) find('level').value = parameters.get('level_id');
@@ -761,17 +797,6 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
                 if (!initialCell) await centerAtPole();
               } else {
                 await selectStoryline(Boolean(initialCell));
-                if (adjoiningAction) {
-                  if (!selectedStoryline()) {
-                    throw new Error('The requested storyline draft is not available for district attachment.');
-                  }
-                  const existingDistrict = selectedDistrict();
-                  if (existingDistrict) {
-                    await attachExistingDistrictAndNavigate(existingDistrict, 'district');
-                  } else {
-                    find('create').click();
-                  }
-                }
               }
             } catch (error) {
               storylineStatus.textContent = `Could not load storylines: ${error.message}`;

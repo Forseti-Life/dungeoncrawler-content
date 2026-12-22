@@ -98,6 +98,25 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     ];
   }
 
+  public function testPlacedDistrictCompilerIncludesFullWallBase(): void {
+    [$district, $room] = $this->districtCompilerFixture();
+    $surface = DistrictSurfaceCompiler::compile($district, ['group' => $room], 'placed-surface');
+
+    $this->assertCount(2401, $surface['hexes']);
+  }
+
+  public function testBlankDistrictCompilerReturnsWallSurface(): void {
+    [$district] = $this->districtCompilerFixture();
+    $district['room_placements'] = [];
+
+    $surface = DistrictSurfaceCompiler::compile($district, [], 'blank-surface');
+
+    $this->assertSame('blank-surface', $surface['surface_id']);
+    $this->assertSame([], $surface['groups']);
+    $this->assertSame('wall', $surface['terrain']['type']);
+    $this->assertCount(2401, $surface['hexes']);
+  }
+
   public function testDistrictCompilerConservesRotatedActorsAndFootprints(): void {
     [$district, $room] = $this->districtCompilerFixture();
     $surface = DistrictSurfaceCompiler::compile($district, ['group' => $room], 'surface');
@@ -109,10 +128,10 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $parents = [];
     $h3_cells = [];
     foreach ($surface['hexes'] as $hex) {
-      $h3_cells[] = $hex['h3_index_res14'];
       $this->assertSame(14, H3SpatialHelper::h3CellResolution($hex['h3_index_res14']));
-      $parents[H3SpatialHelper::h3CellParent($hex['h3_index_res14'], 10)] = TRUE;
       foreach ($hex['objects'] as $object) {
+        $h3_cells[] = $hex['h3_index_res14'];
+        $parents[H3SpatialHelper::h3CellParent($hex['h3_index_res14'], 10)] = TRUE;
         if ($object['anchor']) {
           $anchors[$object['instance_id']] = $object;
           $anchor_counts[$object['instance_id']] = ($anchor_counts[$object['instance_id']] ?? 0) + 1;
@@ -131,7 +150,8 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $this->assertSame([['q' => 0, 'r' => 1]], $anchors['object']['footprint']);
     $this->assertSame(-1, $anchors['actor']['anchor_hex']['q']);
     $this->assertSame(1, $anchors['actor']['anchor_hex']['r']);
-    $this->assertSame([[0, 0, TRUE], [0, 1, FALSE]], $object_cells);
+    $this->assertContains([0, 0, TRUE], $object_cells);
+    $this->assertContains([0, 1, FALSE], $object_cells);
   }
 
   public function testDistrictCompilerRejectsInvalidFootprintsAndDuplicatePlacements(): void {

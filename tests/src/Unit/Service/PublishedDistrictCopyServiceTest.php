@@ -187,6 +187,56 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
     $outer->rollBack();
   }
 
+  public function testBlankDistrictPackageUsesCompiledWallWithoutEntrancePlacement(): void {
+    $service = new PublishedDistrictCopyService(
+      $this->createMock(Connection::class),
+      $this->createMock(CanonicalRoomProjectionService::class),
+      $this->createMock(QueueFactory::class),
+      $this->createMock(InventoryManagementService::class),
+      $this->createMock(ConnectorDefinitionService::class),
+    );
+    $h3 = H3SpatialHelper::latLngToH3Index(40.0, -75.0, 14);
+    $surface = [
+      'schema_version' => 'district-surface-v1',
+      'surface_id' => 'blank-surface',
+      'district_id' => 'district-a',
+      'entrance_group_id' => '',
+      'hexes' => [[
+        'q' => 0,
+        'r' => 0,
+        'h3_index_res14' => $h3,
+        'terrain_type' => 'wall',
+        'objects' => [],
+      ]],
+      'groups' => [],
+      'metadata' => ['tags' => ['district']],
+    ];
+    $published = [
+      'source' => ['dungeon_id' => 'district-a', 'version_id' => 'version-a'],
+      'version_row' => ['version' => '1.0.0'],
+      'aggregate' => [
+        'kind' => 'district',
+        'dungeon_id' => 'district-a',
+        'name' => 'District A',
+        'description' => '',
+        'schema_version' => '1.0.0',
+        'depth' => 0,
+        'room_placements' => [],
+        'metadata' => [
+          'world_id' => 'World A',
+          'level_id' => -1,
+          'compiled_surface' => $surface,
+        ],
+      ],
+    ];
+
+    $package = $service->buildPackage($published);
+
+    $this->assertSame('district-a', $package['source_dungeon_id']);
+    $this->assertSame([], $package['published']['aggregate']['room_placements']);
+    $this->assertSame($h3, $package['entry_h3_index_res14']);
+  }
+
   public function testDistrictPackageUsesHexPayloadWithoutRuntimeRooms(): void {
     $database = $this->createMock(Connection::class);
     $database->expects(self::never())->method('select');

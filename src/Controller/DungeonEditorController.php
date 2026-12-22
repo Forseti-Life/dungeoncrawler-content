@@ -819,7 +819,12 @@ class DungeonEditorController extends ControllerBase {
       $this->getLogger('dungeoncrawler_content')->error('Dungeon Editor failure: @message', ['@message' => $exception->getMessage()]);
       $error = ['code' => 'dungeon_editor_internal_error', 'message' => 'Dungeon editor internal error'];
     }
-    return new JsonResponse(['error' => $error], $status);
+    elseif ($status === 422) {
+      $this->getLogger('dungeoncrawler_content')->warning('Dungeon Editor domain rejection: @code', ['@code' => $code]);
+    }
+    $response = new JsonResponse(['error' => $error], $status);
+    $response->headers->set('X-Dungeon-Editor-Error-Code', substr($code, 0, 200));
+    return $response;
   }
 
 }

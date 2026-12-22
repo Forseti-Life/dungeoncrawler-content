@@ -309,6 +309,7 @@
             "type": "string",
             "enum": [
               "content_actors",
+              "content_items",
               "content_conflicts",
               "content_decisions",
               "narrative_beat_inciting_incident",
@@ -932,6 +933,24 @@
         "scene_id"
       ],
       "properties": {
+        "assignment": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How this task/quest becomes available to players.",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "auto_at_attachment",
+                "available",
+                "offered",
+                "lead",
+                "locked",
+                "prerequisite"
+              ]
+            }
+          }
+        },
         "spatial": {
           "type": "boolean",
           "description": "Set false when this task is intentional global/abstract authoring and has no spatial location binding."
@@ -1708,6 +1727,10 @@
         },
         "location_id": {
           "type": "string"
+        },
+        "storyline_location_h3": {
+          "type": "string",
+          "description": "Authoritative tactical R14 H3 placement tuple for this actor in an attached district."
         },
         "affiliations": {
           "type": "array",

@@ -57,6 +57,57 @@ final class StorylineValidationTroubleshootingGuide {
     if (!$registered_finding && ($entry['resolver'] ?? 'generic') === 'generic') {
       $packet['user_action'] = 'Explain the actual finding and inspect the owning data or contract. An unregistered resolver alone does not establish a code defect; do not make unsupported changes.';
     }
+    if (($finding['code'] ?? '') === 'quest_metadata_default_used'
+      || ($finding['code'] ?? '') === 'quest_metadata_invalid') {
+      $task_id = trim((string) (
+        $finding['task_id']
+        ?? $finding['entity_id']
+        ?? $finding['object_ref']['id']
+        ?? ''
+      ));
+      $tasks = array_values(array_filter(
+        (array) ($payload['process_flow']['tasks'] ?? []),
+        static fn(mixed $task): bool => is_array($task)
+          && ($task['task_id'] ?? '') === $task_id,
+      ));
+      $task = count($tasks) === 1 ? $tasks[0] : NULL;
+      $goal = is_array($task['goal'] ?? NULL)
+        ? trim((string) ($task['goal']['text'] ?? ''))
+        : trim((string) ($task['goal_text'] ?? ''));
+      $recommended = [
+        'quest_type' => 'module_story',
+        'level_min' => 1,
+        'level_max' => 1,
+        'estimated_duration_minutes' => 15,
+        'tags' => [],
+        'prerequisites' => [],
+        'rewards' => ['xp' => 25, 'gold' => 0, 'items' => []],
+        'gm_notes' => $goal !== ''
+          ? "Complete the task by achieving: {$goal}"
+          : 'Complete the task through its authored approach.',
+      ];
+      $packet['resolver'] = 'storyline_quest_metadata';
+      $packet += [
+        'object' => [
+          'type' => 'storyline_task',
+          'id' => $task_id,
+          'goal' => $goal,
+          'current_metadata' => is_array($task['quest_metadata'] ?? NULL)
+            ? $task['quest_metadata']
+            : [],
+          'recommended_metadata' => $recommended,
+        ],
+        'editable' => [
+          'tool' => 'plan_storyline_draft_operations',
+          'path' => '/process_flow/tasks',
+          'match' => ['field' => 'task_id', 'value' => $task_id],
+          'fields' => ['quest_metadata'],
+        ],
+        'resolver' => 'storyline_quest_metadata',
+        'user_action' => 'Task quest metadata is missing or invalid. Recommend the grounded setup shown in object.recommended_metadata, or ask for changes to level, duration, rewards, prerequisites or story impact. Apply only metadata for this task or shared quest_defaults; do not invent image, room or district requirements.',
+        'verification_codes' => ['quest_metadata_default_used', 'quest_metadata_invalid'],
+      ];
+    }
     if (($entry['resolver'] ?? 'generic') === 'storyline_quest_goal') {
       $task_id = (string) ($finding['task_id'] ?? '');
       $tasks = array_values(array_filter(
@@ -547,6 +598,11 @@ final class StorylineValidationTroubleshootingGuide {
       foreach ((array) ($stage['findings'] ?? []) as $finding) {
         if (is_array($finding) && ($finding['message'] ?? '') === $selected) {
           return [$stage, $finding];
+        }
+      }
+      foreach ((array) ($stage['findings'] ?? []) as $finding) {
+        if (is_array($finding)) {
+          return [$stage, $finding + ['message' => trim((string) ($finding['message'] ?? $selected))]];
         }
       }
       return [$stage, ['message' => $selected, 'severity' => 'error']];

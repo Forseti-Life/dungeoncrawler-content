@@ -1286,6 +1286,26 @@ class AgentHarnessManagementService {
         if ($found['message'] === '') {
           continue;
         }
+        $code = (string) (($found['finding']['code'] ?? ''));
+        if ($surface_label === self::SURFACE_STORYLINE
+          && in_array($code, ['storyline_objective_placement_invalid', 'scene_location_missing'], TRUE)) {
+          $finding = $found['finding'];
+          $scene_id = trim((string) ($finding['scene_id'] ?? ''));
+          $scene_label = $scene_id !== ''
+            ? $this->sceneLabel($scene_id, $context_snapshot)
+            : 'the unbound scene';
+          $district_names = $this->availableDistrictNames($context_snapshot);
+          $district_text = $district_names !== []
+            ? ' Existing districts: ' . implode(', ', $district_names) . '.'
+            : ' No districts are attached yet.';
+          return [
+            sprintf(
+              'Validation finding: Scene "%s" is not linked to a district.%s Select an existing district and link it to this scene, or create and link a new district. Options: choose an existing district, create a district, or skip this finding.',
+              $scene_label,
+              $district_text,
+            ),
+          ];
+        }
         return [sprintf(
           $step,
           // A sheet finding already names its actor.
@@ -1433,7 +1453,25 @@ class AgentHarnessManagementService {
   private function describeFinding(array $selected, array $context_snapshot): string {
     $finding = is_array($selected['finding'] ?? NULL) ? $selected['finding'] : [];
     $process_flow = (array) ($context_snapshot['storyline']['process_flow'] ?? []);
-    return match ((string) ($finding['code'] ?? '')) {
+    $message = match ((string) ($finding['code'] ?? '')) {
+      'actor_sheet_missing',
+      'actor_sheet_incomplete',
+      'storyline_actor_invalid' => $this->actorSheetFindingMessage($finding),
+      'quest_metadata_default_used',
+      'storyline_task_canonical_invalid' => $this->questMetadataFindingMessage($finding, $process_flow),
+      'district_surface_not_compiled' => sprintf(
+        'District "%s" has no published campaign surface. Resolve compile and placed-room findings first, then publish this district draft.',
+        $this->districtName($finding, $context_snapshot),
+      ),
+      'district_surface_not_published' => sprintf(
+        'District "%s" has draft changes that are not in the published campaign surface. Resolve compile and room findings first, then publish this district draft.',
+        $this->districtName($finding, $context_snapshot),
+      ),
+      'district_surface_compile_failed' => $this->surfaceCompileFindingMessage($finding, $context_snapshot),
+      'storyline_district_invalid' => sprintf(
+        'Primary district "%s" is the required storyline site, but it is not validation-clean. Open it in the District Editor and resolve its validation errors.',
+        $this->districtName($finding, $context_snapshot),
+      ),
       'quest_objective_missing' => sprintf(
         'The task "%s" has no objective, so the game cannot tell when it is done.',
         $this->questLabel((string) ($finding['quest_id'] ?? ''), $process_flow),
@@ -1503,6 +1541,7 @@ class AgentHarnessManagementService {
         (string) $selected['message'],
       ) ?? (string) $selected['message']),
     };
+    return html_entity_decode($message, ENT_QUOTES | ENT_HTML5, 'UTF-8');
   }
 
   /**
@@ -1532,6 +1571,61 @@ class AgentHarnessManagementService {
   private function placeName(string $placement_id, array $context_snapshot): string {
     $placement = $this->dungeonPlacement($placement_id, $context_snapshot);
     return $placement === NULL ? 'a place that no longer exists' : '"' . $placement['label'] . '"';
+  }
+
+  private function surfaceCompileFindingMessage(array $finding, array $context_snapshot): string {
+    $name = $this->districtName($finding, $context_snapshot);
+    $detail = trim((string) ($finding['message'] ?? ''));
+    if (str_contains($detail, 'district_surface_h3_identity_invalid')
+      || str_contains($detail, 'outside the district')
+      || str_contains($detail, 'H3')) {
+      return sprintf(
+        'District "%s" cannot compile its campaign surface because at least one placed room extends outside the district R10 area. Move or resize the out-of-bounds room placement, revalidate, and then publish.',
+        $name,
+      );
+    }
+    if (str_contains($detail, 'district_surface_room_missing')
+      || str_contains($detail, 'room version')) {
+      return sprintf(
+        'District "%s" cannot compile because a placed room version is missing or unresolved. Restore or publish the named room, revalidate, and then publish the district.',
+        $name,
+      );
+    }
+    return sprintf(
+      'District "%s" cannot compile its campaign surface. Resolve the placed-room or H3 geometry finding, revalidate, and publish only after the compile finding is gone.',
+      $name,
+    );
+  }
+
+  /**
+   * Uses the district's colloquial name in GM-facing validation text.
+   */
+  private function districtName(array $finding, array $context_snapshot): string {
+    $district_id = trim((string) (
+      $finding['storyline_district_id']
+      ?? $finding['entity_id']
+      ?? $finding['dungeon_id']
+      ?? ''
+    ));
+    $hierarchies = [
+      $context_snapshot['hierarchy'] ?? NULL,
+      $context_snapshot['validation_summary']['hierarchy'] ?? NULL,
+      $context_snapshot['current_state']['hierarchy'] ?? NULL,
+    ];
+    foreach ($hierarchies as $hierarchy) {
+      if (!is_array($hierarchy)) {
+        continue;
+      }
+      foreach ((array) ($hierarchy['dungeons'] ?? []) as $district) {
+        if (!is_array($district)
+          || trim((string) ($district['dungeon_id'] ?? '')) !== $district_id) {
+          continue;
+        }
+        $name = trim((string) ($district['name'] ?? ''));
+        return $name !== '' ? $name : $district_id;
+      }
+    }
+    return $district_id !== '' ? $district_id : 'district';
   }
 
   /**
@@ -1588,6 +1682,70 @@ class AgentHarnessManagementService {
     return $names === [] ? 'the room' : implode(' and ', array_keys($names));
   }
 
+  private function actorSheetFindingMessage(array $finding): string {
+    $actor_id = trim((string) ($finding['actor_id'] ?? $finding['entity_id'] ?? ''));
+    $name = trim((string) ($finding['display_name'] ?? ''));
+    $character_id = (int) ($finding['character_id'] ?? 0);
+    $subject = $name !== ''
+      ? 'Actor "' . $name . '"'
+      : ($actor_id !== '' ? 'Actor "' . $actor_id . '"' : 'This actor');
+    if ($character_id > 0) {
+      return sprintf(
+        '%s has an incomplete editable character sheet (character %d). Complete its missing ancestry, class, alignment, and required character fields, then revalidate.',
+        $subject,
+        $character_id,
+      );
+    }
+    return $subject . ' has no linked character sheet. Create or relink the editable character sheet, complete its required fields, then revalidate.';
+  }
+
+  private function questMetadataFindingMessage(array $finding, array $process_flow): string {
+    $task_id = trim((string) (
+      $finding['task_id']
+      ?? $finding['entity_id']
+      ?? $finding['object_ref']['id']
+      ?? ''
+    ));
+    $task_name = $task_id !== ''
+      ? $this->questLabel($task_id, $process_flow)
+      : 'this task';
+    $task = NULL;
+    foreach ((array) ($process_flow['tasks'] ?? []) as $candidate) {
+      if (is_array($candidate) && trim((string) ($candidate['task_id'] ?? '')) === $task_id) {
+        $task = $candidate;
+        break;
+      }
+    }
+    $recommendation = [];
+    $metadata = is_array($task['quest_metadata'] ?? NULL) ? $task['quest_metadata'] : [];
+    if (!isset($metadata['quest_type'])) {
+      $recommendation[] = 'quest type: module_story';
+    }
+    if (!isset($metadata['level_min'], $metadata['level_max'])) {
+      $recommendation[] = 'level range';
+    }
+    if (!isset($metadata['estimated_duration_minutes'])) {
+      $recommendation[] = 'duration';
+    }
+    if (!isset($metadata['rewards'])) {
+      $recommendation[] = 'rewards';
+    }
+    if (!isset($metadata['prerequisites'])) {
+      $recommendation[] = 'prerequisites';
+    }
+    if (!isset($metadata['story_impact'])) {
+      $recommendation[] = 'story impact';
+    }
+    $recommendation_text = $recommendation !== []
+      ? ' Recommended values: ' . implode(', ', $recommendation) . '.'
+      : '';
+    return sprintf(
+      'Task "%s" needs quest metadata. Set the quest type, level range, duration, rewards, prerequisites, and story impact as applicable; use quest_defaults for shared values or task.quest_metadata for this task only.%s',
+      $task_name,
+      $recommendation_text,
+    );
+  }
+
   /**
    * Names what a Room Editor finding's path points at: an object or a port.
    */
@@ -1621,6 +1779,63 @@ class AgentHarnessManagementService {
       }
     }
     return $this->readableName($quest_id);
+  }
+
+  private function sceneLabel(string $scene_id, array $context_snapshot): string {
+    $process_flow = (array) ($context_snapshot['storyline']['process_flow'] ?? []);
+    foreach ((array) ($process_flow['scenes'] ?? []) as $scene) {
+      if (is_array($scene) && trim((string) ($scene['scene_id'] ?? '')) === $scene_id) {
+        $title = trim((string) ($scene['title'] ?? $scene['name'] ?? ''));
+        if ($title !== '') {
+          return $title;
+        }
+      }
+    }
+    $flattened = [];
+    foreach ((array) ($process_flow['chapters'] ?? []) as $chapter) {
+      foreach ((array) ($chapter['scenes'] ?? []) as $scene) {
+        if (is_array($scene) && trim((string) ($scene['scene_id'] ?? '')) === $scene_id) {
+          $flattened[] = trim((string) ($scene['title'] ?? $scene['name'] ?? ''));
+        }
+      }
+    }
+    return $flattened !== [] && $flattened[0] !== ''
+      ? $flattened[0]
+      : $this->readableName($scene_id);
+  }
+
+  private function availableDistrictNames(array $context_snapshot): array {
+    $names = [];
+    $hierarchy = [
+      $context_snapshot['hierarchy'] ?? NULL,
+      $context_snapshot['current_state']['hierarchy'] ?? NULL,
+      $context_snapshot['validation_summary']['hierarchy'] ?? NULL,
+    ];
+    foreach ($hierarchy as $row) {
+      foreach ((array) (is_array($row) ? ($row['dungeons'] ?? []) : []) as $district) {
+        if (!is_array($district)) {
+          continue;
+        }
+        $name = trim((string) ($district['name'] ?? ''));
+        if ($name !== '') {
+          $names[$name] = TRUE;
+        }
+      }
+    }
+    foreach ((array) ($context_snapshot['world']['districts'] ?? []) as $district) {
+      $name = trim((string) ($district['name'] ?? $district['district_name'] ?? ''));
+      if ($name !== '') {
+        $names[$name] = TRUE;
+      }
+    }
+    $world = (array) ($context_snapshot['current_state']['world'] ?? $context_snapshot['validation_summary']['world'] ?? []);
+    foreach ((array) ($world['districts'] ?? []) as $district) {
+      $name = trim((string) ($district['name'] ?? $district['district_name'] ?? ''));
+      if ($name !== '') {
+        $names[$name] = TRUE;
+      }
+    }
+    return array_keys($names);
   }
 
   /**

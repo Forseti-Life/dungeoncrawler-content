@@ -304,8 +304,7 @@ export function _getAxialLine(fromQ, fromR, toQ, toR, movementSystem = null) {
  */
 export function _hexBlocksSight(room = null, q, r) {
   const roomHex = _getActiveRoomHex(room, q, r);
-  const roomObjects = Array.isArray(roomHex?.objects) ? roomHex.objects : [];
-  return roomObjects.some((object) => object?.blocks_sight === true);
+  return String(roomHex?.terrain_type || '').toLowerCase() === 'wall';
 }
 
 export function _hasLineOfSight(fromQ, fromR, toQ, toR, hexBlocksSight, movementSystem = null) {

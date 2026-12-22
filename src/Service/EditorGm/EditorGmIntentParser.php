@@ -1397,6 +1397,7 @@ STEP;
       return NULL;
     }
     $has_objective_linkage_errors = FALSE;
+    $has_quest_metadata_errors = FALSE;
     foreach ((array) ($snapshot['validation_summary']['stages'] ?? []) as $stage) {
       if (!is_array($stage)) {
         continue;
@@ -1404,6 +1405,12 @@ STEP;
       foreach ((array) ($stage['findings'] ?? []) as $finding) {
         if (!is_array($finding) || ($finding['severity'] ?? '') !== 'error') {
           continue;
+        }
+        if (in_array((string) ($finding['code'] ?? ''), [
+          'quest_metadata_default_used',
+          'quest_metadata_invalid',
+        ], TRUE)) {
+          $has_quest_metadata_errors = TRUE;
         }
         if (in_array((string) ($finding['code'] ?? ''), [
           'objective_orphan_task',
@@ -1415,23 +1422,41 @@ STEP;
         }
       }
     }
-    $steps = $has_objective_linkage_errors ? [
-      [
-        'label' => 'Repair task objective links',
-        'instruction' => 'For every task, ensure each approach objective_ids value references objectives owned by that same task. Replace placeholder objective references with grounded objective IDs.',
-      ],
-      [
-        'label' => 'Repair collect item bindings',
-        'instruction' => 'For collect objectives, ensure required item rows are linked to the same task and share task chapter/scene bindings where required.',
-      ],
-      [
-        'label' => 'Restore progression path',
-        'instruction' => 'Repair task progression so the opening scene has at least one valid path to storyline completion and no dead-end caused by broken quest links.',
-      ],
-    ] : [[
-      'label' => 'Resolve validation errors',
-      'instruction' => 'Apply bounded draft changes that clear current validation errors in stage order, preserving authored intent and revalidating after each batch.',
-    ]];
+    $steps = [];
+    if ($has_quest_metadata_errors) {
+      $steps = [
+        [
+          'label' => 'Add quest metadata',
+          'instruction' => 'Set quest_metadata on each affected task. Use quest_type module_story, an explicit 1-20 level range, estimated_duration_minutes, tags, prerequisites, rewards and story_impact where applicable. Prefer one shared process_flow.quest_defaults object for repeatable values and task.quest_metadata only for overrides.',
+        ],
+        [
+          'label' => 'Verify task contract',
+          'instruction' => 'Revalidate the task contract and preserve the task goal, approach objective_ids, reciprocal branch choice and terminal/target fields.',
+        ],
+      ];
+    }
+    elseif ($has_objective_linkage_errors) {
+      $steps = [
+        [
+          'label' => 'Repair task objective links',
+          'instruction' => 'For every task, ensure each approach objective_ids value references objectives owned by that same task. Replace placeholder objective references with grounded objective IDs.',
+        ],
+        [
+          'label' => 'Repair collect item bindings',
+          'instruction' => 'For collect objectives, ensure required item rows are linked to the same task and share task chapter/scene bindings where required.',
+        ],
+        [
+          'label' => 'Restore progression path',
+          'instruction' => 'Repair task progression so the opening scene has at least one valid path to storyline completion and no dead-end caused by broken quest links.',
+        ],
+      ];
+    }
+    else {
+      $steps = [[
+        'label' => 'Resolve validation errors',
+        'instruction' => 'Apply bounded draft changes that clear current validation errors in stage order, preserving authored intent and revalidating after each batch.',
+      ]];
+    }
     return [
       'type' => 'tool_call',
       'tool_name' => 'plan_storyline_work',

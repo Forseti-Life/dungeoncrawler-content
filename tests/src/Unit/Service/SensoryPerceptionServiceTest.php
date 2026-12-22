@@ -696,6 +696,27 @@ class SensoryPerceptionServiceTest extends UnitTestCase {
   }
 
 
+  public function testFenceDoesNotBlockSight(): void {
+    $service = new SensoryPerceptionService();
+    $hexes = [];
+    for ($q = 0; $q <= 4; $q++) {
+      $hexes[] = [
+        'q' => $q,
+        'r' => 0,
+        'terrain_type' => $q === 2 ? 'fence' : 'forest',
+      ];
+    }
+    $scope = $service->perceptionScope(
+      [
+        'entity_instance_id' => 'pc-1',
+        'position' => ['q' => 0, 'r' => 0, 'h3_index' => 'h3-origin'],
+      ],
+      ['room_id' => 'room-1', 'hexes' => $hexes, 'obstacles' => []],
+      25,
+    );
+    $this->assertContains('4:0', $scope['sight_hex_keys']);
+  }
+
   public function testActorPerceptionAreaBlocksSightBehindWallButStillHears(): void {
     $service = new SensoryPerceptionService();
     $hexes = [];

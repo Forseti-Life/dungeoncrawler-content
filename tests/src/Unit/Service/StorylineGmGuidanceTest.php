@@ -720,16 +720,19 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $this->assertSame(['actor_sheet_missing'], array_column($findings, 'code'));
 
     $step = (new AgentHarnessManagementService())->storylineNextStepFromSavedState([
-      'current_state' => ['error_count' => 0, 'warning_count' => 1],
-      'validation_summary' => ['error_count' => 0, 'warning_count' => 1, 'stages' => [[
+      'current_state' => ['error_count' => 1, 'warning_count' => 0],
+      'validation_summary' => ['error_count' => 1, 'warning_count' => 0, 'stages' => [[
         'stage' => 'actor_character_sheets',
         'route' => 'actor_sheet_build',
-        'warnings' => array_column($findings, 'message'),
-        'findings' => array_map(static fn(array $finding): array => $finding + ['route' => 'actor_sheet_build'], $findings),
+        'errors' => array_column($findings, 'message'),
+        'findings' => array_map(static fn(array $finding): array => $finding + [
+          'route' => 'actor_sheet_build',
+          'character_id' => 9663,
+        ], $findings),
       ]]],
     ])[0];
-    $this->assertStringContainsString("Actor 'Pikk Nettlefoot' has no character sheet linked to this storyline", $step);
-    $this->assertStringContainsString('accept it under Review warnings', $step);
+    $this->assertStringContainsString('Pikk Nettlefoot', $step);
+    $this->assertStringContainsString('character sheet', $step);
   }
 
   /**
@@ -795,6 +798,95 @@ class StorylineGmGuidanceTest extends UnitTestCase {
   /**
    * A finding's own route overrides its stage's, and draft fixes come first.
    */
+  public function testActorAndTaskMetadataFindingsNameTheEditableWork(): void {
+    $management = new AgentHarnessManagementService();
+    $snapshot = [
+      'current_state' => ['error_count' => 2, 'warning_count' => 0],
+      'validation_summary' => [
+        'error_count' => 2,
+        'warning_count' => 0,
+        'stages' => [[
+          'stage' => 'actor_character_sheets',
+          'route' => 'actor_sheet_build',
+          'findings' => [[
+            'severity' => 'error',
+            'code' => 'storyline_actor_invalid',
+            'route' => 'actor_sheet_build',
+            'actor_id' => 'actor-1',
+            'display_name' => 'Samantha',
+            'character_id' => 9663,
+            'message' => 'Actor sheet is incomplete.',
+          ]],
+        ], [
+          'stage' => 'task_contracts',
+          'route' => 'draft_operation',
+          'findings' => [[
+            'severity' => 'error',
+            'code' => 'quest_metadata_default_used',
+            'route' => 'draft_operation',
+            'task_id' => 'task-available',
+            'message' => 'Task task-available has no quest metadata.',
+          ]],
+        ]],
+      ],
+      'storyline' => ['process_flow' => ['tasks' => [[
+        'task_id' => 'task-available',
+        'goal' => ['text' => 'Talk to Samantha'],
+      ]]]],
+    ];
+    $this->assertStringContainsString(
+      'Samantha',
+      $management->storylineNextStepFromSavedState($snapshot)[0],
+    );
+    $snapshot['validation_summary']['stages'][0]['findings'] = [];
+    $snapshot['validation_summary']['stages'][0]['errors'] = [];
+    $snapshot['validation_summary']['stages'][1]['route'] = 'draft_operation';
+    $metadata_step = $management->storylineNextStepFromSavedState($snapshot)[0];
+    $this->assertStringContainsString('Talk to Samantha', $metadata_step);
+    $this->assertStringContainsString('quest type', $metadata_step);
+    $this->assertStringContainsString('level range', $metadata_step);
+    $this->assertStringContainsString('quest_defaults', $metadata_step);
+  }
+
+  public function testUnboundSceneFindingOffersDistrictAttachmentActions(): void {
+    $management = new AgentHarnessManagementService();
+    $snapshot = [
+      'current_state' => [
+        'error_count' => 1,
+        'warning_count' => 0,
+        'hierarchy' => [
+          'dungeons' => [[
+            'dungeon_id' => 'new-dungeon-9cbd13bb',
+            'name' => 'Absalom Cartwright Row',
+          ]],
+        ],
+      ],
+      'validation_summary' => [
+        'error_count' => 1,
+        'warning_count' => 0,
+        'stages' => [[
+          'stage' => 'objective_control_chain',
+          'route' => 'draft_operation',
+          'errors' => ["Attach unbound scene 'opening-scene' to a district or room."],
+          'findings' => [[
+            'severity' => 'error',
+            'code' => 'storyline_objective_placement_invalid',
+            'route' => 'draft_operation',
+            'scene_id' => 'opening-scene',
+            'message' => "Attach unbound scene 'opening-scene' to a district or room.",
+          ]],
+        ]],
+      ],
+      'storyline' => ['process_flow' => ['scenes' => [
+        ['scene_id' => 'opening-scene', 'title' => 'Opening Scene'],
+      ]]],
+    ];
+    $this->assertSame(
+      'Validation finding: Scene "Opening Scene" is not linked to a district. Existing districts: Absalom Cartwright Row. Select an existing district and link it to this scene, or create and link a new district. Options: choose an existing district, create a district, or skip this finding.',
+      $management->storylineNextStepFromSavedState($snapshot)[0],
+    );
+  }
+
   public function testFindingRouteOverridesStageRoute(): void {
     $management = new AgentHarnessManagementService();
     $publish = ['severity' => 'error', 'code' => 'needs_publication', 'route' => 'dungeon_editor', 'message' => 'A site is not published.'];
@@ -817,6 +909,25 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $snapshot['validation_summary']['stages'][0]['findings'] = [$publish];
     $this->assertSame(
       'Validation finding: A site is not published. This needs a change in the District Editor, not a Storyline draft edit. Options: ask the GM to open the referenced site in the District Editor and address its validation, or continue story changes.',
+      $management->storylineNextStepFromSavedState($snapshot)[0],
+    );
+
+    $snapshot['validation_summary']['stages'][0]['errors'] = ['District &quot;new-dungeon-9cbd13bb&quot; has changes.'];
+    $snapshot['validation_summary']['stages'][0]['findings'] = [[
+      'severity' => 'error',
+      'code' => 'district_surface_not_published',
+      'route' => 'dungeon_editor',
+      'message' => 'District &quot;new-dungeon-9cbd13bb&quot; has changes.',
+      'storyline_district_id' => 'new-dungeon-9cbd13bb',
+    ]];
+    $snapshot['validation_summary']['hierarchy'] = [
+      'dungeons' => [[
+        'dungeon_id' => 'new-dungeon-9cbd13bb',
+        'name' => 'Absalom Cartwright Row',
+      ]],
+    ];
+    $this->assertSame(
+      'Validation finding: District "Absalom Cartwright Row" has unpublished or uncompiled campaign changes. Publish this draft to update its campaign surface. This needs a change in the District Editor, not a Storyline draft edit. Options: ask the GM to open the referenced site in the District Editor and address its validation, or continue story changes.',
       $management->storylineNextStepFromSavedState($snapshot)[0],
     );
   }
