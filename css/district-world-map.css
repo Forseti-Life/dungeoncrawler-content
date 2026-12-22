@@ -65,30 +65,168 @@
 }
 
 .district-world-map__hover {
-  position: absolute;
-  z-index: 5;
-  max-width: min(24rem, calc(100% - 1.25rem));
-  padding: 0.55rem 0.75rem;
-  border: 1px solid rgba(148, 163, 184, 0.45);
-  border-radius: 0.4rem;
-  background: rgba(15, 23, 42, 0.94);
-  color: #f8fafc;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10000;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 15rem;
+  max-width: min(23rem, calc(100vw - 1.25rem));
+  padding: 0.8rem 0.9rem 0.85rem 1rem;
+  overflow: hidden;
+  border: 1px solid rgba(125, 211, 252, 0.3);
+  border-radius: 0.75rem;
+  background:
+    radial-gradient(circle at top right, rgba(56, 189, 248, 0.14), transparent 58%),
+    linear-gradient(160deg, rgba(15, 23, 42, 0.98), rgba(24, 38, 58, 0.98));
+  color: #f1f5f9;
+  font-family: "Montserrat", "Segoe UI", sans-serif;
   font-size: 0.8rem;
-  line-height: 1.35;
+  line-height: 1.4;
   pointer-events: none;
-  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.35);
+  box-shadow:
+    0 20px 45px rgba(2, 6, 23, 0.55),
+    0 2px 8px rgba(2, 6, 23, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: district-world-map-hover-in 120ms ease-out both;
+}
+
+.district-world-map__hover[hidden] {
+  display: none;
+}
+
+.district-world-map__hover::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: linear-gradient(180deg, #38bdf8, #f59e0b);
+  content: "";
+}
+
+.district-world-map__hover-district {
+  display: grid;
+  gap: 0.55rem;
 }
 
 .district-world-map__hover-district + .district-world-map__hover-district {
-  margin-top: 0.45rem;
-  padding-top: 0.45rem;
-  border-top: 1px solid rgba(148, 163, 184, 0.28);
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.district-world-map__hover-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+}
+
+.district-world-map__hover-marker {
+  flex: 0 0 auto;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-top: 0.28rem;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16), 0 0 12px rgba(56, 189, 248, 0.7);
+}
+
+.district-world-map__hover-heading-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.22rem;
 }
 
 .district-world-map__hover-title {
+  color: #f8fafc;
+  font-size: 0.92rem;
   font-weight: 700;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+.district-world-map__hover-context {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.42rem;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.1);
+  color: #7dd3fc;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.district-world-map__hover-section {
+  display: grid;
+  gap: 0.3rem;
+  padding-left: 1.1rem;
+}
+
+.district-world-map__hover-label {
+  color: #94a3b8;
+  font-size: 0.63rem;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
 }
 
 .district-world-map__hover-storylines {
-  color: #cbd5e1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+  color: #dbeafe;
+  font-size: 0.77rem;
+}
+
+.district-world-map__hover-storylines.is-empty {
+  color: #94a3b8;
+  font-size: 0.75rem;
+  font-style: italic;
+}
+
+.district-world-map__hover-storyline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  max-width: 100%;
+  padding: 0.18rem 0.5rem;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 0.4rem;
+  background: rgba(15, 23, 42, 0.55);
+  color: #e2e8f0;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.district-world-map__hover-storyline::before {
+  flex: 0 0 auto;
+  width: 0.32rem;
+  height: 0.32rem;
+  border-radius: 1px;
+  background: #fbbf24;
+  content: "";
+  transform: rotate(45deg);
+}
+
+@keyframes district-world-map-hover-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .district-world-map__hover {
+    animation: none;
+  }
 }

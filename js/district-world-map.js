@@ -1,4 +1,4 @@
-import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261222-district-hover-tooltip-1';
+import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261222-district-hover-tooltip-2';
 import { GameEventBus } from './v2/GameEventBus.js';
 
 const maps = new WeakMap();
@@ -148,6 +148,70 @@ function hoverText(rows) {
 }
 
 /**
+ * Keep the cursor-following tooltip beside the pointer without clipping it
+ * against the viewport edges.
+ */
+export function districtHoverPosition(cursorX, cursorY, width, height, viewportWidth, viewportHeight) {
+  const offset = 16;
+  const padding = 10;
+  let left = cursorX + offset;
+  let top = cursorY + offset;
+  if (left + width > viewportWidth - padding) left = cursorX - width - offset;
+  if (top + height > viewportHeight - padding) top = cursorY - height - offset;
+  left = Math.min(Math.max(padding, left), Math.max(padding, viewportWidth - padding - width));
+  top = Math.min(Math.max(padding, top), Math.max(padding, viewportHeight - padding - height));
+  return { left, top };
+}
+
+function buildHoverSections(rows) {
+  return rows.map((row) => {
+    const section = document.createElement('div');
+    section.className = 'district-world-map__hover-district';
+
+    const heading = document.createElement('div');
+    heading.className = 'district-world-map__hover-heading';
+    const marker = document.createElement('span');
+    marker.className = 'district-world-map__hover-marker';
+    marker.setAttribute('aria-hidden', 'true');
+    const headingText = document.createElement('div');
+    headingText.className = 'district-world-map__hover-heading-text';
+    const title = document.createElement('div');
+    title.className = 'district-world-map__hover-title';
+    title.textContent = row.name;
+    headingText.append(title);
+    if (row.context) {
+      const context = document.createElement('div');
+      context.className = 'district-world-map__hover-context';
+      context.textContent = row.context;
+      headingText.append(context);
+    }
+    heading.append(marker, headingText);
+
+    const storylineSection = document.createElement('div');
+    storylineSection.className = 'district-world-map__hover-section';
+    const label = document.createElement('div');
+    label.className = 'district-world-map__hover-label';
+    label.textContent = 'Storylines based here';
+    const storylines = document.createElement('div');
+    storylines.className = 'district-world-map__hover-storylines';
+    if (row.storylines.length) {
+      row.storylines.forEach((storylineTitle) => {
+        const chip = document.createElement('span');
+        chip.className = 'district-world-map__hover-storyline';
+        chip.textContent = storylineTitle;
+        storylines.append(chip);
+      });
+    } else {
+      storylines.classList.add('is-empty');
+      storylines.textContent = 'No linked storylines yet';
+    }
+    storylineSection.append(label, storylines);
+    section.append(heading, storylineSection);
+    return section;
+  });
+}
+
+/**
  * Bind district data to the existing shared editor canvas.
  */
 export function renderDistrictMap(container, { geometry, exploreGeometry = [], districtGroups = [], selected, hovered = '', resolution = 10, storylineDistrictIds = [], fitSelection = false, onSelect, onExplore = () => {}, onExploreCancel = () => {}, showCellList = true, hostLabel = 'H3 map', cellListSummary = 'Select a cell by H3 index', cellListLabel = 'Select a district cell', cellLabel = null, cellFill = null, storylinesByDistrict = new Map() }) {
@@ -192,8 +256,9 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
     tooltip.className = 'district-world-map__hover';
     tooltip.setAttribute('role', 'tooltip');
     tooltip.hidden = true;
-    host.append(scale, tooltip);
-    state = { bus, canvas, host, cells, scale, tooltip, geometryKey: '', bounds: null, pendingFit: false, onSelect, onExplore, onExploreCancel, polygons: [], hoverDetails: new Map(), hoveredCellId: null };
+    host.append(scale);
+    document.body.append(tooltip);
+    state = { bus, canvas, host, cells, scale, tooltip, geometryKey: '', bounds: null, pendingFit: false, onSelect, onExplore, onExploreCancel, polygons: [], hoverDetails: new Map(), hoveredCellId: null, onWindowScroll: null };
     maps.set(container, state);
     bus.on('canvas:geographic-cell-selected', ({ h3_cell }) => state.onSelect(h3_cell));
     const pointForEvent = (event) => {
@@ -232,32 +297,14 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
       }
       if (state.hoveredCellId !== cellId) {
         state.hoveredCellId = cellId;
-        state.tooltip.replaceChildren(...rows.map((row) => {
-          const section = document.createElement('div');
-          section.className = 'district-world-map__hover-district';
-          const heading = document.createElement('div');
-          heading.className = 'district-world-map__hover-title';
-          heading.textContent = row.context ? `${row.name} (${row.context})` : row.name;
-          const storylines = document.createElement('div');
-          storylines.className = 'district-world-map__hover-storylines';
-          storylines.textContent = `Storylines based here: ${row.storylines.length ? row.storylines.join(', ') : 'none'}`;
-          section.append(heading, storylines);
-          return section;
-        }));
+        state.tooltip.replaceChildren(...buildHoverSections(rows));
+        state.tooltip.hidden = false;
       }
-      const rect = host.getBoundingClientRect();
-      const offsetX = event.clientX - rect.left;
-      const offsetY = event.clientY - rect.top;
-      const pad = 10;
       const width = state.tooltip.offsetWidth || 0;
       const height = state.tooltip.offsetHeight || 0;
-      let left = offsetX + 14;
-      let top = offsetY + 14;
-      if (width && left + width + pad > rect.width) left = offsetX - width - 14;
-      if (height && top + height + pad > rect.height) top = offsetY - height - 14;
-      state.tooltip.style.left = `${Math.max(pad, left)}px`;
-      state.tooltip.style.top = `${Math.max(pad, top)}px`;
-      state.tooltip.hidden = false;
+      const position = districtHoverPosition(event.clientX, event.clientY, width, height, window.innerWidth, window.innerHeight);
+      state.tooltip.style.left = `${position.left}px`;
+      state.tooltip.style.top = `${position.top}px`;
     };
     host.addEventListener('pointermove', (event) => {
       clearTimeout(state.exploreTimer);
@@ -284,6 +331,8 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
       state.onExploreCancel();
     });
     state.hideHover = hideHover;
+    state.onWindowScroll = hideHover;
+    window.addEventListener('scroll', state.onWindowScroll, true);
     const fit = () => {
       if (!state.bounds || !host.clientWidth || !host.clientHeight) {
         state.pendingFit = true;
@@ -404,6 +453,8 @@ export function destroyDistrictMap(container) {
   const state = maps.get(container);
   if (!state) return;
   clearTimeout(state.exploreTimer);
+  window.removeEventListener('scroll', state.onWindowScroll, true);
+  state.tooltip.remove();
   state.observer.disconnect();
   state.canvas.destroy();
   state.bus.destroy();

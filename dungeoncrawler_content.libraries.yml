@@ -172,7 +172,7 @@ institution-editor:
     - dungeoncrawler_content/object-image-panel
 
 district-world-map:
-  version: 20261222-district-hover-tooltip-1
+  version: 20261222-district-hover-tooltip-2
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
   css:
@@ -180,7 +180,7 @@ district-world-map:
       css/district-world-map.css: {}
 
 world-management:
-  version: 20261222-district-hover-tooltip-1
+  version: 20261222-district-hover-tooltip-2
   js:
     js/world-management.js: { attributes: { type: module } }
   css:

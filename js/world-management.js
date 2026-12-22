@@ -1,4 +1,4 @@
-import { buildStorylinesByDistrict, destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261222-district-hover-tooltip-1';
+import { buildStorylinesByDistrict, destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261222-district-hover-tooltip-2';
 
 (function (Drupal, once, drupalSettings) {
   Drupal.behaviors.dungeoncrawlerWorldManagement = {

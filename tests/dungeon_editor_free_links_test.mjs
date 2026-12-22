@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DungeonEditorShell } from '../js/v2/editor/DungeonEditorShell.js';
 import { HexCanvas } from '../js/v2/canvas/HexCanvas.js';
-import { buildStorylinesByDistrict, districtHoverRows, districtMapFit, projectDistrictGeometry } from '../js/district-world-map.js';
+import { buildStorylinesByDistrict, districtHoverPosition, districtHoverRows, districtMapFit, projectDistrictGeometry } from '../js/district-world-map.js';
 
 test('shared canvas draws and selects native geographic cell polygons', () => {
   const previous = globalThis.PIXI;
@@ -698,6 +698,12 @@ test('district hover storyline index groups drafts under published titles across
   assert.deepEqual(index.get('d2'), ['Published A', 'Published B']);
   assert.deepEqual(index.get('d3'), ['Published A', 'Published B']);
   assert.deepEqual(buildStorylinesByDistrict(null).size, 0);
+});
+
+test('district hover follows the cursor and flips away from viewport edges', () => {
+  assert.deepEqual(districtHoverPosition(100, 120, 200, 80, 1024, 768), { left: 116, top: 136 });
+  assert.deepEqual(districtHoverPosition(1000, 740, 200, 80, 1024, 768), { left: 784, top: 644 });
+  assert.deepEqual(districtHoverPosition(5, 5, 200, 80, 180, 60), { left: 10, top: 10 });
 });
 
 test('district hover rows include district names and linked storylines without duplicates', () => {
