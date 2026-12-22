@@ -25,7 +25,7 @@ final class BindLibraryCharactersTool implements EditorGmToolInterface {
       TRUE,
       'StorylineAuthoringDraftService::findLibraryCharacters() + applyDraftOperations()',
       [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current grounded Storyline draft revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional grounded Storyline draft revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('characters', 'array', TRUE, 'One entry per character: the name the author used, or a library actor ID. Strings.'),
         EditorGmToolDefinition::argument('location_id', 'string', FALSE, 'Room ID where the characters start. Omit to use each character\'s library home.'),
       ],
@@ -34,7 +34,6 @@ final class BindLibraryCharactersTool implements EditorGmToolInterface {
 
   public function execute(array $arguments, EditorGmToolContext $context): array {
     $context = StorylineBuilderGmToolContext::of($context);
-    $expected_revision = EditorGmToolContext::requireInt($arguments, 'expected_revision');
     $requests = array_values(array_unique(array_map(
       static fn(mixed $name): string => is_string($name) && trim($name) !== '' ? trim($name) : throw new \InvalidArgumentException('argument_invalid:characters'),
       EditorGmToolContext::requireArray($arguments, 'characters'),
@@ -116,16 +115,16 @@ final class BindLibraryCharactersTool implements EditorGmToolInterface {
       $bound[] = $row + ['named_by_objectives' => isset($named_by_story[$character['actor_id']])];
     }
 
-    $revision = $expected_revision;
+    $revision = (int) ($draft['revision'] ?? 0);
     if ($operations !== []) {
       $context->drafts->applyDraftOperations(
         $context->draftId,
-        $expected_revision,
-        'bind-' . substr(hash('sha256', $expected_revision . json_encode($operations)), 0, 24),
+        $revision,
+        'bind-' . substr(hash('sha256', json_encode($operations)), 0, 24),
         $operations,
       );
       $context->invalidate();
-      $revision = (int) $context->draft()['revision'];
+      $revision = (int) ($context->draft()['revision'] ?? $revision);
     }
     return [
       'bound' => $bound,

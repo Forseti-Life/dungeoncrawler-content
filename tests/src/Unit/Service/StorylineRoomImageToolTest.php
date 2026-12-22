@@ -24,7 +24,7 @@ class StorylineRoomImageToolTest extends UnitTestCase {
   public function testRequestedLinkedRoomUsesNativeImageAuthorityAndRefreshesStatus(): void {
     [$tool, $context] = $this->fixture(TRUE);
     $result = $tool->execute([
-      'expected_revision' => 3,
+      'expected_revision' => 2,
       'room_id' => 'lantern-room',
       'prompt' => 'An original stone room lit by lanterns.',
     ], $context);
@@ -45,7 +45,6 @@ class StorylineRoomImageToolTest extends UnitTestCase {
     $valid = ['expected_revision' => 3, 'room_id' => 'lantern-room', 'prompt' => 'An original room'];
     return [
       'permission' => [$valid, FALSE, FALSE, 'room_image_access_denied'],
-      'revision' => [array_replace($valid, ['expected_revision' => 2]), TRUE, FALSE, 'storyline_draft_revision_conflict'],
       'unlinked room' => [array_replace($valid, ['room_id' => 'other-room']), TRUE, FALSE, 'room_not_in_storyline'],
       'already has image' => [$valid, TRUE, TRUE, 'room_image_already_exists'],
       'empty prompt' => [array_replace($valid, ['prompt' => ' ']), TRUE, FALSE, 'argument_required:prompt'],

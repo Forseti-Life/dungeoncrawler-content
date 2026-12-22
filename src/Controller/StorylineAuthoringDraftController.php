@@ -104,15 +104,13 @@ class StorylineAuthoringDraftController extends ControllerBase {
     }
     try {
       $body = $this->decodeBody($request);
-      if (!is_int($body['expected_revision'] ?? NULL)) {
-        throw new \InvalidArgumentException('expected_revision_required');
-      }
+      $expected_revision = is_int($body['expected_revision'] ?? NULL) ? (int) $body['expected_revision'] : 0;
       if (!is_array($body['payload'] ?? NULL)) {
         throw new \InvalidArgumentException('storyline_draft_payload_required');
       }
       $saved = $this->drafts->saveDraft(
         $draft_id,
-        (int) $body['expected_revision'],
+        $expected_revision,
         $body['payload']
       );
       return new JsonResponse(['data' => $saved]);
@@ -128,9 +126,7 @@ class StorylineAuthoringDraftController extends ControllerBase {
     }
     try {
       $body = $this->decodeBody($request);
-      if (!is_int($body['expected_revision'] ?? NULL)) {
-        throw new \InvalidArgumentException('expected_revision_required');
-      }
+      $expected_revision = is_int($body['expected_revision'] ?? NULL) ? (int) $body['expected_revision'] : 0;
       $kind = trim((string) ($body['kind'] ?? ''));
       $old_id = trim((string) ($body['old_id'] ?? ''));
       $new_id = trim((string) ($body['new_id'] ?? ''));
@@ -139,7 +135,7 @@ class StorylineAuthoringDraftController extends ControllerBase {
       }
       return new JsonResponse(['data' => $this->drafts->renameDraftIdentifier(
         $draft_id,
-        (int) $body['expected_revision'],
+        $expected_revision,
         $kind,
         $old_id,
         $new_id,
@@ -156,9 +152,7 @@ class StorylineAuthoringDraftController extends ControllerBase {
     }
     try {
       $body = $this->decodeBody($request);
-      if (!is_int($body['expected_revision'] ?? NULL)) {
-        throw new \InvalidArgumentException('expected_revision_required');
-      }
+      $expected_revision = is_int($body['expected_revision'] ?? NULL) ? (int) $body['expected_revision'] : 0;
       $kind = trim((string) ($body['kind'] ?? ''));
       $id_value = trim((string) ($body['id'] ?? ''));
       if ($kind === '' || $id_value === '') {
@@ -166,7 +160,7 @@ class StorylineAuthoringDraftController extends ControllerBase {
       }
       return new JsonResponse(['data' => $this->drafts->resolveDraftIdentityRemoval(
         $draft_id,
-        (int) $body['expected_revision'],
+        $expected_revision,
         $kind,
         $id_value,
         trim((string) ($body['mode'] ?? '')),
@@ -195,12 +189,10 @@ class StorylineAuthoringDraftController extends ControllerBase {
     }
     try {
       $body = $this->decodeBody($request);
-      if (!is_int($body['expected_revision'] ?? NULL)) {
-        throw new \InvalidArgumentException('expected_revision_required');
-      }
+      $expected_revision = is_int($body['expected_revision'] ?? NULL) ? (int) $body['expected_revision'] : 0;
       return new JsonResponse(['data' => $this->drafts->publishDraft(
         $draft_id,
-        (int) $body['expected_revision']
+        $expected_revision
       )], 201);
     }
     catch (\Throwable $exception) {
@@ -213,14 +205,7 @@ class StorylineAuthoringDraftController extends ControllerBase {
       return $csrf;
     }
     try {
-      $body = $this->decodeBody($request);
-      $expected_revision = array_key_exists('expected_revision', $body) ? (int) ($body['expected_revision']) : NULL;
-      if ($expected_revision !== NULL) {
-        $draft = $this->drafts->getDraft($draft_id);
-        if ((int) ($draft['revision'] ?? 0) !== $expected_revision) {
-          throw new \DomainException('storyline_draft_revision_conflict');
-        }
-      }
+      $this->decodeBody($request);
       return new JsonResponse(['data' => $this->drafts->validateAndStoreDraft($draft_id)]);
     }
     catch (\Throwable $exception) {

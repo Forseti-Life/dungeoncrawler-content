@@ -47,12 +47,6 @@ final class InspectStorylineSharingTool implements EditorGmToolInterface {
       $context->drafts->previewTemplateDefinition($context->draftId),
       $context->drafts->previewTemplateDefinition($other_id),
     );
-    if (
-      (int) $left['revision'] !== (int) $context->drafts->getDraft($context->draftId)['revision']
-      || (int) $right['revision'] !== (int) $context->drafts->getDraft($other_id)['revision']
-    ) {
-      throw new \RuntimeException('storyline_sharing_draft_revision_changed');
-    }
     $result['drafts'] = [
       ['draft_id' => $context->draftId, 'revision' => (int) $left['revision'], 'status' => (string) $left['status']],
       ['draft_id' => $other_id, 'revision' => (int) $right['revision'], 'status' => (string) $right['status']],

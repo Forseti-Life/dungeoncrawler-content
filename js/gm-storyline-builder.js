@@ -3416,10 +3416,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             return true;
           } catch (error) {
             const detail = identityErrorDetail(error);
-            const conflictHint = error?.code === 'storyline_draft_revision_conflict'
-              ? ' Reload the draft before trying again.'
-              : '';
-            setDraftStatus(`Identifier rename failed: ${detail}.${conflictHint}`);
+            setDraftStatus(`Identifier rename failed: ${detail}.`);
             return false;
           }
         }
@@ -3490,10 +3487,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             return true;
           } catch (error) {
             const detail = identityErrorDetail(error);
-            const conflictHint = error?.code === 'storyline_draft_revision_conflict'
-              ? ' Reload the draft before trying again.'
-              : '';
-            setDraftStatus(`Identifier removal failed: ${detail}.${conflictHint}`);
+            setDraftStatus(`Identifier removal failed: ${detail}.`);
             return false;
           }
         }
@@ -5840,9 +5834,6 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok) {
-              if (response.status === 409) {
-                setDraftStatus('Revision conflict. Reload this draft to review the newer saved revision before retrying.');
-              }
               const error = new Error(payload?.error?.message || payload?.error?.code || `save_${response.status}`);
               error.findings = payload?.error?.findings;
               throw error;
@@ -6845,28 +6836,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               });
               payload.process_flow.narrative_architecture.deferred_checks = deferred;
 
-              let response = await savePayload(payload, draftRevision);
-              let result = await response.json().catch(() => ({}));
-              if (response.status === 409) {
-                const loadUrl = resolveDraftUrl(draftsSettings.loadUrlTemplate, draftId);
-                if (loadUrl) {
-                  const loadResponse = await fetch(loadUrl, { credentials: 'same-origin', cache: 'no-store' });
-                  const loadResult = await loadResponse.json().catch(() => ({}));
-                  if (loadResponse.ok && loadResult?.data?.payload) {
-                    draftRevision = Number(loadResult.data.revision || draftRevision);
-                    payload = loadResult.data.payload;
-                    deferred = (Array.isArray(payload.process_flow?.narrative_architecture?.deferred_checks)
-                      ? payload.process_flow.narrative_architecture.deferred_checks
-                      : []);
-                    deferIds.forEach((id) => {
-                      if (!deferred.includes(id)) deferred.push(id);
-                    });
-                    payload.process_flow.narrative_architecture.deferred_checks = deferred;
-                    response = await savePayload(payload, draftRevision);
-                    result = await response.json().catch(() => ({}));
-                  }
-                }
-              }
+              const response = await savePayload(payload, draftRevision);
+              const result = await response.json().catch(() => ({}));
               if (!response.ok) {
                 throw new Error(result?.error?.message || result?.error?.code || `defer_${response.status}`);
               }

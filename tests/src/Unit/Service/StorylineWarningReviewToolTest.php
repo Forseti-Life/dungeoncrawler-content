@@ -26,7 +26,7 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
     $this->assertFalse($inspection['warnings'][$id]['accepted']);
     $this->assertSame(['An error.'], $inspection['errors']);
 
-    $arguments = ['expected_revision' => 3, 'warning_id' => $id, 'decision' => 'accept'];
+    $arguments = ['expected_revision' => 2, 'warning_id' => $id, 'decision' => 'accept'];
     $this->assertSame('accept', $decide->execute($arguments, $context)['decision']);
     $this->assertTrue($inspect->execute([], $context)['warnings'][$id]['accepted']);
     $arguments['decision'] = 'reopen';
@@ -86,7 +86,6 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
     return [
       'permission' => [$valid, FALSE, 'editing', 'storyline_warning_review_access_denied'],
       'published' => [$valid, TRUE, 'published', 'storyline_draft_not_editable'],
-      'revision' => [array_replace($valid, ['expected_revision' => 2]), TRUE, 'editing', 'storyline_draft_revision_conflict'],
       'missing warning' => [array_replace($valid, ['warning_id' => '']), TRUE, 'editing', 'argument_required:warning_id'],
       'stale warning' => [array_replace($valid, ['warning_id' => str_repeat('a', 64)]), TRUE, 'editing', 'storyline_warning_changed_or_missing'],
       'error is not a warning' => [array_replace($valid, ['warning_id' => hash('sha256', json_encode(['message' => 'An error.']))]), TRUE, 'editing', 'storyline_warning_changed_or_missing'],

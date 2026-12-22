@@ -448,9 +448,6 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         || !is_array($proposal['arguments'] ?? NULL)) {
         throw new \LogicException('storyline_gm_pending_draft_operations_invalid');
       }
-      if (($proposal['arguments']['expected_revision'] ?? NULL) !== ($snapshot['draft']['revision'] ?? NULL)) {
-        throw new \DomainException('The draft changed after this preview. Review a new draft edit before applying it.');
-      }
       return $this->executeTool(
         $surface, $draft_id, $profile, 'apply_storyline_draft_operations',
         $proposal['arguments'], $dry_run, 'Applied the approved draft edit.', $scope, [], $author_message,
@@ -462,9 +459,6 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       if (($proposal['tool_name'] ?? NULL) !== 'apply_storyline_remediation'
         || !is_array($proposal['arguments'] ?? NULL)) {
         throw new \DomainException('No pending remediation batch. Ask the GM to preview one first.');
-      }
-      if (($proposal['arguments']['expected_revision'] ?? NULL) !== ($snapshot['draft']['revision'] ?? NULL)) {
-        throw new \DomainException('The draft changed after this preview. Review a new remediation batch before applying it.');
       }
       return $this->executeTool(
         $surface, $draft_id, $profile, 'apply_storyline_remediation',

@@ -79,9 +79,6 @@ final class InspectStorylineQuestReferencesTool implements EditorGmToolInterface
         ),
       ];
     }
-    if ((int) ($draft['revision'] ?? -1) !== (int) ($context->drafts->getDraft($context->draftId)['revision'] ?? -1)) {
-      throw new \RuntimeException('storyline_quest_reference_draft_revision_changed');
-    }
     return [
       'quests' => $results,
       'complete' => FALSE,

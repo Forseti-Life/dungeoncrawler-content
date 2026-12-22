@@ -19,7 +19,7 @@ final class ApplyStorylineDraftOperationsTool implements EditorGmToolInterface {
       TRUE,
       'StorylineAuthoringDraftService::applyDraftOperations()',
       [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Expected current draft revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional draft revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('operation_id', 'string', TRUE, 'Stable idempotency key for this exact batch.'),
         EditorGmToolDefinition::argument(
           'operations',
@@ -37,7 +37,9 @@ final class ApplyStorylineDraftOperationsTool implements EditorGmToolInterface {
     $context = StorylineBuilderGmToolContext::of($context);
     $result = $context->drafts->applyDraftOperations(
       $context->draftId,
-      EditorGmToolContext::requireInt($arguments, 'expected_revision'),
+      is_int($arguments['expected_revision'] ?? NULL)
+        ? $arguments['expected_revision']
+        : (int) ($context->draft()['revision'] ?? 0),
       EditorGmToolContext::requireString($arguments, 'operation_id'),
       EditorGmToolContext::requireArray($arguments, 'operations'),
     );

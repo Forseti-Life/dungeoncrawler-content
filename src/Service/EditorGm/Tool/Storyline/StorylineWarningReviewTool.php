@@ -28,7 +28,7 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
       $this->update,
       'EditorWarningReview',
       $this->update ? [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current storyline revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional storyline revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('warning_id', 'string', TRUE, 'Exact ID returned by inspect_storyline_warnings.'),
         EditorGmToolDefinition::argument('decision', 'string', TRUE, 'accept or reopen, as explicitly requested by the author.'),
         EditorGmToolDefinition::argument('expected_accepted', 'boolean', FALSE, 'Previously displayed decision for this warning.'),
@@ -45,9 +45,6 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
     $draft = $context->draft();
     if (!EditorWarningReview::isEditable('storyline', $draft)) {
       throw new \DomainException('storyline_draft_not_editable');
-    }
-    if ($this->update && (int) $draft['revision'] !== EditorGmToolContext::requireInt($arguments, 'expected_revision')) {
-      throw new \DomainException('storyline_draft_revision_conflict');
     }
     $validation = $context->drafts->validateDraft($context->draftId, 'editing');
     $warnings = $this->review->warnings('storyline', $context->draftId, $validation);
@@ -80,8 +77,8 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
       }
     }
     $current_draft = $context->drafts->getDraft($context->draftId);
-    if ((int) $current_draft['revision'] !== (int) $draft['revision'] || !EditorWarningReview::isEditable('storyline', $current_draft)) {
-      throw new \DomainException('storyline_draft_revision_conflict');
+    if (!EditorWarningReview::isEditable('storyline', $current_draft)) {
+      throw new \DomainException('storyline_draft_not_editable');
     }
     $this->review->save('storyline', $context->draftId, [$id => $decision === 'accept'], (int) $this->account->id());
     if ($decision === 'accept'
@@ -103,7 +100,7 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
       $payload['process_flow']['narrative_architecture']['deferred_checks'] = $deferred;
       $context->drafts->saveDraft(
         $context->draftId,
-        (int) $draft['revision'],
+        (int) $current_draft['revision'],
         $payload,
       );
     }

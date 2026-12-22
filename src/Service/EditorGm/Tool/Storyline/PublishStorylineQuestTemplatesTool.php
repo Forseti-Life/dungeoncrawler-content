@@ -20,7 +20,7 @@ final class PublishStorylineQuestTemplatesTool implements EditorGmToolInterface 
       TRUE,
       'StorylineAuthoringDraftService::publishDraftQuestTemplates()',
       [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current saved draft revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional saved draft revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('task_ids', 'array', TRUE, 'Exact saved task IDs of the authorized templates, in the current draft.'),
       ],
     );
@@ -30,7 +30,7 @@ final class PublishStorylineQuestTemplatesTool implements EditorGmToolInterface 
     $context = StorylineBuilderGmToolContext::of($context);
     $records = $context->drafts->publishDraftQuestTemplates(
       $context->draftId,
-      EditorGmToolContext::requireInt($arguments, 'expected_revision'),
+      is_int($arguments['expected_revision'] ?? NULL) ? $arguments['expected_revision'] : 0,
       EditorGmToolContext::requireArray($arguments, 'task_ids'),
     );
     $context->invalidate();

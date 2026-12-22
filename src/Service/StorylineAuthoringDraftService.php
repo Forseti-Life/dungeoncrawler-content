@@ -1330,10 +1330,9 @@ class StorylineAuthoringDraftService {
       ->condition('draft_id', $draft_id)
       ->condition('owner_uid', (int) $draft['owner_uid'])
       ->condition('status', (string) $draft['status'])
-      ->condition('revision', (int) $draft['revision'])
       ->execute();
     if ($affected !== 1) {
-      throw new \DomainException('storyline_draft_revision_conflict');
+      throw new \RuntimeException('storyline_draft_archive_failed');
     }
 
     return [
@@ -1370,7 +1369,6 @@ class StorylineAuthoringDraftService {
         ->condition('draft_id', $draft_id)
         ->condition('owner_uid', (int) $draft['owner_uid'])
         ->condition('status', 'archived')
-        ->condition('revision', (int) $draft['revision'])
         ->execute();
     }
     catch (\Drupal\Core\Database\IntegrityConstraintViolationException $exception) {
@@ -1388,7 +1386,7 @@ class StorylineAuthoringDraftService {
       ];
     }
     if ($affected !== 1) {
-      throw new \DomainException('storyline_draft_revision_conflict');
+      throw new \RuntimeException('storyline_draft_unarchive_failed');
     }
 
     return [
@@ -1519,9 +1517,7 @@ class StorylineAuthoringDraftService {
     if (($draft['status'] ?? '') !== 'editing') {
       throw new \DomainException('storyline_draft_not_editable');
     }
-    if ($expected_revision !== (int) ($draft['revision'] ?? 0)) {
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
+    $expected_revision = (int) ($draft['revision'] ?? 0);
     $actor_id = trim($actor_id);
     $h3_index = $h3_index === NULL ? NULL : strtolower(trim($h3_index));
     if ($actor_id === '' || ($h3_index !== NULL && $h3_index === '')) {
@@ -1634,9 +1630,7 @@ class StorylineAuthoringDraftService {
     if (($draft['status'] ?? '') !== 'editing') {
       throw new \DomainException('storyline_draft_not_editable');
     }
-    if ($expected_revision !== (int) ($draft['revision'] ?? 0)) {
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
+    $expected_revision = (int) ($draft['revision'] ?? 0);
     $item_id = trim($item_id);
     $h3_index = $h3_index === NULL ? NULL : strtolower(trim($h3_index));
     if ($item_id === '' || ($h3_index !== NULL && $h3_index === '')) {
@@ -9174,41 +9168,47 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Persist the single active draft atomically by expected revision.
+   * Persist the single active draft, accepting the latest write.
    */
   public function saveDraft(string $draft_id, int $expected_revision, array $payload): array {
-    $draft = $this->getDraft($draft_id);
-    if (($draft['status'] ?? '') !== 'editing') {
-      throw new \DomainException('storyline_draft_not_editable');
-    }
-    $current_revision = (int) ($draft['revision'] ?? 0);
-    if ($expected_revision !== $current_revision) {
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
-    if (array_key_exists('canonical_template', $payload) && $payload['canonical_template'] !== ($draft['payload']['canonical_template'] ?? NULL)) {
-      throw new \InvalidArgumentException('storyline_draft_canonical_source_immutable');
-    }
-    if (is_array($draft['payload']['canonical_template'] ?? NULL)) {
-      $payload['canonical_template'] = $draft['payload']['canonical_template'];
-    }
-    $payload = $this->normalizeStorylineActorAliases($payload);
-    $payload = self::withoutEmptyActorAttributes($payload);
-    $payload = self::normalizeStorylineItemPlacement($payload);
-    $payload = self::normalizeLegacySceneDistrictRoomReferences($payload);
-    // Every save goes through here, the builder form included.
-    $payload = self::rebindChangedIdentities($draft['payload'] ?? [], self::withInstitutionSubjectIds($payload));
-    $payload = $this->migrateQuestModelPayload($payload);
-    $payload = self::normalizeStorylineActorPlacementFields($payload);
-    $payload = self::normalizeSceneOrderPerChapter($payload);
-    $payload = $this->normalizeNewStorylineIdentity($draft, $payload);
-    self::assertRemovedPlacesAreUnreferenced($draft['payload'] ?? [], $payload);
-    $this->assertDraftPayloadValid($payload);
-    $updated_at = $this->time->getRequestTime();
-    $next_revision = $current_revision + 1;
     $transaction = $this->database->startTransaction();
-    $payload_json = $this->encodePayload($payload);
-    $payload_hash = hash('sha256', $payload_json);
     try {
+      $locked = $this->database->select(self::TABLE, 'd')
+        ->fields('d', ['draft_id'])
+        ->condition('draft_id', $draft_id)
+        ->forUpdate()
+        ->execute()
+        ->fetchField();
+      if ($locked === FALSE) {
+        throw new \OutOfBoundsException('storyline_draft_not_found');
+      }
+      $draft = $this->getDraft($draft_id);
+      if (($draft['status'] ?? '') !== 'editing') {
+        throw new \DomainException('storyline_draft_not_editable');
+      }
+      $current_revision = (int) ($draft['revision'] ?? 0);
+      if (array_key_exists('canonical_template', $payload) && $payload['canonical_template'] !== ($draft['payload']['canonical_template'] ?? NULL)) {
+        throw new \InvalidArgumentException('storyline_draft_canonical_source_immutable');
+      }
+      if (is_array($draft['payload']['canonical_template'] ?? NULL)) {
+        $payload['canonical_template'] = $draft['payload']['canonical_template'];
+      }
+      $payload = $this->normalizeStorylineActorAliases($payload);
+      $payload = self::withoutEmptyActorAttributes($payload);
+      $payload = self::normalizeStorylineItemPlacement($payload);
+      $payload = self::normalizeLegacySceneDistrictRoomReferences($payload);
+      // Every save goes through here, the builder form included.
+      $payload = self::rebindChangedIdentities($draft['payload'] ?? [], self::withInstitutionSubjectIds($payload));
+      $payload = $this->migrateQuestModelPayload($payload);
+      $payload = self::normalizeStorylineActorPlacementFields($payload);
+      $payload = self::normalizeSceneOrderPerChapter($payload);
+      $payload = $this->normalizeNewStorylineIdentity($draft, $payload);
+      self::assertRemovedPlacesAreUnreferenced($draft['payload'] ?? [], $payload);
+      $this->assertDraftPayloadValid($payload);
+      $updated_at = $this->time->getRequestTime();
+      $next_revision = $current_revision + 1;
+      $payload_json = $this->encodePayload($payload);
+      $payload_hash = hash('sha256', $payload_json);
       $affected = $this->database->update(self::TABLE)
         ->fields([
           'revision' => $next_revision,
@@ -9220,33 +9220,29 @@ class StorylineAuthoringDraftService {
         ])
         ->condition('draft_id', $draft_id)
         ->condition('owner_uid', (int) $draft['owner_uid'])
-        ->condition('revision', $current_revision)
         ->condition('status', 'editing')
         ->execute();
+      if ($affected !== 1) {
+        throw new \RuntimeException('storyline_draft_save_failed');
+      }
+      $this->syncInstitutionLibrary($draft_id, $payload, $draft['payload'] ?? []);
+      $this->replaceActiveRevisionSnapshot(
+        $draft_id,
+        $next_revision,
+        (int) $this->currentUser->id(),
+        $payload_json,
+        $payload_hash,
+        $updated_at,
+      );
     }
     catch (\Drupal\Core\Database\IntegrityConstraintViolationException $exception) {
       $transaction->rollBack();
       throw new \DomainException('storyline_editable_draft_already_exists', 0, $exception);
     }
-    if ($affected !== 1) {
-      $transaction->rollBack();
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
-    try {
-      $this->syncInstitutionLibrary($draft_id, $payload, $draft['payload'] ?? []);
-    }
     catch (\Throwable $exception) {
       $transaction->rollBack();
       throw $exception;
     }
-    $this->replaceActiveRevisionSnapshot(
-      $draft_id,
-      $next_revision,
-      (int) $this->currentUser->id(),
-      $payload_json,
-      $payload_hash,
-      $updated_at,
-    );
     unset($transaction);
     $saved = $this->getDraft($draft_id);
     $saved['current_state'] = $this->persistedDraftStatus($draft_id);
@@ -9473,14 +9469,11 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Rejects mutations on drafts that are no longer at the expected revision.
+   * Rejects mutations on drafts that are no longer editable.
    */
   private function assertEditableRevision(array $draft, int $expected_revision): void {
     if (($draft['status'] ?? '') !== 'editing') {
       throw new \DomainException('storyline_draft_not_editable');
-    }
-    if ($expected_revision !== (int) ($draft['revision'] ?? 0)) {
-      throw new \DomainException('storyline_draft_revision_conflict');
     }
   }
 
@@ -9602,9 +9595,7 @@ class StorylineAuthoringDraftService {
     if (($draft['status'] ?? '') !== 'editing') {
       throw new \DomainException('storyline_draft_not_editable');
     }
-    if ($expected_revision !== (int) ($draft['revision'] ?? 0)) {
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
+    $current_revision = (int) ($draft['revision'] ?? 0);
     if ($operations === [] || count($operations) > 100) {
       throw new \InvalidArgumentException('storyline_draft_operations_count_invalid');
     }
@@ -9745,8 +9736,8 @@ class StorylineAuthoringDraftService {
 
     return [
       'draft_id' => $draft_id,
-      'expected_revision' => $expected_revision,
-      'result_revision' => $expected_revision + ($changes === [] ? 0 : 1),
+      'expected_revision' => $current_revision,
+      'result_revision' => $current_revision + ($changes === [] ? 0 : 1),
       'has_changes' => $changes !== [],
       'changes' => $changes,
       'already_present_institutions' => array_values($already_present_institutions),
@@ -10470,17 +10461,22 @@ class StorylineAuthoringDraftService {
       throw new \InvalidArgumentException('storyline_draft_operation_id_invalid');
     }
     $request_hash = hash('sha256', $this->encodePayload([
+      'operations' => array_values($operations),
+    ]));
+    $legacy_request_hash = hash('sha256', $this->encodePayload([
       'expected_revision' => $expected_revision,
       'operations' => array_values($operations),
     ]));
+    $request_hashes = [$request_hash, $legacy_request_hash];
     $receipt = $this->loadOperationReceipt($draft_id, $operation_id);
     if ($receipt !== NULL) {
-      return $this->replayOperationReceipt($receipt, $request_hash);
+      return $this->replayOperationReceipt($receipt, $request_hashes);
     }
 
     $transaction = $this->database->startTransaction();
     try {
       $plan = $this->planDraftOperations($draft_id, $expected_revision, $operations);
+      $base_revision = (int) ($plan['expected_revision'] ?? $expected_revision);
       $carried_validation = NULL;
       if ($plan['has_changes'] && self::isProgressDeferralOnly($operations)) {
         $before = $this->getDraft($draft_id);
@@ -10493,7 +10489,7 @@ class StorylineAuthoringDraftService {
         }
       }
       if ($plan['has_changes']) {
-        $saved = $this->saveDraft($draft_id, $expected_revision, $plan['payload']);
+        $saved = $this->saveDraft($draft_id, $base_revision, $plan['payload']);
         $result_revision = (int) $saved['revision'];
         if ($carried_validation !== NULL) {
           $this->rememberDraftValidation($saved, $carried_validation);
@@ -10507,7 +10503,7 @@ class StorylineAuthoringDraftService {
       $result = [
         'draft_id' => $draft_id,
         'operation_id' => $operation_id,
-        'base_revision' => $expected_revision,
+        'base_revision' => $base_revision,
         'result_revision' => $result_revision,
         'changed' => (bool) $plan['has_changes'],
         'idempotent_replay' => FALSE,
@@ -10521,7 +10517,7 @@ class StorylineAuthoringDraftService {
           'operation_id' => $operation_id,
           'draft_id' => $draft_id,
           'owner_uid' => (int) $this->currentUser->id(),
-          'base_revision' => $expected_revision,
+          'base_revision' => $base_revision,
           'result_revision' => $result_revision,
           'request_hash' => $request_hash,
           'response_payload' => $this->encodePayload($result),
@@ -10536,7 +10532,7 @@ class StorylineAuthoringDraftService {
       if ($receipt === NULL) {
         throw $exception;
       }
-      return $this->replayOperationReceipt($receipt, $request_hash);
+      return $this->replayOperationReceipt($receipt, $request_hashes);
     }
   }
 
@@ -10833,8 +10829,15 @@ class StorylineAuthoringDraftService {
   /**
    * Replays an operation receipt only for the identical request.
    */
-  private function replayOperationReceipt(array $receipt, string $request_hash): array {
-    if (!hash_equals((string) $receipt['request_hash'], $request_hash)) {
+  private function replayOperationReceipt(array $receipt, string|array $request_hashes): array {
+    $matched = FALSE;
+    foreach ((array) $request_hashes as $request_hash) {
+      if (hash_equals((string) $receipt['request_hash'], (string) $request_hash)) {
+        $matched = TRUE;
+        break;
+      }
+    }
+    if (!$matched) {
       throw new \DomainException('storyline_draft_operation_id_reused');
     }
     $result = json_decode((string) $receipt['response_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
@@ -10883,9 +10886,6 @@ class StorylineAuthoringDraftService {
         ->condition('draft_id', $draft_id)->forUpdate()->execute()->fetchField();
       $draft = $this->getDraft($draft_id);
       $this->assertCanManageDraft($draft);
-      if ($draft['revision'] !== $expected_revision) {
-        throw new \DomainException('storyline_draft_revision_conflict');
-      }
       if ($draft['status'] !== 'editing') {
         throw new \DomainException('storyline_draft_not_editable');
       }
@@ -10929,9 +10929,6 @@ class StorylineAuthoringDraftService {
         ->condition('draft_id', $draft_id)->forUpdate()->execute()->fetchField();
       $draft = $this->getDraft($draft_id);
       $this->assertCanManageDraft($draft);
-      if ($draft['revision'] !== $expected_revision) {
-        throw new \DomainException('storyline_draft_revision_conflict');
-      }
       if ($draft['status'] !== 'editing') {
         throw new \DomainException('storyline_draft_not_editable');
       }
@@ -10960,9 +10957,6 @@ class StorylineAuthoringDraftService {
   private function publishLockedDraft(string $draft_id, int $expected_revision): array {
     $draft = $this->getDraft($draft_id);
     $current_revision = (int) ($draft['revision'] ?? 0);
-    if ($expected_revision !== $current_revision) {
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
     if (($draft['status'] ?? '') === 'published') {
       $receipt = $draft['publication_receipt'] ?? NULL;
       if (!is_array($receipt)
@@ -11043,7 +11037,7 @@ class StorylineAuthoringDraftService {
       ->condition('status', 'editing')
       ->execute();
     if ($affected !== 1) {
-      throw new \DomainException('storyline_draft_revision_conflict');
+      throw new \RuntimeException('storyline_publication_update_failed');
     }
     $draft['status'] = 'published';
     $draft['updated_at'] = $updated_at;

@@ -516,11 +516,8 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
       }
 
       public function saveDraft(string $draft_id, int $expected_revision, array $payload): array {
-        if ($expected_revision !== (int) $this->draft['revision']) {
-          throw new \DomainException('storyline_draft_revision_conflict');
-        }
         $this->saves++;
-        $this->draft['revision'] = $expected_revision + 1;
+        $this->draft['revision'] = (int) $this->draft['revision'] + 1;
         $this->draft['payload'] = $payload;
         return $this->draft;
       }
@@ -554,7 +551,16 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
     $this->assertSame([], $service->referrers($payload, 'task', 'task-rock'));
   }
 
-  public function testRenameDraftIdentifierRejectsInvalidDuplicateTombstonedMissingAndStale(): void {
+  public function testRenameDraftIdentifierAcceptsStaleRevision(): void {
+    $service = $this->service();
+    $authoring = $this->authoringService($service, $this->draft());
+    $result = $authoring->renameDraftIdentifier('draft-test', 2, 'task', 'task-rock', 'task-boulder');
+    $this->assertSame(1, $authoring->saves);
+    $this->assertSame(4, $result['draft']['revision']);
+    $this->assertSame('task-boulder', $result['draft']['payload']['process_flow']['tasks'][0]['task_id']);
+  }
+
+  public function testRenameDraftIdentifierRejectsInvalidDuplicateTombstonedMissing(): void {
     $integrity = $this->service();
     $expect = function (callable $call, string $message, array $codes = []) {
       try {
@@ -592,9 +598,6 @@ class StorylineDraftIdIntegrityTest extends UnitTestCase {
 
     $missing = $this->authoringService($integrity, $this->draft());
     $expect(fn() => $missing->renameDraftIdentifier('draft-test', 3, 'task', 'task-ghost', 'task-boulder'), 'storyline_draft_identifier_missing');
-
-    $stale = $this->authoringService($integrity, $this->draft());
-    $expect(fn() => $stale->renameDraftIdentifier('draft-test', 2, 'task', 'task-rock', 'task-boulder'), 'storyline_draft_revision_conflict');
 
     $published = $this->draft();
     $published['status'] = 'published';

@@ -44,7 +44,7 @@ async function main() {
       }
       if (pathname === '/session/token') return route.fulfill({ body: 'fixture-token' });
       if (pathname === '/save') {
-        if (rejectSave) return route.fulfill({ status: 409, json: { error: { code: 'revision_conflict' } } });
+        if (rejectSave) return route.fulfill({ status: 409, json: { error: { code: 'storyline_draft_not_editable' } } });
         const body = request.postDataJSON();
         assert.equal(body.expected_revision, stored.revision);
         stored = { ...stored, revision: stored.revision + 1, payload: body.payload };
@@ -109,7 +109,7 @@ async function main() {
     await selectSwarm();
     assert.equal(await panel.getByRole('button', { name: 'Add relationship', exact: true }).count(), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: creature inclusion, conflict handling, canonical relationships, placement retention and location grouping');
+    console.log('PASS: creature inclusion, save failure rollback, canonical relationships, placement retention and location grouping');
   } finally {
     await browser.close();
   }

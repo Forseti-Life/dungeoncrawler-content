@@ -67,7 +67,6 @@
               ? {
                   ...actor,
                   portrait_url: actor.portrait_url || placed.portrait_url || '',
-                  placed_in_rooms: placed.placed_in_rooms || [],
                 }
               : actor;
           });
@@ -168,10 +167,9 @@
           });
           const body = await response.json().catch(() => ({}));
           if (!response.ok) {
-            // The stored draft is unchanged; show it again, not our edit.
             const code = body?.error?.code || body?.error || `save_${response.status}`;
             await load();
-            throw new Error(response.status === 409 ? 'The draft changed elsewhere. It has been reloaded; repeat your change.' : `Not saved: ${code}`);
+            throw new Error(`Not saved: ${code}`);
           }
           draft = body.data;
           draft.payload.objects.actors.relationships = draft.payload.objects.actors.relationships || [];

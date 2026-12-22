@@ -23,7 +23,7 @@ final class RecordStorylineQuestSourceTool implements EditorGmToolInterface {
       TRUE,
       'StorylineAuthoringDraftService::recordDraftQuestSource()',
       [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current saved draft revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional saved draft revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('quest_id', 'string', TRUE, 'Exact task ID in the current draft.'),
         EditorGmToolDefinition::argument('version', 'string', TRUE, 'Exact observed canonical quest version.'),
         EditorGmToolDefinition::argument('observed_source_hash', 'string', TRUE, 'Hash returned by quest reference inspection.'),
@@ -38,7 +38,7 @@ final class RecordStorylineQuestSourceTool implements EditorGmToolInterface {
     $context = StorylineBuilderGmToolContext::of($context);
     $capture = $context->drafts->recordDraftQuestSource(
       $context->draftId,
-      EditorGmToolContext::requireInt($arguments, 'expected_revision'),
+      is_int($arguments['expected_revision'] ?? NULL) ? $arguments['expected_revision'] : 0,
       EditorGmToolContext::requireString($arguments, 'quest_id'),
       EditorGmToolContext::requireString($arguments, 'version'),
       EditorGmToolContext::requireString($arguments, 'observed_source_hash'),

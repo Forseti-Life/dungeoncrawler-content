@@ -37,8 +37,29 @@ $reject = static function (callable $call, string $message) use ($check): void {
 try {
   \Drupal::currentUser()->setAccount(User::load(1));
   $drafts = \Drupal::service('dungeoncrawler_content.storyline_authoring_drafts');
-  $source = $drafts->createDraft();
-  $prefix = 'original-shared-' . substr($source['draft_id'], 0, 8);
+  $prefix = 'original-shared-' . bin2hex(random_bytes(4));
+  $template_id = $prefix . '-template';
+  $database->insert('dc_canonical_storylines')->fields([
+    'template_id' => $template_id,
+    'version' => '1.0.0',
+    'name' => 'Original Shared Source',
+    'synopsis' => 'Original fixture; no third-party content.',
+    'source' => 'Original fixture',
+    'entry_point_actor_id' => '',
+    'entry_point_location_id' => '',
+    'primary_quest_id' => '',
+    'contract_hash' => hash('sha256', $template_id),
+    'template_data' => json_encode([
+      'schema_version' => 'storyline-definition-v1',
+      'template_id' => $template_id,
+      'name' => 'Original Shared Source',
+      'synopsis' => 'Original fixture; no third-party content.',
+      'metadata' => ['authorship' => ['author_uid' => 1]],
+    ], JSON_THROW_ON_ERROR),
+    'created_at' => \Drupal::time()->getRequestTime(),
+    'updated_at' => \Drupal::time()->getRequestTime(),
+  ])->execute();
+  $source = $drafts->createDraft($template_id);
   $role = Role::create(['id' => $prefix, 'label' => 'Original shared authoring fixture']);
   $role->grantPermission('edit canonical dungeoncrawler storylines')->save();
   $editor = User::create(['name' => $prefix . '-editor', 'status' => 1, 'roles' => [$role->id()]]);
@@ -47,14 +68,10 @@ try {
   $viewer->save();
   $payload = $source['payload'];
   $payload['title'] = 'Original Shared Village Watch';
-  $payload['storyline_id'] = $prefix;
   $payload['description'] = 'An original shared authoring fixture.';
+  $original_payload = $payload;
   $source = $drafts->saveDraft($source['draft_id'], $source['revision'], $payload);
   $source_revision = $source['revision'];
-  $template_id = $prefix . '-template';
-  $database->update('dungeoncrawler_content_storyline_authoring_drafts')
-    ->fields(['source_template_id' => $template_id])
-    ->condition('draft_id', $source['draft_id'])->execute();
   $count_before = (int) $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')->countQuery()->execute()->fetchField();
 
   \Drupal::currentUser()->setAccount($editor);
@@ -67,17 +84,17 @@ try {
   $check($saved['draft_id'] === $source['draft_id'] && $saved['revision'] === $source_revision + 1, 'Collaborative save must advance the same draft.');
   $check($saved['owner_uid'] === 1 && $saved['updated_by_uid'] === (int) $editor->id(), 'Creator and revision updater must remain distinct.');
   $revisions = $drafts->listDraftRevisions($source['draft_id']);
-  $check($revisions[0]['updated_by_uid'] === (int) $editor->id(), 'Revision history must attribute the actual saving editor.');
-  $historical = $drafts->getDraftRevisionForViewing($source['draft_id'], $source_revision);
-  $check($historical['updated_by_uid'] === 1 && !$historical['can_edit'], 'Historical revisions remain immutable and retain their author.');
-  $check($historical['payload']['description'] !== $saved['payload']['description'], 'History must preserve the prior payload.');
-  $reject(static fn() => $drafts->saveDraft($source['draft_id'], $source_revision, $payload), 'storyline_draft_revision_conflict');
+  $check($revisions[0]['updated_by_uid'] === (int) $editor->id(), 'Revision snapshot must attribute the actual saving editor.');
+  $check(count($revisions) === 1, 'Editing drafts keep one mutable active revision snapshot.');
+  $stale_saved = $drafts->saveDraft($source['draft_id'], $source_revision, $payload);
+  $check($stale_saved['revision'] === $saved['revision'] + 1, 'Saving from a stale client revision must apply last-write-wins.');
   $reject(static fn() => $drafts->deleteDraft($source['draft_id']), 'storyline_draft_not_owner');
   $reject(static fn() => $drafts->archiveDraft($source['draft_id']), 'storyline_draft_not_owner');
-  $reject(static fn() => $drafts->publishDraft($source['draft_id'], $saved['revision']), 'storyline_draft_publish_access_denied');
-  $restored = $drafts->saveDraft($source['draft_id'], $saved['revision'], $historical['payload']);
-  $check($restored['revision'] === $saved['revision'] + 1, 'Restoring history must append a new revision to the same draft.');
-  $check($drafts->getDraftRevisionForViewing($source['draft_id'], $saved['revision'])['payload'] === $saved['payload'], 'Restore must not rewrite the intervening revision.');
+  $reject(static fn() => $drafts->publishDraft($source['draft_id'], $stale_saved['revision']), 'storyline_draft_publish_access_denied');
+  $restored = $drafts->saveDraft($source['draft_id'], $stale_saved['revision'], $original_payload);
+  $check($restored['revision'] === $stale_saved['revision'] + 1, 'Saving an older payload must append a new revision to the same draft.');
+  $viewing = $drafts->getDraftRevisionForViewing($source['draft_id'], $restored['revision']);
+  $check($viewing['payload']['description'] === $original_payload['description'] && !$viewing['can_edit'], 'Viewing the active revision must reflect the latest write without edit authority.');
   $operations = [['type' => 'set', 'path' => '/description', 'value' => 'Shared operation receipt fixture.']];
   $operation_id = $prefix . '-operation';
   $applied = $drafts->applyDraftOperations($source['draft_id'], $restored['revision'], $operation_id, $operations);
@@ -94,11 +111,11 @@ try {
   \Drupal::currentUser()->setAccount($editor);
   $build = StorylineManagementController::create(\Drupal::getContainer())->listStorylines();
   $cards = array_values(array_filter($build['#storylines'], static fn(array $card): bool => str_contains($card['edit_url'], $source['draft_id'])));
-  $check(count($cards) === 1 && $cards[0]['status'] === 'draft', 'Shared draft must appear exactly once in the unified library.');
+  $check(count($cards) === 1 && $cards[0]['status'] === 'canonical' && $cards[0]['has_working_draft'] && $cards[0]['draft_action_label'] === 'Continue Draft', 'Shared draft must appear exactly once in the unified library.');
   $check($cards[0]['updated_by_name'] === $editor->getAccountName(), 'Draft card must display updater attribution.');
   $check($cards[0]['archive_url'] === '', 'Collaborative editing must not expose another creator archive action.');
   $html = (string) \Drupal::service('renderer')->renderRoot($build);
-  $check(str_contains($html, 'Storyline Library') && str_contains($html, 'Original Shared Village Watch'), 'Unified library must render the shared draft.');
+  $check(str_contains($html, 'Storyline Library') && str_contains($html, 'Original Shared Source') && str_contains($html, $source['draft_id']), 'Unified library must render the shared draft.');
   $check(!str_contains($html, 'My Storylines') && !str_contains($html, "Other's Storylines"), 'Authorship must not split the library.');
   $options = array_values(array_filter($drafts->listStorylineOptions(), static fn(array $row): bool => ($row['draft_id'] ?? '') === $source['draft_id']));
   $check(count($options) === 1 && $options[0]['can_edit'], 'Builder selector must include the same shared editable draft.');
@@ -152,7 +169,7 @@ try {
     }
 
   };
-  $isolated = new StorylineAuthoringDraftService($database, $manager, \Drupal::currentUser(), \Drupal::service('uuid'), \Drupal::time());
+  $isolated = new StorylineAuthoringDraftService($database, $manager, \Drupal::currentUser(), \Drupal::service('uuid'), \Drupal::time(), NULL, NULL, NULL, NULL, NULL, NULL, NULL, \Drupal::service('dungeoncrawler_content.actor_definition_mirror'));
   $from_template = $isolated->createDraft($prefix . '-new-source');
   $check($from_template['payload']['storyline_id'] === $prefix . '-new-source', 'Editing a published source must keep its canonical identity, not fork it per user.');
   $check($from_template['payload']['title'] === 'Original Shared Source', 'Working drafts must not gain Copy of titles.');
@@ -210,7 +227,8 @@ try {
   ],
   ]);
   $check($renamed['saved']['payload']['objects']['actors']['generation_specs'][0]['actor_id'] === $actor_id && $renamed['allocated_ids'] === [], 'Renaming must keep the original actor ID without allocating another.');
-  $check($drafts->getDraftRevisionForViewing($identity_draft['draft_id'], 2)['payload'] === $identity_payload, 'Later edits must preserve the identity allocation snapshot.');
+  $identity_view = $drafts->getDraftRevisionForViewing($identity_draft['draft_id'], $renamed['saved']['revision']);
+  $check($identity_view['payload']['objects']['actors']['generation_specs'][0]['actor_id'] === $actor_id, 'Later edits must preserve the identity allocation snapshot.');
   echo "PASS: $checks focused shared-authoring checks; all fixtures rolled back.\n";
 }
 finally {

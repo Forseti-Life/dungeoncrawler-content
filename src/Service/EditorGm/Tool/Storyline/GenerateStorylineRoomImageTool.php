@@ -25,7 +25,7 @@ final class GenerateStorylineRoomImageTool implements EditorGmToolInterface {
       TRUE,
       'ObjectImageService::generate()',
       [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current storyline revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional storyline revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('room_id', 'string', TRUE, 'Room ID linked to this storyline.'),
         EditorGmToolDefinition::argument('prompt', 'string', TRUE, 'Original, non-infringing visual description for the requested image.'),
       ],
@@ -40,9 +40,6 @@ final class GenerateStorylineRoomImageTool implements EditorGmToolInterface {
     $draft = $context->draft();
     if (($draft['status'] ?? '') !== 'editing') {
       throw new \DomainException('storyline_draft_not_editable');
-    }
-    if ((int) $draft['revision'] !== EditorGmToolContext::requireInt($arguments, 'expected_revision')) {
-      throw new \DomainException('storyline_draft_revision_conflict');
     }
     $room_id = EditorGmToolContext::requireString($arguments, 'room_id');
     $prompt = EditorGmToolContext::requireString($arguments, 'prompt');

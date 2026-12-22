@@ -48,8 +48,8 @@ class StorylineActorSheetService {
 
   public function build(string $draft_id, int $expected_revision, array $actor_ids = [], array $preferences = []): array {
     $draft = $this->drafts->getDraft($draft_id);
-    if ($draft['status'] !== 'editing' || $draft['revision'] !== $expected_revision) {
-      throw new \RuntimeException('storyline_actor_sheet_revision_conflict:' . $draft_id, 409);
+    if ($draft['status'] !== 'editing') {
+      throw new \RuntimeException('storyline_draft_not_editable:' . $draft_id, 409);
     }
     $roster = $this->roster($draft);
     $ids = $actor_ids === [] ? array_keys($roster) : $actor_ids;

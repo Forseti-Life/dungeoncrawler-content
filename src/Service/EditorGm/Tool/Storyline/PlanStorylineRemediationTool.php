@@ -26,7 +26,7 @@ final class PlanStorylineRemediationTool implements EditorGmToolInterface {
       FALSE,
       'CanonicalDefinitionGenerationService + RoomEditorService + StorylineAuthoringDraftService',
       [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current Storyline draft revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional Storyline draft revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('scope', 'string', FALSE, 'all (default) or quest_storyline_references (metadata-only repairs; no asset generation or draft changes).'),
         EditorGmToolDefinition::argument('operations', 'array', FALSE, 'Optional Storyline draft set/append/replace/remove/move operations for bindings or structural corrections.'),
         EditorGmToolDefinition::argument('definitions', 'array', FALSE, 'Optional explicit canonical definition specifications ({family, definition_id, prompt, ...}) to create in the canonical library.'),
@@ -36,11 +36,8 @@ final class PlanStorylineRemediationTool implements EditorGmToolInterface {
 
   public function execute(array $arguments, EditorGmToolContext $context): array {
     $context = StorylineBuilderGmToolContext::of($context);
-    $expected_revision = EditorGmToolContext::requireInt($arguments, 'expected_revision');
     $draft = $context->draft();
-    if ((int) ($draft['revision'] ?? 0) !== $expected_revision) {
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
+    $expected_revision = (int) ($draft['revision'] ?? 0);
 
     $operations = $this->listArgument($arguments, 'operations');
     $explicit_definitions = $this->listArgument($arguments, 'definitions');

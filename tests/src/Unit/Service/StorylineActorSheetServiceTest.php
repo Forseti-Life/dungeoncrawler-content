@@ -282,10 +282,19 @@ class StorylineActorSheetServiceTest extends TestCase {
     }
   }
 
-  public function testStaleRevisionDoesNotCreateSheets(): void {
+  public function testStaleRevisionStillCreatesSheets(): void {
     $service = $this->service();
-    $this->expectExceptionMessage('storyline_actor_sheet_revision_conflict');
-    $service->build($this->draft['draft_id'], 2);
+    $built = $service->build($this->draft['draft_id'], 2);
+    $this->assertSame(2, $built['completed_count']);
+    $this->assertSame([101, 102], array_column($built['actors'], 'character_id'));
+    $this->assertSame(5, $this->draft['revision']);
+  }
+
+  public function testNonEditingDraftDoesNotCreateSheets(): void {
+    $service = $this->service();
+    $this->draft['status'] = 'published';
+    $this->expectExceptionMessage('storyline_draft_not_editable:original-fixture-draft');
+    $service->build($this->draft['draft_id'], 3);
   }
 
   public function testLinkToAnotherActorIsRejected(): void {

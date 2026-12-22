@@ -25,18 +25,15 @@ final class PublishStorylineDraftTool implements EditorGmToolInterface {
       TRUE,
       'StorylineAuthoringDraftService::publishDraft()',
       [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Expected current draft revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional draft revision; stale or missing values are accepted.'),
       ],
     );
   }
 
   public function execute(array $arguments, EditorGmToolContext $context): array {
     $context = StorylineBuilderGmToolContext::of($context);
-    $expected_revision = EditorGmToolContext::requireInt($arguments, 'expected_revision');
     $draft = $context->draft();
-    if ((int) $draft['revision'] !== $expected_revision) {
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
+    $expected_revision = (int) $draft['revision'];
     $remediation_result = NULL;
     $sub_tool_calls = [];
     if ($draft['status'] !== 'published') {
@@ -63,6 +60,7 @@ final class PublishStorylineDraftTool implements EditorGmToolInterface {
         $context->invalidate();
       }
     }
+    $expected_revision = (int) ($context->draft()['revision'] ?? $expected_revision);
     $result = $context->drafts->publishDraft($context->draftId, $expected_revision);
     if ($remediation_result !== NULL) {
       $result['remediated_assets'] = [

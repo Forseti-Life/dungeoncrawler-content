@@ -20,7 +20,7 @@ final class PlanStorylineSceneRoomRemovalTool implements EditorGmToolInterface {
       FALSE,
       'StorylineAuthoringDraftService::planDraftOperations()',
       [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current saved draft revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional saved draft revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('scene_id', 'string', TRUE, 'Exact saved scene ID.'),
         EditorGmToolDefinition::argument('remove_room_ids', 'array', TRUE, 'Exact saved room IDs to remove from this scene, not from the storyline.'),
       ],
@@ -29,7 +29,6 @@ final class PlanStorylineSceneRoomRemovalTool implements EditorGmToolInterface {
 
   public function execute(array $arguments, EditorGmToolContext $context): array {
     $context = StorylineBuilderGmToolContext::of($context);
-    $revision = EditorGmToolContext::requireInt($arguments, 'expected_revision');
     $scene_id = EditorGmToolContext::requireString($arguments, 'scene_id');
     $ids = EditorGmToolContext::requireArray($arguments, 'remove_room_ids');
     if (!array_is_list($ids) || $ids === []) {
@@ -42,9 +41,7 @@ final class PlanStorylineSceneRoomRemovalTool implements EditorGmToolInterface {
     }
     $ids = array_fill_keys(array_map('trim', $ids), TRUE);
     $draft = $context->draft();
-    if ($revision !== (int) ($draft['revision'] ?? -1)) {
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
+    $revision = (int) ($draft['revision'] ?? 0);
     $payload = $draft['payload'] ?? [];
     $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
     $scene_rows = array_key_exists('scenes', $flow) && is_array($flow['scenes'])

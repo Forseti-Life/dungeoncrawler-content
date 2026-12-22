@@ -27,7 +27,7 @@ final class StorylineActorSheetTool implements EditorGmToolInterface {
       $this->build,
       'StorylineActorSheetService::' . ($this->build ? 'build' : 'inspect'),
       $this->build ? [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current grounded Storyline draft revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional grounded Storyline draft revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('actor_ids', 'array', FALSE, 'Explicit roster actor IDs; omitted or [] means the whole roster.'),
         EditorGmToolDefinition::argument('preferences', 'object', FALSE, 'Optional map keyed by selected actor_id with explicit native class/ancestry/background IDs. Omit unspecified choices; the role-driven planner handles them. The native wizard owns sheet level and statistics.'),
       ] : [],
@@ -41,7 +41,7 @@ final class StorylineActorSheetTool implements EditorGmToolInterface {
     }
     $result = $this->sheets->build(
       $context->draftId,
-      EditorGmToolContext::requireInt($arguments, 'expected_revision'),
+      is_int($arguments['expected_revision'] ?? NULL) ? $arguments['expected_revision'] : 0,
       array_key_exists('actor_ids', $arguments) ? EditorGmToolContext::requireArray($arguments, 'actor_ids') : [],
       array_key_exists('preferences', $arguments) ? EditorGmToolContext::requireArray($arguments, 'preferences') : [],
     );

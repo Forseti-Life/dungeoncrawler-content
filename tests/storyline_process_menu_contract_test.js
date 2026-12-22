@@ -54,9 +54,10 @@ assert(
     && script.includes("method: 'POST'")
     && script.includes('button.disabled = false')
     && script.includes('processRecommendedDeferQueue')
-    && script.includes('response.status === 409')
+    && !script.includes('response.status === 409')
+    && !script.includes('Revision conflict')
     && script.includes('recommendedDeferQueue.length'),
-  'recommended content exposes revision-safe defer actions',
+  'recommended content exposes last-write-wins defer actions',
 );
 assert(
   script.includes('pending_publication')

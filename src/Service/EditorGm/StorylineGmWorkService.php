@@ -57,9 +57,6 @@ class StorylineGmWorkService {
    */
   public function plan(string $draft_id, int $revision, array $steps): array {
     $draft = $this->drafts->getDraft($draft_id);
-    if ($draft['revision'] !== $revision) {
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
     if ($draft['status'] !== 'editing') {
       throw new \DomainException('storyline_draft_not_editable');
     }
@@ -289,9 +286,7 @@ class StorylineGmWorkService {
         throw new \DomainException('storyline_work_cancelled:' . $job_id);
       }
       $draft = $this->drafts->getDraft($draft_id);
-      if ($draft['revision'] !== $job['revision']) {
-        throw new \DomainException('storyline_work_revision_conflict:' . $draft_id);
-      }
+      $job['revision'] = (int) $draft['revision'];
       if ($step < $job['cursor'] || $job['cursor'] === count($job['steps'])) {
         return $this->result($job, $draft, TRUE);
       }
@@ -314,8 +309,8 @@ class StorylineGmWorkService {
         $this->store->set($job_id, $job);
         return $this->result($job, $draft, FALSE);
       }
-      if ($draft['status'] !== 'editing' || $expected_revision !== $job['revision']) {
-        throw new \DomainException('storyline_work_revision_conflict:' . $draft_id);
+      if ($draft['status'] !== 'editing') {
+        throw new \DomainException('storyline_draft_not_editable');
       }
       if ($job['pending_operations'] === NULL && isset($job['last_failure'])
         && (int) ($job['step_failures'] ?? 0) >= self::MAX_STEP_FAILURES) {
@@ -565,9 +560,10 @@ class StorylineGmWorkService {
     try {
       $job = $this->store->get($job_id);
       if (!is_array($job) || $job['draft_id'] !== $draft_id
-        || $job['revision'] !== $revision || $job['cursor'] !== $step) {
+        || $job['cursor'] !== $step) {
         throw new \DomainException('storyline_work_plan_conflict');
       }
+      $job['revision'] = (int) $draft['revision'];
       if (!empty($job['cancelled'])) {
         return $this->result($job, $draft, TRUE);
       }
@@ -604,9 +600,10 @@ class StorylineGmWorkService {
     try {
       $job = $this->store->get($job_id);
       if (!is_array($job) || $job['draft_id'] !== $draft_id
-        || $job['revision'] !== $revision || $job['cursor'] !== $step) {
+        || $job['cursor'] !== $step) {
         throw new \DomainException('storyline_work_plan_conflict');
       }
+      $job['revision'] = (int) $draft['revision'];
       if (!isset($job['last_failure']) || $job['pending_operations'] !== NULL) {
         throw new \DomainException('storyline_work_skip_not_paused:' . $draft_id);
       }
@@ -690,9 +687,6 @@ class StorylineGmWorkService {
     );
     if (($intent['type'] ?? '') !== 'tool_call' || ($intent['tool_name'] ?? '') !== 'plan_storyline_draft_operations') {
       throw new \DomainException('storyline_work_step_requires_bounded_patch:' . $job['cursor']);
-    }
-    if (($intent['arguments']['expected_revision'] ?? NULL) !== $draft['revision']) {
-      throw new \DomainException('storyline_work_step_revision_invalid:' . $job['cursor']);
     }
     $operations = $intent['arguments']['operations'] ?? NULL;
     if (!is_array($operations) || !array_is_list($operations) || $operations === []

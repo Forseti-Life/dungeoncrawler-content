@@ -101,7 +101,7 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
           // Work the draft has moved past is closed first; what remains is current.
           'closed_work' => $this->work->closeSupersededWork($context->draftId),
           'active_work' => $this->work->activeWork($context->draftId),
-          'instructions' => 'Large or multi-scene edits start with short work-unit instructions, not a complete operation payload. The client automatically continues checkpointed batches. Resume active_work before planning the same edits again. If its revision conflicts, explicitly stop the saved work before planning against the newer draft; completed edits remain saved. Plan work units only for findings whose route is draft_operation; the route on a finding overrides the route on its stage. dungeon_editor findings need a district built or a reusable room placed in it: use route_to_editor to send the author to the District Editor on that district, never work units, remediation or new draft rows. Never ask the author to divide the technical workload.',
+          'instructions' => 'Large or multi-scene edits start with short work-unit instructions, not a complete operation payload. The client automatically continues checkpointed batches. Resume active_work before planning the same edits again. If the draft revision has advanced since work was planned, continue against the current draft; stale revisions are accepted and completed edits remain saved. Plan work units only for findings whose route is draft_operation; the route on a finding overrides the route on its stage. dungeon_editor findings need a district built or a reusable room placed in it: use route_to_editor to send the author to the District Editor on that district, never work units, remediation or new draft rows. Never ask the author to divide the technical workload.',
         ],
         'next_step_contract' => [
           'maximum_items' => 1,
@@ -113,7 +113,7 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
           'completed_work_must_not_be_reproposed' => TRUE,
         ],
         'updates_apply_immediately' => TRUE,
-        'revision_conflicts_are_rejected' => TRUE,
+        'revision_conflicts_are_rejected' => FALSE,
         'vague_creation_option_count' => 3,
         'draft_local_ids_may_be_derived' => TRUE,
         'optional_bindings_never_block_requested_work' => TRUE,

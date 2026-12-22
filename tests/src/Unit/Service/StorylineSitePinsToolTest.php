@@ -257,16 +257,17 @@ final class StorylineSitePinsToolTest extends UnitTestCase {
     $this->assertSame(2, $result['listed_site_count']);
   }
 
-  public function testSiteInspectionRejectsDraftRevisionChange(): void {
+  public function testSiteInspectionAcceptsChangedDraftRevision(): void {
     [$tool] = $this->fixture([]);
     $drafts = $this->createMock(StorylineAuthoringDraftService::class);
-    $drafts->method('getDraft')->willReturnOnConsecutiveCalls(
+    $drafts->method('getDraft')->willReturn(
       ['revision' => 1, 'payload' => ['objects' => ['dungeons' => ['generation_specs' => []]]]],
       ['revision' => 2],
     );
     $context = new StorylineBuilderGmToolContext('draft-1', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));
-    $this->expectExceptionMessage('storyline_site_pin_draft_revision_changed');
-    $tool->execute([], $context);
+    $result = $tool->execute([], $context);
+    $this->assertTrue($result['site_pins_ready']);
+    $this->assertSame(0, $result['listed_site_count']);
   }
 
   public function testInspectionIsAvailableToNaturalLanguageWithoutMutation(): void {
@@ -339,22 +340,21 @@ final class StorylineSitePinsToolTest extends UnitTestCase {
     $this->assertSame([['draft_id' => 'right', 'storyline_id' => 'right', 'title' => 'Right', 'revision' => 3, 'status' => 'editing']], $result['drafts']);
   }
 
-  public function testSharingInspectionRejectsDraftRevisionChange(): void {
+  public function testSharingInspectionAcceptsChangedDraftRevision(): void {
     [$unused, $context, $db] = $this->fixture([]);
     $tool = new InspectStorylineSharingTool(new StorylineSharedObjectInspector(new StorylineRealizationService($db)));
     $drafts = $this->createMock(StorylineAuthoringDraftService::class);
-    $drafts->method('getDraft')->willReturnOnConsecutiveCalls(
-      ['revision' => 1, 'status' => 'editing'],
-      ['revision' => 2, 'status' => 'editing'],
-      ['revision' => 3, 'status' => 'editing'],
-    );
+    $drafts->method('getDraft')->willReturnMap([
+      ['left', ['revision' => 2, 'status' => 'editing']],
+      ['right', ['revision' => 3, 'status' => 'editing']],
+    ]);
     $drafts->method('previewTemplateDefinition')->willReturnMap([
       ['left', ['template_id' => 'left', 'metadata' => ['storyline_builder' => []]]],
       ['right', ['template_id' => 'right', 'metadata' => ['storyline_builder' => []]]],
     ]);
     $context = new StorylineBuilderGmToolContext('left', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));
-    $this->expectExceptionMessage('storyline_sharing_draft_revision_changed');
-    $tool->execute(['other_draft_id' => 'right'], $context);
+    $result = $tool->execute(['other_draft_id' => 'right'], $context);
+    $this->assertSame([2, 3], array_column($result['drafts'], 'revision'));
   }
 
   public function testQuestReferenceInspectionReportsSourcesAndUnresolvedCasesWithoutWrites(): void {
@@ -392,16 +392,19 @@ final class StorylineSitePinsToolTest extends UnitTestCase {
     $this->assertFalse($inspection[0]['mutating']);
   }
 
-  public function testQuestReferenceInspectionRejectsChangedDraft(): void {
+  public function testQuestReferenceInspectionAcceptsChangedDraftRevision(): void {
     [$tool] = $this->questReferenceFixture();
     $drafts = $this->createMock(StorylineAuthoringDraftService::class);
     $drafts->method('getDraft')->willReturnOnConsecutiveCalls(['revision' => 1], ['revision' => 2]);
     $drafts->method('previewTemplateDefinition')->willReturn([
-      'template_id' => 'story', 'metadata' => ['storyline_builder' => []],
+      'template_id' => 'story',
+      'metadata' => ['storyline_builder' => []],
+      'asset_references' => array_map(static fn(string $id): array => ['asset_type' => 'quest', 'asset_id' => $id], [
+        'quest', 'missing', 'multiple', 'quarantined',
+      ]),
     ]);
     $context = new StorylineBuilderGmToolContext('draft-1', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));
-    $this->expectExceptionMessage('storyline_quest_reference_draft_revision_changed');
-    $tool->execute([], $context);
+    $this->assertCount(4, $tool->execute([], $context)['quests']);
   }
 
   public function testQuestReferenceInspectionReportsSourceChangesAtTheSameVersion(): void {

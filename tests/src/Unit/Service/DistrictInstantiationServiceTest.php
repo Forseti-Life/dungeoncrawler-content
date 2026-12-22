@@ -93,7 +93,7 @@ final class DistrictInstantiationServiceTest extends UnitTestCase {
     ]);
     $storylines = $this->createMock(StorylineAuthoringDraftService::class);
     $storylines->method('planDraftOperations')->willReturn(['has_changes' => TRUE]);
-    $storylines->method('applyDraftOperations')->willThrowException(new \DomainException('storyline_draft_revision_conflict'));
+    $storylines->method('applyDraftOperations')->willThrowException(new \DomainException('storyline_draft_not_editable'));
     $uuid = $this->createMock(UuidInterface::class);
     $uuid->method('generate')->willReturnOnConsecutiveCalls('preflight-id', 'operation-id');
     $service = new DistrictInstantiationService($connection, $dungeons, $storylines, $uuid);
@@ -103,7 +103,7 @@ final class DistrictInstantiationServiceTest extends UnitTestCase {
       $this->fail('A failed storyline attachment must roll back the district creation.');
     }
     catch (\DomainException $exception) {
-      $this->assertSame('storyline_draft_revision_conflict', $exception->getMessage());
+      $this->assertSame('storyline_draft_not_editable', $exception->getMessage());
     }
     $this->assertTrue($transaction->rolled_back);
   }

@@ -115,9 +115,6 @@ final class InspectStorylineSitePinsTool implements EditorGmToolInterface {
       }
       $direct_comparison_checked = TRUE;
     }
-    if ((int) ($draft['revision'] ?? -1) !== (int) ($context->drafts->getDraft($context->draftId)['revision'] ?? -1)) {
-      throw new \RuntimeException('storyline_site_pin_draft_revision_changed');
-    }
     return [
       'sites' => $sites,
       'site_pins_ready' => count($pins) === count($ids),

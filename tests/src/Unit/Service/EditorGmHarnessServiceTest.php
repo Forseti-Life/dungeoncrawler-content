@@ -809,15 +809,10 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);
     $drafts->method('getDraft')->willReturn(['draft_id' => 'draft-1', 'revision' => 7]);
     $drafts->method('validateDraft')->willReturn(['valid' => TRUE, 'errors' => [], 'warnings' => []]);
-    $record = $drafts->expects($executes ? $this->once() : $this->never())
+    $drafts->expects($executes ? $this->once() : $this->never())
       ->method('recordDraftQuestSource')
-      ->with('draft-1', $arguments['expected_revision'], 'quest-1', '1.0.0', $hash);
-    if ($stale) {
-      $record->willThrowException(new \DomainException('storyline_draft_revision_conflict'));
-    }
-    else {
-      $record->willReturn(['quest_id' => 'quest-1', 'version' => '1.0.0', 'source_hash' => $hash]);
-    }
+      ->with('draft-1', $arguments['expected_revision'], 'quest-1', '1.0.0', $hash)
+      ->willReturn(['quest_id' => 'quest-1', 'version' => '1.0.0', 'source_hash' => $hash]);
     $context = new \Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext(
       'draft-1', 'editing', $drafts, $this->createMock(\Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::class),
     );
@@ -861,9 +856,6 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
       $parser->method('parse')->willReturn($selected);
     }
     $harness = new EditorGmHarnessService([$surface], $parser);
-    if ($stale) {
-      $this->expectExceptionMessage('storyline_draft_revision_conflict');
-    }
     $result = $harness->handle('storyline_builder', 'draft-1', [
       'schema_version' => EditorGmHarnessService::REQUEST_CONTRACT_VERSION,
       'tool_context' => ['tool_id' => 'storyline_builder', 'draft_id' => 'draft-1'],
@@ -1251,7 +1243,7 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     ]);
     $apply = $this->createMock($tool_interface);
     $apply->method('definition')->willReturn(new $definition('apply_storyline_remediation', $definition::FAMILY_EXECUTION, 'Apply a change.', TRUE, 'test'));
-    $apply->expects($case === 'approve' ? $this->once() : $this->never())->method('execute')
+    $apply->expects(in_array($case, ['approve', 'stale'], TRUE) ? $this->once() : $this->never())->method('execute')
       ->with($args, $this->anything())->willReturn(['definitions' => [], 'quests' => []]);
     $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([$plan, $apply], [], NULL);
     $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);
@@ -1296,8 +1288,8 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
       $this->assertSame(['Apply this remediation batch.'], $result['tool_result']['next_steps']);
       $proposal = $result['tool_result']['proposed_execution'];
     }
-    elseif (in_array($case, ['stale', 'missing'], TRUE)) {
-      $this->expectExceptionMessage($case === 'stale' ? 'The draft changed after this preview.' : 'No pending remediation batch.');
+    elseif ($case === 'missing') {
+      $this->expectExceptionMessage('No pending remediation batch.');
     }
     $request['intent']['utterance'] = 'Apply this remediation batch.';
     $request['options']['dry_run'] = $case === 'dry-run';
@@ -1324,9 +1316,9 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     $draft = ['draft_id' => 'draft-1', 'revision' => 7, 'status' => 'editing'];
     $drafts->method('getDraft')->willReturn($draft);
     $drafts->method('validateDraft')->willReturn(['valid' => TRUE, 'errors' => [], 'warnings' => []]);
-    $drafts->expects($this->once())->method('planDraftOperations')->with('draft-1', 7, $operations)->willReturn(['has_changes' => TRUE]);
-    $drafts->expects($approves && !$stale ? $this->once() : $this->never())->method('applyDraftOperations')->with(
-      'draft-1', 7, $this->stringStartsWith('storyline-op-'), $operations,
+    $drafts->expects($this->once())->method('planDraftOperations')->with('draft-1', 7, $operations)->willReturn(['has_changes' => TRUE, 'expected_revision' => 7]);
+    $drafts->expects($approves ? $this->once() : $this->never())->method('applyDraftOperations')->with(
+      'draft-1', $stale ? 6 : 7, $this->stringStartsWith('storyline-op-'), $operations,
     )->willReturn(['saved' => TRUE]);
     $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([
       new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineDraftOperationsTool(),
@@ -1363,7 +1355,6 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     $proposal = $preview['tool_result']['proposed_execution'];
     if ($stale) {
       $proposal['arguments']['expected_revision'] = 6;
-      $this->expectExceptionMessage('The draft changed after this preview.');
     }
     $result = $harness->handle('storyline_builder', 'draft-1', $request + ['intent' => [
       'type' => 'natural_language', 'utterance' => $reply,

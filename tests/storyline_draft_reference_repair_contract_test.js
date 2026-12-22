@@ -86,8 +86,7 @@ assert(
     && renameBlock.includes("Number(data.referrers || 0)")
     && renameBlock.includes("Number(data.references_rewritten || 0)")
     && renameBlock.includes('rewrote ${rewritten} references across ${referrers} referrers')
-    && renameBlock.includes("error?.code === 'storyline_draft_revision_conflict'")
-    && renameBlock.includes('Reload the draft before trying again.')
+    && !renameBlock.includes('storyline_draft_revision_conflict')
     && renameBlock.includes('identityErrorDetail(error)')
     && !renameBlock.includes('fetch('),
   'rename prompts, posts expected revision and identifiers, applies the saved draft, and reports rewrite counts',
@@ -120,7 +119,7 @@ assert(
     && removeBlock.includes('String(removed.mode || mode')
     && removeBlock.includes('Immediate findings:')
     && removeBlock.includes('identityErrorDetail(error)')
-    && removeBlock.includes('Reload the draft before trying again.')
+    && !removeBlock.includes('storyline_draft_revision_conflict')
     && !removeBlock.includes('fetch(')
     && !/publish|canonical/i.test(renameBlock + removeBlock),
   'removal confirms tombstoning, resolves referrer conflicts with unlink modes, and surfaces counts, tombstones, and findings',

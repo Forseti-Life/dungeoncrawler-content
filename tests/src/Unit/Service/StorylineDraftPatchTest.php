@@ -2190,8 +2190,9 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('east-hall', $plan['payload']['objects']['rooms']['generation_specs'][0]['room_id']);
     $this->assertSame('east-hall', $plan['payload']['objects']['actors']['generation_specs'][0]['location_id']);
     $this->assertSame(['east-hall'], $plan['payload']['process_flow']['scenes'][0]['room_ids']);
-    $this->expectExceptionMessage('storyline_draft_revision_conflict');
-    $service->planDraftOperations('draft-1', 11, $operations);
+    $stale_plan = $service->planDraftOperations('draft-1', 11, $operations);
+    $this->assertSame(12, $stale_plan['expected_revision']);
+    $this->assertSame($plan['payload'], $stale_plan['payload']);
   }
 
   /**
@@ -2273,7 +2274,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(['bound-only', 'bound-only', 'bound-only'], array_column($payload['objects']['rooms']['generation_specs'], 'room_id'));
   }
 
-  public function testSceneRoomRemovalRejectsUnrelatedRoomAndStaleRevision(): void {
+  public function testSceneRoomRemovalAcceptsStaleRevisionAndRejectsUnrelatedRoom(): void {
     [$service] = $this->fixture(static function (array $draft): array {
       $draft['payload']['process_flow']['chapters'] = [
         ['chapter_id' => 'chapter-one', 'order' => 1, 'title' => 'Chapter One'],
@@ -2287,13 +2288,9 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'draft-1', 'editing', $service, $this->createMock(\Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::class),
     );
     $tool = new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineSceneRoomRemovalTool();
-    try {
-      $tool->execute(['expected_revision' => 11, 'scene_id' => 'briefing', 'remove_room_ids' => ['hall']], $context);
-      $this->fail('A stale revision must be rejected.');
-    }
-    catch (\DomainException $exception) {
-      $this->assertSame('storyline_draft_revision_conflict', $exception->getMessage());
-    }
+    $plan = $tool->execute(['expected_revision' => 11, 'scene_id' => 'briefing', 'remove_room_ids' => ['hall']], $context);
+    $this->assertSame([], $plan['payload']['process_flow']['scenes'][0]['room_ids']);
+    $this->assertSame(12, $plan['proposed_execution']['arguments']['expected_revision']);
     $this->expectExceptionMessage('storyline_scene_room_not_assigned:elsewhere');
     $tool->execute(['expected_revision' => 12, 'scene_id' => 'briefing', 'remove_room_ids' => ['hall', 'elsewhere']], $context);
   }
@@ -2754,13 +2751,16 @@ class StorylineDraftPatchTest extends UnitTestCase {
   }
 
   /**
-   * Partial edits retain optimistic revision checks.
+   * Partial edits plan against the current draft even with a stale revision.
    */
-  public function testRevisionConflictRejectsPatch(): void {
-    [$service] = $this->fixture();
-    $this->expectException(\DomainException::class);
-    $this->expectExceptionMessage('storyline_draft_revision_conflict');
-    $service->planDraftOperations('draft-1', 11, [$this->patch(['display_name' => 'Rikka'])]);
+  public function testStaleRevisionPlansAgainstCurrentDraft(): void {
+    [$service, $draft] = $this->fixture();
+    $plan = $service->planDraftOperations('draft-1', 11, [$this->patch(['display_name' => 'Rikka'])]);
+    $expected = $draft['payload'];
+    $expected['objects']['actors']['generation_specs'][0]['display_name'] = 'Rikka';
+    $this->assertSame($expected, $plan['payload']);
+    $this->assertSame(12, $plan['expected_revision']);
+    $this->assertSame(13, $plan['result_revision']);
   }
 
   /**
@@ -4933,6 +4933,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $pin = $quests->describeStorylineQuestSource($scoped_id, '1.0.0');
     $receipt = $drafts->recordDraftQuestSource('draft-1', 1, 'report-in', '1.0.0', $pin['snapshot_hash']);
     $this->assertSame(['quest_id' => $scoped_id, 'version' => '1.0.0', 'source_hash' => $pin['snapshot_hash']], $receipt);
+    $this->assertSame($receipt, $drafts->recordDraftQuestSource('draft-1', 2, 'report-in', '1.0.0', $pin['snapshot_hash']));
     $this->assertSame($pin, $quests->loadRecordedQuestSource($scoped_id, '1.0.0', $receipt['source_hash']));
     $this->assertSame('editing', $database->query('SELECT status FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchField());
 
@@ -4941,7 +4942,6 @@ class StorylineDraftPatchTest extends UnitTestCase {
     foreach ([
       ['draft-1', 1, 'report-in', 'storyline_quest_source_revision_conflict:' . $scoped_id . ':1.0.0'],
       ['draft-1', 1, 'unlinked', 'storyline_draft_quest_template_task_unknown:unlinked'],
-      ['draft-1', 2, 'report-in', 'storyline_draft_revision_conflict'],
     ] as [$draft_id, $revision, $quest_id, $message]) {
       try {
         $drafts->recordDraftQuestSource($draft_id, $revision, $quest_id, '1.0.0', $pin['snapshot_hash']);

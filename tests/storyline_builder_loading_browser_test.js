@@ -316,7 +316,6 @@ async function main() {
     ];
     let revisionNumber = 3;
     let saveRequests = 0;
-    let conflict = false;
     let fixturePublished = false;
     let savedPayload = {
       storyline_id: 'fixture-story',
@@ -395,7 +394,6 @@ async function main() {
       if (pathname === '/save/fixture' || pathname === '/save/working') {
         const request = route.request().postDataJSON();
         assert.equal(request.expected_revision, revisionNumber);
-        if (conflict) return route.fulfill({ status: 409, json: { error: { code: 'storyline_draft_revision_conflict' } } });
         savedPayload = request.payload;
         revisionNumber += 1;
         saveRequests += 1;

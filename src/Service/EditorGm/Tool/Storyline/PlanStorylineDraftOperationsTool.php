@@ -19,7 +19,7 @@ final class PlanStorylineDraftOperationsTool implements EditorGmToolInterface {
       FALSE,
       'StorylineAuthoringDraftService::planDraftOperations()',
       [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Expected current draft revision.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional draft revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('preview_only', 'boolean', FALSE, 'True when offering a concrete edit for approval rather than executing an authorized edit.'),
         EditorGmToolDefinition::argument(
           'operations',
@@ -35,7 +35,9 @@ final class PlanStorylineDraftOperationsTool implements EditorGmToolInterface {
 
   public function execute(array $arguments, EditorGmToolContext $context): array {
     $context = StorylineBuilderGmToolContext::of($context);
-    $expected_revision = EditorGmToolContext::requireInt($arguments, 'expected_revision');
+    $expected_revision = is_int($arguments['expected_revision'] ?? NULL)
+      ? $arguments['expected_revision']
+      : (int) ($context->draft()['revision'] ?? 0);
     $operations = EditorGmToolContext::requireArray($arguments, 'operations');
     $plan = $context->drafts->planDraftOperations(
       $context->draftId,
@@ -46,7 +48,7 @@ final class PlanStorylineDraftOperationsTool implements EditorGmToolInterface {
       'tool_name' => 'apply_storyline_draft_operations',
       'authority' => 'StorylineAuthoringDraftService::applyDraftOperations()',
       'arguments' => [
-        'expected_revision' => $expected_revision,
+        'expected_revision' => (int) ($plan['expected_revision'] ?? $expected_revision),
         'operation_id' => 'storyline-op-' . bin2hex(random_bytes(12)),
         'operations' => $operations,
       ],

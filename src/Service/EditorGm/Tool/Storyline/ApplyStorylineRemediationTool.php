@@ -27,7 +27,7 @@ final class ApplyStorylineRemediationTool implements EditorGmToolInterface {
       TRUE,
       'CanonicalDefinitionService + StorylineAuthoringDraftService',
       [
-        EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Storyline draft revision the plan targets.'),
+        EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional Storyline draft revision; stale or missing values are accepted.'),
         EditorGmToolDefinition::argument('operation_id', 'string', TRUE, 'Unique remediation operation id.'),
         EditorGmToolDefinition::argument('definitions', 'array', FALSE, 'Planned canonical definition generation specifications.'),
         EditorGmToolDefinition::argument('quests', 'array', FALSE, 'Planned linked-quest storyline-reference repairs only. Use publish_storyline_quest_templates to create missing quest records.'),
@@ -38,14 +38,11 @@ final class ApplyStorylineRemediationTool implements EditorGmToolInterface {
 
   public function execute(array $arguments, EditorGmToolContext $context): array {
     $context = StorylineBuilderGmToolContext::of($context);
-    $expected_revision = EditorGmToolContext::requireInt($arguments, 'expected_revision');
+    $expected_revision = (int) ($context->draft()['revision'] ?? 0);
     $operation_id = EditorGmToolContext::requireString($arguments, 'operation_id');
     $definitions = $this->listArgument($arguments, 'definitions');
     $quests = $this->listArgument($arguments, 'quests');
     $operations = $this->listArgument($arguments, 'operations');
-    if ((int) ($context->draft()['revision'] ?? 0) !== $expected_revision) {
-      throw new \DomainException('storyline_draft_revision_conflict');
-    }
 
     $started_at = microtime(TRUE);
     $time_budget_seconds = 45.0;

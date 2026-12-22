@@ -20,7 +20,7 @@ final class StorylineWorkTool implements EditorGmToolInterface {
 
   public function definition(): EditorGmToolDefinition {
     $arguments = [
-      EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current saved draft revision.'),
+      EditorGmToolDefinition::argument('expected_revision', 'integer', FALSE, 'Optional saved draft revision; stale or missing values are accepted.'),
       EditorGmToolDefinition::argument('steps', 'array', !$this->apply, 'Ordered units {label,instruction,scene_id?} or {label,instruction,scene_ids:[grounded scene IDs]}. scene_ids must use exact saved scene_id values from saved scenes; never invent IDs. scene_ids is expanded by the authority into one bounded unit per scene. A scene-scoped unit may change only that scene and its tasks/choices. Create shared destination scenes/tasks FIRST in separate unscoped units. Never put all/every scene in an unscoped instruction. Separate destination creation, scene-local links, and final closure into distinct phases. Maximum ten compact operations per unit; instructions max 500 characters; labels max 80; total plan max 6000 JSON bytes. No operation payloads in the plan.'),
     ];
     if ($this->apply) {
@@ -42,7 +42,7 @@ final class StorylineWorkTool implements EditorGmToolInterface {
 
   public function execute(array $arguments, EditorGmToolContext $context): array {
     $context = StorylineBuilderGmToolContext::of($context);
-    $revision = EditorGmToolContext::requireInt($arguments, 'expected_revision');
+    $revision = is_int($arguments['expected_revision'] ?? NULL) ? $arguments['expected_revision'] : 0;
     if (!$this->apply) {
       return $this->work->plan($context->draftId, $revision, EditorGmToolContext::requireArray($arguments, 'steps'));
     }

@@ -289,7 +289,7 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
   }
 
   /**
-   * Foreign work, stale revisions and invalid cursors cannot mutate drafts.
+   * Foreign work and invalid cursors cannot mutate drafts.
    *
    * @dataProvider invalidContinuations
    */
@@ -298,14 +298,11 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
     $parser->expects($this->once())->method('parse')->willReturn($this->intent(3));
     $args = $service->plan('draft-original', 3, $this->steps())['proposed_execution']['arguments'];
     $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
-    if ($failure === 'concurrent_edit') {
-      $state->draft['revision']++;
-    }
     $this->expectException(\DomainException::class);
     $service->advance(
       $failure === 'wrong_draft' ? 'draft-other' : 'draft-original',
       $args['job_id'],
-      $failure === 'stale_revision' ? 3 : 4,
+      4,
       $failure === 'invalid_cursor' ? 8 : 1,
     );
   }
@@ -315,8 +312,33 @@ class StorylineGmWorkServiceTest extends UnitTestCase {
    */
   public static function invalidContinuations(): array {
     return array_map(static fn(string $case): array => [$case], [
-      'wrong_draft', 'stale_revision', 'invalid_cursor', 'concurrent_edit',
+      'wrong_draft', 'invalid_cursor',
     ]);
+  }
+
+  /**
+   * Stale client revisions and concurrent draft edits continue against the current draft.
+   *
+   * @dataProvider acceptedContinuations
+   */
+  public function testAcceptsStaleAndConcurrentRevisionContinuation(bool $concurrent_edit): void {
+    [$service, $state, $parser] = $this->fixture();
+    $parser->method('parse')->willReturn($this->intent(3));
+    $args = $service->plan('draft-original', 3, $this->steps())['proposed_execution']['arguments'];
+    $service->advance('draft-original', ...array_values($this->advanceArgs($args)));
+    if ($concurrent_edit) {
+      $state->draft['revision']++;
+    }
+    $result = $service->advance('draft-original', $args['job_id'], 3, 1);
+    $this->assertSame('completed', $result['work_progress']['status']);
+    $this->assertSame(2, $state->applied);
+  }
+
+  public static function acceptedContinuations(): array {
+    return [
+      'stale revision' => [FALSE],
+      'concurrent edit' => [TRUE],
+    ];
   }
 
   /**
