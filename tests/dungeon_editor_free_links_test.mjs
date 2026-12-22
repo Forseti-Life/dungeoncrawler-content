@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DungeonEditorShell } from '../js/v2/editor/DungeonEditorShell.js';
 import { HexCanvas } from '../js/v2/canvas/HexCanvas.js';
-import { districtMapFit, projectDistrictGeometry } from '../js/district-world-map.js';
+import { buildStorylinesByDistrict, districtHoverRows, districtMapFit, projectDistrictGeometry } from '../js/district-world-map.js';
 
 test('shared canvas draws and selects native geographic cell polygons', () => {
   const previous = globalThis.PIXI;
@@ -680,4 +680,45 @@ test('a click selects a room and never moves it, even if the map shifts under th
   editor._onDragEnd({ type: 'pointerup', clientX: 101, clientY: 102 });
   assert.equal(editor.selected, 'a');
   assert.deepEqual(editor.commands, []);
+});
+
+
+test('district hover storyline index groups drafts under published titles across all linked districts', () => {
+  const index = buildStorylinesByDistrict([
+    { selector_type: 'template', template_id: 'story-a', title: 'Published A', district_ids: ['d1', 'd2'] },
+    { selector_type: 'draft', draft_id: 'draft-a', storyline_id: 'story-a', title: 'Draft A', district_ids: ['d2', 'd3'] },
+    { selector_type: 'draft', draft_id: 'draft-b', source_template_id: 'story-b', storyline_id: 'renamed-b', title: 'Draft B', district_ids: ['d3'] },
+    { selector_type: 'template', template_id: 'story-b', title: 'Published B', district_ids: ['d2'] },
+    { selector_type: 'draft', draft_id: 'draft-c', storyline_id: 'story-c', title: 'Unpublished C', district_ids: ['d1', 'd1', ''] },
+    { selector_type: 'draft', draft_id: 'draft-copy', title: 'Copy C', district_ids: ['d1'] },
+    { selector_type: 'draft', draft_id: 'invalid', title: 'No districts', district_ids: 'd1' },
+    null,
+  ]);
+  assert.deepEqual(index.get('d1'), ['Published A', 'Unpublished C', 'Copy C']);
+  assert.deepEqual(index.get('d2'), ['Published A', 'Published B']);
+  assert.deepEqual(index.get('d3'), ['Published A', 'Published B']);
+  assert.deepEqual(buildStorylinesByDistrict(null).size, 0);
+});
+
+test('district hover rows include district names and linked storylines without duplicates', () => {
+  const storylines = new Map([
+    ['d1', ['Story A', 'Story A', '', 'Story B']],
+    ['d3', ['Story C']],
+  ]);
+  const rows = districtHoverRows([
+    { dungeon_id: 'd1', name: 'Sluicewarden Guild', map_context_id: 'Tal' },
+    { dungeon_id: 'd1', name: 'Sluicewarden Guild', map_context_id: 'Tal' },
+    { dungeon_id: 'd2', name: 'No Storyline', map_context_id: 'Tal' },
+    { dungeon_id: 'd3', name: 'Object Linked', map_context_id: '' },
+  ], storylines);
+  assert.deepEqual(rows, [
+    { name: 'Sluicewarden Guild', context: 'Tal', storylines: ['Story A', 'Story B'] },
+    { name: 'No Storyline', context: 'Tal', storylines: [] },
+    { name: 'Object Linked', context: '', storylines: ['Story C'] },
+  ]);
+  assert.deepEqual(
+    districtHoverRows([{ dungeon_id: 'd3', name: 'Object Linked' }], { d3: ['Story C'] }),
+    [{ name: 'Object Linked', context: '', storylines: ['Story C'] }],
+  );
+  assert.deepEqual(districtHoverRows(null, storylines), []);
 });

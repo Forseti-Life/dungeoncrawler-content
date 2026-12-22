@@ -351,7 +351,21 @@ async function main() {
       if (pathname === '/js/world-management.js') return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(root, pathname)) });
       if (pathname === '/js/district-world-map.js') return route.fulfill({ contentType: 'text/javascript', body: `
         export function destroyDistrictMap() {}
-        export function renderDistrictMap(container, {geometry, onSelect}) {
+        export function buildStorylinesByDistrict(options = []) {
+          const result = new Map();
+          options.forEach(option => {
+            const identity = option.selector_type === 'template' ? option.template_id : (option.published_template_id || option.source_template_id || option.storyline_id || option.draft_id);
+            (option.district_ids || []).forEach(id => {
+              if (!result.has(id)) result.set(id, []);
+              const titles = result.get(id);
+              const title = option.title || 'Untitled storyline';
+              if (!titles.includes(title)) titles.push(title);
+            });
+          });
+          return result;
+        }
+        export function renderDistrictMap(container, {geometry, onSelect, storylinesByDistrict}) {
+          window.__districtMapStorylines = storylinesByDistrict || new Map();
           container.replaceChildren(...geometry.map(cell => {
             const button = document.createElement('button');
             button.textContent = cell.h3_cell;
@@ -427,6 +441,9 @@ async function main() {
       assert.match(await groups.nth(1).innerText(), /Fixture storyline · latest draft/);
       assert.doesNotMatch(await groups.nth(1).innerText(), /Other context/);
       assert.match(await groups.nth(2).innerText(), /Derived · latest draft/);
+      const hoverStorylines = await map.evaluate(() => Object.fromEntries(window.__districtMapStorylines || []));
+      assert.deepEqual(hoverStorylines.existing, ['Published story']);
+      assert.ok((hoverStorylines.other || []).includes('Fixture storyline'));
       const editorLink = groups.first().getByRole('link', { name: 'Open Existing' });
       assert.match(await editorLink.getAttribute('href'), /storyline_template_id=published-story/);
       assert.match(await editorLink.getAttribute('href'), /world_cell=r10-existing/);

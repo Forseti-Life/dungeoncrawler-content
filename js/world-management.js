@@ -1,4 +1,4 @@
-import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261215-room-objects-map-1';
+import { buildStorylinesByDistrict, destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261222-district-hover-tooltip-1';
 
 (function (Drupal, once, drupalSettings) {
   Drupal.behaviors.dungeoncrawlerWorldManagement = {
@@ -143,7 +143,7 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           const identities = new Set(published.map((option) => option.template_id));
           const groups = [...published];
           storylineOptions.filter((option) => option.selector_type === 'draft').forEach((option) => {
-            const identity = option.storyline_id || option.draft_id;
+            const identity = option.published_template_id || option.source_template_id || option.storyline_id || option.draft_id;
             if (identities.has(identity)) return;
             identities.add(identity);
             groups.push(option);
@@ -345,14 +345,20 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
               ? `R${resolution} · ${selected} — ${occupiedDistrict ? `In use: ${occupiedDistrict.name}` : 'Available'}`
               : `R${resolution} · ${selected}`)
             : 'Select an R10 district cell. Available cells can be created; in-use cells are attached.';
+          const currentDistrictGroups = districtGroups.filter((district) => (
+            district.map_context_id === contextInput.value.trim()
+            && district.world_id === find('id').value.trim()
+            && district.level_id === Number(find('level').value)
+          ));
           renderDistrictMap(find('map'), {
             geometry,
             exploreGeometry,
             hovered: exploredHover,
-            districtGroups,
+            districtGroups: currentDistrictGroups,
             selected,
             resolution,
             storylineDistrictIds,
+            storylinesByDistrict: buildStorylinesByDistrict(storylineOptions),
             fitSelection,
             onExplore: (point, select) => {
               if (resolution !== 10) {
@@ -795,6 +801,7 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
               if ((initialDraft || initialTemplate) && !storylineSelect.value) {
                 storylineStatus.textContent = 'The requested storyline is not available.';
                 if (!initialCell) await centerAtPole();
+                else refresh();
               } else {
                 await selectStoryline(Boolean(initialCell));
               }

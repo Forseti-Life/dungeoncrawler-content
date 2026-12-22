@@ -63,3 +63,32 @@
 .district-world-map__cell.is-selected {
   outline: 3px solid #bb4f11;
 }
+
+.district-world-map__hover {
+  position: absolute;
+  z-index: 5;
+  max-width: min(24rem, calc(100% - 1.25rem));
+  padding: 0.55rem 0.75rem;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 0.4rem;
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  pointer-events: none;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.35);
+}
+
+.district-world-map__hover-district + .district-world-map__hover-district {
+  margin-top: 0.45rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.district-world-map__hover-title {
+  font-weight: 700;
+}
+
+.district-world-map__hover-storylines {
+  color: #cbd5e1;
+}
