@@ -46,6 +46,7 @@
 const MIN_VISUAL_ELEVATION_FT = -20;
 const MAX_VISUAL_ELEVATION_FT = 20;
 const ELEVATION_SCREEN_PX_PER_FT = 0.75;
+const ELEVATION_Z_ORDER_STRIDE = 10000000;
 
 export class HexCanvas {
   /**
@@ -1917,6 +1918,16 @@ export class HexCanvas {
     return -bounded * ELEVATION_SCREEN_PX_PER_FT;
   }
 
+  elevationZIndex(elevationFt, positionY = 0) {
+    const elevation = Number(elevationFt);
+    const bounded = Number.isFinite(elevation)
+      ? Math.max(MIN_VISUAL_ELEVATION_FT, Math.min(MAX_VISUAL_ELEVATION_FT, elevation))
+      : 0;
+    const rank = bounded - MIN_VISUAL_ELEVATION_FT;
+    const y = Number(positionY);
+    return rank * ELEVATION_Z_ORDER_STRIDE + (Number.isFinite(y) ? y : 0);
+  }
+
   _shadeColor(color, factor) {
     const numeric = Number(color) || 0;
     const red = Math.min(255, Math.round(((numeric >> 16) & 0xff) * factor));
@@ -2135,7 +2146,7 @@ export class HexCanvas {
     hex.roomHexData = roomHex;
     hex.visualElevationOffset = visualOffset;
     this._hexVisualOffsets.set(`${Number(q)}:${Number(r)}`, visualOffset);
-    hex.zIndex = pos.y + visualOffset;
+    hex.zIndex = this.elevationZIndex(boundedElevation, pos.y);
 
     // PIXI v7 pointer contract: use eventMode for hit testing.
     const passiveScopeHex = roomHex?.h3_scope_passive === true;

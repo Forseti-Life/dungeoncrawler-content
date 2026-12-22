@@ -49,6 +49,14 @@ global.PIXI = window.PIXI;
   assert.strictEqual(canvas.elevationVisualOffset(-20), 15);
   assert.strictEqual(canvas.elevationVisualOffset(200), -15);
   assert.strictEqual(canvas.elevationVisualOffset(-50), 15);
+  assert.ok(
+    canvas.elevationZIndex(20, 0) > canvas.elevationZIndex(-20, 1000),
+    'higher elevation sorts in front of lower elevation at any row',
+  );
+  assert.ok(
+    canvas.elevationZIndex(0, 100) > canvas.elevationZIndex(0, -100),
+    'same-elevation hexes keep lower-row painter ordering',
+  );
 
   canvas._hexVisualOffsets.set('2:1', -15);
   const visualPosition = canvas.hexVisualPosition(2, 1);
@@ -90,6 +98,19 @@ global.PIXI = window.PIXI;
     'all generated polygon points are finite',
   );
   assert.strictEqual(canvas.getHexVisualOffset(0, 0), -15);
+
+  const lowerHex = canvas._createHex(0, 1, 32, {
+    fillColor: 0x64748b,
+    fillAlpha: 1,
+    lineColor: 0x1e293b,
+    lineAlpha: 1,
+    lineWidth: 1,
+    showCoordinates: false,
+  }, { q: 0, r: 1, elevation_ft: -200 });
+  assert.ok(
+    hex.zIndex > lowerHex.zIndex,
+    'higher-elevation hex zIndex renders above a lower-elevation hex in front of it',
+  );
 
   const tokenRendererSource = fs.readFileSync(
     path.join(__dirname, '../js/v2/canvas/HexTokenRenderer.js'),
