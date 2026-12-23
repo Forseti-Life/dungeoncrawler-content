@@ -9,6 +9,7 @@ use Drupal\dungeoncrawler_content\Controller\RoomEditorController;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\RoomCommandRejectedException;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
+use Drupal\dungeoncrawler_content\Service\TerrainGeneratorService;
 use Drupal\Tests\UnitTestCase;
 use Symfony\Component\Yaml\Yaml;
 
@@ -576,6 +577,21 @@ class RoomEditorContractTest extends UnitTestCase {
       'terrain_type' => $hex['terrain_type'],
     ], 'draft');
     $this->assertSame('bright_light', $updated['hexes'][0]['lighting']);
+  }
+
+  public function testGrassTerrainIsCanonicalAndPassable(): void {
+    $service = $this->roomEditorService();
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $room['hexes'][0]['terrain_type'] = 'grass';
+    $validation = $service->validateAggregate($room);
+    $terrain_findings = array_filter(
+      $validation['findings'],
+      static fn(array $finding): bool => in_array($finding['code'], ['terrain_type_invalid', 'room_terrain_invalid'], TRUE),
+    );
+    $this->assertSame([], array_values($terrain_findings));
+    $properties = (new TerrainGeneratorService())->getTerrainProperties('grass');
+    $this->assertTrue($properties['passable']);
+    $this->assertFalse($properties['difficult_terrain']);
   }
 
   public function testGenericStairsTerrainUsesElevationDerivedDirection(): void {

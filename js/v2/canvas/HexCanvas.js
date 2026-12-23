@@ -2674,6 +2674,7 @@ const TERRAIN_HEX_STYLES = {
   rough_stone: { fillColor: 0x475569, lineColor: 0x94a3b8 },
   smooth_stone: { fillColor: 0x94a3b8, lineColor: 0xe2e8f0 },
   dirt: { fillColor: 0x8b5a2b, lineColor: 0xd6a56d },
+  grass: { fillColor: 0x3f7d20, lineColor: 0xa3e635 },
   mud: { fillColor: 0x4b3228, lineColor: 0x80604b },
   sand: { fillColor: 0xd6b35d, lineColor: 0xf5d88a },
   snow: { fillColor: 0xe9f3f8, lineColor: 0xa5c3d2 },

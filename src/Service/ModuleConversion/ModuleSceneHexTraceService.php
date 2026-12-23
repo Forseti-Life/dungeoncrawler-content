@@ -19,7 +19,7 @@ final class ModuleSceneHexTraceService {
   private const EMBEDDING_VERSION = 'induced_square_graph_two_hex_v1';
 
   private const TERRAIN = [
-    'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand',
+    'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'grass', 'mud', 'sand',
     'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
     'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'void', 'wall',
   ];

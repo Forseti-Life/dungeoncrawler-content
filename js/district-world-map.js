@@ -1,4 +1,4 @@
-import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261222-district-hover-tooltip-2';
+import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261223-grass-terrain-1';
 import { GameEventBus } from './v2/GameEventBus.js';
 
 const maps = new WeakMap();

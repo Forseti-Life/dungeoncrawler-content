@@ -25,7 +25,7 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261215-room-objects-map-1';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261223-grass-terrain-1';
 import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261215-hex-elevation-25d-1';
 import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261221-canonical-perception-sight-2';
 import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261206-explore-controls-1';

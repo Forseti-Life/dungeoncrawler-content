@@ -81,6 +81,14 @@ final class ModuleSceneHexTraceServiceTest extends TestCase {
     self::assertSame($result['hexes'], (new ModuleSceneHexTraceService())->trace($scene, self::review(), self::HASH)['hexes']);
   }
 
+  public function testGrassTerrainIsPreservedInSourceTrace(): void {
+    $review = self::review();
+    $review['cells'][1]['terrain_type'] = 'grass';
+    $trace = (new ModuleSceneHexTraceService())->trace(self::scene(), $review, self::HASH);
+    self::assertSame('grass', $trace['hexes'][2]['terrain_type']);
+    self::assertSame('grass', $trace['hexes'][3]['terrain_type']);
+  }
+
   public function testTraceDoesNotClaimMovementReachability(): void {
     $review = self::review();
     $review['cells'][1]['terrain_type'] = 'void';

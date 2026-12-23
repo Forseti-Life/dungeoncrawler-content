@@ -24,7 +24,7 @@ class RoomEditorService {
 
 
   public const TERRAIN_TYPES = [
-    'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand', 'snow',
+    'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'grass', 'mud', 'sand', 'snow',
     'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
     'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'stairs',
     // Keep legacy labels valid for already-published room aggregates.

@@ -20,7 +20,7 @@ final class GenerationVocabulary {
   public const SIZE_CATEGORIES = ['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan'];
 
   public const CANONICAL_TERRAIN_TYPES = [
-    'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand',
+    'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'grass', 'mud', 'sand',
     'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
     'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'void', 'wall', 'fence',
   ];

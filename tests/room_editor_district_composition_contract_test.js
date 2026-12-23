@@ -25,6 +25,16 @@ assert(
   'Fence is a canonical room terrain type.',
 );
 
+assert(
+  terrainTypes.includes("'grass'")
+    && roomService.includes("'grass'")
+    && read('config/schemas/canonical_room_aggregate.schema.json').includes('"grass"')
+    && read('config/schemas/room.schema.json').includes('"grass"')
+    && read('src/Service/Generation/GenerationVocabulary.php').includes("'grass'")
+    && read('src/Service/ModuleConversion/ModuleSceneHexTraceService.php').includes("'grass'"),
+  'Grass is a canonical terrain type across editor, validation, generation, conversion, and schemas.',
+);
+
 assert(roomService.includes("['district_drafts'] ="), 'street room drafts expose editable parent district drafts');
 assert(dungeonService.includes('districtDraftsForRoom'), 'district draft discovery is owned by DungeonEditorService');
 assert(

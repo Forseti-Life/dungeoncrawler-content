@@ -41,6 +41,11 @@ class TerrainGeneratorService {
       'difficult_terrain' => FALSE,
       'description' => 'Smooth stone floor',
     ],
+    'grass' => [
+      'passable' => TRUE,
+      'difficult_terrain' => FALSE,
+      'description' => 'Grassy ground',
+    ],
     'sand' => [
       'passable' => TRUE,
       'difficult_terrain' => TRUE,

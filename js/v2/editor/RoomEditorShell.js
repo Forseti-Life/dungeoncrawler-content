@@ -33,7 +33,7 @@
 /* global PIXI */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261221-actor-portrait-token-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261223-grass-terrain-1';
 import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261215-room-objects-map-1';
@@ -58,7 +58,7 @@ import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
   formatTerrainLabel,
-} from './terrainTypes.js?v=20261221-fence-terrain-1';
+} from './terrainTypes.js?v=20261223-grass-terrain-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {

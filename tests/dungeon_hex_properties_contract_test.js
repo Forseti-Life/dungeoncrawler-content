@@ -20,6 +20,11 @@ assert(
   'Fence terrain is rendered by the shared hex canvas.',
 );
 
+assert(
+  hexCanvas.includes('grass: { fillColor: 0x3f7d20, lineColor: 0xa3e635 }'),
+  'Grass terrain is rendered by the shared hex canvas.',
+);
+
 assert(shell.includes("if (button === 2)"), 'right-clicked map hexes open a properties editor');
 assert(tool.includes("'edit_district_hex'")
   && shell.includes('set_district_hex_properties'), 'the menu uses the canonical District GM hex-edit capability');
