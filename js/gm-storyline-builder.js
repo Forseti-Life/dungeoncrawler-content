@@ -6122,7 +6122,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             return readable
               .replace(/^\[[A-Z0-9_:-]+\]\s*/u, '')
               .replace(/progression_connectors\[\d+\]/gu, 'progression connector')
-              .replace(/asset_references\[\d+\]/gu, 'item reference');
+              .replace(/asset_references\[\d+\]/gu, 'reference');
           };
           if (typeof finding === 'string') {
             return simplify(finding);
