@@ -675,6 +675,34 @@ class StorylineValidationTroubleshootingGuideTest extends UnitTestCase {
     $this->assertSame('river-reed', $item_packet['evidence']['available_items'][0]['item_id']);
   }
 
+  public function testLinkedQuestPinUnavailableExplainsOwnedTaskRepair(): void {
+    $message = "Linked quest 'task-captain-brief' is missing a pinned canonical quest version.";
+    $packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => [
+        'tasks' => [['task_id' => 'task-captain-brief']],
+      ],
+    ], [
+      'stages' => [[
+        'stage' => 'storyline_quests',
+        'errors' => [$message],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'linked_quest_pin_unavailable',
+          'quest_id' => 'task-captain-brief',
+          'message' => $message,
+        ]],
+      ]],
+    ], []);
+    $this->assertSame('storyline_linked_quest', $packet['resolver']);
+    $this->assertSame('quest_template_publication', $packet['route']);
+    $this->assertSame('publish_storyline_quest_templates', $packet['tool']);
+    $this->assertTrue($packet['object']['current_draft_task']);
+    $this->assertNull($packet['object']['pinned_version']);
+    $this->assertStringContainsString('Save and revalidate the draft', $packet['user_action']);
+    $this->assertStringContainsString('Do not invent a quest or version', $packet['user_action']);
+    $this->assertContains('linked_quest_pin_unavailable', $packet['verification_codes']);
+  }
+
   public function testObjectivePlacementRejectsAmbiguousObjectiveIdentity(): void {
     $message = "Objective 'objective-escort-middle-leg' has no location target.";
     $packet = StorylineValidationTroubleshootingGuide::packet([

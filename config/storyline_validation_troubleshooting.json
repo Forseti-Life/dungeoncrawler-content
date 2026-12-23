@@ -137,6 +137,15 @@
       "fields": [],
       "verification": "same_object"
     },
+    "linked_quest_pin_unavailable": {
+      "resolver": "storyline_linked_quest",
+      "route": "canonical_definition",
+      "fields": [
+        "quest_id",
+        "version"
+      ],
+      "verification": "same_object"
+    },
     "storyline_dependency_composition_unavailable": {
       "resolver": "storyline_dependency_blocker",
       "route": "draft_operation",

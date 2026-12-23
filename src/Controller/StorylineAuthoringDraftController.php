@@ -5,6 +5,7 @@ namespace Drupal\dungeoncrawler_content\Controller;
 use Drupal\Core\Access\CsrfRequestHeaderAccessCheck;
 use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Core\Controller\ControllerBase;
+use Drupal\dungeoncrawler_content\Exception\StorylineDefinitionValidationException;
 use Drupal\dungeoncrawler_content\Exception\StorylineDraftValidationException;
 use Drupal\dungeoncrawler_content\Exception\StorylineQuestModelMigrationException;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
@@ -241,14 +242,18 @@ class StorylineAuthoringDraftController extends ControllerBase {
   }
 
   private function errorResponse(\Throwable $exception): JsonResponse {
-    $code = $exception->getMessage() ?: 'storyline_draft_error';
+    $definition_validation = $exception instanceof StorylineDefinitionValidationException;
+    $code = $definition_validation
+      ? 'storyline_definition_validation_failed'
+      : ($exception->getMessage() ?: 'storyline_draft_error');
     $status = match (TRUE) {
+      $exception instanceof StorylineDefinitionValidationException,
+      $exception instanceof StorylineDraftValidationException,
+      $exception instanceof StorylineQuestModelMigrationException => 422,
       $exception instanceof \JsonException,
       $exception instanceof \InvalidArgumentException => 400,
       $exception instanceof \OutOfBoundsException => 404,
       $exception instanceof \UnexpectedValueException => 403,
-      $exception instanceof StorylineDraftValidationException,
-      $exception instanceof StorylineQuestModelMigrationException => 422,
       $exception instanceof \DomainException => 409,
       default => 500,
     };
@@ -260,9 +265,14 @@ class StorylineAuthoringDraftController extends ControllerBase {
     }
     $error = [
       'code' => $code,
-      'message' => str_replace('_', ' ', ucfirst($code)),
+      'message' => $definition_validation
+        ? $exception->getMessage()
+        : str_replace('_', ' ', ucfirst($code)),
     ];
-    if ($exception instanceof StorylineDraftValidationException || $exception instanceof StorylineQuestModelMigrationException) {
+    if ($exception instanceof StorylineDefinitionValidationException) {
+      $error['findings'] = $exception->findings;
+    }
+    elseif ($exception instanceof StorylineDraftValidationException || $exception instanceof StorylineQuestModelMigrationException) {
       $error['findings'] = $exception->findings;
     }
     return new JsonResponse(['error' => $error], $status);

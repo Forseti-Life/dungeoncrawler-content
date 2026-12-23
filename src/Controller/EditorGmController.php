@@ -6,6 +6,7 @@ use Drupal\Core\Access\CsrfRequestHeaderAccessCheck;
 use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\dungeoncrawler_content\Exception\StorylineDefinitionValidationException;
 use Drupal\dungeoncrawler_content\Service\ChatSessionManager;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorFindingsInterface;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionValidationException;
@@ -422,6 +423,7 @@ class EditorGmController extends ControllerBase {
     $code = $exception->getMessage() ?: 'editor_gm_error';
     $status = match (TRUE) {
       $exception instanceof CanonicalGenerationException => $exception->httpStatus(),
+      $exception instanceof StorylineDefinitionValidationException => 422,
       in_array($code, ['editor_gm_intent_output_truncated', 'editor_gm_context_window_exhausted'], TRUE) => 502,
       $exception instanceof \InvalidArgumentException && $code === 'definition_exists' => 409,
       $exception instanceof \InvalidArgumentException && $exception->getCode() === 422 => 422,
@@ -451,6 +453,10 @@ class EditorGmController extends ControllerBase {
       'code' => $code,
       'message' => str_replace('_', ' ', ucfirst($code)),
     ];
+    if ($exception instanceof StorylineDefinitionValidationException) {
+      $error['code'] = 'storyline_definition_validation_failed';
+      $error['message'] = $exception->getMessage();
+    }
     if ($code === 'editor_gm_context_window_exhausted') {
       $error['message'] = 'This draft and its findings no longer fit in the GM model\'s context, so its reply was cut off and nothing was executed. Nothing was changed. This needs a fix to the GM, not a different request.';
     }

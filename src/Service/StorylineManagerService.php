@@ -2,6 +2,7 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Exception\StorylineDefinitionValidationException;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
@@ -810,7 +811,11 @@ class StorylineManagerService {
     $normalized = $this->prepareStorylineDefinition($definition);
     $validation = $this->validateNormalizedStorylineDefinition($normalized);
     if (!($validation['valid'] ?? FALSE)) {
-      throw new \InvalidArgumentException('Storyline definition failed validation: ' . implode('; ', $validation['errors'] ?? []), 400);
+      $errors = array_values($validation['errors'] ?? []);
+      throw new StorylineDefinitionValidationException(
+        'Storyline definition failed validation: ' . implode('; ', $errors),
+        $this->definitionValidationFindings($validation, $errors),
+      );
     }
 
     return $normalized;
@@ -828,6 +833,67 @@ class StorylineManagerService {
    */
   public function validateNormalizedStorylineDefinition(array $definition): array {
     return $this->validateStorylineEndToEndContract($definition, 'definition');
+  }
+
+  /**
+   * Builds structured findings for a failed definition validation result.
+   *
+   * @param array<string, mixed> $validation
+   *   End-to-end validation result.
+   * @param array<int, string> $errors
+   *   Canonical validation error messages.
+   *
+   * @return array<int, array<string, mixed>>
+   *   Structured findings, including one per error lacking stage findings.
+   */
+  private function definitionValidationFindings(array $validation, array $errors): array {
+    $normalized_errors = [];
+    foreach ($errors as $error) {
+      $normalized_errors[$this->normalizeDefinitionValidationMessage((string) $error)] = (string) $error;
+    }
+
+    $findings = [];
+    $covered = [];
+    foreach ((array) ($validation['stages'] ?? []) as $stage_name => $stage) {
+      if (!is_array($stage)) {
+        continue;
+      }
+      foreach ((array) ($stage['findings'] ?? []) as $finding) {
+        if (!is_array($finding)) {
+          continue;
+        }
+        $message = (string) ($finding['message'] ?? '');
+        $normalized = $this->normalizeDefinitionValidationMessage($message);
+        if (!isset($normalized_errors[$normalized]) && ($finding['severity'] ?? '') !== 'error') {
+          continue;
+        }
+        if (isset($normalized_errors[$normalized])) {
+          $covered[$normalized] = TRUE;
+        }
+        $findings[] = $finding + ['stage' => (string) $stage_name];
+      }
+    }
+
+    foreach ($normalized_errors as $normalized => $error) {
+      if (isset($covered[$normalized])) {
+        continue;
+      }
+      $findings[] = [
+        'severity' => 'error',
+        'code' => 'storyline_definition_validation',
+        'message' => $error,
+      ];
+    }
+
+    return $findings;
+  }
+
+  private function normalizeDefinitionValidationMessage(string $message): string {
+    $message = trim($message);
+    if (preg_match('/^[A-Z0-9_]+:\s+(.*)$/', $message, $matches) === 1) {
+      $message = trim($matches[1]);
+    }
+    return $message;
   }
 
   /**

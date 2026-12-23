@@ -37,6 +37,12 @@ class StorylineAuthoringDraftService {
     'world_placement',
     'storyline_dependencies',
   ];
+  /**
+   * Findings that block editing until resolved, even in non-blocking stages.
+   */
+  private const EDITING_BLOCKING_FINDING_CODES = [
+    'linked_quest_pin_unavailable',
+  ];
   public const ACTOR_SHEET_LINK_FIELDS = ['character_id'];
   private const STAGE_FIX_ROUTES = [
     'schema' => 'draft_operation',
@@ -322,6 +328,104 @@ class StorylineAuthoringDraftService {
       return FALSE;
     }
     return $current == $stored;
+  }
+
+
+  /**
+   * Applies validation profile blocking rules and normalizes stage findings.
+   *
+   * @return array{0: array<int, array<string, mixed>>, 1: array<int, string>, 2: array<int, string>}
+   */
+  private static function normalizeStageSummaries(
+    array $stages,
+    string $profile,
+    array $validated_stages,
+    array $pending_publication,
+    array $pending_messages,
+    array $pending_stage,
+    array $warnings,
+  ): array {
+    $stage_summaries = [];
+    $blocking_errors = [];
+    foreach ($stages as $stage_key => $stage_result) {
+      $errors = array_values(array_filter((array) ($stage_result['errors'] ?? []), static fn($error): bool => is_string($error) && trim($error) !== ''));
+      $stage_warnings = array_values(array_filter((array) ($stage_result['warnings'] ?? []), static fn($warning): bool => is_string($warning) && trim($warning) !== ''));
+      $stage_pending = [];
+      if ($pending_messages !== []) {
+        $errors = array_values(array_filter(
+          $errors,
+          static fn(string $message): bool => !isset($pending_messages[$message]),
+        ));
+        $stage_pending = array_values(array_filter(
+          $pending_publication,
+          static fn(array $entry): bool => ($pending_stage[$entry['message'] ?? ''] ?? '') === (string) $stage_key,
+        ));
+      }
+      $downgraded_messages = [];
+      if (!self::stageIsBlocking((string) $stage_key, $profile, $validated_stages)) {
+        $edit_blocking_messages = [];
+        if ($profile === 'editing') {
+          foreach ((array) ($stage_result['findings'] ?? []) as $finding) {
+            if (!is_array($finding) || !in_array((string) ($finding['code'] ?? ''), self::EDITING_BLOCKING_FINDING_CODES, TRUE)) {
+              continue;
+            }
+            $message = trim((string) ($finding['message'] ?? ''));
+            if ($message !== '') {
+              $edit_blocking_messages[$message] = TRUE;
+            }
+          }
+        }
+        $promoted_errors = [];
+        $remaining_errors = [];
+        foreach ($errors as $error) {
+          if (isset($edit_blocking_messages[trim($error)])) {
+            $promoted_errors[] = $error;
+          }
+          else {
+            $remaining_errors[] = $error;
+          }
+        }
+        $blocking_errors = array_merge($blocking_errors, $promoted_errors);
+        $errors = array_values(array_unique($promoted_errors));
+        foreach ($remaining_errors as $error) {
+          $downgraded_messages[trim($error)] = TRUE;
+        }
+        $stage_warnings = array_values(array_unique(array_merge($stage_warnings, $remaining_errors)));
+      }
+      else {
+        $blocking_errors = array_merge($blocking_errors, $errors);
+      }
+      $warnings = array_merge($warnings, $stage_warnings);
+      $error_messages = array_fill_keys(array_map('trim', $errors), TRUE);
+      $stage_findings = array_map(
+        static function (array $finding) use ($downgraded_messages, $error_messages, $stage_key): array {
+          $message = trim((string) ($finding['message'] ?? ''));
+          if (($finding['severity'] ?? 'error') !== 'warning'
+            && isset($downgraded_messages[$message])
+            && !isset($error_messages[$message])) {
+            $finding['severity'] = 'warning';
+          }
+          return $finding + [
+            'route' => self::FINDING_FIX_ROUTES[(string) ($finding['code'] ?? '')]
+              ?? self::STAGE_FIX_ROUTES[(string) $stage_key]
+              ?? 'unclassified',
+          ];
+        },
+        array_values(array_filter((array) ($stage_result['findings'] ?? []), 'is_array')),
+      );
+      $stage_summaries[] = [
+        'stage' => (string) $stage_key,
+        'route' => self::STAGE_FIX_ROUTES[(string) $stage_key] ?? 'unclassified',
+        'valid' => $errors === [],
+        'error_count' => count($errors),
+        'warning_count' => count($stage_warnings),
+        'errors' => $errors,
+        'warnings' => $stage_warnings,
+        'pending_publication' => $stage_pending,
+        'findings' => $stage_findings,
+      ];
+    }
+    return [$stage_summaries, $blocking_errors, $warnings];
   }
 
   /**
@@ -2320,47 +2424,15 @@ class StorylineAuthoringDraftService {
         (string) ($definition['template_id'] ?? ''),
       );
     }
-    foreach ($stages as $stage_key => $stage_result) {
-      $errors = array_values(array_filter((array) ($stage_result['errors'] ?? []), static fn($error): bool => is_string($error) && trim($error) !== ''));
-      $stage_warnings = array_values(array_filter((array) ($stage_result['warnings'] ?? []), static fn($warning): bool => is_string($warning) && trim($warning) !== ''));
-      $stage_pending = [];
-      if ($pending_messages !== []) {
-        $errors = array_values(array_filter(
-          $errors,
-          static fn(string $message): bool => !isset($pending_messages[$message]),
-        ));
-        $stage_pending = array_values(array_filter(
-          $pending_publication,
-          static fn(array $entry): bool => ($pending_stage[$entry['message'] ?? ''] ?? '') === (string) $stage_key,
-        ));
-      }
-      if (!self::stageIsBlocking((string) $stage_key, $profile, (array) $validation['stages'])) {
-        $stage_warnings = array_values(array_unique(array_merge($stage_warnings, $errors)));
-        $errors = [];
-      }
-      else {
-        $blocking_errors = array_merge($blocking_errors, $errors);
-      }
-      $warnings = array_merge($warnings, $stage_warnings);
-      $stage_summaries[] = [
-        'stage' => (string) $stage_key,
-        'route' => self::STAGE_FIX_ROUTES[(string) $stage_key] ?? 'unclassified',
-        'valid' => $errors === [],
-        'error_count' => count($errors),
-        'warning_count' => count($stage_warnings),
-        'errors' => $errors,
-        'warnings' => $stage_warnings,
-        'pending_publication' => $stage_pending,
-        'findings' => array_map(
-          static fn(array $finding): array => $finding + [
-            'route' => self::FINDING_FIX_ROUTES[(string) ($finding['code'] ?? '')]
-              ?? self::STAGE_FIX_ROUTES[(string) $stage_key]
-              ?? 'unclassified',
-          ],
-          array_values(array_filter((array) ($stage_result['findings'] ?? []), 'is_array')),
-        ),
-      ];
-    }
+    [$stage_summaries, $blocking_errors, $warnings] = self::normalizeStageSummaries(
+      $stages,
+      $profile,
+      (array) ($validation['stages'] ?? []),
+      $pending_publication,
+      $pending_messages,
+      $pending_stage,
+      $warnings,
+    );
     $blocking_errors = array_values(array_unique($blocking_errors));
     $warnings = array_values(array_unique($warnings));
     $hierarchy = $this->draftHierarchyStatus(
@@ -12721,6 +12793,7 @@ class StorylineAuthoringDraftService {
     $template['metadata']['storyline_builder']['validation_orchestration'] = array_values((array) ($payload['orchestration']['validation'] ?? []));
     $task_rows = array_values(array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array'));
     $storyline_id = (string) $template['template_id'];
+    $previously_owned_quest_ids = $this->ownedQuestIdsFromTemplateMetadata($template);
     $quest_id_map = self::questIdMapForTemplate($storyline_id, $task_rows);
     $template['metadata']['quest_id_map'] = $quest_id_map;
     $template = $this->applyCanonicalTemplateProcessFlowEdits($payload, $template);
@@ -12735,6 +12808,7 @@ class StorylineAuthoringDraftService {
       $storyline_id,
       is_array($template['linked_quests'] ?? NULL) ? $template['linked_quests'] : [],
       $task_rows,
+      $previously_owned_quest_ids,
     );
     $template = $this->applyCanonicalTemplateObjectEdits($payload, $template);
     $template['metadata']['storyline_analysis'] = $this->buildStorylineAnalysisMetadata(
@@ -13882,13 +13956,45 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Returns quest ids previously owned by this storyline's template.
+   */
+  private function ownedQuestIdsFromTemplateMetadata(array $template): array {
+    $metadata = is_array($template['metadata'] ?? NULL) ? $template['metadata'] : [];
+    $owned = [];
+    foreach ((array) ($metadata['quest_source_captures'] ?? []) as $capture) {
+      if (is_array($capture)) {
+        $quest_id = trim((string) ($capture['quest_id'] ?? ''));
+        if ($quest_id !== '') {
+          $owned[$quest_id] = TRUE;
+        }
+      }
+    }
+    foreach ((array) ($metadata['draft_owned_quest_ids'] ?? []) as $quest_id) {
+      $quest_id = trim((string) $quest_id);
+      if ($quest_id !== '') {
+        $owned[$quest_id] = TRUE;
+      }
+    }
+    foreach ((array) ($metadata['quest_id_map'] ?? []) as $raw_task_id => $scoped_quest_id) {
+      foreach ([$raw_task_id, $scoped_quest_id] as $quest_id) {
+        $quest_id = trim((string) $quest_id);
+        if ($quest_id !== '') {
+          $owned[$quest_id] = TRUE;
+        }
+      }
+    }
+    return $owned;
+  }
+
+  /**
    * Synchronize linked_quests map with authored task rows.
    */
-  private function synchronizeLinkedQuestsWithTasks(string $storyline_id, array $existing_linked_quests, array $task_rows): array {
+  private function synchronizeLinkedQuestsWithTasks(string $storyline_id, array $existing_linked_quests, array $task_rows, array $previously_owned_quest_ids = []): array {
     $task_rows = array_values(array_filter($task_rows, 'is_array'));
     $quest_id_map = self::questIdMapForTemplate($storyline_id, $task_rows);
     $owned_raw = array_fill_keys(array_keys($quest_id_map), TRUE);
     $owned_scoped = array_fill_keys(array_values($quest_id_map), TRUE);
+    $previously_owned = array_fill_keys(array_map('strval', array_keys(array_filter($previously_owned_quest_ids))), TRUE);
     $linked_quests = [];
     foreach ($existing_linked_quests as $source_key => $link) {
       if (!is_array($link)) {
@@ -13901,7 +14007,8 @@ class StorylineAuthoringDraftService {
       }
       // Owned quest links are rebuilt below from the authored task rows.
       if (isset($owned_raw[$quest_id]) || isset($owned_scoped[$quest_id])
-        || isset($owned_raw[$source_key]) || isset($owned_scoped[$source_key])) {
+        || isset($owned_raw[$source_key]) || isset($owned_scoped[$source_key])
+        || isset($previously_owned[$quest_id]) || isset($previously_owned[$source_key])) {
         continue;
       }
       $linked_quests[$quest_id] = array_replace([

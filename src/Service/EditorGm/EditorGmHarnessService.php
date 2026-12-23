@@ -3612,6 +3612,51 @@ class EditorGmHarnessService implements AgentHarnessInterface {
           $tool_calls,
         );
       }
+      if ($surface->id() === StorylineBuilderGmSurface::ID
+        && in_array($definition->name, ['publish_storyline_draft', 'publish_storyline_quest_templates'], TRUE)
+        && $exception instanceof DungeonEditorFindingsInterface
+        && $findings !== []) {
+        $finding_codes = array_values(array_filter(array_map(
+          static fn(array $finding): string => (string) ($finding['code'] ?? ''),
+          $findings,
+        )));
+        $has_linked_quest_pin = in_array('linked_quest_pin_unavailable', $finding_codes, TRUE);
+        $is_storyline_publish = $definition->name === 'publish_storyline_draft';
+        if ($is_storyline_publish && $has_linked_quest_pin) {
+          $assistant_response = 'No storyline or quest templates were published because linked quests are missing pinned canonical versions. Review the findings, repair the quest pins, then publish again.';
+        }
+        else {
+          $assistant_response = $is_storyline_publish
+            ? 'No storyline was published because validation found blocking issues. Review the findings, resolve them, then publish again.'
+            : 'No quest templates were published because validation found blocking issues. Review the findings, resolve them, then retry.';
+        }
+        $next_step = $has_linked_quest_pin
+          ? 'Ask the Game Master to repair the linked quest templates and pinned versions, then publish again.'
+          : 'Resolve the listed validation findings, then retry publication.';
+        $result = [
+          'intent' => 'validation_blocked',
+          'tool' => $definition->name,
+          'dry_run' => FALSE,
+          'tool_calls' => $tool_calls,
+          'error' => $exception->getMessage(),
+          'findings' => $findings,
+          'assistant_response' => $assistant_response,
+          'next_steps' => [$next_step],
+        ];
+        return $this->envelope(
+          $surface,
+          'editor_validation_blocked',
+          $snapshot,
+          $result,
+          $context->validation(),
+          [
+            ['level' => 'error', 'text' => $assistant_response],
+            ['level' => 'info', 'text' => $next_step],
+          ],
+          [],
+          $tool_calls,
+        );
+      }
       throw $exception;
     }
     if ($surface->id() === RoomEditorGmSurface::ID && array_key_exists('active_draft_id', $result)) {

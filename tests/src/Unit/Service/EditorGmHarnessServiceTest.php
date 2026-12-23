@@ -1095,6 +1095,83 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     $this->assertStringContainsString('matched 0 rows', $result['tool_result']['findings'][0]['message'] ?? '');
   }
 
+  public function testStorylinePublishValidationFailureReturnsStructuredEnvelope(): void {
+    $definition = \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition::class;
+    $tool_interface = \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface::class;
+    $findings = [[
+      'severity' => 'error',
+      'code' => 'linked_quest_pin_unavailable',
+      'message' => "Linked quest 'task-captain-brief' is missing a pinned canonical quest version.",
+      'entity_type' => 'quest',
+      'entity_id' => 'task-captain-brief',
+      'owner' => 'storyline_definition',
+    ]];
+    $publish = $this->createMock($tool_interface);
+    $publish->method('definition')->willReturn(new $definition(
+      'publish_storyline_draft',
+      $definition::FAMILY_EXECUTION,
+      'Publish the storyline.',
+      TRUE,
+      'test',
+    ));
+    $publish->method('execute')->willThrowException(
+      new \Drupal\dungeoncrawler_content\Exception\StorylineDefinitionValidationException(
+        "Storyline definition failed validation: Linked quest 'task-captain-brief' is missing a pinned canonical quest version.",
+        $findings,
+      ),
+    );
+
+    $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([$publish], [], NULL);
+    $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn(['draft_id' => 'test-draft', 'revision' => 7, 'status' => 'draft']);
+    $context = new \Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext(
+      'test-draft',
+      'editing',
+      $drafts,
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::class),
+    );
+    $assembler = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmContextAssemblerInterface::class);
+    $assembler->method('assemble')->willReturn(['draft' => ['draft_id' => 'test-draft', 'revision' => 7]]);
+    $surface = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmSurfaceInterface::class);
+    $surface->method('id')->willReturn('storyline_builder');
+    $surface->method('label')->willReturn('Storyline Builder');
+    $surface->method('scope')->willReturn('draft');
+    $surface->method('validationProfiles')->willReturn(['editing']);
+    $surface->method('registry')->willReturn($registry);
+    $surface->method('assembler')->willReturn($assembler);
+    $surface->method('createContext')->willReturn($context);
+
+    $parser = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser::class);
+    $parser->method('parse')->willReturn([
+      'type' => 'tool_call',
+      'tool_name' => 'publish_storyline_draft',
+      'arguments' => ['expected_revision' => 7],
+      'reasoning' => 'Publish the reviewed draft.',
+      'authorizes_changes' => TRUE,
+    ]);
+
+    $harness = new EditorGmHarnessService([$surface], $parser);
+    $result = $harness->handle('storyline_builder', 'test-draft', [
+      'schema_version' => EditorGmHarnessService::REQUEST_CONTRACT_VERSION,
+      'tool_context' => [
+        'tool_id' => 'storyline_builder',
+        'draft_id' => 'test-draft',
+        'scope' => ['storyline_request_mode' => 'mutation'],
+      ],
+      'intent' => ['type' => 'natural_language', 'utterance' => 'Publish the storyline now.'],
+      'options' => ['dry_run' => FALSE],
+    ]);
+
+    $this->assertSame('editor_validation_blocked', $result['route_family']);
+    $this->assertSame('validation_blocked', $result['tool_result']['intent']);
+    $this->assertSame('publish_storyline_draft', $result['tool_result']['tool']);
+    $this->assertSame($findings, $result['tool_result']['findings']);
+    $this->assertCount(1, $result['tool_result']['next_steps']);
+    $this->assertIsString($result['tool_result']['next_steps'][0]);
+    $this->assertStringContainsString('No storyline or quest templates were published', $result['tool_result']['assistant_response']);
+    $this->assertStringContainsString('linked quest templates', $result['tool_result']['next_steps'][0]);
+  }
+
   public static function lookupContinuationProvider(): array {
     return [
       'choice applied' => ['write'],

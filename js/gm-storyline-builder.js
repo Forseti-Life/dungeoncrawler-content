@@ -376,6 +376,68 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
     return humanized;
   }
 
+  function plainValidationMessage(message, finding = null) {
+    const raw = String(message || '').trim();
+    if (!raw) return '';
+    const code = String(finding?.code || '');
+    const missingPin = raw.match(/^Linked quest '([^']+)' is missing a pinned canonical quest version\.?$/u);
+    const unavailablePin = raw.match(/^Linked quest '([^']+)' pinned version '([^']+)' is unavailable in canonical quest publications\.?$/u);
+    if (code === 'linked_quest_pin_unavailable' || missingPin || unavailablePin) {
+      const questId = String(finding?.quest_id || missingPin?.[1] || unavailablePin?.[1] || '').trim();
+      const questName = questId ? humanizeOutlineLabel(questId, questId) : 'A linked quest';
+      if (unavailablePin || /pinned version '.*' is unavailable/i.test(raw)) {
+        const version = String(finding?.version || unavailablePin?.[2] || '').trim();
+        return `Linked quest "${questName}" refers to published version ${version || 'unknown'}, which is no longer available. Republish that quest or update the link to an available version.`;
+      }
+      return `Linked quest "${questName}" does not record which published version of the quest the storyline uses. Save and validate the draft so the storyline owns the quest, or ask the GM to replace the stale quest link with the current task quest.`;
+    }
+    const pinMatch = code.match(/_(pin_missing|pin_invalid|pin_quarantined|pin_retired|target_pin_missing|target_pin_invalid)$/u);
+    if (pinMatch) {
+      const pinIssue = pinMatch[1];
+      const family = String(finding?.family || '').trim().toLowerCase() || (
+        code.includes('item') ? 'item'
+          : code.includes('actor') ? 'actor'
+            : code.includes('task') ? 'task'
+              : code.includes('quest') ? 'quest'
+                : 'linked object'
+      );
+      const rawId = String(
+        finding?.item_id || finding?.actor_id || finding?.task_id || finding?.quest_id || finding?.target_id || '',
+      ).trim();
+      const label = rawId
+        ? `The ${family} "${humanizeOutlineLabel(rawId, rawId)}"`
+        : `The ${family}`;
+      const version = String(finding?.version || '').trim() || 'unknown';
+      if (pinIssue === 'pin_missing' || pinIssue === 'target_pin_missing') {
+        return `${label} does not record which published version is used. Republish the ${family} or save and validate the draft so its version can be pinned.`;
+      }
+      if (pinIssue === 'pin_quarantined') {
+        return `${label} refers to published version ${version}, which is quarantined. Republish the ${family} or update the link to an available version.`;
+      }
+      if (pinIssue === 'pin_retired') {
+        return `${label} refers to published version ${version}, which is retired. Update the link to an available version and validate the draft again.`;
+      }
+      return `${label} refers to published version ${version}, which cannot be resolved. Republish the ${family} or update the link to an available version.`;
+    }
+    return raw;
+  }
+
+  function formatPublicationFailureMessage(raw, findings = []) {
+    const text = String(raw || '').trim()
+      .replace(/^Publication failed:\s*/i, '')
+      .replace(/^Storyline definition failed validation:\s*/i, '');
+    if (!text) return 'Publication failed.';
+    const findingsByMessage = new Map();
+    (Array.isArray(findings) ? findings : []).forEach((finding) => {
+      if (finding && typeof finding === 'object' && typeof finding.message === 'string') {
+        findingsByMessage.set(finding.message.trim(), finding);
+      }
+    });
+    const parts = text.split(/\s*;\s*(?=Linked quest |Quest |Actor |District |Scene |Objective |Item |Institution |Published |Pinned |The |\[)/u);
+    return Array.from(new Set(parts.map((part) => plainValidationMessage(part, findingsByMessage.get(part.trim()))).filter(Boolean)))
+      .join(' ');
+  }
+
   const validationStageLabels = {
     schema: 'Storyline structure',
     definition_completeness: 'Definition completeness',
@@ -1766,7 +1828,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 renderedMessages.add(message.trim());
                 const errorItem = document.createElement('li');
                 errorItem.className = 'gm-storyline-wizard__validation-item gm-storyline-wizard__validation-item--error';
-                errorItem.textContent = `↳ ${stageName}: ${message}`;
+                errorItem.textContent = `↳ ${stageName}: ${plainValidationMessage(message, findForMessage(message))}`;
                 validationListEl.appendChild(errorItem);
               });
             }
@@ -1777,8 +1839,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 renderedWarnings.add(message.trim());
                 const warningItem = document.createElement('li');
                 warningItem.className = 'gm-storyline-wizard__validation-item gm-storyline-wizard__validation-item--warning';
-                warningItem.textContent = `↳ ${stageName}: ${message}`;
-                appendWarningAction(warningItem, message, findForMessage(message));
+                const warningFinding = findForMessage(message);
+                warningItem.textContent = `↳ ${stageName}: ${plainValidationMessage(message, warningFinding)}`;
+                appendWarningAction(warningItem, message, warningFinding);
                 validationListEl.appendChild(warningItem);
               });
             }
@@ -1790,7 +1853,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               const isError = finding.severity === 'error';
               const findingItem = document.createElement('li');
               findingItem.className = `gm-storyline-wizard__validation-item gm-storyline-wizard__validation-item--${isError ? 'error' : 'warning'}`;
-              findingItem.textContent = `↳ ${stageName}: ${message}`;
+              findingItem.textContent = `↳ ${stageName}: ${plainValidationMessage(message, finding)}`;
               if (!isError) {
                 renderedWarnings.add(message.trim());
                 appendWarningAction(findingItem, message, finding);
@@ -6015,7 +6078,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok) {
-              throw new Error(payload?.error?.message || payload?.error?.code || `validate_${response.status}`);
+              const error = new Error(payload?.error?.message || payload?.error?.code || `validate_${response.status}`);
+              error.findings = Array.isArray(payload?.error?.findings) ? payload.error.findings : [];
+              throw error;
             }
             const validation = payload?.data || {};
             renderValidationResult(validation);
@@ -6028,7 +6093,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             return validation;
           } catch (error) {
             const errors = Array.isArray(error.findings)
-              ? error.findings.map((finding) => `${finding.pointer || '/'}: ${finding.message || finding.code}`)
+              ? error.findings.map((finding) => String(finding.message || finding.code || '').trim()).filter(Boolean)
               : [];
             const failureMessage = String(error?.message || 'unknown error');
             const failureErrors = errors.length ? errors : [failureMessage];
@@ -6036,8 +6101,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               error_count: failureErrors.length,
               warning_count: 0,
               stages: [{ stage: 'draft_save', valid: false, error_count: failureErrors.length, errors: failureErrors }],
+              findings: Array.isArray(error.findings) ? error.findings : [],
             });
-            setPublishStatus(`Validation could not complete: ${failureMessage}`, 'error');
+            setPublishStatus(`Validation could not complete: ${formatPublicationFailureMessage(failureMessage, error.findings)}`, 'error');
             renderCurrentState(null, storylineStatusElements);
             return null;
           }
@@ -6084,7 +6150,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok) {
-              throw new Error(payload?.error?.message || payload?.error?.code || `publish_${response.status}`);
+              const error = new Error(payload?.error?.message || payload?.error?.code || `publish_${response.status}`);
+              error.findings = Array.isArray(payload?.error?.findings) ? payload.error.findings : [];
+              throw error;
             }
             const templateId = payload?.data?.template_id || 'unknown';
             const receipt = payload?.data?.publication_receipt || {};
@@ -6093,7 +6161,17 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             setDraftStatus(`Published storyline ${templateId}; final signoff recorded for revision ${Number(receipt.draft_revision || draftRevision)}.`);
             setPublishStatus(`Published ${templateId}. Final signoff recorded for revision ${Number(receipt.draft_revision || draftRevision)}.`, 'success');
           } catch (error) {
-            setPublishStatus(`Publication failed: ${error.message}`, 'error');
+            const failureText = formatPublicationFailureMessage(error.message, error.findings);
+            const failureErrors = Array.isArray(error.findings) && error.findings.length
+              ? error.findings.map((finding) => String(finding.message || finding.code || '').trim()).filter(Boolean)
+              : [String(error.message || 'Publication failed.')];
+            renderValidationResult({
+              error_count: failureErrors.length,
+              warning_count: 0,
+              stages: [{ stage: 'draft_save', valid: false, error_count: failureErrors.length, errors: failureErrors }],
+              findings: Array.isArray(error.findings) ? error.findings : [],
+            });
+            setPublishStatus(`Publication failed: ${failureText}`, 'error');
           } finally {
             setPublishBusy(false);
           }
@@ -6191,6 +6269,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               || task?.goal_text
               || (taskId ? humanizeOutlineLabel(taskId, 'Task') : 'This task');
             return `Task "${taskName}" needs quest metadata. Set quest type module_story, a level range, duration, rewards, prerequisites, and story impact as applicable. Use quest_defaults for shared values or task.quest_metadata for this task only.`;
+          }
+          if (code === 'linked_quest_pin_unavailable') {
+            return `${plainValidationMessage(finding.message, finding)} Options: save and validate the draft so the storyline owns the quest, ask the GM to replace the stale quest link with the current task quest, or skip this finding.`;
           }
           if (code === 'storyline_objective_placement_invalid' || code === 'scene_location_missing') {
             const rawMessage = String(finding.message || '').trim();
@@ -6469,7 +6550,17 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             return 'The GM tool returned no result.';
           }
           if (typeof result.assistant_response === 'string' && result.assistant_response.trim() !== '') {
-            return result.assistant_response.trim();
+            const lines = [result.assistant_response.trim()];
+            const resultFindings = Array.isArray(result.findings) ? result.findings : [];
+            resultFindings.slice(0, 5).forEach((finding) => {
+              if (!finding || typeof finding !== 'object') return;
+              const text = plainValidationMessage(String(finding.message || finding.code || '').trim(), finding);
+              if (text) lines.push(`• ${text}`);
+            });
+            if (resultFindings.length > 5) {
+              lines.push(`…and ${resultFindings.length - 5} more finding(s).`);
+            }
+            return lines.join('\n');
           }
           if (result.schema_version === 'storyline-draft-status-v1') {
             const counts = result.counts || {};
@@ -6756,11 +6847,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           });
           const payload = await response.json().catch(() => ({}));
           if (!response.ok) {
-            const finding = Array.isArray(payload?.error?.findings)
-              ? payload.error.findings.find((item) => item?.message)
-              : null;
+            const findings = Array.isArray(payload?.error?.findings) ? payload.error.findings : [];
             const baseError = payload?.error?.message || payload?.error?.code || `http_${response.status}`;
-            const err = finding?.message ? `${baseError}: ${finding.message}` : baseError;
+            const err = findings.length
+              ? formatPublicationFailureMessage(baseError, findings)
+              : String(baseError);
             throw new Error(String(err));
           }
           return payload;

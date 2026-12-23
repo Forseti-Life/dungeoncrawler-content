@@ -155,10 +155,20 @@ final class StorylineValidationTroubleshootingGuide {
         $packet['owner'] = 'StorylineAuthoringDraftService';
         $packet['tool'] = 'publish_storyline_quest_templates';
       }
-      $packet['user_action'] = count($owned_tasks) === 1
-        ? 'This quest is a task in the current draft. It may not exist canonically before publication. Storyline publication creates task quest records; the authorized publish_storyline_quest_templates tool can create selected task records separately after blocking validation errors are resolved. Neither action is authorized by a request to explain the warning.'
-        : 'This quest is not a task in the current draft. Inspect the reference and its canonical owner; do not assume current-draft publication creates it or invent a replacement.';
-      $packet['verification_codes'] = ['linked_quest_template_missing'];
+      $pin_unavailable = ($finding['code'] ?? '') === 'linked_quest_pin_unavailable';
+      if ($pin_unavailable) {
+        $version = trim((string) ($finding['version'] ?? ''));
+        $packet['object']['pinned_version'] = $version !== '' ? $version : NULL;
+        $packet['user_action'] = count($owned_tasks) === 1
+          ? 'This quest is a task in the current draft, but the storyline link still points at a stale draft-owned quest ID or unpinned record. Save and revalidate the draft so draft-owned quest links are rebuilt to the current task quest, then publish. If a specific published version is unavailable, republish that quest or update the link to an available version. Do not invent a quest or version.'
+          : 'This external linked quest does not have an available pinned canonical version. Inspect the quest reference and its published versions, then update the pin to an available version or republish the quest only when authorized; otherwise ask the author how to proceed. Do not invent a quest or version.';
+      }
+      else {
+        $packet['user_action'] = count($owned_tasks) === 1
+          ? 'This quest is a task in the current draft. It may not exist canonically before publication. Storyline publication creates task quest records; the authorized publish_storyline_quest_templates tool can create selected task records separately after blocking validation errors are resolved. Neither action is authorized by a request to explain the warning.'
+          : 'This quest is not a task in the current draft. Inspect the reference and its canonical owner; do not assume current-draft publication creates it or invent a replacement.';
+      }
+      $packet['verification_codes'] = ['linked_quest_template_missing', 'linked_quest_pin_unavailable'];
     }
     if (($entry['resolver'] ?? 'generic') === 'storyline_entry_quest_giver') {
       $actors = array_values(array_filter(
