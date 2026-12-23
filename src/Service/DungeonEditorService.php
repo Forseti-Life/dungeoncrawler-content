@@ -3726,6 +3726,63 @@ class DungeonEditorService {
   }
 
   /**
+   * Resolves a storyline location payload hex into level axial coordinates.
+   *
+   * District base hexes use a blank placement id and are addressed directly by
+   * their offset from the district H3 anchor.
+   *
+   * @return array{q: int, r: int}
+   *   Level axial coordinates.
+   */
+  private function resolveStorylineLocationLevel(array $dungeon, string $placement_id, int $q, int $r): array {
+    if ($placement_id === '') {
+      if (($dungeon['kind'] ?? 'dungeon') !== 'district') {
+        throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
+          $this->payloadFinding('/', 'Storyline locations outside district drafts require placement_id.'),
+        ]);
+      }
+      $origin = H3SpatialHelper::districtOrigin($dungeon);
+      if ($origin === NULL) {
+        throw new DungeonCommandPayloadException('district_h3_origin_missing', [
+          $this->payloadFinding('/', 'The district must define metadata.h3_origin before placing storyline locations.'),
+        ]);
+      }
+      $anchor = H3SpatialHelper::latLngToH3Index(
+        (float) $origin['latitude'],
+        (float) $origin['longitude'],
+        H3SpatialHelper::TACTICAL_RESOLUTION,
+      );
+      foreach (H3SpatialHelper::districtTacticalCells($anchor) as $cell) {
+        $offset = H3SpatialHelper::h3CellOffset($anchor, $cell);
+        if ((int) $offset['q'] === $q && (int) $offset['r'] === $r) {
+          return ['q' => $q, 'r' => $r];
+        }
+      }
+      throw new DungeonCommandPayloadException('district_hex_not_found', [
+        $this->payloadFinding('/hex', 'The selected hex is outside the district R10 surface.'),
+      ]);
+    }
+    $placement = NULL;
+    foreach ((array) ($dungeon['room_placements'] ?? []) as $candidate) {
+      if (($candidate['placement_id'] ?? NULL) === $placement_id) {
+        $placement = $candidate;
+        break;
+      }
+    }
+    $room = is_array($placement)
+      ? $this->resolvePlacementVersion((string) ($placement['version_id'] ?? ''), (string) ($placement['room_id'] ?? ''))
+      : NULL;
+    foreach ((array) ($room['hexes'] ?? []) as $hex) {
+      if ((int) ($hex['q'] ?? PHP_INT_MAX) === $q && (int) ($hex['r'] ?? PHP_INT_MAX) === $r) {
+        return RoomPlacementTransformer::toLevel(['q' => $q, 'r' => $r], $placement);
+      }
+    }
+    throw new DungeonCommandPayloadException('district_hex_not_found', [
+      $this->payloadFinding('/hex', 'The selected local hex does not exist in the placement room.'),
+    ]);
+  }
+
+  /**
    * Storyline drafts that reference this dungeon, for parent navigation.
    *
    * @return array<int, array{draft_id: string, title: string, status: string, revision: int}>
@@ -4581,35 +4638,13 @@ class DungeonEditorService {
         $q = $payload['q'] ?? NULL;
         $r = $payload['r'] ?? NULL;
         $storyline_revision = $payload['storyline_revision'] ?? NULL;
-        if ($storyline_draft_id === '' || $actor_id === '' || $placement_id === ''
+        if ($storyline_draft_id === '' || $actor_id === ''
           || !is_int($q) || !is_int($r) || !is_int($storyline_revision) || $storyline_revision < 0) {
           throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
-            $this->payloadFinding('/', 'Storyline actor placement requires a storyline draft, actor, placement, integer q/r and storyline revision.'),
+            $this->payloadFinding('/', 'Storyline actor placement requires a storyline draft, actor, integer q/r and storyline revision.'),
           ]);
         }
-        $placement = NULL;
-        foreach ((array) ($dungeon['room_placements'] ?? []) as $candidate) {
-          if (($candidate['placement_id'] ?? NULL) === $placement_id) {
-            $placement = $candidate;
-            break;
-          }
-        }
-        $room = is_array($placement)
-          ? $this->resolvePlacementVersion((string) ($placement['version_id'] ?? ''), (string) ($placement['room_id'] ?? ''))
-          : NULL;
-        $hex_found = FALSE;
-        foreach ((array) ($room['hexes'] ?? []) as $hex) {
-          if ((int) ($hex['q'] ?? PHP_INT_MAX) === $q && (int) ($hex['r'] ?? PHP_INT_MAX) === $r) {
-            $hex_found = TRUE;
-            break;
-          }
-        }
-        if (!$hex_found) {
-          throw new DungeonCommandPayloadException('district_hex_not_found', [
-            $this->payloadFinding('/hex', 'The selected local hex does not exist in the placement room.'),
-          ]);
-        }
-        $level = RoomPlacementTransformer::toLevel(['q' => $q, 'r' => $r], $placement);
+        $level = $this->resolveStorylineLocationLevel($dungeon, $placement_id, $q, $r);
         $origin = H3SpatialHelper::districtOrigin($dungeon);
         $projected = H3SpatialHelper::projectDungeonLevelCell(
           (string) $dungeon['dungeon_id'],
@@ -4672,35 +4707,13 @@ class DungeonEditorService {
         $q = $payload['q'] ?? NULL;
         $r = $payload['r'] ?? NULL;
         $storyline_revision = $payload['storyline_revision'] ?? NULL;
-        if ($storyline_draft_id === '' || $item_id === '' || $placement_id === ''
+        if ($storyline_draft_id === '' || $item_id === ''
           || !is_int($q) || !is_int($r) || !is_int($storyline_revision) || $storyline_revision < 0) {
           throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
-            $this->payloadFinding('/', 'Storyline item placement requires a storyline draft, item, placement, integer q/r and storyline revision.'),
+            $this->payloadFinding('/', 'Storyline item placement requires a storyline draft, item, integer q/r and storyline revision.'),
           ]);
         }
-        $placement = NULL;
-        foreach ((array) ($dungeon['room_placements'] ?? []) as $candidate) {
-          if (($candidate['placement_id'] ?? NULL) === $placement_id) {
-            $placement = $candidate;
-            break;
-          }
-        }
-        $room = is_array($placement)
-          ? $this->resolvePlacementVersion((string) ($placement['version_id'] ?? ''), (string) ($placement['room_id'] ?? ''))
-          : NULL;
-        $hex_found = FALSE;
-        foreach ((array) ($room['hexes'] ?? []) as $hex) {
-          if ((int) ($hex['q'] ?? PHP_INT_MAX) === $q && (int) ($hex['r'] ?? PHP_INT_MAX) === $r) {
-            $hex_found = TRUE;
-            break;
-          }
-        }
-        if (!$hex_found) {
-          throw new DungeonCommandPayloadException('district_hex_not_found', [
-            $this->payloadFinding('/hex', 'The selected local hex does not exist in the placement room.'),
-          ]);
-        }
-        $level = RoomPlacementTransformer::toLevel(['q' => $q, 'r' => $r], $placement);
+        $level = $this->resolveStorylineLocationLevel($dungeon, $placement_id, $q, $r);
         $origin = H3SpatialHelper::districtOrigin($dungeon);
         $projected = H3SpatialHelper::projectDungeonLevelCell(
           (string) $dungeon['dungeon_id'],
@@ -4796,40 +4809,18 @@ class DungeonEditorService {
         $placement_id = trim((string) ($payload['placement_id'] ?? ''));
         $q = $payload['q'] ?? NULL;
         $r = $payload['r'] ?? NULL;
-        if ($placement_id === '' || !is_int($q) || !is_int($r)) {
+        if (!is_int($q) || !is_int($r)) {
           throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [
-            $this->payloadFinding('/', 'Start location requires placement_id and integer q/r.'),
+            $this->payloadFinding('/', 'Start location requires placement_id (or a blank district base placement) and integer q/r.'),
           ]);
         }
-        $placement = NULL;
-        foreach ((array) ($dungeon['room_placements'] ?? []) as $candidate) {
-          if (($candidate['placement_id'] ?? NULL) === $placement_id) {
-            $placement = $candidate;
-            break;
-          }
-        }
-        $room = is_array($placement)
-          ? $this->resolvePlacementVersion((string) ($placement['version_id'] ?? ''), (string) ($placement['room_id'] ?? ''))
-          : NULL;
-        $hex_found = FALSE;
-        foreach ((array) ($room['hexes'] ?? []) as $hex) {
-          if ((int) ($hex['q'] ?? PHP_INT_MAX) === $q && (int) ($hex['r'] ?? PHP_INT_MAX) === $r) {
-            $hex_found = TRUE;
-            break;
-          }
-        }
-        if (!$hex_found) {
-          throw new DungeonCommandPayloadException('district_hex_not_found', [
-            $this->payloadFinding('/hex', 'The selected local hex does not exist in the placement room.'),
-          ]);
-        }
+        $level = $this->resolveStorylineLocationLevel($dungeon, $placement_id, $q, $r);
         $origin = H3SpatialHelper::districtOrigin($dungeon);
         if ($origin === NULL) {
           throw new DungeonCommandPayloadException('district_h3_origin_missing', [
             $this->payloadFinding('/', 'The district must define metadata.h3_origin before setting a start location.'),
           ]);
         }
-        $level = RoomPlacementTransformer::toLevel(['q' => $q, 'r' => $r], $placement);
         $projected = H3SpatialHelper::projectDungeonLevelCell(
           (string) $dungeon['dungeon_id'],
           (int) $level['q'],

@@ -13,6 +13,7 @@ use Drupal\dungeoncrawler_content\Service\DungeonAggregateException;
 use Drupal\dungeoncrawler_content\Service\DungeonCommandPayloadException;
 use Drupal\dungeoncrawler_content\Service\DungeonCommandRejectedException;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
+use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\Container;
@@ -48,7 +49,7 @@ class DungeonEditorShellContractTest extends TestCase {
    * @param array<string, array> $rooms
    *   version_id => frozen room payload.
    */
-  private function service(array $rooms): DungeonEditorService {
+  private function service(array $rooms, ?StorylineAuthoringDraftService $storylines = NULL): DungeonEditorService {
     $schema_dir = $this->root() . '/config/schemas';
     return new class(
       $this->createMock(Connection::class),
@@ -58,6 +59,7 @@ class DungeonEditorShellContractTest extends TestCase {
       $this->createMock(CanonicalDefinitionService::class),
       $schema_dir,
       $rooms,
+      $storylines,
     ) extends DungeonEditorService {
 
       public function __construct(
@@ -68,8 +70,9 @@ class DungeonEditorShellContractTest extends TestCase {
         CanonicalDefinitionService $definitions,
         string $schema_directory,
         private readonly array $rooms,
+        ?StorylineAuthoringDraftService $storylines = NULL,
       ) {
-        parent::__construct($database, $current_user, $uuid, $validator, $definitions, $schema_directory);
+        parent::__construct($database, $current_user, $uuid, $validator, $definitions, $schema_directory, NULL, $storylines);
       }
 
       public function roomVersion(string $version_id): ?array {
@@ -773,6 +776,116 @@ class DungeonEditorShellContractTest extends TestCase {
       'q' => 1,
       'r' => 0,
     ], $model['start_location']);
+  }
+
+  public function testStorylineStartLocationCommandAcceptsDistrictBaseHex(): void {
+    $service = $this->service([]);
+    $dungeon = $this->aggregate([]);
+    $dungeon['kind'] = 'district';
+    $origin = ['latitude' => 39.95520271050027, 'longitude' => -75.16547528147959];
+    $dungeon['metadata']['h3_origin'] = $origin;
+
+    $after = $this->transition($service, $dungeon, 'set_storyline_start_location', [
+      'placement_id' => '',
+      'q' => 0,
+      'r' => 0,
+    ]);
+    $expected_h3 = H3SpatialHelper::projectDungeonLevelCell('contract-fixture', 0, 0, 'district', $origin)['h3_index'];
+    $district_id = H3SpatialHelper::h3CellParent(
+      H3SpatialHelper::latLngToH3Index($origin['latitude'], $origin['longitude'], H3SpatialHelper::TACTICAL_RESOLUTION),
+      H3SpatialHelper::DISTRICT_RESOLUTION,
+    );
+    $this->assertSame([
+      'world_id' => 'Forseti',
+      'level_id' => 0,
+      'district_id' => $district_id,
+      'tactical_hex_id' => $expected_h3,
+    ], $after['metadata']['district_start_location']);
+  }
+
+  public function testStorylineActorAndItemLocationsAcceptDistrictBaseHex(): void {
+    $origin = ['latitude' => 39.95520271050027, 'longitude' => -75.16547528147959];
+    $expected_h3 = H3SpatialHelper::projectDungeonLevelCell('contract-fixture', 0, 0, 'district', $origin)['h3_index'];
+    $storyline_draft_id = self::uuid(9);
+    $storylines = $this->createMock(StorylineAuthoringDraftService::class);
+    $storylines->method('readStoryBriefs')->willReturn([
+      'storylines' => [[
+        'draft_id' => $storyline_draft_id,
+        'title' => 'Contract Storyline',
+        'status' => 'editing',
+        'revision' => 1,
+      ]],
+    ]);
+    $storylines->expects($this->once())->method('setStorylineActorLocation')
+      ->with($storyline_draft_id, 1, 'actor-1', $expected_h3);
+    $storylines->expects($this->once())->method('setStorylineItemLocation')
+      ->with($storyline_draft_id, 1, 'item-1', $expected_h3);
+    $service = $this->service([], $storylines);
+    $dungeon = $this->aggregate([]);
+    $dungeon['kind'] = 'district';
+    $dungeon['metadata']['h3_origin'] = $origin;
+
+    $after_actor = $this->transition($service, $dungeon, 'set_storyline_actor_location', [
+      'storyline_draft_id' => $storyline_draft_id,
+      'storyline_revision' => 1,
+      'actor_id' => 'actor-1',
+      'placement_id' => '',
+      'q' => 0,
+      'r' => 0,
+    ]);
+    $this->assertSame([$expected_h3 => ['actor-1']], $after_actor['metadata']['storyline_actor_locations']);
+    $this->assertSame($storyline_draft_id, $after_actor['metadata']['storyline_actor_draft_id']);
+
+    $after_item = $this->transition($service, $dungeon, 'set_storyline_item_location', [
+      'storyline_draft_id' => $storyline_draft_id,
+      'storyline_revision' => 1,
+      'item_id' => 'item-1',
+      'placement_id' => '',
+      'q' => 0,
+      'r' => 0,
+    ]);
+    $this->assertSame([$expected_h3 => ['item-1']], $after_item['metadata']['storyline_item_locations']);
+    $this->assertSame($storyline_draft_id, $after_item['metadata']['storyline_item_draft_id']);
+  }
+
+  public function testStorylineDistrictBaseLocationsRejectInvalidTargets(): void {
+    $service = $this->service([]);
+    $base = $this->aggregate([]);
+    $payload = [
+      'storyline_draft_id' => self::uuid(9),
+      'storyline_revision' => 1,
+      'actor_id' => 'actor-1',
+      'placement_id' => '',
+      'q' => 0,
+      'r' => 0,
+    ];
+
+    try {
+      $this->transition($service, $base, 'set_storyline_actor_location', $payload);
+      $this->fail('Non-district drafts must reject a blank placement id.');
+    }
+    catch (DungeonCommandPayloadException $exception) {
+      $this->assertSame('dungeon_command_payload_invalid', $exception->getMessage());
+    }
+
+    $district = $base;
+    $district['kind'] = 'district';
+    try {
+      $this->transition($service, $district, 'set_storyline_actor_location', $payload);
+      $this->fail('District base locations require metadata.h3_origin.');
+    }
+    catch (DungeonCommandPayloadException $exception) {
+      $this->assertSame('district_h3_origin_missing', $exception->getMessage());
+    }
+
+    $district['metadata']['h3_origin'] = ['latitude' => 39.95520271050027, 'longitude' => -75.16547528147959];
+    try {
+      $this->transition($service, $district, 'set_storyline_actor_location', array_replace($payload, ['q' => 99, 'r' => 99]));
+      $this->fail('Unknown district base hexes must be rejected.');
+    }
+    catch (DungeonCommandPayloadException $exception) {
+      $this->assertSame('district_hex_not_found', $exception->getMessage());
+    }
   }
 
   public function testStorylineStartLocationCommandRejectsInvalidTargets(): void {
