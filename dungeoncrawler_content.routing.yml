@@ -1301,6 +1301,16 @@ dungeoncrawler_content.api.map_graph_version:
   options:
     _format: json
 
+dungeoncrawler_content.api.map_assets:
+  path: '/api/map/assets'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\MapAssetController::assets'
+  methods: [GET]
+  requirements:
+    _access: 'TRUE'
+  options:
+    _format: json
+
 # ==============================================================================
 # CHARACTER MANAGEMENT ROUTES
 # ==============================================================================

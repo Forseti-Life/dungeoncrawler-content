@@ -597,6 +597,7 @@ class GeneratedImageRepository {
     $query->addField('i', 'width', 'width');
     $query->addField('i', 'height', 'height');
     $query->addField('i', 'bytes', 'bytes');
+    $query->addField('i', 'sha256', 'sha256');
     $query->addField('i', 'storage_scheme', 'storage_scheme');
     $query->addField('i', 'file_uri', 'file_uri');
     $query->addField('i', 'public_url', 'public_url');
@@ -671,6 +672,7 @@ class GeneratedImageRepository {
     $query->addField('i', 'width', 'width');
     $query->addField('i', 'height', 'height');
     $query->addField('i', 'bytes', 'bytes');
+    $query->addField('i', 'sha256', 'sha256');
     $query->addField('i', 'storage_scheme', 'storage_scheme');
     $query->addField('i', 'file_uri', 'file_uri');
     $query->addField('i', 'public_url', 'public_url');
@@ -795,6 +797,7 @@ class GeneratedImageRepository {
     $query->addField('i', 'width', 'width');
     $query->addField('i', 'height', 'height');
     $query->addField('i', 'bytes', 'bytes');
+    $query->addField('i', 'sha256', 'sha256');
     $query->addField('i', 'storage_scheme', 'storage_scheme');
     $query->addField('i', 'file_uri', 'file_uri');
     $query->addField('i', 'public_url', 'public_url');

@@ -3082,3 +3082,42 @@ services:
       - '@dungeoncrawler_content.number_generation'
       - '@dungeoncrawler_content.stance_runtime_service'
       - '@dungeoncrawler_content.actor_context_projection_service'
+
+  dungeoncrawler_content.map_scene_validator:
+    class: Drupal\dungeoncrawler_content\Service\Map\MapSceneValidator
+    arguments:
+      - '@dungeoncrawler_content.state_validation_service'
+
+  dungeoncrawler_content.map_asset_catalog:
+    class: Drupal\dungeoncrawler_content\Service\Map\MapAssetCatalog
+    arguments:
+      - '@dungeoncrawler_content.object_image'
+      - '@dungeoncrawler_content.map_scene_validator'
+
+  dungeoncrawler_content.map_scene_assembler:
+    class: Drupal\dungeoncrawler_content\Service\Map\MapSceneAssembler
+    arguments:
+      - '@dungeoncrawler_content.map_scene_validator'
+
+  dungeoncrawler_content.map_scene_projector.gameplay:
+    class: Drupal\dungeoncrawler_content\Service\Map\Projector\GameplayMapSceneProjector
+    arguments:
+      - '@dungeoncrawler_content.map_scene_assembler'
+      - '@dungeoncrawler_content.map_asset_catalog'
+
+  dungeoncrawler_content.map_scene_projector.room_editor:
+    class: Drupal\dungeoncrawler_content\Service\Map\Projector\RoomEditorMapSceneProjector
+    arguments:
+      - '@dungeoncrawler_content.map_scene_assembler'
+      - '@dungeoncrawler_content.map_asset_catalog'
+
+  dungeoncrawler_content.map_scene_projector.dungeon_editor:
+    class: Drupal\dungeoncrawler_content\Service\Map\Projector\DungeonEditorMapSceneProjector
+    arguments:
+      - '@dungeoncrawler_content.map_scene_assembler'
+      - '@dungeoncrawler_content.map_asset_catalog'
+
+  dungeoncrawler_content.map_scene_projector.world:
+    class: Drupal\dungeoncrawler_content\Service\Map\Projector\WorldMapSceneProjector
+    arguments:
+      - '@dungeoncrawler_content.map_scene_assembler'

@@ -16,9 +16,9 @@ use Drupal\Core\Database\Query\SelectInterface;
 use Drupal\Core\Database\StatementInterface;
 use Drupal\Tests\UnitTestCase;
 
-/**
- * @group dungeoncrawler_content
- */
+use PHPUnit\Framework\Attributes\Group;
+
+#[Group('dungeoncrawler_content')]
 class ObjectImageServiceTest extends UnitTestCase {
 
   public function testCanonicalDefinitionUsesAStableVersionedImageTarget(): void {
