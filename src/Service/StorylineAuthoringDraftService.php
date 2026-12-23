@@ -9641,6 +9641,11 @@ class StorylineAuthoringDraftService {
         && $this->isExistingRoomBinding($after, $operation['value'] ?? NULL)) {
         continue;
       }
+      if (($operation['type'] ?? NULL) === 'append'
+        && ($operation['path'] ?? NULL) === '/objects/dungeons/generation_specs'
+        && $this->isExistingDungeonBinding($after, $operation['value'] ?? NULL)) {
+        continue;
+      }
       if (($operation['type'] ?? NULL) === 'append' && ($operation['path'] ?? NULL) === '/objects/actors/relationships') {
         $row = $operation['value'] ?? NULL;
         $source = $row['source_actor_id'] ?? NULL;
@@ -9763,6 +9768,30 @@ class StorylineAuthoringDraftService {
       $this->draftValidator ??= new DefinitionSchemaValidator();
       $findings = $this->draftValidator->validate([
         '$ref' => '#/$defs/room',
+        '$defs' => self::loadAuthoringSchema()['$defs'],
+      ], $candidate);
+      if ($findings !== []) {
+        throw new StorylineDraftValidationException('storyline_draft_schema_invalid', $findings);
+      }
+      return TRUE;
+    }
+    return FALSE;
+  }
+
+  /**
+   * Attaches an existing district only once to a storyline.
+   */
+  private function isExistingDungeonBinding(array $payload, mixed $candidate): bool {
+    if (!is_array($candidate) || !is_string($candidate['dungeon_id'] ?? NULL) || $candidate['dungeon_id'] === '') {
+      return FALSE;
+    }
+    foreach ($payload['objects']['dungeons']['generation_specs'] ?? [] as $district) {
+      if (!is_array($district) || $candidate['dungeon_id'] !== ($district['dungeon_id'] ?? NULL)) {
+        continue;
+      }
+      $this->draftValidator ??= new DefinitionSchemaValidator();
+      $findings = $this->draftValidator->validate([
+        '$ref' => '#/$defs/dungeon',
         '$defs' => self::loadAuthoringSchema()['$defs'],
       ], $candidate);
       if ($findings !== []) {

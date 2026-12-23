@@ -20,6 +20,96 @@ final class DistrictInstantiationService {
   ) {}
 
   /**
+   * Attaches an existing district to a storyline draft without modifying it.
+   *
+   * Linking a district that is already part of the storyline is a successful
+   * no-op so navigation can continue.
+   *
+   * @return array{district: array<string, mixed>, storyline: array<string, mixed>}
+   */
+  public function attachExistingDistrict(string $dungeon_id, string $storyline_draft_id): array {
+    $district = NULL;
+    foreach ($this->dungeons->listDungeons() as $candidate) {
+      if ((string) ($candidate['dungeon_id'] ?? '') === $dungeon_id
+        && ($candidate['kind'] ?? NULL) === 'district') {
+        $district = $candidate;
+        break;
+      }
+    }
+    if ($district === NULL) {
+      throw new \OutOfBoundsException('district_not_found');
+    }
+
+    $draft = $this->storylines->getDraft($storyline_draft_id);
+    if (($draft['status'] ?? '') !== 'editing') {
+      throw new \DomainException('storyline_draft_not_editable');
+    }
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $chapter_id = (string) ($payload['process_flow']['chapters'][0]['chapter_id']
+      ?? '');
+    if ($chapter_id === '') {
+      foreach ((array) ($payload['process_flow']['scenes'] ?? []) as $scene) {
+        if (is_array($scene) && is_string($scene['chapter_id'] ?? NULL) && $scene['chapter_id'] !== '') {
+          $chapter_id = $scene['chapter_id'];
+          break;
+        }
+      }
+    }
+    if ($chapter_id === '') {
+      foreach ((array) ($payload['process_flow']['journal_entries'] ?? []) as $entry) {
+        if (is_array($entry) && is_string($entry['chapter_id'] ?? NULL) && $entry['chapter_id'] !== '') {
+          $chapter_id = $entry['chapter_id'];
+          break;
+        }
+      }
+    }
+    if ($chapter_id === '') {
+      $storyline_id = trim((string) ($payload['storyline_id'] ?? ''));
+      $chapter_id = ($storyline_id !== '' ? $storyline_id : 'storyline-' . $storyline_draft_id) . '-chapter';
+    }
+
+    $revision = (int) ($draft['revision'] ?? 0);
+    $operations = [[
+      'type' => 'append',
+      'path' => '/objects/dungeons/generation_specs',
+      'value' => [
+        'dungeon_id' => $dungeon_id,
+        'chapter_id' => $chapter_id,
+      ],
+    ]];
+    $planned = $this->storylines->planDraftOperations($storyline_draft_id, $revision, $operations);
+    $changed = ($planned['has_changes'] ?? FALSE) === TRUE;
+    $operation_id = NULL;
+    $result_revision = (int) ($planned['result_revision'] ?? $revision);
+    if ($changed) {
+      $operation_id = 'district-attach-' . $this->uuid->generate();
+      $storyline = $this->storylines->applyDraftOperations(
+        $storyline_draft_id,
+        $revision,
+        $operation_id,
+        $operations,
+      );
+      $result_revision = (int) ($storyline['result_revision'] ?? $result_revision);
+    }
+
+    return [
+      'district' => [
+        'dungeon_id' => $dungeon_id,
+        'name' => (string) ($district['name'] ?? $dungeon_id),
+        'published' => ($district['publication_status'] ?? '') === 'published',
+      ],
+      'storyline' => [
+        'draft_id' => $storyline_draft_id,
+        'chapter_id' => $chapter_id,
+        'result_revision' => $result_revision,
+        'operation_id' => $operation_id,
+        'already_present' => !$changed,
+        'published' => FALSE,
+      ],
+    ];
+  }
+
+  /**
    * @return array{district: array<string, mixed>, storyline: array<string, mixed>}
    */
   public function createAndAttach(

@@ -35,17 +35,51 @@ function adjoiningDistrictLink(row, options) {
   const name = row.exists
     ? (row.name || row.dungeon_id)
     : `${relationship} district`;
-  const url = new URL(options.worldEditorUrl || '/dungeoncrawler/world-editor', window.location.href);
-  url.searchParams.set('cell', row.h3_cell);
-  url.searchParams.set('context', row.map_context_id || '');
-  url.searchParams.set('world_id', row.world_id);
-  url.searchParams.set('level_id', String(row.level_id));
-  url.searchParams.set('name', name);
+  let url;
+  if (row.exists) {
+    const template = options.districtEditorUrl || '/dungeoncrawler/dungeon-editor/{dungeon_id}';
+    url = new URL(template.replace('{dungeon_id}', encodeURIComponent(row.dungeon_id)), window.location.href);
+    url.searchParams.set('world_cell', row.h3_cell);
+    url.searchParams.set('world_context', row.map_context_id || '');
+    url.searchParams.set('world_id', String(row.world_id));
+    url.searchParams.set('level_id', String(row.level_id));
+    url.searchParams.set('name', name);
+  } else {
+    url = new URL(options.worldEditorUrl || '/dungeoncrawler/world-editor', window.location.href);
+    url.searchParams.set('cell', row.h3_cell);
+    url.searchParams.set('context', row.map_context_id || '');
+    url.searchParams.set('world_id', row.world_id);
+    url.searchParams.set('level_id', String(row.level_id));
+    url.searchParams.set('name', name);
+  }
   if (options.storylineDraftId) {
     url.searchParams.set('storyline_draft_id', options.storylineDraftId);
   }
+  const anchor = link(url.toString(), row.exists ? `Open ${name}` : `Create district ${relationship}`);
+  if (row.exists && options.storylineDraftId && options.storylineDraftEditable
+    && options.attachDistrictUrl && typeof options.onAttachDistrict === 'function') {
+    anchor.addEventListener('click', async (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      event.preventDefault();
+      if (anchor.getAttribute('aria-busy') === 'true') {
+        return;
+      }
+      anchor.setAttribute('aria-busy', 'true');
+      try {
+        await options.onAttachDistrict(row, url.toString());
+      }
+      catch (error) {
+        anchor.removeAttribute('aria-busy');
+        if (typeof options.onAdjoiningDistrictError === 'function') {
+          options.onAdjoiningDistrictError(error, row);
+        }
+      }
+    });
+  }
   return [
-    link(url.toString(), row.exists ? `Open ${name}` : `Create district ${relationship}`),
+    anchor,
     ` · ${relationship}`,
   ];
 }

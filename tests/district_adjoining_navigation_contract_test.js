@@ -20,6 +20,17 @@ assert(!statusCard.includes('adjoining_action'), 'district navigation links carr
 assert(statusCard.includes('row.exists ? `Open ${name}`'), 'existing districts open by name');
 assert(statusCard.includes('Create district ${relationship}'), 'missing districts expose create links');
 assert(shell.includes('worldEditorUrl: this.urls.worldEditor'), 'the district shell supplies the world workflow URL');
+assert(shell.includes('districtEditorUrl: this.urls.districtEditor')
+  && shell.includes('attachDistrictUrl')
+  && shell.includes('onAttachDistrict: async (row, destination) =>')
+  && shell.includes('window.location.assign(destination)'),
+  'the district shell supplies the direct editor workflow and auto-attach handler');
+assert(statusCard.includes('options.districtEditorUrl')
+  && statusCard.includes('options.onAttachDistrict(row, url.toString())')
+  && statusCard.includes('event.preventDefault()'),
+  'existing adjoining links attach to the active storyline and open the target District Editor');
+assert(statusCard.includes('options.worldEditorUrl'),
+  'missing adjoining districts still use the World Editor create flow');
 assert(world.includes("find('create').addEventListener('click'"), 'the World Editor mutates only from the add-district button');
 assert(!world.includes('find(\'create\').click();'), 'the World Editor never programmatically clicks the add-district button during startup');
 assert(worldTemplate.indexOf('data-world-create') < worldTemplate.indexOf('<section class="world-editor__map"'),

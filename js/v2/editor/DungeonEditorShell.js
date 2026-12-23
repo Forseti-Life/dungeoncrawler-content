@@ -48,7 +48,7 @@ import {
   bindEditorGmComposer,
   rememberEditorGmMessage,
 } from './EditorGmChatClient.js?v=20261221-chat-history-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261222-district-room-dedup-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261223-adjoining-direct-nav-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
@@ -3819,9 +3819,28 @@ export class DungeonEditorShell {
   }
 
   _statusCardOptions(status) {
+    const storylineDraftId = String(this.settings.selectedStorylineDraftId || '').trim();
+    const attachDistrictUrl = this.urls.attachDistrict || '/api/dungeon-editor/districts/attach';
     return {
-      storylineDraftId: String(this.settings.selectedStorylineDraftId || '').trim(),
+      storylineDraftId,
+      storylineDraftEditable: this.settings.selectedStorylineDraftEditable === true,
       worldEditorUrl: this.urls.worldEditor || '/dungeoncrawler/world-editor',
+      districtEditorUrl: this.urls.districtEditor || '/dungeoncrawler/dungeon-editor/{dungeon_id}',
+      attachDistrictUrl,
+      onAttachDistrict: async (row, destination) => {
+        if (!storylineDraftId) {
+          throw new Error('storyline_draft_required');
+        }
+        this._setStatus(`Attaching ${row.name || row.dungeon_id} to the storyline…`);
+        await this._postJson(attachDistrictUrl, {
+          dungeon_id: row.dungeon_id,
+          storyline_draft_id: storylineDraftId,
+        });
+        window.location.assign(destination);
+      },
+      onAdjoiningDistrictError: (error) => {
+        this._showError(error, 'Could not attach adjoining district');
+      },
       findings: this._allFindings(status),
       warningBusy: this._warningNeedsRefresh || (this._busy && !this._warningQueueActive),
       warningNotice: this._warningNeedsRefresh

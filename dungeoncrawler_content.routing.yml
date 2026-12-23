@@ -613,6 +613,14 @@ dungeoncrawler_content.dungeon_editor_draft_create:
   requirements:
     _user_is_logged_in: 'TRUE'
 
+dungeoncrawler_content.dungeon_editor_district_attach:
+  path: '/api/dungeon-editor/districts/attach'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::attachDistrict'
+  methods: [POST]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+
 dungeoncrawler_content.district_locations:
   path: '/api/dungeon-editor/district-locations'
   defaults:

@@ -71,6 +71,7 @@ class DungeonEditorController extends ControllerBase {
     $placement_item_id = trim((string) $request->query->get('item_id', ''));
     $placement_mode = trim((string) $request->query->get('placement_mode', ''));
     $active_storyline_draft_id = $selected_storyline_draft_id;
+    $active_storyline_draft_editable = FALSE;
     if ($selected_storyline_draft_id !== '') {
       if ($placement_item_id !== '') {
         $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_item_editor', [
@@ -102,6 +103,7 @@ class DungeonEditorController extends ControllerBase {
       }
       if (count($parent) === 1) {
         $active_storyline_draft_id = (string) $parent[0]['draft_id'];
+        $active_storyline_draft_editable = (string) ($parent[0]['status'] ?? '') === 'editing';
         if ($placement_item_id !== '') {
           $back_url = Url::fromRoute('dungeoncrawler_content.gm_storyline_item_editor', [
             'definition_id' => $placement_item_id,
@@ -158,6 +160,7 @@ class DungeonEditorController extends ControllerBase {
               'dungeons' => $dungeons,
               'selectedDungeonId' => $dungeon_id,
               'selectedStorylineDraftId' => $active_storyline_draft_id,
+              'selectedStorylineDraftEditable' => $active_storyline_draft_editable,
               'storylineItems' => $storyline_items,
               'storylineActors' => $storyline_actors,
               'placementItemId' => $placement_item_id,
@@ -188,6 +191,8 @@ class DungeonEditorController extends ControllerBase {
                 ),
                 'gm' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_gm_describe'),
                 'worldEditor' => Url::fromRoute('dungeoncrawler_content.world_management')->toString(),
+                'districtEditor' => str_replace('placeholder-dungeon', '{dungeon_id}', Url::fromRoute('dungeoncrawler_content.dungeon_editor_edit', ['dungeon_id' => 'placeholder-dungeon'])->toString()),
+                'attachDistrict' => Url::fromRoute('dungeoncrawler_content.dungeon_editor_district_attach')->toString(),
                 'roomEditor' => str_replace('placeholder-room', '{room_id}', Url::fromRoute('dungeoncrawler_content.room_editor_edit', ['room_id' => 'placeholder-room'])->toString()),
               ],
             ],
@@ -285,6 +290,36 @@ class DungeonEditorController extends ControllerBase {
         return new JsonResponse(['data' => $this->dungeonEditor->createDistrictDraft()], 201);
       }
       return new JsonResponse(['data' => $this->dungeonEditor->createDraft($dungeon_id)], 201);
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  /**
+   * Attaches an existing district to an editable storyline draft.
+   */
+  public function attachDistrict(Request $request): JsonResponse {
+    if ($csrf = $this->validateCsrf($request)) {
+      return $csrf;
+    }
+
+    try {
+      $this->enableLoadProgress($request);
+      $body = $this->decodeBody($request);
+      $dungeon_id = $body['dungeon_id'] ?? NULL;
+      $storyline_draft_id = $body['storyline_draft_id'] ?? NULL;
+      if (!is_string($dungeon_id) || !preg_match('/^[a-z0-9][a-z0-9_-]{0,99}$/', $dungeon_id)
+        || !is_string($storyline_draft_id) || trim($storyline_draft_id) === '') {
+        throw new \InvalidArgumentException('district_attach_request_invalid');
+      }
+      if ($this->districtInstantiation === NULL) {
+        throw new \RuntimeException('district_attachment_unavailable');
+      }
+      return new JsonResponse(['data' => $this->districtInstantiation->attachExistingDistrict(
+        $dungeon_id,
+        $storyline_draft_id,
+      )]);
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);
