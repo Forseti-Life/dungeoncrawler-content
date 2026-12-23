@@ -81,6 +81,20 @@
           ];
         };
         const relationships = () => draft.payload.objects.actors.relationships || [];
+        const persistActorPortrait = (actorId, portraitUrl, data = {}) => {
+          const specs = draft.payload?.objects?.actors?.generation_specs;
+          if (Array.isArray(specs)) {
+            specs.forEach((spec) => {
+              if (spec && spec.actor_id === actorId) spec.portrait_url = portraitUrl;
+            });
+          }
+          if (Number.isInteger(data.draft_revision) && data.draft_revision > 0) {
+            draft.revision = data.draft_revision;
+          }
+          if (typeof data.draft_status === 'string' && data.draft_status) {
+            draft.status = data.draft_status;
+          }
+        };
         // Institutions are defined in the builder's Institutions stage.
         const institutions = () => draft.payload.objects.institutions || [];
         const institutionById = (id) => institutions().find((institution) => institution.institution_id === id);
@@ -402,7 +416,9 @@
               if (!response.ok) {
                 throw new Error(body?.error?.message || body?.error?.code || `portrait_${response.status}`);
               }
-              actor.portrait_url = body.data.portrait_url;
+              const portraitUrl = typeof body?.data?.portrait_url === 'string' ? body.data.portrait_url : '';
+              if (!portraitUrl) throw new Error('portrait_url_missing');
+              persistActorPortrait(String(body?.data?.actor_id || actor.actor_id), portraitUrl, body.data);
               setStatus(`${actor.display_name}'s portrait was generated.`);
               render();
             } catch (error) {

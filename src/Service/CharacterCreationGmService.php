@@ -231,6 +231,20 @@ class CharacterCreationGmService {
   }
 
   /**
+   * Re-runs validation for a character after a system-owned actor update.
+   */
+  public function refreshValidation(int $character_id): array {
+    $record = $this->characterRepository->loadCharacter($character_id);
+    if (!$record) {
+      throw new \OutOfBoundsException('character_not_found:' . $character_id);
+    }
+    $data = $this->loadCharacterData($record);
+    $validation = $this->validateData($data, (int) ($record->campaign_id ?? 0));
+    $this->storeValidationRun($character_id, (int) ($record->version ?? 0), $validation);
+    return $validation;
+  }
+
+  /**
    * Browse the same local catalogs used by the native wizard.
    */
   public function searchCatalog(string $family, string $query = '', int $limit = 10, int $offset = 0): array {

@@ -2447,28 +2447,42 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             compactPreview.replaceChildren(image);
             compactPreview.classList.remove('is-empty');
           };
-          const renderNoImage = () => {
+          const renderNoImage = (message = 'No image yet') => {
             const placeholder = document.createElement('span');
             placeholder.className = 'gm-storyline-wizard__compact-object-no-image';
-            placeholder.textContent = 'No image yet';
+            placeholder.textContent = message;
             compactPreview.replaceChildren(placeholder);
             compactPreview.classList.add('is-empty');
           };
+          const setMediaStatus = (message = '') => {
+            compactPreview.title = message;
+          };
+          let imageState = null;
+          if (kind === 'institution') {
+            imageState = institutionImageState.get(row);
+            if (!imageState || imageState.id !== id) {
+              imageState = { id, previewUrl: '', versions: [], loaded: false, error: '', request: 0 };
+              institutionImageState.set(row, imageState);
+            }
+          }
           const portraitUrl = kind === 'actor' ? String(compactRowSource.portrait_url || '') : '';
+          const institutionPreview = imageState ? String(imageState.previewUrl || '') : '';
           const ownKey = `${kind}:${id}`;
           if (portraitUrl) {
             renderPreview(portraitUrl, `${compactLabel} portrait`);
+          } else if (institutionPreview) {
+            renderPreview(institutionPreview, `${compactLabel} image`);
           } else if (String(compact.dataset.imageUrl || '')) {
             renderPreview(String(compact.dataset.imageUrl), `${compactLabel} image`);
           } else if (inheritedPreview.url) {
             renderPreview(inheritedPreview.url, `${compactLabel} image`);
-          } else if (kind !== 'actor' && !isDraftScoped && id && objectImagePreviewCache.get(ownKey)) {
+          } else if (!isDraftScoped && id && objectImagePreviewCache.get(ownKey)) {
             compact.dataset.imageUrl = String(objectImagePreviewCache.get(ownKey));
-            renderPreview(compact.dataset.imageUrl, `${compactLabel} image`);
+            renderPreview(compact.dataset.imageUrl, `${compactLabel} ${kind === 'actor' ? 'portrait' : 'image'}`);
           } else {
-            renderNoImage();
+            renderNoImage(imageState && imageState.error ? 'Image history failed' : 'No image yet');
             const pendingKeys = [];
-            if (kind !== 'actor' && !isDraftScoped && id && objectImageUrlTemplate && !objectImagePreviewCache.has(ownKey)) {
+            if (!isDraftScoped && id && objectImageUrlTemplate && !objectImagePreviewCache.has(ownKey)) {
               pendingKeys.push(ownKey);
             }
             inheritedPreview.pendingKeys.forEach((key) => {
@@ -2483,92 +2497,86 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                   if (!url) continue;
                   if (!compact.isConnected) return;
                   if (key === ownKey) compact.dataset.imageUrl = url;
-                  renderPreview(url, `${compactLabel} image`);
+                  renderPreview(url, `${compactLabel} ${kind === 'actor' ? 'portrait' : 'image'}`);
                   return;
                 }
               })();
             }
           }
-          const unlink = document.createElement('button');
-          unlink.type = 'button';
-          unlink.className = 'btn btn-secondary btn-sm';
-          unlink.dataset.removeRow = '';
-          unlink.textContent = 'Unlink';
-          unlink.title = `Remove ${compactLabel} from this storyline without deleting the object.`;
-          const checkDetails = checkSummary.checks.length ? renderValidationCheckDetails(kind, checkSummary) : null;
-          compact.replaceChildren(...[compactPreview, compactLink, compactScore, unlink, checkDetails].filter(Boolean));
-          if (!compact.parentElement) {
-            row.insertBefore(compact, row.querySelector(':scope > .gm-storyline-wizard__row-headline')?.nextSibling || null);
+
+          const mediaControls = [];
+          const canEditDraft = draftCanEdit && viewedRevision === null;
+          if (kind === 'actor' && canEditDraft) {
+            const generate = document.createElement('button');
+            generate.type = 'button';
+            generate.className = 'btn btn-secondary btn-sm';
+            generate.textContent = portraitUrl ? 'Regenerate portrait' : 'Generate portrait';
+            generate.addEventListener('click', async () => {
+              const actorId = (row.querySelector('[data-col-field="actor_id"]')?.value || '').trim();
+              if (!draftId || !actorId || !actorPortraitUrlTemplate) {
+                setMediaStatus('Load a saved actor before generating a portrait.');
+                return;
+              }
+              generate.disabled = true;
+              generate.textContent = 'Waiting on image provider…';
+              setMediaStatus('Generating portrait…');
+              try {
+                if (!csrfToken) csrfToken = await fetchCsrfToken();
+                const response = await fetch(
+                  actorPortraitUrlTemplate
+                    .replace('{draft_id}', encodeURIComponent(draftId))
+                    .replace('{actor_id}', encodeURIComponent(actorId)),
+                  {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'X-CSRF-Token': csrfToken },
+                  },
+                );
+                const body = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                  throw new Error(body?.error?.message || body?.error?.code || `portrait_${response.status}`);
+                }
+                const returnedUrl = String(body?.data?.portrait_url || '');
+                if (!returnedUrl) throw new Error('portrait_url_missing');
+                const source = rowSource.get(row) || {};
+                source.portrait_url = returnedUrl;
+                rowSource.set(row, source);
+                if (Number.isFinite(Number(body?.data?.draft_revision))) {
+                  draftRevision = Number(body.data.draft_revision);
+                }
+                setMediaStatus('Portrait generated.');
+                updateCollectionObjectMedia(collection, row, fallbackLabel);
+              }
+              catch (error) {
+                generate.disabled = false;
+                generate.textContent = portraitUrl ? 'Regenerate portrait' : 'Generate portrait';
+                generate.title = `Portrait generation failed: ${error.message}`;
+                setMediaStatus(`Portrait generation failed: ${error.message}`);
+              }
+            });
+            mediaControls.push(generate);
           }
-          return;
-          let media = row.querySelector(':scope > .gm-storyline-wizard__object-media');
-          if (!media) {
-            media = document.createElement('div');
-            media.className = `gm-storyline-wizard__object-media gm-storyline-wizard__object-media--${kind}`;
-            const preview = document.createElement('div');
-            preview.className = 'gm-storyline-wizard__object-preview';
-            const label = document.createElement('span');
-            label.className = 'gm-storyline-wizard__object-preview-label';
-            preview.appendChild(label);
-            const actions = document.createElement('div');
-            actions.className = 'gm-storyline-wizard__object-actions';
-            const generate = document.createElement(['actor', 'institution'].includes(kind) ? 'button' : 'a');
-            generate.className = 'btn btn-primary btn-sm';
-            if (kind === 'actor') {
+          else if (kind === 'institution') {
+            if (canEditDraft) {
+              const generate = document.createElement('button');
               generate.type = 'button';
-              generate.addEventListener('click', async () => {
-                const actorId = (row.querySelector('[data-col-field="actor_id"]')?.value || '').trim();
-                if (!draftId || !actorId || !actorPortraitUrlTemplate) {
-                  label.textContent = 'Load a saved actor before generating a portrait.';
-                  return;
-                }
-                generate.disabled = true;
-                generate.textContent = 'Waiting on image provider…';
-                label.textContent = 'Generating portrait…';
-                try {
-                  if (!csrfToken) csrfToken = await fetchCsrfToken();
-                  const response = await fetch(
-                    actorPortraitUrlTemplate
-                      .replace('{draft_id}', encodeURIComponent(draftId))
-                      .replace('{actor_id}', encodeURIComponent(actorId)),
-                    {
-                      method: 'POST',
-                      credentials: 'same-origin',
-                      headers: { 'X-CSRF-Token': csrfToken },
-                    },
-                  );
-                  const body = await response.json().catch(() => ({}));
-                  if (!response.ok) {
-                    throw new Error(body?.error?.message || body?.error?.code || `portrait_${response.status}`);
-                  }
-                  const source = rowSource.get(row) || {};
-                  source.portrait_url = body.data.portrait_url;
-                  rowSource.set(row, source);
-                  label.textContent = 'Portrait generated.';
-                  generate.textContent = 'Regenerate portrait';
-                  updateCollectionObjectMedia(collection, row, fallbackLabel);
-                } catch (error) {
-                  label.textContent = `Portrait generation failed: ${error.message}`;
-                } finally {
-                  generate.disabled = false;
-                  if (generate.textContent === 'Waiting on image provider…') {
-                    generate.textContent = 'Generate portrait';
-                  }
-                }
-              });
-            } else if (kind === 'institution') {
-              generate.type = 'button';
+              generate.className = 'btn btn-secondary btn-sm';
+              generate.textContent = institutionPreview ? 'Regenerate image' : 'Generate image';
               generate.addEventListener('click', async () => {
                 const objectId = (row.querySelector('[data-col-field="institution_id"]')?.value || '').trim();
                 if (!draftId || !objectId || !objectImageUrlTemplate) {
-                  label.textContent = 'Save the institution before generating an image.';
+                  setMediaStatus('Save the institution before generating an image.');
                   return;
+                }
+                let state = institutionImageState.get(row);
+                if (!state || state.id !== objectId) {
+                  state = { id: objectId, previewUrl: '', versions: [], loaded: true, error: '', request: 0 };
+                  institutionImageState.set(row, state);
                 }
                 generate.disabled = true;
                 generate.textContent = 'Waiting on image provider…';
-                label.textContent = 'Generating institution image…';
-                const imageState = institutionImageState.get(row);
-                const request = ++imageState.request;
+                setMediaStatus('Generating institution image…');
+                const request = ++state.request;
                 try {
                   if (!csrfToken) csrfToken = await fetchCsrfToken();
                   const response = await fetch(
@@ -2589,131 +2597,89 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                   if (typeof body?.data?.preview_url !== 'string' || !Array.isArray(body?.data?.versions)) {
                     throw new Error('institution_image_response_invalid');
                   }
-                  if (institutionImageState.get(row) === imageState && imageState.request === request) {
-                    imageState.previewUrl = body.data.preview_url;
-                    imageState.versions = body.data.versions;
-                    imageState.error = '';
+                  if (institutionImageState.get(row) === state && state.request === request) {
+                    state.previewUrl = body.data.preview_url;
+                    state.versions = body.data.versions;
+                    state.error = '';
+                    state.loaded = true;
                   }
-                  label.textContent = 'Institution image generated.';
-                  generate.textContent = 'Regenerate image';
+                  setMediaStatus('Institution image generated.');
                   updateCollectionObjectMedia(collection, row, fallbackLabel);
-                } catch (error) {
-                  label.textContent = `Institution image generation failed: ${error.message}`;
-                } finally {
+                }
+                catch (error) {
                   generate.disabled = false;
-                  if (generate.textContent === 'Waiting on image provider…') {
-                    generate.textContent = 'Generate image';
-                  }
+                  generate.textContent = institutionPreview ? 'Regenerate image' : 'Generate image';
+                  generate.title = `Institution image generation failed: ${error.message}`;
+                  setMediaStatus(`Institution image generation failed: ${error.message}`);
                 }
               });
-            } else {
-              generate.target = '_blank';
-              generate.rel = 'noopener';
+              mediaControls.push(generate);
             }
-            generate.textContent = kind === 'actor'
-              ? 'Generate portrait'
-              : (kind === 'institution'
-                ? 'Generate image'
-                : (kind === 'dungeon'
-                  ? 'Generate / Regenerate in District Editor'
-                  : 'Generate / Regenerate in Room Editor'));
-            if (kind === 'institution') {
-              const versionSelect = document.createElement('select');
-              versionSelect.className = 'form-select';
-              versionSelect.setAttribute('aria-label', 'Institution image version');
-              versionSelect.dataset.institutionImageVersion = '';
-              versionSelect.hidden = true;
-              versionSelect.addEventListener('change', () => {
-                const image = preview.querySelector('img');
-                if (image) image.src = versionSelect.value;
-              });
-              actions.appendChild(versionSelect);
-            }
-            const open = document.createElement('a');
-            open.className = 'btn btn-secondary btn-sm';
-            open.target = '_blank';
-            open.rel = 'noopener';
-            open.textContent = 'Open editor';
-            actions.append(generate, open);
-            media.append(preview, actions);
-            row.insertBefore(media, row.querySelector(':scope > .gm-storyline-wizard__row-headline')?.nextSibling || null);
-          }
-          const template = String(objectEditorTemplates[kind] || '');
-          const href = id && template
-            ? (kind === 'dungeon' ? dungeonEditorHref(template, id) : template.replace('{object_id}', encodeURIComponent(id)))
-            : '';
-          const source = rowSource.get(row) || {};
-          let imageState = institutionImageState.get(row);
-          if (kind === 'institution' && (!imageState || imageState.id !== id)) {
-            imageState = { id, previewUrl: '', versions: [], loaded: false, error: '', request: 0 };
-            institutionImageState.set(row, imageState);
-          }
-          const preview = media.querySelector('.gm-storyline-wizard__object-preview');
-          const label = preview.querySelector('.gm-storyline-wizard__object-preview-label');
-          preview.querySelectorAll('img').forEach((image) => image.remove());
-          if ((kind === 'actor' && source.portrait_url) || (kind === 'institution' && imageState.previewUrl)) {
-            const image = document.createElement('img');
-            image.src = kind === 'actor' ? source.portrait_url : imageState.previewUrl;
-            image.alt = `${fallbackLabel} ${kind === 'actor' ? 'portrait' : 'image'}`;
-            image.className = 'gm-storyline-wizard__object-portrait';
-            preview.prepend(image);
-            label.textContent = `${fallbackLabel} ${kind === 'actor' ? 'portrait' : 'image'}`;
-            media.querySelector('button').textContent = kind === 'actor' ? 'Regenerate portrait' : 'Regenerate image';
-          } else {
-            label.textContent = kind === 'institution' && imageState.error
-              ? `Institution image history failed: ${imageState.error}`
-              : kind === 'actor'
-              ? `Portrait not generated · ${fallbackLabel}`
-              : `${kind === 'institution' ? 'Institution' : (kind === 'dungeon' ? 'District' : 'Room')} preview · ${fallbackLabel}`;
-          }
-          if (kind === 'institution') {
-            const versionSelect = media.querySelector('[data-institution-image-version]');
-            const versions = imageState.versions;
-            versionSelect.replaceChildren();
-            versions.forEach((version) => {
+            const versionSelect = document.createElement('select');
+            versionSelect.className = 'form-select form-select-sm';
+            versionSelect.setAttribute('aria-label', 'Institution image version');
+            versionSelect.setAttribute('data-institution-image-version', '');
+            (imageState?.versions || []).forEach((version) => {
               const option = document.createElement('option');
               option.value = version.url;
               option.textContent = `Version ${version.version_number}${version.is_primary ? ' (current)' : ''}`;
               versionSelect.appendChild(option);
             });
-            versionSelect.hidden = versions.length < 2;
-            if (id && !imageState.loaded) {
-              imageState.loaded = true;
-              const request = ++imageState.request;
-              const historyUrl = objectImageUrlTemplate
-                .replace('{draft_id}', encodeURIComponent(draftId))
-                .replace('{kind}', 'institution')
-                .replace('{object_id}', encodeURIComponent(id));
-              fetch(historyUrl, { credentials: 'same-origin' })
-                .then(async (response) => {
-                  const body = await response.json();
-                  if (!response.ok) {
-                    throw new Error(body?.error?.message || body?.error?.code || `image_history_${response.status}`);
-                  }
-                  if (typeof body?.data?.preview_url !== 'string' || !Array.isArray(body?.data?.versions)) {
-                    throw new Error('institution_image_history_response_invalid');
-                  }
-                  return body;
-                })
-                .then((body) => {
-                  if (institutionImageState.get(row) !== imageState || imageState.request !== request) return;
-                  imageState.previewUrl = body.data.preview_url;
-                  imageState.versions = body.data.versions;
-                  updateCollectionObjectMedia(collection, row, fallbackLabel);
-                })
-                .catch((error) => {
-                  if (institutionImageState.get(row) !== imageState || imageState.request !== request) return;
-                  imageState.error = error.message;
-                  label.textContent = `Institution image history failed: ${error.message}`;
-                });
-            }
-
+            if (imageState?.previewUrl) versionSelect.value = imageState.previewUrl;
+            versionSelect.hidden = (imageState?.versions || []).length < 2;
+            versionSelect.addEventListener('change', () => {
+              if (!versionSelect.value) return;
+              compact.dataset.imageUrl = versionSelect.value;
+              renderPreview(versionSelect.value, `${compactLabel} image`);
+            });
+            mediaControls.push(versionSelect);
           }
-          media.querySelectorAll('a').forEach((link) => {
-            link.href = href || '#';
-            link.setAttribute('aria-disabled', href ? 'false' : 'true');
-            link.classList.toggle('is-disabled', !href);
-          });
+
+          const unlink = document.createElement('button');
+          unlink.type = 'button';
+          unlink.className = 'btn btn-secondary btn-sm';
+          unlink.dataset.removeRow = '';
+          unlink.textContent = 'Unlink';
+          unlink.title = `Remove ${compactLabel} from this storyline without deleting the object.`;
+          const checkDetails = checkSummary.checks.length ? renderValidationCheckDetails(kind, checkSummary) : null;
+          compact.replaceChildren(...[compactPreview, compactLink, compactScore, ...mediaControls, unlink, checkDetails].filter(Boolean));
+          const activeVersionSelect = compact.querySelector('[data-institution-image-version]');
+          if (activeVersionSelect && imageState?.previewUrl) activeVersionSelect.value = imageState.previewUrl;
+          if (!compact.parentElement) {
+            row.insertBefore(compact, row.querySelector(':scope > .gm-storyline-wizard__row-headline')?.nextSibling || null);
+          }
+          if (kind === 'institution' && imageState && id && !imageState.loaded && !isDraftScoped && objectImageUrlTemplate) {
+            imageState.loaded = true;
+            const request = ++imageState.request;
+            const historyUrl = objectImageUrlTemplate
+              .replace('{draft_id}', encodeURIComponent(draftId))
+              .replace('{kind}', 'institution')
+              .replace('{object_id}', encodeURIComponent(id));
+            fetch(historyUrl, { credentials: 'same-origin' })
+              .then(async (response) => {
+                const body = await response.json().catch(() => ({}));
+                if (response.status === 404) return null;
+                if (!response.ok) {
+                  throw new Error(body?.error?.message || body?.error?.code || `image_history_${response.status}`);
+                }
+                if (typeof body?.data?.preview_url !== 'string' || !Array.isArray(body?.data?.versions)) {
+                  throw new Error('institution_image_history_response_invalid');
+                }
+                return body;
+              })
+              .then((body) => {
+                if (!body || institutionImageState.get(row) !== imageState || imageState.request !== request || !row.isConnected) return;
+                imageState.previewUrl = body.data.preview_url;
+                imageState.versions = body.data.versions;
+                imageState.error = '';
+                updateCollectionObjectMedia(collection, row, fallbackLabel);
+              })
+              .catch((error) => {
+                if (institutionImageState.get(row) !== imageState || imageState.request !== request || !row.isConnected) return;
+                imageState.error = error.message;
+                setMediaStatus(`Institution image history failed: ${error.message}`);
+              });
+          }
         }
 
         function objectValidationRow(kind, id, domRow) {
@@ -3980,7 +3946,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             return resolved;
           });
           const actorEntries = entriesFromCollection('actor_entries', collections.actor_entries);
-          const actorDraftRows = actorEntries.map(({ item }) => item);
+          const actorDraftRows = actorEntries.map(({ row, item }) => withEdits(rowSource.get(row) || {}, item));
           const actorIdFor = createIdentifierAllocator(actorDraftRows.map((actor) => actor.actor_id));
           const contactIdFor = createIdentifierAllocator(actorDraftRows.map((actor) => actor.contact_id));
           const actors = actorDraftRows.map((actor, index) => {

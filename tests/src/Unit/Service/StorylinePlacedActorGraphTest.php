@@ -3,7 +3,11 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Controller\GmStorylineBuilderController;
+use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\SelectInterface;
+use Drupal\Core\Database\StatementInterface;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
+use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
@@ -115,6 +119,45 @@ class StorylinePlacedActorGraphTest extends UnitTestCase {
     ]]);
     $this->assertSame('Draft Swarm', $actors[0]['display_name']);
     $this->assertSame('Current cellar draft', $actors[0]['placed_in_rooms'][0]['name']);
+  }
+
+  public function testPlacedActorUsesCanonicalTemplatePortrait(): void {
+    $dungeons = $this->createMock(DungeonEditorService::class);
+    $dungeons->method('listDungeons')->willReturn([]);
+    $dungeons->method('latestAccessibleDraftId')->with('site')->willReturn('draft');
+    $dungeons->method('getDraft')->with('draft')
+      ->willReturn(['dungeon' => ['room_placements' => [['room_id' => 'cellar']]]]);
+    $rooms = $this->createMock(RoomEditorService::class);
+    $rooms->method('openRoom')->with('cellar')->willReturn(['room' => [
+      'room_id' => 'cellar', 'name' => 'Cellar',
+      'placements' => [$this->placement('swarm', 'Drain Swarm')],
+    ]]);
+    $statement = $this->createMock(StatementInterface::class);
+    $statement->method('fetchAssoc')->willReturn([
+      'id' => 42,
+      'portrait' => '/sites/default/files/generated-images/canonical-swarm.webp',
+    ]);
+    $query = $this->createMock(SelectInterface::class);
+    $query->method('fields')->willReturnSelf();
+    $query->method('condition')->willReturnSelf();
+    $query->method('range')->willReturnSelf();
+    $query->method('execute')->willReturn($statement);
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->with('dc_campaign_characters', 'c')->willReturn($query);
+    $controller = new GmStorylineBuilderController(
+      $this->createMock(StorylineManagerService::class),
+      $this->createMock(StorylineAuthoringDraftService::class),
+      $rooms,
+      $dungeons,
+      $this->createMock(CanonicalDefinitionService::class),
+      $this->createMock(\Drupal\Core\Access\CsrfTokenGenerator::class),
+      $this->createMock(GeneratedImageRepository::class),
+      $database,
+    );
+    $actors = (new \ReflectionMethod($controller, 'placedActorGraphRows'))->invoke($controller, ['objects' => [
+      'dungeons' => ['generation_specs' => [['dungeon_id' => 'site']]],
+    ]]);
+    $this->assertSame('/sites/default/files/generated-images/canonical-swarm.webp', $actors[0]['portrait_url']);
   }
 
   private function placement(string $id, string $name): array {

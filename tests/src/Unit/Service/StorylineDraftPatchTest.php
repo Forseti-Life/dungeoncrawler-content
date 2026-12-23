@@ -7742,6 +7742,115 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ]);
   }
 
+  public function testActorPlacementCatalogFallsBackToCanonicalPortrait(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, lifecycle_state TEXT, portrait TEXT)');
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 8105, 'campaign_id' => 0, 'instance_id' => 'blackroot-chieftain',
+      'lifecycle_state' => 'canonical_template', 'portrait' => '/files/canonical.webp',
+    ])->execute();
+    $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
+      ->setConstructorArgs([
+        $database, $this->createMock(StorylineManagerService::class),
+        $this->createMock(AccountProxyInterface::class), $this->createMock(UuidInterface::class),
+        $this->createMock(TimeInterface::class),
+      ])
+      ->onlyMethods(['getDraftForViewing'])->getMock();
+    $service->method('getDraftForViewing')->with('draft-1')->willReturn([
+      'draft_id' => 'draft-1', 'revision' => 4,
+      'payload' => ['objects' => ['actors' => ['generation_specs' => [[
+        'actor_id' => 'blackroot-chieftain', 'display_name' => 'Blackroot Chieftain',
+      ]]]]],
+    ]);
+    $catalog = $service->storylineActorPlacementCatalog('draft-1');
+    $this->assertSame('/files/canonical.webp', $catalog['actors'][0]['portrait_url']);
+    $this->assertSame('blackroot-chieftain', $catalog['actors'][0]['actor_id']);
+    $this->assertSame('(Unplaced)', $catalog['actors'][0]['placement_label']);
+  }
+
+  public function testSetStorylineActorPortraitRejectsInvalidRequestsBeforeSaving(): void {
+    [$service] = $this->fixture(NULL, NULL, ['saveDraft']);
+    $service->expects($this->never())->method('saveDraft');
+    foreach ([
+      ['draft-1', '/files/portrait.webp', '', 'storyline_actor_portrait_payload_invalid'],
+      ['draft-1', '', 'actor-first', 'storyline_actor_portrait_payload_invalid'],
+    ] as [$draft_id, $portrait_url, $actor_id, $message]) {
+      try {
+        $service->setStorylineActorPortrait($draft_id, 12, $actor_id, $portrait_url);
+        $this->fail('Expected invalid portrait payload exception.');
+      }
+      catch (\InvalidArgumentException $exception) {
+        $this->assertSame($message, $exception->getMessage());
+      }
+    }
+    try {
+      $service->setStorylineActorPortrait('draft-1', 12, 'missing-actor', '/files/portrait.webp');
+      $this->fail('Expected missing actor exception.');
+    }
+    catch (\OutOfBoundsException $exception) {
+      $this->assertSame('storyline_actor_not_found:missing-actor', $exception->getMessage());
+    }
+  }
+
+  public function testSetStorylineActorPortraitRejectsNonEditableDraft(): void {
+    [$service] = $this->fixture(static function (array $draft): array {
+      $draft['status'] = 'published';
+      return $draft;
+    }, NULL, ['saveDraft']);
+    $service->expects($this->never())->method('saveDraft');
+    try {
+      $service->setStorylineActorPortrait('draft-1', 12, 'actor-first', '/files/portrait.webp');
+      $this->fail('Expected non-editable portrait exception.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_draft_not_editable', $exception->getMessage());
+    }
+  }
+
+  public function testSetStorylineActorPortraitPersistsIntoDraftRevision(): void {
+    [, $draft] = $this->fixture();
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT, owner_uid INTEGER, revision INTEGER, status TEXT, active_storyline_key TEXT, updated_at INTEGER, draft_payload TEXT, payload_hash TEXT, last_validation_run TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_draft_revisions} (draft_id TEXT, revision INTEGER, owner_uid INTEGER, draft_payload TEXT, payload_hash TEXT, created_at INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, character_data TEXT)');
+    $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+      'draft_id' => 'draft-1', 'owner_uid' => 1, 'revision' => 12, 'status' => 'editing',
+      'updated_at' => 1, 'draft_payload' => json_encode($draft['payload'], JSON_THROW_ON_ERROR), 'payload_hash' => '',
+    ])->execute();
+    $library = $this->createMock(InstitutionLibraryService::class);
+    $library->method('registerStorylineInstitutions');
+    $library->method('updateCharacterMemberships');
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+    $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
+      ->setConstructorArgs([
+        $database, $this->createMock(StorylineManagerService::class), $account,
+        $this->createMock(UuidInterface::class), $time,
+        NULL, NULL, NULL, NULL, $library, NULL, NULL, $this->createMock(ActorDefinitionMirror::class),
+      ])
+      ->onlyMethods(['getDraft', 'summarizeDraftStatus', 'persistedDraftStatus'])->getMock();
+    $service->method('getDraft')->willReturnCallback(static function () use ($database): array {
+      $row = $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')->fields('d')->execute()->fetchAssoc();
+      $row['payload'] = json_decode($row['draft_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+      return $row;
+    });
+    $service->method('summarizeDraftStatus')->willReturn([]);
+    $service->method('persistedDraftStatus')->willReturn([]);
+
+    $saved = $service->setStorylineActorPortrait('draft-1', 12, 'actor-first', '/files/portrait.webp');
+    $this->assertSame('/files/portrait.webp', $saved['portrait_url']);
+    $this->assertSame('actor-first', $saved['actor_id']);
+    $this->assertSame(13, (int) $saved['draft']['revision']);
+    $this->assertSame('/files/portrait.webp', $saved['draft']['payload']['objects']['actors']['generation_specs'][0]['portrait_url']);
+    $stored = json_decode((string) $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')
+      ->fields('d', ['draft_payload'])->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame('/files/portrait.webp', $stored['objects']['actors']['generation_specs'][0]['portrait_url']);
+  }
+
   private function fixture(?callable $edit_draft = NULL, ?array $dependency_graphs = NULL, array $extra_mocked_methods = []): array {
     $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
       ->disableOriginalConstructor()

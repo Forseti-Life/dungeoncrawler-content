@@ -236,6 +236,7 @@ class StorylineAuthoringDraftService {
     protected ?StorylineDraftIdIntegrityService $idIntegrity = NULL,
     protected ?QuestDependencyProjectionService $questDependencies = NULL,
     protected ?QuestStructureValidatorService $structureValidator = NULL,
+    protected ?GeneratedImageRepository $generatedImages = NULL,
   ) {}
 
   /**
@@ -1479,7 +1480,7 @@ class StorylineAuthoringDraftService {
         ? 'Hex — ' . $h3
         : ($location_id !== '' ? 'Hex — ' . $location_id : '(Unplaced)');
       $name = trim((string) ($row['display_name'] ?? $row['name'] ?? $actor_id));
-      $portrait_url = trim((string) ($row['portrait_url'] ?? ''));
+      $portrait_url = $this->resolveStorylineActorPortraitUrl($row);
       $actors[] = [
         'actor_id' => $actor_id,
         'name' => $name !== '' ? $name : $actor_id,
@@ -1502,6 +1503,63 @@ class StorylineAuthoringDraftService {
       'revision' => (int) ($draft['revision'] ?? 0),
       'actors' => $actors,
     ];
+  }
+
+  /**
+   * Resolves a storyline actor portrait from draft, sheet, or canonical data.
+   */
+  private function resolveStorylineActorPortraitUrl(array $row): ?string {
+    $portrait_url = trim((string) ($row['portrait_url'] ?? ''));
+    if ($portrait_url !== '') {
+      return $portrait_url;
+    }
+    $actor_id = trim((string) ($row['actor_id'] ?? ''));
+    $character_id = (int) ($row['character_id'] ?? 0);
+    $mirror_row = $actor_id !== '' && $this->actorMirror !== NULL
+      ? $this->actorMirror->libraryRow($actor_id)
+      : NULL;
+    if ($mirror_row !== NULL) {
+      $portrait_url = trim((string) ($mirror_row['portrait'] ?? ''));
+      $character_id = $character_id > 0 ? $character_id : (int) ($mirror_row['id'] ?? 0);
+    }
+    if ($portrait_url !== '') {
+      return $portrait_url;
+    }
+    if ($character_id <= 0 && $actor_id !== '') {
+      $template = $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['id', 'portrait'])
+        ->condition('campaign_id', 0)
+        ->condition('instance_id', $actor_id)
+        ->condition('lifecycle_state', 'canonical_template')
+        ->range(0, 1)
+        ->execute()
+        ->fetchAssoc();
+      if ($template) {
+        $character_id = (int) ($template['id'] ?? 0);
+        $portrait_url = trim((string) ($template['portrait'] ?? ''));
+      }
+    }
+    elseif ($character_id > 0) {
+      $portrait_url = trim((string) $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['portrait'])
+        ->condition('id', $character_id)
+        ->range(0, 1)
+        ->execute()
+        ->fetchField());
+    }
+    if ($portrait_url === '' && $character_id > 0 && $this->generatedImages !== NULL) {
+      $rows = $this->generatedImages->loadImagesForObject(
+        'dc_campaign_characters',
+        (string) $character_id,
+        NULL,
+        'portrait',
+        'original',
+      );
+      if (!empty($rows)) {
+        $portrait_url = trim((string) ($this->generatedImages->resolveClientUrl($rows[0]) ?? ''));
+      }
+    }
+    return $portrait_url !== '' ? $portrait_url : NULL;
   }
 
   /**
@@ -1552,6 +1610,50 @@ class StorylineAuthoringDraftService {
       'draft' => $saved,
       'actor_id' => $actor_id,
       'storyline_location_h3' => $h3_index,
+    ];
+  }
+
+  /**
+   * Persists a generated portrait URL onto one linked storyline actor.
+   */
+  public function setStorylineActorPortrait(
+    string $draft_id,
+    int $expected_revision,
+    string $actor_id,
+    string $portrait_url,
+  ): array {
+    $draft = $this->getDraft($draft_id);
+    if (($draft['status'] ?? '') !== 'editing') {
+      throw new \DomainException('storyline_draft_not_editable');
+    }
+    $expected_revision = (int) ($draft['revision'] ?? 0);
+    $actor_id = trim($actor_id);
+    $portrait_url = trim($portrait_url);
+    if ($actor_id === '' || $portrait_url === '') {
+      throw new \InvalidArgumentException('storyline_actor_portrait_payload_invalid');
+    }
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $found = FALSE;
+    $rows = &$payload['objects']['actors']['generation_specs'];
+    if (!is_array($rows)) {
+      throw new \OutOfBoundsException('storyline_actor_not_found:' . $actor_id);
+    }
+    foreach ($rows as &$row) {
+      if (!is_array($row) || trim((string) ($row['actor_id'] ?? '')) !== $actor_id) {
+        continue;
+      }
+      $found = TRUE;
+      $row['portrait_url'] = $portrait_url;
+    }
+    unset($row);
+    if (!$found) {
+      throw new \OutOfBoundsException('storyline_actor_not_found:' . $actor_id);
+    }
+    $saved = $this->saveDraft($draft_id, $expected_revision, $payload);
+    return [
+      'draft' => $saved,
+      'actor_id' => $actor_id,
+      'portrait_url' => $portrait_url,
     ];
   }
 

@@ -32,6 +32,7 @@ async function main() {
       payload: { objects: { actors: { generation_specs: [keeper], relationships: [] }, institutions: [] } },
     };
     let rejectSave = false;
+    let saveCalls = 0;
     await page.route('http://graph.test/**', async route => {
       const request = route.request();
       const pathname = new URL(request.url()).pathname;
@@ -43,7 +44,32 @@ async function main() {
           </main>` });
       }
       if (pathname === '/session/token') return route.fulfill({ body: 'fixture-token' });
+      if (pathname === '/portrait/keeper' && request.method() === 'POST') {
+        stored = {
+          ...stored,
+          revision: stored.revision + 1,
+          payload: {
+            ...stored.payload,
+            objects: {
+              ...stored.payload.objects,
+              actors: {
+                ...stored.payload.objects.actors,
+                generation_specs: stored.payload.objects.actors.generation_specs.map(spec => (
+                  spec.actor_id === 'keeper'
+                    ? { ...spec, portrait_url: '/files/keeper-generated.webp' }
+                    : spec
+                )),
+              },
+            },
+          },
+        };
+        return route.fulfill({ json: { data: {
+          actor_id: 'keeper', portrait_url: '/files/keeper-generated.webp',
+          draft_revision: stored.revision, draft_status: 'editing',
+        } } });
+      }
       if (pathname === '/save') {
+        saveCalls += 1;
         if (rejectSave) return route.fulfill({ status: 409, json: { error: { code: 'storyline_draft_not_editable' } } });
         const body = request.postDataJSON();
         assert.equal(body.expected_revision, stored.revision);
@@ -98,6 +124,16 @@ async function main() {
       { source_actor_id: 'swarm', target_actor_id: 'keeper', attitude: 'hostile' },
     ]);
 
+    // A generated portrait persists into the local draft without another save.
+    const savesBeforePortrait = saveCalls;
+    await page.locator('svg').getByText('Keeper', { exact: true }).click();
+    await panel.getByRole('button', { name: 'Generate portrait', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('[data-actor-graph-status]').textContent === "Keeper's portrait was generated.");
+    assert.equal(saveCalls, savesBeforePortrait);
+    assert.equal(stored.revision, 4);
+    assert.equal(stored.payload.objects.actors.generation_specs[0].portrait_url, '/files/keeper-generated.webp');
+    assert.equal(await panel.locator('img[alt="Keeper portrait"]').getAttribute('src'), '/files/keeper-generated.webp');
+
     await open();
     await selectSwarm();
     assert.equal(await panel.getByRole('link', { name: 'Cellar', exact: true }).count(), 1);
@@ -109,7 +145,7 @@ async function main() {
     await selectSwarm();
     assert.equal(await panel.getByRole('button', { name: 'Add relationship', exact: true }).count(), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: creature inclusion, save failure rollback, canonical relationships, placement retention and location grouping');
+    console.log('PASS: creature inclusion, save failure rollback, canonical relationships, portrait persistence, placement retention and location grouping');
   } finally {
     await browser.close();
   }

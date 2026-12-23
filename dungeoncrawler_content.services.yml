@@ -1178,6 +1178,7 @@ services:
       - '@dungeoncrawler_content.character_image_prompt_builder'
       - '@database'
       - '@logger.factory'
+      - '@?dungeoncrawler_content.character_creation_gm'
 
   dungeoncrawler_content.campaign_character_runtime_sync:
     class: Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService
@@ -2060,6 +2061,7 @@ services:
       - '@dungeoncrawler_content.storyline_draft_id_integrity'
       - '@dungeoncrawler_content.quest_dependency_projection'
       - '@dungeoncrawler_content.quest_structure_validator'
+      - '@dungeoncrawler_content.generated_image_repository'
 
   dungeoncrawler_content.institution_library:
     class: Drupal\dungeoncrawler_content\Service\InstitutionLibraryService

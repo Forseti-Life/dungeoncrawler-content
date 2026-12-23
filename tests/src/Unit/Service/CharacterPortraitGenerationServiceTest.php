@@ -8,6 +8,7 @@ use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
 use Drupal\dungeoncrawler_content\Service\CharacterImagePromptBuilder;
 use Drupal\dungeoncrawler_content\Service\CharacterPortraitGenerationService;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
@@ -39,6 +40,24 @@ class CharacterPortraitGenerationServiceTest extends UnitTestCase {
     $result = $service->generatePortrait([], 42, 1, 1, ['generate' => TRUE, 'force_regenerate' => TRUE]);
     $this->assertTrue($result['storage']['stored']);
     $this->assertSame('/portrait.png', $db->query('SELECT portrait FROM {dc_campaign_characters} WHERE id = 42')->fetchField());
+  }
+
+  /**
+   * Portrait writes bump the revision and refresh stale validation.
+   */
+  public function testPortraitWriteRefreshesValidation(): void {
+    [$service, $db, $integration, $images, $gm] = $this->portraitFixture('unbound');
+    $integration->method('generateImage')->willReturn([
+      'success' => TRUE,
+      'output' => ['image_url' => 'https://example.invalid/portrait.png'],
+    ]);
+    $images->method('persistGeneratedImage')->willReturn([
+      'stored' => TRUE,
+      'url' => '/portrait.png',
+    ]);
+    $gm->expects($this->once())->method('refreshValidation')->with(42)->willReturn([]);
+    $service->generatePortrait([], 42, 1, 1, ['generate' => TRUE, 'force_regenerate' => TRUE]);
+    $this->assertSame(2, (int) $db->query('SELECT version FROM {dc_campaign_characters} WHERE id = 42')->fetchField());
   }
 
   /**
@@ -112,8 +131,10 @@ class CharacterPortraitGenerationServiceTest extends UnitTestCase {
     $commands = $this->createMock(ActorCommandProcessor::class);
     $commands->method('commitPrepared')->willReturnCallback(
       static function (string $uuid, int $revision, string $type, array $fields) use ($db): array {
-        $db->update('dc_campaign_characters')->fields(['portrait' => $fields['portrait']])
-          ->condition('uuid', $uuid)->execute();
+        $db->update('dc_campaign_characters')->fields([
+          'portrait' => $fields['portrait'],
+          'version' => $revision + 1,
+        ])->condition('uuid', $uuid)->execute();
         return ['committed' => TRUE];
       }
     );
@@ -124,11 +145,13 @@ class CharacterPortraitGenerationServiceTest extends UnitTestCase {
     $prompt->method('buildPortraitPrompt')->willReturn('Original character portrait');
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger_factory->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $gm = $this->createMock(CharacterCreationGmService::class);
     return [
-      new CharacterPortraitGenerationService($integration, $images, $prompt, $db, $logger_factory),
+      new CharacterPortraitGenerationService($integration, $images, $prompt, $db, $logger_factory, $gm),
       $db,
       $integration,
       $images,
+      $gm,
     ];
   }
 

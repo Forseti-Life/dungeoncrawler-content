@@ -39,6 +39,11 @@ class CharacterPortraitGenerationService {
   protected $logger;
 
   /**
+   * Character validation authority, when available.
+   */
+  protected ?CharacterCreationGmService $characterCreationGm;
+
+  /**
    * Constructs the service.
    */
   public function __construct(
@@ -46,13 +51,15 @@ class CharacterPortraitGenerationService {
     GeneratedImageRepository $generated_image_repository,
     CharacterImagePromptBuilder $prompt_builder,
     Connection $database,
-    LoggerChannelFactoryInterface $logger_factory
+    LoggerChannelFactoryInterface $logger_factory,
+    ?CharacterCreationGmService $character_creation_gm = NULL
   ) {
     $this->integrationService = $integration_service;
     $this->generatedImageRepository = $generated_image_repository;
     $this->promptBuilder = $prompt_builder;
     $this->database = $database;
     $this->logger = $logger_factory->get('dungeoncrawler_content');
+    $this->characterCreationGm = $character_creation_gm;
   }
 
   /**
@@ -91,15 +98,18 @@ class CharacterPortraitGenerationService {
     $this->withWritablePortraitActor($character_id, static fn() => NULL);
     $force_regenerate = !empty($options['force_regenerate']);
     if (!$force_regenerate && $this->hasExistingPortrait($character_id, $campaign_id)) {
-      $existing_url = $this->withWritablePortraitActor(
+      $synced = $this->withWritablePortraitActor(
         $character_id,
-        fn(): string => $this->syncExistingPortraitUrl($character_id, $campaign_id, $owner_uid),
+        fn(): array => $this->syncExistingPortraitUrl($character_id, $campaign_id, $owner_uid),
       );
+      if ($synced['changed']) {
+        $this->refreshValidationAfterPortraitChange($character_id);
+      }
       return [
         'attempted' => FALSE,
         'reason' => 'already_exists',
         'storage' => [
-          'url' => $existing_url,
+          'url' => $synced['url'],
         ],
       ];
     }
@@ -186,11 +196,11 @@ class CharacterPortraitGenerationService {
         ],
       ];
     }
-    $storage = $this->withWritablePortraitActor($character_id, function () use ($result, $payload, $character_id, $owner_uid, $campaign_id): array {
+    [$storage, $portrait_changed] = $this->withWritablePortraitActor($character_id, function () use ($result, $payload, $character_id, $owner_uid, $campaign_id): array {
       $reused_storage = $this->reuseCachedPromptImage($result, $payload, $character_id, $owner_uid, $campaign_id);
       if (is_array($reused_storage)) {
-        $this->syncLegacyPortraitColumn($character_id, (string) ($reused_storage['url'] ?? ''), $owner_uid);
-        return $reused_storage;
+        $changed = $this->syncLegacyPortraitColumn($character_id, (string) ($reused_storage['url'] ?? ''), $owner_uid);
+        return [$reused_storage, $changed];
       }
       $storage = $this->generatedImageRepository->persistGeneratedImage($result, [
         'owner_uid' => $owner_uid,
@@ -203,9 +213,12 @@ class CharacterPortraitGenerationService {
         'visibility' => 'owner',
         'is_primary' => 1,
       ]);
-      $this->syncLegacyPortraitColumn($character_id, (string) ($storage['url'] ?? ''), $owner_uid);
-      return $storage;
+      $changed = $this->syncLegacyPortraitColumn($character_id, (string) ($storage['url'] ?? ''), $owner_uid);
+      return [$storage, $changed];
     });
+    if ($portrait_changed) {
+      $this->refreshValidationAfterPortraitChange($character_id);
+    }
     return [
       'attempted' => TRUE,
       'provider' => $provider,
@@ -361,8 +374,11 @@ class CharacterPortraitGenerationService {
 
   /**
    * Sync an existing generated portrait URL into the legacy portrait column.
+   *
+   * @return array{url:string,changed:bool}
+   *   The resolved URL and whether the actor revision changed.
    */
-  private function syncExistingPortraitUrl(int $character_id, ?int $campaign_id, int $owner_uid): string {
+  private function syncExistingPortraitUrl(int $character_id, ?int $campaign_id, int $owner_uid): array {
     $images = $this->generatedImageRepository->loadImagesForObject(
       'dc_campaign_characters',
       (string) $character_id,
@@ -378,17 +394,17 @@ class CharacterPortraitGenerationService {
       $url = $images[0]['url'];
     }
 
-    $this->syncLegacyPortraitColumn($character_id, $url, $owner_uid);
-    return $url;
+    $changed = $this->syncLegacyPortraitColumn($character_id, $url, $owner_uid);
+    return ['url' => $url, 'changed' => $changed];
   }
 
   /**
    * Writes the generated portrait URL into the legacy character row.
    */
-  private function syncLegacyPortraitColumn(int $character_id, string $portrait_url, int $owner_uid): void {
+  private function syncLegacyPortraitColumn(int $character_id, string $portrait_url, int $owner_uid): bool {
     $portrait_url = trim($portrait_url);
     if ($character_id <= 0 || $portrait_url === '') {
-      return;
+      return FALSE;
     }
 
     $actor = $this->database->select('dc_campaign_characters', 'c')
@@ -398,7 +414,7 @@ class CharacterPortraitGenerationService {
       throw new \OutOfBoundsException('storyline_actor_portrait_actor_missing:' . $character_id);
     }
     if ((string) ($actor['portrait'] ?? '') === $portrait_url) {
-      return;
+      return FALSE;
     }
     $principal = \Drupal::entityTypeManager()->getStorage('user')->load($owner_uid);
     if (!$principal) {
@@ -407,6 +423,25 @@ class CharacterPortraitGenerationService {
     \Drupal::service('dungeoncrawler_content.actor_command_processor')->commitPrepared(
       (string) $actor['uuid'], (int) $actor['version'], 'actor.portrait.update', ['portrait' => $portrait_url], $principal
     );
+    return TRUE;
+  }
+
+  /**
+   * Refreshes character validation after a portrait-only revision bump.
+   */
+  private function refreshValidationAfterPortraitChange(int $character_id): void {
+    if ($this->characterCreationGm === NULL) {
+      return;
+    }
+    try {
+      $this->characterCreationGm->refreshValidation($character_id);
+    }
+    catch (\Throwable $exception) {
+      $this->logger->warning('Character validation refresh failed after portrait update for @character_id: @message', [
+        '@character_id' => $character_id,
+        '@message' => $exception->getMessage(),
+      ]);
+    }
   }
 
   /**

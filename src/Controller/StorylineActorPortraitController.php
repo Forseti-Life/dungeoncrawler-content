@@ -37,6 +37,14 @@ final class StorylineActorPortraitController extends ControllerBase {
 
   public function generate(string $draft_id, string $actor_id): JsonResponse {
     $draft = $this->drafts->getDraftForViewing($draft_id);
+    if (($draft['status'] ?? '') !== 'editing') {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'storyline_draft_not_editable',
+          'message' => 'Open the current editable storyline draft before generating an actor portrait.',
+        ],
+      ], 409);
+    }
     $actor = NULL;
     foreach ((array) ($draft['payload']['objects']['actors']['generation_specs'] ?? []) as $candidate) {
       if (is_array($candidate) && (string) ($candidate['actor_id'] ?? '') === $actor_id) {
@@ -88,11 +96,38 @@ final class StorylineActorPortraitController extends ControllerBase {
       ], 503);
     }
 
+    $portrait_url = trim((string) ($result['storage']['url'] ?? ''));
+    if ($portrait_url === '') {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'portrait_url_missing',
+          'message' => 'Portrait was stored without a usable image URL.',
+        ],
+      ], 503);
+    }
+    try {
+      $saved = $this->drafts->setStorylineActorPortrait(
+        $draft_id,
+        (int) ($draft['revision'] ?? 0),
+        $actor_id,
+        $portrait_url,
+      );
+    }
+    catch (\DomainException $exception) {
+      return new JsonResponse([
+        'error' => [
+          'code' => $exception->getMessage() !== '' ? $exception->getMessage() : 'storyline_draft_not_editable',
+          'message' => 'The storyline draft changed and is no longer editable.',
+        ],
+      ], 409);
+    }
     return new JsonResponse([
       'data' => [
         'actor_id' => $actor_id,
         'character_id' => $character_id,
-        'portrait_url' => (string) ($result['storage']['url'] ?? ''),
+        'portrait_url' => $portrait_url,
+        'draft_revision' => (int) ($saved['draft']['revision'] ?? 0),
+        'draft_status' => $saved['draft']['status'] ?? NULL,
       ],
     ]);
   }

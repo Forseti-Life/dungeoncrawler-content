@@ -8,6 +8,7 @@ use Drupal\Component\Utility\Html;
 use Drupal\Core\Access\CsrfRequestHeaderAccessCheck;
 use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\Database\Connection;
 use Drupal\Core\Link;
 use Drupal\Core\Render\Markup;
 use Drupal\dungeoncrawler_content\Form\SchemaDrivenDefinitionForm;
@@ -34,8 +35,9 @@ class GmStorylineBuilderController extends ControllerBase {
     protected RoomEditorService $roomEditor,
     protected DungeonEditorService $dungeonEditor,
     protected CanonicalDefinitionService $definitions,
-    protected CsrfTokenGenerator $csrfToken,
+    protected ?CsrfTokenGenerator $csrfToken = NULL,
     protected ?GeneratedImageRepository $generatedImages = NULL,
+    protected ?Connection $database = NULL,
   ) {}
 
   /**
@@ -50,6 +52,7 @@ class GmStorylineBuilderController extends ControllerBase {
       $container->get('dungeoncrawler_content.canonical_definitions'),
       $container->get('csrf_token'),
       $container->get('dungeoncrawler_content.generated_image_repository'),
+      $container->get('database'),
     );
   }
 
@@ -634,6 +637,31 @@ TWIG,
             $portrait_url = (string) ($this->generatedImages->resolveClientUrl($portrait_rows[0]) ?? '');
           }
         }
+        if ($portrait_url === '' && $this->database !== NULL) {
+          $template = $this->database->select('dc_campaign_characters', 'c')
+            ->fields('c', ['id', 'portrait'])
+            ->condition('campaign_id', 0)
+            ->condition('instance_id', $id)
+            ->condition('lifecycle_state', 'canonical_template')
+            ->range(0, 1)
+            ->execute()
+            ->fetchAssoc();
+          if ($template) {
+            $portrait_url = trim((string) ($template['portrait'] ?? ''));
+            if ($portrait_url === '' && $this->generatedImages !== NULL) {
+              $portrait_rows = $this->generatedImages->loadImagesForObject(
+                'dc_campaign_characters',
+                (string) $template['id'],
+                NULL,
+                'portrait',
+                'original',
+              );
+              if (!empty($portrait_rows)) {
+                $portrait_url = (string) ($this->generatedImages->resolveClientUrl($portrait_rows[0]) ?? '');
+              }
+            }
+          }
+        }
         if (strtolower(trim((string) ($state['class'] ?? ''))) !== 'creature') {
           continue;
         }
@@ -968,7 +996,7 @@ TWIG,
       ['label' => $this->t('Storyline institutions and members'), 'url' => $review_url],
     ];
 
-    $csrf_token = $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY);
+    $csrf_token = $this->csrfToken?->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY) ?? '';
     $page = EditorPageShell::split('@dungeoncrawler_content/storyline-institution-editor-page.html.twig', [
       'title' => $this->t('Storyline Institution Editor'),
       'intro' => $this->t('Edit one institution and its image in the shared storyline editor format.'),
