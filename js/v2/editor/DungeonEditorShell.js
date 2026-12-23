@@ -331,30 +331,61 @@ export class DungeonEditorShell {
         const response = await this._getJson(
           String(this.urls.open).replace('{dungeon_id}', encodeURIComponent(dungeonId)),
         );
+        const nextDraftId = String(response.data?.draft_id || response.data?.model?.draft_id || '');
+        const currentDraftId = String(this.draft?.draft_id || '');
+        if (currentDraftId && nextDraftId && currentDraftId !== nextDraftId) {
+          return;
+        }
         this.draft = response.data;
+        const previousDraftId = String(this.model?.draft_id || '');
+        if (nextDraftId && previousDraftId && nextDraftId !== previousDraftId) {
+          this._resetDraftScopedState();
+        }
         this._setModel(response.data?.model || null);
       }
       return;
     }
+    const requestedDraftId = String(this.draft.draft_id);
     const url = this._draftUrl('describe');
     this._hexSaveTrace('refresh-start', {
       url,
+      draftId: requestedDraftId,
       beforeRevision: this.model?.revision ?? this.draft?.revision ?? null,
       pendingTraceTargets: this._hexSaveTraceTargets.size,
     });
     const response = await this._getJson(url, loadToken);
+    const currentDraftId = String(this.draft?.draft_id || '');
+    const incomingDraftId = String(response?.data?.draft_id || '');
+    if (
+      currentDraftId !== requestedDraftId
+      || (incomingDraftId && incomingDraftId !== requestedDraftId)
+    ) {
+      this._hexSaveTrace('refresh-draft-stale-ignored', {
+        requestedDraftId,
+        currentDraftId,
+        incomingDraftId,
+      });
+      return;
+    }
     if (loadToken) {
       this._stopLoadProgress();
       await this._showRenderingProgress(response.data);
     }
     this._hexSaveTrace('refresh-received', {
+      draftId: incomingDraftId || requestedDraftId,
       revision: response?.data?.revision ?? null,
       placements: (response?.data?.placements || []).length,
     });
     const incomingRevision = Number(response?.data?.revision ?? 0);
     const localRevision = Number(this.model?.revision ?? 0);
-    if (incomingRevision < localRevision) {
+    const localDraftId = String(this.model?.draft_id || '');
+    const switchedDraft = Boolean(localDraftId && localDraftId !== (incomingDraftId || requestedDraftId));
+    if (switchedDraft) {
+      this._resetDraftScopedState();
+    }
+    if (!switchedDraft && incomingRevision < localRevision) {
       this._hexSaveTrace('refresh-stale-ignored', {
+        draftId: incomingDraftId || requestedDraftId,
         incomingRevision,
         localRevision,
       });
@@ -1916,8 +1947,12 @@ export class DungeonEditorShell {
     }
     this._hexSaveRunning = true;
     const batch = this._hexSaveQueue.splice(0);
+    const batchDraftId = String(this.draft?.draft_id || '');
+    const promotingPublishedDraft = !batchDraftId || this.draft?.status === 'published';
+    let targetDraftId = batchDraftId;
     const expectedRevision = Number(this.model?.revision ?? this.draft?.revision ?? 0);
     this._hexSaveTrace('request-start', {
+      draftId: batchDraftId,
       count: batch.length,
       hexes: batch.map((item) => item.axial),
       expectedRevision,
@@ -1928,7 +1963,16 @@ export class DungeonEditorShell {
       if (!await this._ensureMutableDraft()) {
         throw new Error('The district draft is not editable.');
       }
-      let revision = expectedRevision;
+      const activeDraftId = String(this.draft?.draft_id || '');
+      const draftScopeChanged = activeDraftId !== batchDraftId;
+      if (draftScopeChanged && !(promotingPublishedDraft && activeDraftId)) {
+        this._clearTraceTargetsForBatch(batch);
+        return;
+      }
+      targetDraftId = activeDraftId;
+      let revision = draftScopeChanged
+        ? Number(this.model?.revision ?? this.draft?.revision ?? 0)
+        : expectedRevision;
       const commands = batch.map(({ args }) => {
         const command = {
           command_id: crypto.randomUUID(),
@@ -1949,7 +1993,15 @@ export class DungeonEditorShell {
         revision++;
         return command;
       });
+      if (String(this.draft?.draft_id || '') !== targetDraftId) {
+        this._clearTraceTargetsForBatch(batch);
+        return;
+      }
       const response = await this._postJson(this._draftUrl('command'), { commands });
+      if (String(this.draft?.draft_id || '') !== targetDraftId) {
+        this._clearTraceTargetsForBatch(batch);
+        return;
+      }
       const result = response.data;
       this.draft = result.draft;
       this._setModel(result.model, { preserveViewport: true });
@@ -1965,6 +2017,9 @@ export class DungeonEditorShell {
       this._setStatus(`Saved ${batch.length} hex edit${batch.length === 1 ? '' : 's'}.`, 'success');
     } catch (error) {
       this._clearTraceTargetsForBatch(batch);
+      if (targetDraftId && String(this.draft?.draft_id || '') !== targetDraftId) {
+        return;
+      }
       const message = `Hex batch save failed: ${error?.message || 'unknown error'}`;
       this._setStatus(message, 'error');
       this._appendGmMessage('error', message);
@@ -2384,9 +2439,15 @@ export class DungeonEditorShell {
         : dungeonId
           ? await this._getJson(`${String(this.urls.open || '').replace('{dungeon_id}', encodeURIComponent(dungeonId))}${publishedVersionId ? `?published=1&version_id=${encodeURIComponent(publishedVersionId)}` : ''}`, loadToken)
           : await this._postJson(this.urls.create, { kind: 'district' }, loadToken);
+      const previousDraftId = String(this.draft?.draft_id || this.model?.draft_id || '');
+      const nextDraftId = String(response.data?.draft_id || response.data?.model?.draft_id || '');
       this.draft = response.data;
-      this._history = [];
-      this._redoStack = [];
+      if (previousDraftId && nextDraftId && previousDraftId !== nextDraftId) {
+        this._resetDraftScopedState();
+      } else {
+        this._history = [];
+        this._redoStack = [];
+      }
       if (this.draft?.draft_id) {
         await this.refresh({ loadToken });
       }
@@ -2459,9 +2520,8 @@ export class DungeonEditorShell {
       return null;
     }
     const response = await this._postJson(this.urls.create, { dungeon_id: dungeonId });
+    this._resetDraftScopedState();
     this.draft = response.data;
-    this._history = [];
-    this._redoStack = [];
     await this.refresh();
     this._setStatus('Started an editable draft from the published dungeon.', 'info');
     await this._loadDungeonHistory(dungeonId);
@@ -2666,6 +2726,39 @@ export class DungeonEditorShell {
       this._setStatus(`${selected.name} has no published editor version yet; loading it starts an editor draft.`, 'info');
     } else if (selected && selected.has_active_draft && !selected.published_version_id) {
       this._setStatus(`${selected.name} has an active editor draft and can be loaded.`, 'info');
+    }
+  }
+
+  _resetDraftScopedState() {
+    this._history = [];
+    this._redoStack = [];
+    this._hexSaveQueue = [];
+    this._hexSaveTraceTargets = this._hexSaveTraceTargets instanceof Map
+      ? this._hexSaveTraceTargets
+      : new Map();
+    this._hexSaveTraceTargets.clear();
+    this.selectedPlacementId = null;
+    this.selectedLinkId = null;
+    this.selectedRegionId = null;
+    this._linking = null;
+    this._districtContext = null;
+    this._districtContextKey = '';
+    this._districtContextRequest = Number(this._districtContextRequest || 0) + 1;
+    this._districtContextLoading = false;
+    this._districtContextError = '';
+    this._districtContextVisible = null;
+    this.publicationReadiness = null;
+    this._warningQueue = [];
+    this._pendingWarningIds = this._pendingWarningIds instanceof Set
+      ? this._pendingWarningIds
+      : new Set();
+    this._pendingWarningIds.clear();
+    if (this.container) {
+      this.container.toggleAttribute('data-linking', false);
+      this.bus?.emit('map:link-preview', null);
+    }
+    if (this._dom?.districtContext) {
+      this._renderDistrictContext();
     }
   }
 
