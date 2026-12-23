@@ -33,6 +33,8 @@ final class GenerateDungeonLayoutTool implements EditorGmToolInterface {
         EditorGmToolDefinition::argument('link_direction', 'string', FALSE, 'bidirectional|one_way.'),
         EditorGmToolDefinition::argument('default_state', 'string', FALSE, 'open|closed|locked|barred|trapped|triggered|destroyed.'),
         EditorGmToolDefinition::argument('seed', 'integer', FALSE, 'Optional deterministic seed 0..2147483647.'),
+        EditorGmToolDefinition::argument('required_room_ids', 'array', FALSE, 'Published room IDs that must each appear exactly once; room_count must match the list length.'),
+        EditorGmToolDefinition::argument('publication_ready', 'boolean', FALSE, 'When true, nonterminal rooms need one exit port and the final room must have no exit ports.'),
       ],
     );
   }

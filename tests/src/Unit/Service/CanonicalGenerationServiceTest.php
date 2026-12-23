@@ -39,10 +39,12 @@ final class CanonicalGenerationServiceTest extends TestCase {
 
   private function definitions(array $catalog = []): CanonicalDefinitionService {
     $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->method('catalog')->willReturn(['definitions' => $catalog]);
+    $definitions->method('catalog')->willReturnCallback(static function (string $family = '') use ($catalog): array {
+      return ['definitions' => array_values(array_filter($catalog, static fn (array $definition): bool => $family === '' || ($definition['family'] ?? NULL) === $family))];
+    });
     $definitions->method('definitionExists')->willReturnCallback(static function (string $family, string $id, string $version) use ($catalog): bool {
       foreach ($catalog as $definition) {
-        if (($definition['family'] ?? NULL) === $family && ($definition['definition_id'] ?? NULL) === $id && ($definition['version'] ?? '1.0.0') === $version) {
+        if (($definition['family'] ?? NULL) === $family && ($definition['definition_id'] ?? NULL) === $id && ($definition['definition_version'] ?? '1.0.0') === $version) {
           return TRUE;
         }
       }
@@ -144,7 +146,7 @@ final class CanonicalGenerationServiceTest extends TestCase {
   }
 
   public function testConformingRoomResponseProducesCommandPlanWithProvenance(): void {
-    $catalog = [['family' => 'item', 'definition_id' => 'broken-altar', 'version' => '1.0.0', 'label' => 'Broken altar']];
+    $catalog = [['family' => 'item', 'definition_id' => 'broken-altar', 'definition_version' => '1.0.0', 'label' => 'Broken altar']];
     $definitions = $this->definitions($catalog);
     $roomEditor = $this->roomEditorExpectingSimulation();
     $ai = $this->ai([$this->conformingRoom()]);
@@ -162,15 +164,18 @@ final class CanonicalGenerationServiceTest extends TestCase {
     $this->assertSame(0, $result['metadata']['generated_by']['reasoning_tokens']);
     $this->assertSame('disabled', $ai->options[0]['thinking']);
     $this->assertArrayNotHasKey('timeout_sec', $ai->options[0]);
-    $this->assertSame('set_room_metadata', $result['command_plan']['steps'][0]['command_type']);
-    $this->assertSame('fixture-model', $result['command_plan']['steps'][0]['payload']['changes']['metadata']['generated_by']['model']);
-    $this->assertSame('fixture-provider', $result['command_plan']['steps'][0]['payload']['changes']['metadata']['generated_by']['provider']);
-    $this->assertContains('place_object', array_column($result['command_plan']['steps'], 'command_type'));
+    $steps = $result['command_plan']['steps'];
+    $metadata_steps = array_values(array_filter($steps, static fn (array $step): bool => $step['command_type'] === 'set_room_metadata'));
+    $this->assertCount(1, $metadata_steps);
+    $this->assertSame('set_room_metadata', end($steps)['command_type']);
+    $this->assertSame('fixture-model', $metadata_steps[0]['payload']['changes']['metadata']['generated_by']['model']);
+    $this->assertSame('fixture-provider', $metadata_steps[0]['payload']['changes']['metadata']['generated_by']['provider']);
+    $this->assertContains('place_object', array_column($steps, 'command_type'));
     $this->assertSame(1, $ai->calls);
   }
 
   public function testProviderSuccessWithoutModelIdHardFailsProvenanceIncomplete(): void {
-    $catalog = [['family' => 'item', 'definition_id' => 'broken-altar', 'version' => '1.0.0', 'label' => 'Broken altar']];
+    $catalog = [['family' => 'item', 'definition_id' => 'broken-altar', 'definition_version' => '1.0.0', 'label' => 'Broken altar']];
     $definitions = $this->definitions($catalog);
     $roomEditor = $this->roomEditorExpectingSimulation();
 
@@ -278,7 +283,7 @@ final class CanonicalGenerationServiceTest extends TestCase {
   }
 
   public function testNonconformingThenConformingRetriesWithFindings(): void {
-    $catalog = [['family' => 'item', 'definition_id' => 'broken-altar', 'version' => '1.0.0']];
+    $catalog = [['family' => 'item', 'definition_id' => 'broken-altar', 'definition_version' => '1.0.0']];
     $definitions = $this->definitions($catalog);
     $roomEditor = $this->roomEditorExpectingSimulation();
     $bad = $this->conformingRoom();
@@ -296,7 +301,7 @@ final class CanonicalGenerationServiceTest extends TestCase {
   }
 
   public function testGeneratedCatalogReferenceFailuresRetryWithFindings(): void {
-    $catalog = [['family' => 'item', 'definition_id' => 'broken-altar', 'version' => '1.0.0']];
+    $catalog = [['family' => 'item', 'definition_id' => 'broken-altar', 'definition_version' => '1.0.0']];
     $definitions = $this->definitions($catalog);
     $roomEditor = $this->roomEditorExpectingSimulation();
     $bad = $this->conformingRoom();
@@ -353,14 +358,14 @@ final class CanonicalGenerationServiceTest extends TestCase {
     $this->expectExceptionMessage('generation_size_limit_exceeded');
     $this->service($this->ai([$this->conformingRoom()]), $definitions, $roomEditor)->generateRoomLayout([
       'prompt' => 'too large',
-      'max_hexes' => 81,
+      'max_hexes' => 301,
       'seed' => 42,
     ], $this->roomContext($roomEditor, $definitions));
   }
 
   public function testGeneratedRoomReplacesDefaultEntryBeforeExpandingHexes(): void {
     $definitions = $this->definitions([
-      ['family' => 'item', 'definition_id' => 'broken-altar', 'version' => '1.0.0', 'label' => 'Broken altar'],
+      ['family' => 'item', 'definition_id' => 'broken-altar', 'definition_version' => '1.0.0', 'label' => 'Broken altar'],
     ]);
     $editor = $this->createMock(RoomEditorService::class);
     $editor->method('getDraft')->willReturn([
@@ -378,7 +383,8 @@ final class CanonicalGenerationServiceTest extends TestCase {
     ]);
     $editor->method('simulateCommands')->willReturnCallback(function (string $draft_id, array $commands): array {
       $types = array_column($commands, 'type');
-      $this->assertSame(['set_room_metadata', 'update_entry_port', 'remove_entry_port'], array_slice($types, 0, 3));
+      $this->assertSame(['update_entry_port', 'remove_entry_port'], array_slice($types, 0, 2));
+      $this->assertSame('set_room_metadata', end($types));
       $this->assertLessThan(array_search('add_hex', $types, TRUE), array_search('remove_entry_port', $types, TRUE));
       $projected = ['hexes' => [], 'entry_ports' => [], 'exit_ports' => [], 'placements' => []];
       foreach ($commands as $command) {
@@ -667,6 +673,223 @@ final class CanonicalGenerationServiceTest extends TestCase {
     $this->assertSame(['room-b', 'room-a', 'room-c'], array_column($result['selected_rooms'], 'room_id'));
     $this->assertSame(2, $result['preview_summary']['port_link_count']);
     $this->assertSame(1, $ai->calls);
+  }
+
+
+  public function testDungeonGenerationPromptTerminalIdsMatchAllowedRooms(): void {
+    $core = new CanonicalGenerationService(NULL, $this->time(), $this->loggerFactory());
+    $service = new CanonicalDungeonLayoutPlanService($core);
+    $library = [];
+    for ($index = 0; $index < 30; $index++) {
+      $library[] = [
+        'room_id' => sprintf('nonterminal-%02d', $index),
+        'version_id' => 'v-' . $index,
+        'version' => '1.0.0',
+        'name' => 'Nonterminal ' . $index,
+        'room_type' => 'chamber',
+        'hex_count' => 1,
+        'entry_port_count' => 1,
+        'exit_port_count' => 1,
+      ];
+    }
+    for ($index = 0; $index < 6; $index++) {
+      $library[] = [
+        'room_id' => sprintf('terminal-%02d', $index),
+        'version_id' => 't-' . $index,
+        'version' => '1.0.0',
+        'name' => 'Terminal ' . $index,
+        'room_type' => 'chamber',
+        'hex_count' => 1,
+        'entry_port_count' => 1,
+        'exit_port_count' => 0,
+      ];
+    }
+    $method = new \ReflectionMethod($service, 'dungeonPrompt');
+    $arguments = [
+      'prompt' => 'Build a long dungeon path.',
+      'theme' => 'stone',
+      'room_count' => 30,
+      'level' => 1,
+      'link_kind' => 'door',
+      'link_direction' => 'bidirectional',
+      'default_state' => 'open',
+      'required_room_ids' => [],
+      'publication_ready' => TRUE,
+      'seed' => 1,
+    ];
+    $draft = ['draft_id' => 'draft-1', 'revision' => 1];
+    $dungeon = ['dungeon_id' => 'dungeon-1', 'name' => 'Prompt', 'room_placements' => []];
+    $document = json_decode($method->invoke($service, $arguments, $draft, $dungeon, $library, []), TRUE, flags: JSON_THROW_ON_ERROR);
+
+    $this->assertCount(30, $document['nonterminal_room_ids']);
+    $this->assertCount(5, $document['terminal_room_ids']);
+    $this->assertSame([], array_values(array_diff($document['terminal_room_ids'], $document['allowed_room_ids'])));
+    $this->assertSame($document['allowed_room_ids'], array_merge($document['nonterminal_room_ids'], $document['terminal_room_ids']));
+
+    $arguments['publication_ready'] = FALSE;
+    $document = json_decode($method->invoke($service, $arguments, $draft, $dungeon, $library, []), TRUE, flags: JSON_THROW_ON_ERROR);
+    $this->assertSame([], $document['terminal_room_ids']);
+    $this->assertSame($document['nonterminal_room_ids'], $document['allowed_room_ids']);
+  }
+
+  public function testRequiredRoomIdsWithoutRoomCountDefaultToTheNamedRooms(): void {
+    $geometry = [
+      'room-a' => [
+        'footprint' => [['q' => 0, 'r' => 0]],
+        'ports' => [
+          ['kind' => 'entry', 'port_id' => 'entry', 'q' => 0, 'r' => 0, 'edge' => 3],
+          ['kind' => 'exit', 'port_id' => 'exit', 'q' => 0, 'r' => 0, 'edge' => 0],
+        ],
+      ],
+      'room-b' => [
+        'footprint' => [['q' => 0, 'r' => 0]],
+        'ports' => [
+          ['kind' => 'entry', 'port_id' => 'entry', 'q' => 0, 'r' => 0, 'edge' => 3],
+        ],
+      ],
+    ];
+    $library = [];
+    foreach ($geometry as $id => $data) {
+      $library[] = [
+        'room_id' => $id,
+        'version_id' => 'version-' . $id,
+        'version' => '1.0.0',
+        'name' => $id,
+        'room_type' => 'chamber',
+        'hex_count' => 1,
+        'entry_port_count' => 1,
+        'exit_port_count' => $id === 'room-b' ? 0 : 1,
+      ] + $data;
+    }
+    $ai = $this->ai([[
+      'name' => 'Two-room path',
+      'rooms' => [
+        ['room_id' => 'room-a'],
+        ['room_id' => 'room-b'],
+      ],
+    ]]);
+    $layout = new CanonicalDungeonLayoutPlanService(new CanonicalGenerationService($ai, $this->time(), $this->loggerFactory()));
+    $result = $layout->generateDungeonLayoutPlan([
+      'prompt' => 'Connect both rooms.',
+      'required_room_ids' => ['room-a', 'room-b'],
+      'publication_ready' => TRUE,
+      'seed' => 11,
+    ], ['draft_id' => 'draft', 'revision' => 0], ['dungeon_id' => 'dungeon', 'room_placements' => []], $library,
+      static function (array $commands): array {
+        $placements = array_values(array_filter($commands, static fn(array $command): bool => $command['type'] === 'place_room'));
+        $links = array_values(array_filter($commands, static fn(array $command): bool => $command['type'] === 'link_ports'));
+        return [
+          'rejected' => NULL,
+          'validation' => ['is_valid' => TRUE, 'findings' => []],
+          'dungeon' => ['room_placements' => array_column($placements, 'payload'), 'port_links' => array_column($links, 'payload')],
+        ];
+      });
+
+    $this->assertSame(['room-a', 'room-b'], array_column($result['selected_rooms'], 'room_id'));
+    $this->assertSame(2, $result['preview_summary']['placement_count']);
+    $this->assertSame(1, $result['preview_summary']['port_link_count']);
+    $this->assertStringContainsString('Return exactly 2 room references', $ai->prompts[0]);
+    $this->assertSame(3000, $ai->options[0]['max_tokens']);
+  }
+
+  public function testPublicationReadyOrderRecoversWithoutRequiredRoomIds(): void {
+    $geometry = [
+      'room-a' => [
+        'footprint' => [['q' => 0, 'r' => 0], ['q' => 0, 'r' => 1], ['q' => 1, 'r' => 0]],
+        'ports' => [
+          ['kind' => 'entry', 'port_id' => 'entry', 'q' => 1, 'r' => 0, 'edge' => 5],
+          ['kind' => 'exit', 'port_id' => 'exit', 'q' => 0, 'r' => 1, 'edge' => 0],
+        ],
+      ],
+      'room-b' => [
+        'footprint' => [['q' => 0, 'r' => 0], ['q' => 0, 'r' => 1], ['q' => -1, 'r' => 1]],
+        'ports' => [
+          ['kind' => 'entry', 'port_id' => 'entry', 'q' => 0, 'r' => 1, 'edge' => 2],
+          ['kind' => 'exit', 'port_id' => 'exit', 'q' => -1, 'r' => 1, 'edge' => 4],
+        ],
+      ],
+      'room-c' => [
+        'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0], ['q' => 2, 'r' => 0]],
+        'ports' => [
+          ['kind' => 'entry', 'port_id' => 'entry', 'q' => 2, 'r' => 0, 'edge' => 4],
+        ],
+      ],
+    ];
+    $library = [];
+    foreach ($geometry as $id => $data) {
+      $library[] = [
+        'room_id' => $id,
+        'version_id' => 'version-' . $id,
+        'version' => '1.0.0',
+        'name' => $id,
+        'room_type' => 'chamber',
+        'hex_count' => count($data['footprint']),
+        'entry_port_count' => 1,
+        'exit_port_count' => $id === 'room-c' ? 0 : 1,
+      ] + $data;
+    }
+    $ai = $this->ai([[
+      'name' => 'Terminal listed first',
+      'rooms' => [
+        ['room_id' => 'room-c'],
+        ['room_id' => 'room-a'],
+        ['room_id' => 'room-b'],
+      ],
+    ]]);
+    $layout = new CanonicalDungeonLayoutPlanService(new CanonicalGenerationService($ai, $this->time(), $this->loggerFactory()));
+    $result = $layout->generateDungeonLayoutPlan([
+      'prompt' => 'Connect three published rooms.',
+      'room_count' => 3,
+      'publication_ready' => TRUE,
+      'seed' => 23,
+    ], ['draft_id' => 'draft', 'revision' => 0], ['dungeon_id' => 'dungeon', 'room_placements' => []], $library,
+      static function (array $commands): array {
+        $placements = array_values(array_filter($commands, static fn(array $command): bool => $command['type'] === 'place_room'));
+        $links = array_values(array_filter($commands, static fn(array $command): bool => $command['type'] === 'link_ports'));
+        return [
+          'rejected' => NULL,
+          'validation' => ['is_valid' => TRUE, 'findings' => []],
+          'dungeon' => ['room_placements' => array_column($placements, 'payload'), 'port_links' => array_column($links, 'payload')],
+        ];
+      });
+
+    $this->assertSame('room-c', $result['selected_rooms'][2]['room_id']);
+    $this->assertSame('goal', $result['selected_rooms'][2]['role']);
+    $this->assertSame(2, $result['preview_summary']['port_link_count']);
+    $this->assertSame(1, $ai->calls);
+  }
+
+  public function testDungeonGenerationTokenBudgetScalesWithRoomCount(): void {
+    $library = [[
+      'room_id' => 'room-a',
+      'version_id' => 'version-a',
+      'version' => '1.0.0',
+      'name' => 'Room A',
+      'room_type' => 'chamber',
+      'hex_count' => 1,
+      'entry_port_count' => 1,
+      'exit_port_count' => 1,
+      'footprint' => [['q' => 0, 'r' => 0]],
+      'ports' => [
+        ['kind' => 'entry', 'port_id' => 'entry', 'q' => 0, 'r' => 0, 'edge' => 3],
+        ['kind' => 'exit', 'port_id' => 'exit', 'q' => 0, 'r' => 0, 'edge' => 0],
+      ],
+    ]];
+    $ai = $this->ai([['name' => 'Invalid', 'rooms' => []]]);
+    $layout = new CanonicalDungeonLayoutPlanService(new CanonicalGenerationService($ai, $this->time(), $this->loggerFactory()));
+    try {
+      $layout->generateDungeonLayoutPlan([
+        'prompt' => 'Connect ten rooms.',
+        'room_count' => 10,
+        'seed' => 5,
+      ], ['draft_id' => 'draft', 'revision' => 0], ['dungeon_id' => 'dungeon', 'room_placements' => []], $library,
+        static fn(array $commands): array => ['rejected' => NULL, 'validation' => ['is_valid' => TRUE, 'findings' => []], 'dungeon' => []]);
+      $this->fail('Invalid model output must fail.');
+    }
+    catch (CanonicalGenerationException $e) {
+      $this->assertSame('generation_nonconforming', $e->getMessage());
+    }
+    $this->assertSame(6000, $ai->options[0]['max_tokens']);
   }
 
   public function testDungeonCommandIdsAreStableWithinADraftButDistinctAcrossDrafts(): void {

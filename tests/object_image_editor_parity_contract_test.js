@@ -42,7 +42,8 @@ assert(storylineController.includes('data-storyline-image-panel'), 'storyline bu
 assert(storylineJs.includes("replace('{kind}', 'storyline')"), 'storyline covers use the generic object image endpoint');
 assert(storylineJs.match(/fetchCsrfToken\(\)\s*\.then\(\(token\) => \{\s*csrfToken = token;/), 'storyline cover generation retains the CSRF token');
 assert(storylineJs.includes('[data-institution-image-version]'), 'institution rows expose image version history');
-assert(/gm-storyline-builder:[\s\S]*?dungeoncrawler_content\/object-image-panel/.test(libraries), 'storyline builder loads the shared cover image behavior');
+const storylineBuilderLibrary = libraries.match(/^gm-storyline-builder:\n(?:  .*\n|    .*\n)*/m)?.[0] || '';
+assert(storylineBuilderLibrary.includes('dungeoncrawler_content/object-image-panel'), 'storyline builder loads the shared cover image behavior');
 assert(storylineTemplate.includes('dc-character-card--has-cover'), 'storyline manager cards apply cover backgrounds');
 assert(storylineCss.includes('var(--storyline-cover-image)'), 'storyline manager cards render cover images as backgrounds');
 assert(storylineManagementController.includes("$latest_draft['draft_id'] ?? $latest_status_draft['draft_id']"), 'storyline cards load the cover from the draft their edit action opens');

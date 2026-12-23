@@ -34,8 +34,8 @@ final class ModuleDungeonAssemblyAdapter {
    * publishes it. The caller must handle that draft operationally.
    */
   public function assembleDungeon(array $receipts, array $metadata, string $version, int $uid, int $seed, string $map_state = 'unattached', ?callable $quest_author = NULL): array {
-    // The shared generator exposes at most 15 nonterminal rooms in its prompt.
-    if (!array_is_list($receipts) || count($receipts) < 3 || count($receipts) > 16) {
+    // The shared generator lays out at most DUNGEON_MAX_PLACEMENTS rooms.
+    if (!array_is_list($receipts) || count($receipts) < 3 || count($receipts) > CanonicalDungeonLayoutPlanService::DUNGEON_MAX_PLACEMENTS) {
       throw new \InvalidArgumentException('module_dungeon_receipt_count_invalid');
     }
     if (count($metadata) !== 4

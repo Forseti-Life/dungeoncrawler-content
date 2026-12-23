@@ -91,7 +91,67 @@ class RoomEditorStatusTest extends TestCase {
     ], $labels);
     $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame(3, $stored['rules_version']);
+    $this->assertSame(2, $stored['status_projection_version']);
     $this->assertCount(5, $stored['status']['stages']);
+  }
+
+  public function testStoredSnapshotMissingProjectionVersionIsReplaced(): void {
+    $captured = [];
+    $update = $this->createMock(Update::class);
+    $update->method('fields')->willReturnCallback(static function (array $fields) use (&$captured, $update) {
+      $captured = $fields;
+      return $update;
+    });
+    $update->method('condition')->willReturnSelf();
+    $update->method('execute')->willReturn(1);
+    $database = $this->createMock(Connection::class);
+    $database->method('update')->willReturn($update);
+    $service = $this->service($database);
+    $draft = $this->draft([
+      'name' => 'Status Chamber',
+      'description' => 'An empty bare stone chamber with clear floor space and usable exits.',
+    ], 'published');
+    $draft['published_version_id'] = '22222222-2222-4222-8222-222222222222';
+    $hash = str_repeat('d', 64);
+    $stale = [
+      'rules_version' => 3,
+      'revision' => 7,
+      'profile' => 'editing',
+      'payload_hash' => $hash,
+      'validated_at' => '2026-01-01T00:00:00+00:00',
+      'validation' => [
+        'profile' => 'editing',
+        'is_valid' => TRUE,
+        'findings' => [],
+        'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+      ],
+      'status' => ['stages' => []],
+    ];
+    $row = [
+      'draft_id' => $draft['draft_id'],
+      'room_id' => 'status_room',
+      'base_version_id' => NULL,
+      'revision' => 7,
+      'status' => 'published',
+      'room_payload' => json_encode($draft['room'], JSON_THROW_ON_ERROR),
+      'payload_hash' => $hash,
+      'created_by' => 1,
+      'updated_by' => 1,
+      'created_at' => 1767225600,
+      'updated_at' => 1767225600,
+      'published_version_id' => '22222222-2222-4222-8222-222222222222',
+      'last_validation_run' => json_encode($stale, JSON_THROW_ON_ERROR),
+    ];
+
+    $method = new \ReflectionMethod($service, 'validationRunFromRow');
+    $method->setAccessible(TRUE);
+    $run = $method->invoke($service, $row, 'editing');
+
+    $this->assertCount(5, $run['status']['stages']);
+    $this->assertSame(100, $run['status']['completion_percent']);
+    $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame(3, $stored['rules_version']);
+    $this->assertSame(2, $stored['status_projection_version']);
   }
 
   /**
@@ -463,7 +523,7 @@ class RoomEditorStatusTest extends TestCase {
 
     $status = $service->summarizeDraftState($draft, $validation, FALSE);
 
-    $this->assertSame(80, $status['completion_percent']);
+    $this->assertSame(90, $status['completion_percent']);
     $this->assertFalse($status['canonical_valid']);
     $this->assertContains('definition_snapshot_unavailable', array_column($validation['findings'], 'code'));
   }
@@ -1092,7 +1152,7 @@ class RoomEditorStatusTest extends TestCase {
       ['id' => 'identity_description', 'label' => 'Room description', 'detail' => ''],
     ], $status['stages'][0]['incomplete_checks']);
     $this->assertSame([0, 100, 100, 100, 0], array_column($status['stages'], 'completion_percent'));
-    $this->assertSame(75, $status['completion_percent']);
+    $this->assertSame(60, $status['completion_percent']);
     $this->assertSame(['Choose a name for this room.'], $status['next_steps']);
   }
 
@@ -1216,7 +1276,7 @@ class RoomEditorStatusTest extends TestCase {
     $this->assertTrue($contents['complete']);
     $this->assertSame([], $contents['incomplete_checks']);
     $this->assertSame(5, $status['current_stage']);
-    $this->assertSame(100, $status['completion_percent']);
+    $this->assertSame(90, $status['completion_percent']);
     $this->assertTrue($status['canonical_valid']);
   }
 
@@ -1614,7 +1674,7 @@ class RoomEditorStatusTest extends TestCase {
       array_column($without_storylines['validation_checks'], 'check_id'),
     );
     $this->assertSame([0, 100, 100, 100, 0], array_column($without_storylines['stages'], 'completion_percent'));
-    $this->assertSame(75, $without_storylines['completion_percent']);
+    $this->assertSame(60, $without_storylines['completion_percent']);
   }
 
 }

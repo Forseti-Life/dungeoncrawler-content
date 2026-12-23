@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261222-institution-editor-link-3
+  version: 20261223-object-image-panel-1
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:
@@ -152,6 +152,7 @@ gm-storyline-builder:
   dependencies:
     - dungeoncrawler_content/editor-gm-chat-style
     - dungeoncrawler_content/diagram-framework
+    - dungeoncrawler_content/object-image-panel
     - core/drupal
 
 institution-editor:

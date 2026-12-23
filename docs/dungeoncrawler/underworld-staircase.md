@@ -57,6 +57,15 @@ The map's derived arrow points uphill toward the higher neighbor; on this
 east-descending run, it points west. The arrow is shown where the adjacent
 elevations identify one unambiguous slope.
 
+Procedurally generated forest/cave districts use the same paired-stair model.
+Level zero is forest, and any nonzero signed level is cave, so a generated
+district can expose an opening to an adjacent level above zero or below zero
+(and a vertical component can cross zero). For every generated opening, the
+upper layer carries a five-cell `stairs` run descending from `0` to `-20` ft and
+the lower layer carries the matching ascending run from `+20` to `0` ft. Both
+directions are projected as canonical paired stair connectors, so movement can
+climb or descend through the same opening once both layers are materialized.
+
 The District Editor GM can author a slope set with `create_district_slope_set`.
 It takes 3–100 ordered, adjacent ground hexes with explicitly supplied
 elevations, requires a strictly monotonic profile, and publishes the terrain

@@ -171,6 +171,42 @@ class BuildSiteFromStoryBriefToolTest extends UnitTestCase {
     $this->tool($this->brief(['cave-mouth', 'warren']), $rooms, $generation)->execute(['expected_revision' => 3], $this->context($editor));
   }
 
+
+  /**
+   * Rooms built this turn are visible in the layout library without a reload.
+   */
+  public function testInvalidatesCachedRoomLibraryAfterBuildingRooms(): void {
+    $rooms = $this->createMock(CanonicalRoomBuildService::class);
+    $rooms->method('isPublished')->willReturnCallback(static fn(string $id): bool => $id === 'cave-mouth');
+    $rooms->expects($this->once())->method('build')->with('warren', $this->anything(), 0, "Built for the storyline 'The Clan's Blight'.");
+    $generation = $this->createMock(EditorCanonicalGenerationPlanService::class);
+    $generation->expects($this->once())->method('generateDungeonLayout')->with(
+      $this->callback(static fn(array $arguments): bool => $arguments['required_room_ids'] === ['cave-mouth', 'warren']
+        && $arguments['room_count'] === 2),
+    )->willReturn(['command_plan' => ['steps' => [
+      ['command_type' => 'place_room', 'payload' => ['room_id' => 'cave-mouth']],
+      ['command_type' => 'place_room', 'payload' => ['room_id' => 'warren']],
+    ]]]);
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('getDraft')->willReturn(['draft_id' => 'd1', 'revision' => 3, 'dungeon' => ['dungeon_id' => 'kobold-caves', 'room_placements' => []]]);
+    $editor->method('validateDraft')->willReturn(['is_valid' => TRUE, 'counts' => ['error' => 0, 'warning' => 0, 'info' => 0]]);
+    $editor->method('applyCommand')->willReturnCallback(static fn(string $draft_id, array $command): array => ['draft' => ['revision' => $command['expected_revision'] + 1]]);
+    $library = [
+      [['room_id' => 'cave-mouth', 'exit_port_count' => 1]],
+      [['room_id' => 'cave-mouth', 'exit_port_count' => 1], ['room_id' => 'warren', 'exit_port_count' => 0]],
+    ];
+    $editor->method('roomLibrary')->willReturnCallback(static function () use (&$library): array {
+      return array_shift($library);
+    });
+    $context = $this->context($editor);
+    $this->assertCount(1, $context->roomLibrary());
+
+    $result = $this->tool($this->brief(['cave-mouth', 'warren']), $rooms, $generation)->execute(['expected_revision' => 3], $context);
+
+    $this->assertSame('laid_out', $result['state']);
+    $this->assertSame(['warren'], $result['rooms_built_now']);
+  }
+
   private function context(DungeonEditorService $editor): DungeonEditorGmToolContext {
     return new DungeonEditorGmToolContext('d1', 'editing', $editor, $this->createMock(CanonicalDefinitionService::class));
   }

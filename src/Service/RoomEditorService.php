@@ -1486,10 +1486,18 @@ class RoomEditorService {
       4 => $contents_stage,
       5 => [
         'label' => 'Published',
-        'checks' => [$draft['status'] === 'published'],
+        'checks' => array_merge(
+          EditorDraftStatusProjection::validationChecks($is['valid'], $review),
+          [$draft['status'] === 'published'],
+        ),
+        'check_ids' => ['canonical_validation'],
         'metrics' => ['published_version_id' => $draft['published_version_id']],
       ],
     ], $counts) + $review;
+    if (!$is['valid']) {
+      $result['canonical_valid'] = FALSE;
+      $result['completion_percent'] = min((int) $result['completion_percent'], 99);
+    }
     if ($flow !== NULL) {
       $result['flow'] = [
         'state' => $flow['state'],
@@ -3946,6 +3954,7 @@ class RoomEditorService {
     $run = json_decode((string) ($row['last_validation_run'] ?? ''), TRUE);
     if (is_array($run)
       && (int) ($run['rules_version'] ?? 1) === self::VALIDATION_RULES_VERSION
+      && (int) ($run['status_projection_version'] ?? 0) === EditorDraftStatusProjection::STATUS_PROJECTION_VERSION
       && (int) ($run['revision'] ?? -1) === (int) $row['revision']
       && (string) ($run['profile'] ?? '') === $profile
       && (string) ($run['payload_hash'] ?? '') === (string) $row['payload_hash']
@@ -3978,6 +3987,7 @@ class RoomEditorService {
     $this->database->update('dungeoncrawler_content_room_editor_drafts')
       ->fields(['last_validation_run' => json_encode([
         'rules_version' => self::VALIDATION_RULES_VERSION,
+        'status_projection_version' => EditorDraftStatusProjection::STATUS_PROJECTION_VERSION,
         'revision' => (int) $draft['revision'],
         'profile' => $profile,
         'payload_hash' => (string) $draft['payload_hash'],

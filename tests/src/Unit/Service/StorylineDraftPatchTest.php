@@ -736,8 +736,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
         'completion_percent' => 75,
         'group_completion_percent' => ['dungeons' => 100, 'items' => 50],
         'dungeons' => [
-          ['dungeon_id' => 'rocks', 'required' => TRUE, 'valid' => TRUE, 'completion_percent' => 100],
-          ['dungeon_id' => 'rocks-lower', 'required' => FALSE, 'valid' => TRUE, 'completion_percent' => 100],
+          ['dungeon_id' => 'rocks', 'required' => TRUE, 'valid' => TRUE, 'canonical_valid' => TRUE, 'source' => 'published', 'completion_percent' => 100],
+          ['dungeon_id' => 'rocks-lower', 'required' => FALSE, 'valid' => TRUE, 'canonical_valid' => TRUE, 'source' => 'published', 'completion_percent' => 100],
         ],
         'rooms' => [],
         'unique_rooms' => [],
@@ -754,11 +754,75 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(75, $state['hierarchy']['completion_percent']);
     $this->assertSame(100, $stages[5]['completion_percent']);
     $this->assertTrue($stages[5]['complete']);
-    $this->assertSame(5, $stages[5]['complete_checks']);
-    $this->assertSame(5, $stages[5]['total_checks']);
+    $this->assertSame(7, $stages[5]['complete_checks']);
+    $this->assertSame(7, $stages[5]['total_checks']);
     $this->assertSame(2, $stages[5]['metrics']['dungeons']);
     $this->assertSame(63, $stages[7]['completion_percent']);
     $this->assertFalse($stages[7]['complete']);
+  }
+
+  public function testStageFiveUsesPinnedRoomStatusesFromDistrict(): void {
+    [$service] = $this->fixture(static function (array $draft): array {
+      $draft['payload']['objects']['actors']['generation_specs'] = [];
+      $draft['payload']['objects']['actors']['relationships'] = [];
+      $draft['payload']['objects']['dungeons']['generation_specs'] = [
+        ['dungeon_id' => 'rocks', 'chapter_id' => 'chapter-1', 'purpose' => 'Primary site'],
+      ];
+      $draft['payload']['objects']['rooms']['generation_specs'] = [[
+        'room_id' => 'room-ground',
+        'dungeon_id' => 'rocks',
+        'chapter_id' => 'chapter-1',
+        'scene_id' => 'scene-1',
+      ]];
+      return $draft;
+    }, NULL, ['dungeonHierarchyStatus', 'roomHierarchyStatus']);
+    $service->method('dungeonHierarchyStatus')->willReturnCallback(static fn(string $id): array => [
+      'dungeon_id' => $id,
+      'name' => 'Rocks',
+      'valid' => TRUE,
+      'canonical_valid' => TRUE,
+      'completion_percent' => 100,
+      'source' => 'published',
+      'findings' => [],
+      'rooms' => [[
+        'room_id' => 'room-ground',
+        'name' => 'District Ground',
+        'valid' => TRUE,
+        'completion_percent' => 100,
+        'source' => 'pinned_version',
+        'error_count' => 0,
+        'warning_count' => 1,
+      ]],
+    ]);
+    $service->method('roomHierarchyStatus')->willReturnCallback(static fn(string $id): array => [
+      'room_id' => $id,
+      'name' => 'District Ground',
+      'valid' => TRUE,
+      'canonical_valid' => TRUE,
+      'completion_percent' => 87,
+      'source' => 'active_draft',
+      'error_count' => 0,
+      'warning_count' => 1,
+      'findings' => [],
+    ]);
+    $state = $service->summarizeDraftState($service->getDraft('draft-1'), [
+      'valid' => FALSE,
+      'profile' => 'editing',
+      'error_count' => 0,
+      'warning_count' => 0,
+      'pending_publication' => [],
+      'stages' => [],
+      'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
+    ]);
+    $room = $state['hierarchy']['unique_rooms'][0];
+    $this->assertSame('pinned_version', $room['source']);
+    $this->assertSame(100, $room['completion_percent']);
+    $this->assertTrue($room['canonical_valid']);
+    $stages = array_column($state['stages'], NULL, 'stage');
+    $this->assertSame(100, $stages[5]['completion_percent']);
+    $this->assertTrue($stages[5]['complete']);
+    $this->assertSame('100%', $stages[5]['metrics']['districts_published']);
+    $this->assertSame('100%', $stages[5]['metrics']['rooms_published']);
   }
 
   public function testCanonicalItemCompletesItemsFramework(): void {
@@ -2990,6 +3054,65 @@ class StorylineDraftPatchTest extends UnitTestCase {
   }
 
   /**
+   * Long task and approach IDs produce schema-valid, collision-safe IDs.
+   */
+  public function testLongTaskFlowBranchChoiceIdentifiersStayValid(): void {
+    [$service] = $this->fixture();
+    $task_id = 'draft-b3f7d9a7-fe5d-442d-a292-1d65c13fb5be-task-pick-up-the-first-rock';
+    $payload = [
+      'storyline_id' => 'storyline',
+      'schema_version' => 'journal-model-v1',
+      'process_flow' => [
+        'tasks' => [[
+          'task_id' => $task_id,
+          'scene_id' => 'scene-opening',
+          'chapter_id' => 'chapter-one',
+          'approaches' => [
+            [
+              'approach_id' => 'approach-rock-pick-up-carefully',
+              'label' => 'Pick it up carefully',
+            ],
+            [
+              'approach_id' => 'approach-rock-pick-up-quickly',
+              'label' => 'Pick it up quickly',
+            ],
+          ],
+          'unlocks_to' => [],
+        ]],
+        'branch_choices' => [],
+        'objectives' => [],
+      ],
+      'objects' => [
+        'actors' => ['generation_specs' => []],
+        'dungeons' => ['generation_specs' => []],
+        'rooms' => ['generation_specs' => []],
+        'items' => ['generation_specs' => []],
+      ],
+    ];
+    $method = new \ReflectionMethod($service, 'normalizeBranchChoicesFromTaskFlow');
+    $normalized = $method->invoke($service, $payload);
+    $choices = $normalized['process_flow']['branch_choices'];
+
+    $this->assertCount(2, $choices);
+    $pattern = \Drupal\dungeoncrawler_content\Service\StorylineDraftIdIntegrityService::ID_PATTERN;
+    foreach ($choices as $choice) {
+      foreach (['choice_id', 'decision_id'] as $field) {
+        $id = $choice[$field];
+        $this->assertLessThanOrEqual(96, strlen($id));
+        $this->assertSame(1, preg_match($pattern, $id), $id);
+      }
+    }
+    $this->assertSame(
+      [$choices[0]['choice_id'], $choices[1]['choice_id']],
+      array_values(array_unique(array_column($choices, 'choice_id'))),
+    );
+    $this->assertSame(
+      [$choices[0]['decision_id'], $choices[1]['decision_id']],
+      array_values(array_unique(array_column($choices, 'decision_id'))),
+    );
+  }
+
+  /**
    * Missing continuation targets are filled from the next task and scene.
    */
   public function testNonTerminalChoiceGetsNextTaskAndSceneAutomatically(): void {
@@ -3061,6 +3184,36 @@ class StorylineDraftPatchTest extends UnitTestCase {
       ['grounded-existing-decision', 'grounded-existing-decision'],
       array_column($mixed['payload']['process_flow']['branch_choices'], 'decision_id'),
     );
+  }
+
+  /**
+   * Operation-generated identifiers respect the 96-character schema limit.
+   */
+  public function testOperationGeneratedIdentifiersRespectSchemaLimit(): void {
+    [$service] = $this->fixture();
+    $append = [
+      'type' => 'append',
+      'path' => '/process_flow/branch_choices',
+      'value' => [
+        'source_task_id' => 'watch-task',
+        'label' => 'Negotiate a truce with the long-winded captain ' . str_repeat('about the harbor rules ', 6),
+        'trigger' => [
+          'type' => 'player_choice',
+          'condition' => 'The party selects this approach.',
+          'source_id' => 'watch-task',
+        ],
+        'effects' => ['summary' => 'The watch dispute ends.', 'actors' => [], 'environment' => [], 'storyline' => []],
+        'terminal' => TRUE,
+      ],
+    ];
+    $plan = $service->planDraftOperations('draft-1', 12, [$append]);
+    $choice = $plan['payload']['process_flow']['branch_choices'][0];
+    $pattern = \Drupal\dungeoncrawler_content\Service\StorylineDraftIdIntegrityService::ID_PATTERN;
+    foreach (['choice_id', 'decision_id'] as $field) {
+      $id = $choice[$field];
+      $this->assertLessThanOrEqual(96, strlen($id));
+      $this->assertSame(1, preg_match($pattern, $id), $id);
+    }
   }
 
   /**

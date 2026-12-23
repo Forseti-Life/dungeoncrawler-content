@@ -72,6 +72,9 @@ final class RuntimeCanonicalDungeonServiceTest extends TestCase {
     $editor->expects($this->once())
       ->method('roomLibrary')
       ->willReturn([['room_id' => 'room-a', 'entry_port_count' => 1, 'exit_port_count' => 1]]);
+    $editor->expects($this->once())
+      ->method('discardRuntimeDraft')
+      ->with('11111111-1111-4111-8111-111111111111');
 
     $planner = $this->createMock(CanonicalDungeonLayoutPlanService::class);
     $planner->expects($this->once())

@@ -60,13 +60,18 @@ readiness, diagnostics, and retry remain owned by the existing core worker.
 The underlying consumer is
 `drush queue:run dungeoncrawler_content.forest_cave_district --time-limit=50`.
 
-Selected downward transitions materialize both adjacent levels and their
-populations in the same transaction. Their five-cell profiles are protected
-in both campaign-private source snapshots. `ConnectorDefinitionService` checks
-both snapshots and runtime mappings before projecting the directional stair
-pair. Native movement requires the matching passable connector at the
-10-foot elevation threshold; horizontal district movement needs no connector.
-Generated vertical components are bounded to 32 districts.
+Selected vertical transitions materialize both adjacent signed levels and
+their populations in the same transaction. Level zero is forest and any nonzero
+signed level is cave, so a district can open upward to `level_id + 1` or
+downward to `level_id - 1`; a vertical component may span both directions across
+zero. Each opening uses the same five-cell profile on both layers, protected in
+both campaign-private source snapshots: the upper layer descends `0` to `-20` ft
+and the matching lower layer ascends `+20` to `0` ft in 5-ft steps.
+`ConnectorDefinitionService` checks both snapshots and runtime mappings before
+projecting the directional stair pair. Native movement requires the matching
+passable connector at the 10-foot elevation threshold in either direction;
+horizontal district movement needs no connector. Generated vertical components
+are bounded to 32 districts and provisioned in descending level order.
 
 Automatic prompt processing uses the managed minute wrapper schedule above,
 preserving all other cron entries. The plugin reuses

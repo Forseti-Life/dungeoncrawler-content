@@ -53,15 +53,17 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
       throw new \DomainException('dungeon_draft_revision_conflict');
     }
     $dungeon_id = (string) $context->dungeon()['dungeon_id'];
-    $story = $this->story($dungeon_id, $arguments['storyline_draft_id'] ?? NULL);
+    $storyline_draft_id = $arguments['storyline_draft_id'] ?? NULL;
+    if ($storyline_draft_id === NULL || $storyline_draft_id === '') {
+      $storyline_draft_id = $context->selectedStorylineDraftId();
+    }
+    $story = $this->story($dungeon_id, $storyline_draft_id);
     $room_briefs = array_column($story['rooms'], NULL, 'room_id');
-    // The site is a path from its entrance: the entrance comes first and the
-    // last room in story order is the end of it.
+    // The site is a path from its entrance: the entrance comes first.
     $entrance = $story['entrance_room'];
     if ($entrance !== '' && isset($room_briefs[$entrance])) {
       $room_briefs = [$entrance => $room_briefs[$entrance]] + $room_briefs;
     }
-    $last_room_id = array_key_last($room_briefs);
     if ($room_briefs === []) {
       throw new \DomainException(sprintf("story_site_has_no_rooms: storyline '%s' names no rooms for '%s'.", $story['title'], $dungeon_id));
     }
@@ -75,10 +77,25 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
       ));
     }
 
+    $library_by_id = array_column($context->roomLibrary(), NULL, 'room_id');
+    $ground_ids = array_fill_keys(array_keys(array_filter(
+      $room_briefs,
+      fn(array $room): bool => $this->isDistrictGroundBrief($room, $library_by_id),
+    )), TRUE);
+    $site_briefs = array_diff_key($room_briefs, $ground_ids);
+    if ($site_briefs === []) {
+      $site_briefs = $room_briefs;
+    }
+    $site_ids = array_keys($site_briefs);
+    $last_room_id = $this->terminalRoomId($site_ids, $library_by_id);
+
     $started = microtime(TRUE);
     $built = [];
     $waiting = [];
     foreach ($room_briefs as $room_id => $room) {
+      if (isset($ground_ids[$room_id]) && $site_briefs !== $room_briefs) {
+        continue;
+      }
       if ($this->rooms->isPublished($room_id)) {
         continue;
       }
@@ -98,6 +115,10 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
       ], $room_id === $last_room_id ? 0 : 1, sprintf("Built for the storyline '%s'.", $story['title']));
       $built[] = $room_id;
     }
+    if ($built !== []) {
+      // Newly published rooms change the library this turn's context cached.
+      $context->invalidate();
+    }
     $progress = [
       'storyline' => $story['title'],
       'dungeon_id' => $dungeon_id,
@@ -111,22 +132,35 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
         'next_step' => sprintf('%d of %d rooms still to build. Continue building the site.', count($waiting), count($room_briefs)),
       ];
     }
-    if ($context->dungeon()['room_placements'] !== []) {
+
+    $placements = (array) ($context->dungeon()['room_placements'] ?? []);
+    $placed_ids = array_fill_keys(array_column($placements, 'room_id'), TRUE);
+    $missing_ids = array_values(array_filter($site_ids, static fn(string $room_id): bool => !isset($placed_ids[$room_id])));
+    $this->assertRoomsFormOnePath($site_ids, $context->roomLibrary(), $story['title']);
+    if ($missing_ids === []) {
+      $validation = $context->dungeonEditor->validateDraft($context->draftId, 'publication');
       return $progress + [
         'state' => 'laid_out',
-        'next_step' => 'Every room exists and this dungeon already has rooms placed. Review the layout and validate it.',
+        'revision' => (int) $draft['revision'],
+        'final_revision' => (int) $draft['revision'],
+        'placed_rooms' => count($site_ids),
+        'is_valid' => $validation['is_valid'],
+        'counts' => $validation['counts'],
+        'next_step' => $validation['is_valid']
+          ? 'Every room in the story is placed and passes publication checks. Review the layout, then publish.'
+          : 'Every room in the story is placed. Address the validation findings before publishing.',
       ];
     }
 
-    $this->assertRoomsFormOnePath(array_keys($room_briefs), $context->roomLibrary(), $story['title']);
+    $entrance_room = isset($site_briefs[$entrance]) ? $entrance : (string) reset($missing_ids);
     $plan = $this->generation->generateDungeonLayout([
       'prompt' => mb_substr(sprintf(
         '%s Connect every room so each can be reached from the entrance. The level entrance is the room %s.',
         $story['purpose'],
-        $story['entrance_room'],
+        $entrance_room,
       ), 0, 2000),
-      'room_count' => count($room_briefs),
-      'required_room_ids' => array_keys($room_briefs),
+      'room_count' => count($missing_ids),
+      'required_room_ids' => $missing_ids,
       'publication_ready' => TRUE,
     ], $context);
     $revision = (int) $draft['revision'];
@@ -144,13 +178,45 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
     return $progress + [
       'state' => 'laid_out',
       'revision' => $revision,
-      'placed_rooms' => count($room_briefs),
+      'final_revision' => $revision,
+      'selected_rooms' => $plan['selected_rooms'] ?? [],
+      'placed_rooms' => count($site_ids),
       'is_valid' => $validation['is_valid'],
       'counts' => $validation['counts'],
       'next_step' => $validation['is_valid']
         ? 'The site is laid out and passes publication checks. Review it, then publish.'
         : 'The site is laid out. Address the validation findings before publishing.',
     ];
+  }
+
+  /**
+   * District ground or a road connector is the site's base surface, not a room.
+   */
+  private function isDistrictGroundBrief(array $room, array $library_by_id): bool {
+    $narrative = strtolower(trim((string) ($room['narrative'] ?? '')));
+    if (in_array($narrative, ['road-connector', 'district-ground', 'district-ground-room'], TRUE)) {
+      return TRUE;
+    }
+    $row = $library_by_id[$room['room_id'] ?? ''] ?? NULL;
+    if (!is_array($row)) {
+      return FALSE;
+    }
+    return ($row['size_category'] ?? NULL) === 'district'
+      || ($row['room_type'] ?? NULL) === 'street'
+      || is_string($row['metadata']['district_footprint_anchor'] ?? NULL);
+  }
+
+  /**
+   * The room at the end of the path, when the library already knows it.
+   */
+  private function terminalRoomId(array $site_ids, array $library_by_id): ?string {
+    foreach (array_reverse($site_ids) as $room_id) {
+      $row = $library_by_id[$room_id] ?? NULL;
+      if (is_array($row) && array_key_exists('exit_port_count', $row) && (int) $row['exit_port_count'] === 0) {
+        return $room_id;
+      }
+    }
+    return $site_ids === [] ? NULL : (string) end($site_ids);
   }
 
   /**
@@ -164,7 +230,9 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
     $ends = [];
     $branching = [];
     foreach ($room_ids as $room_id) {
-      $count = $exits[$room_id] ?? throw new \LogicException('story_site_room_not_in_library:' . $room_id);
+      $count = isset($exits[$room_id])
+        ? (int) $exits[$room_id]
+        : throw new \LogicException('story_site_room_not_in_library:' . $room_id);
       if ($count === 0) {
         $ends[] = $room_id;
       }

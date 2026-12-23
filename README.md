@@ -29,15 +29,17 @@ retry, which preserves their saved request and seed.
 `ForestCaveDistrictPlanner::plan()` is a pure, unpublished generation proposal
 over a supplied connected native R14 footprint. It produces forest ground and
 described obstacle proposals at level zero, or cave chambers and continuous
-corridors at negative levels. Required entrance/transition cells remain reachable;
-forest obstacles cannot disconnect the remaining ground. Inputs are sorted and
-generation is deterministic for the recorded seed.
+corridors at any nonzero signed level, above or below zero. Required
+entrance/transition cells remain reachable; forest obstacles cannot disconnect
+the remaining ground. Inputs are sorted and generation is deterministic for the
+recorded seed.
 
-`proposesDownward()` makes a stable one-in-twenty decision from campaign, world,
-R10 district identity and signed level. It does not create a lower district or
-stairs by itself. The runtime provisioner materializes the proposal and creates
-the selected lower cave with canonical paired stairs. It is independently
-authored; no downloaded generator code is included.
+`proposesDownward()` (the historical method name) makes a stable one-in-twenty
+decision from campaign, world, R10 district identity and a signed upper level.
+It does not create an adjacent district or stairs by itself. The runtime
+provisioner materializes the proposal and creates the selected adjacent cave
+above or below it with canonical paired stairs. It is independently authored; no
+downloaded generator code is included.
 
 `DistrictPopulationPlanner::target()` proposes an actor count from
 `ceil(party_level * 1.5 * secondary_multiplier)`. The secondary multiplier is

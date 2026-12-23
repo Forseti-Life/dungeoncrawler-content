@@ -1258,10 +1258,10 @@ class DungeonEditorStatusTest extends TestCase {
       'Every exit is linked',
       'At least one placed room has contents',
     ], $status['missing_content']);
-    $this->assertSame([0, 0, 0, 0, 0, 0], array_column($status['stages'], 'completion_percent'));
-    $this->assertSame(0, $status['completion_percent']);
+    $this->assertSame([0, 0, 0, 0, 0, 50], array_column($status['stages'], 'completion_percent'));
+    $this->assertSame(8, $status['completion_percent']);
     $this->assertSame(0, $status['room_completion_percent']);
-    $this->assertSame(0, $status['own_completion_percent']);
+    $this->assertSame(8, $status['own_completion_percent']);
     $this->assertFalse($status['completion_capped_by_rooms']);
     $this->assertSame(['Choose a name for this dungeon.'], $status['next_steps']);
   }
@@ -1365,9 +1365,9 @@ class DungeonEditorStatusTest extends TestCase {
 
     $this->assertSame([], $status['missing_content']);
     $this->assertSame(6, $status['current_stage']);
-    $this->assertSame(100, $status['completion_percent']);
+    $this->assertSame(92, $status['completion_percent']);
     $this->assertSame(100, $status['room_completion_percent']);
-    $this->assertSame(100, $status['own_completion_percent']);
+    $this->assertSame(92, $status['own_completion_percent']);
     $this->assertFalse($status['completion_capped_by_rooms']);
     $this->assertSame(12, $status['completed_checks']);
     $this->assertSame([], $status['stages'][0]['incomplete_checks']);
@@ -2258,7 +2258,8 @@ class DungeonEditorStatusTest extends TestCase {
       'Published',
     ], $labels);
     $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
-    $this->assertSame(4, $stored['rules_version']);
+    $this->assertSame(5, $stored['rules_version']);
+    $this->assertSame(2, $stored['status_projection_version']);
     $this->assertCount(6, $stored['status']['stages']);
   }
 
@@ -2332,6 +2333,69 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(self::uuid(77), $stored['published_version_id']);
   }
 
+  public function testStoredSnapshotMissingProjectionVersionIsReplaced(): void {
+    $captured = [];
+    $update = $this->createMock(Update::class);
+    $update->method('fields')->willReturnCallback(static function (array $fields) use (&$captured, $update) {
+      $captured = $fields;
+      return $update;
+    });
+    $update->method('condition')->willReturnSelf();
+    $update->method('execute')->willReturn(1);
+    $database = $this->createMock(Connection::class);
+    $database->method('update')->willReturn($update);
+    $object = ['definition_ref' => ['family' => 'actor', 'definition_id' => 'skeleton', 'version' => '1.0.0']];
+    $service = $this->service([self::VERSION => $this->room([$object])], [], $database);
+    $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], [
+      $this->placement(1, self::VERSION, 0, TRUE),
+    ], 'published');
+    $draft['dungeon']['kind'] = 'dungeon';
+    $draft['dungeon']['metadata']['tags'] = [];
+    $draft['published_version_id'] = self::uuid(77);
+    $hash = str_repeat('e', 64);
+    $stale = [
+      'rules_version' => 5,
+      'revision' => 4,
+      'profile' => 'editing',
+      'payload_hash' => $hash,
+      'draft_status' => 'published',
+      'published_version_id' => self::uuid(77),
+      'validated_at' => '2026-01-01T00:00:00+00:00',
+      'validation' => [
+        'profile' => 'editing',
+        'is_valid' => TRUE,
+        'findings' => [],
+        'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+      ],
+      'status' => ['stages' => []],
+    ];
+    $row = [
+      'draft_id' => $draft['draft_id'],
+      'dungeon_id' => 'status-fixture',
+      'base_version_id' => NULL,
+      'revision' => 4,
+      'status' => 'published',
+      'dungeon_payload' => json_encode($draft['dungeon'], JSON_THROW_ON_ERROR),
+      'payload_hash' => $hash,
+      'created_by' => 1,
+      'updated_by' => 1,
+      'created_at' => 1767225600,
+      'updated_at' => 1767225600,
+      'published_version_id' => self::uuid(77),
+      'last_validation_run' => json_encode($stale, JSON_THROW_ON_ERROR),
+    ];
+
+    $method = new \ReflectionMethod($service, 'validationRunFromRow');
+    $method->setAccessible(TRUE);
+    $run = $method->invoke($service, $row, 'editing');
+
+    $this->assertCount(6, $run['status']['stages']);
+    $this->assertSame(100, $run['status']['completion_percent']);
+    $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame(5, $stored['rules_version']);
+    $this->assertSame(2, $stored['status_projection_version']);
+  }
+
   public function testDistrictSurfaceIdentityIgnoresStorylineItemOverlay(): void {
     $service = $this->service([]);
     $draft = $this->draft(['kind' => 'district'], []);
@@ -2387,7 +2451,7 @@ class DungeonEditorStatusTest extends TestCase {
     $status = $service->summarizeDraftState($draft, $service->validateAggregate($draft));
 
     $this->assertSame(90, $status['room_completion_percent']);
-    $this->assertSame(98, $status['completion_percent']);
+    $this->assertSame(90, $status['completion_percent']);
     $this->assertSame(90, $status['stages'][4]['completion_percent']);
     $this->assertFalse($status['completion_capped_by_rooms']);
     $this->assertSame($status['completion_percent'], $status['own_completion_percent']);
@@ -2491,6 +2555,25 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(99, EditorDraftStatusProjection::authoringCompletionPercent($stages, 8));
   }
 
+  /**
+   * Publication validation failures must reduce authoring completion.
+   */
+  public function testAuthoringCompletionIncludesPublicationStage(): void {
+    $stages = [
+      ['stage' => 1, 'completion_percent' => 100],
+      ['stage' => 2, 'completion_percent' => 100],
+      ['stage' => 3, 'completion_percent' => 100],
+      ['stage' => 4, 'completion_percent' => 100],
+      ['stage' => 5, 'completion_percent' => 100],
+      ['stage' => 6, 'completion_percent' => 50],
+    ];
+    $this->assertSame(92, EditorDraftStatusProjection::authoringCompletionPercent($stages, 6));
+    $this->assertSame(100, EditorDraftStatusProjection::authoringCompletionPercent([
+      ['stage' => 1, 'completion_percent' => 100],
+      ['stage' => 6, 'completion_percent' => 100],
+    ], 6));
+  }
+
   public function testPublicationAttestationIsBinary(): void {
     $this->assertSame('draft_changes_pending', EditorDraftStatusProjection::publicationAttestation([
       'status' => 'active',
@@ -2578,7 +2661,7 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(['state' => 'pass', 'reason' => ''], $status['image']);
     $this->assertSame($baseline['total_checks'] + 1, $status['total_checks']);
     $this->assertSame($baseline['completed_checks'] + 1, $status['completed_checks']);
-    $this->assertSame(100, $status['completion_percent']);
+    $this->assertSame(92, $status['completion_percent']);
     $this->assertTrue($status['canonical_valid']);
     $this->assertSame($baseline['stages'][0]['total_checks'] + 1, $status['stages'][0]['total_checks']);
     $this->assertSame([], $status['stages'][0]['incomplete_checks']);

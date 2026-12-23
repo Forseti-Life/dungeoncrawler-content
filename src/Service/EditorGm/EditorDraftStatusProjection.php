@@ -12,6 +12,7 @@ namespace Drupal\dungeoncrawler_content\Service\EditorGm;
 final class EditorDraftStatusProjection {
 
   public const CHECK_STATES = ['pass', 'fail', 'warn', 'na'];
+  public const STATUS_PROJECTION_VERSION = 2;
 
   /**
    * Builds one canonical validation check row.
@@ -346,10 +347,7 @@ final class EditorDraftStatusProjection {
   public static function authoringCompletionPercent(array $stage_rows, int $publication_stage): int {
     $authoring_percentages = array_values(array_map(
       static fn(array $stage): int => (int) $stage['completion_percent'],
-      array_filter(
-        $stage_rows,
-        static fn(array $stage): bool => (int) $stage['stage'] !== $publication_stage,
-      ),
+      $stage_rows,
     ));
     if ($authoring_percentages === []) {
       throw new \LogicException('authoring_stages_missing');

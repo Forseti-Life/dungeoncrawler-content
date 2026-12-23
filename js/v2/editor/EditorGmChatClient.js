@@ -176,6 +176,7 @@ export function describeEditorGmToolCall(toolName, args = {}) {
     return roomId ? `Now generating room layout for '${roomId}'…` : 'Now generating room layout…';
   }
   if (name === 'generate_dungeon_layout') return 'Now generating dungeon layout…';
+  if (name === 'build_site_from_story_brief') return 'Now building the site from the storyline brief…';
   if (name.startsWith('generate_')) return `Now generating ${humanize(name.slice(9))}…`;
   if (/^(get|load|list|find|inspect|describe|summarize)_/.test(name)) {
     return `Now looking up ${lookupTarget(name)}…`;

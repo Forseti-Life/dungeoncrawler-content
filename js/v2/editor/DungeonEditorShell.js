@@ -1933,12 +1933,6 @@ export class DungeonEditorShell {
     }
   }
 
-  async _waitForHexSaveQueue() {
-    while (this._hexSaveRunning || this._hexSaveQueue.length > 0) {
-      await new Promise((resolve) => window.setTimeout(resolve, 25));
-    }
-  }
-
   async _drainHexSaveQueue() {
     if (this._hexSaveRunning || this._hexSaveQueue.length === 0) return;
     if (this._busy) {
@@ -4198,7 +4192,8 @@ export class DungeonEditorShell {
 
   async _generateDungeonLayout() {
     const prompt = String(this._dom.generatePrompt?.value || '').trim();
-    if (!prompt) {
+    const storylineDraftId = String(this.settings.selectedStorylineDraftId || '').trim();
+    if (!prompt && !storylineDraftId) {
       const message = 'Enter a generation prompt first.';
       this._setStatus(message, 'error');
       this._setGenerationFeedback(message, 'error');
@@ -4214,45 +4209,190 @@ export class DungeonEditorShell {
       args.seed = Number.parseInt(seed, 10);
     }
     const startedAt = Date.now();
+    const fail = (message, error = null) => {
+      const failure = error instanceof Error
+        ? error
+        : new Error(String(error?.message || message));
+      this._lastGmError = failure;
+      this._setStatus(message, 'error');
+      this._setGenerationFeedback(message, 'error');
+      return null;
+    };
     if (this._dom.reviewGeneratedPlanBtn) {
       this._dom.reviewGeneratedPlanBtn.hidden = true;
     }
-    this._waitingOnGenerator = true;
-    this._setGenerationFeedback('Selecting published rooms and checking connections…', 'info');
-    const progressTimer = window.setInterval(() => {
-      const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-      this._setGenerationFeedback(`Generating the dungeon plan… ${elapsed}s elapsed.`, 'info');
-    }, 5000);
-    try {
-      const envelope = await this._invokeGmTool('generate_dungeon_layout', args, false);
-      if (!envelope) {
-        const message = this._lastGmError?.message || 'Dungeon generation failed.';
-        this._setGenerationFeedback(message, 'error');
-        return null;
+    if (this._draftLoadPromise) {
+      this._setGenerationFeedback('Waiting for the dungeon editor to finish loading…', 'info');
+      try {
+        await this._draftLoadPromise;
+      } catch (error) {
+        return fail(`Dungeon editor load failed: ${error?.message || 'unknown error'}`, error);
       }
-      const steps = Array.isArray(envelope.command_plan) ? envelope.command_plan : [];
-      const rooms = Array.isArray(envelope.tool_result?.selected_rooms)
-        ? envelope.tool_result.selected_rooms.length
-        : 0;
-      const findings = Array.isArray(envelope.validation?.findings)
-        ? envelope.validation.findings.length
-        : 0;
-      const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-      const findingText = findings > 0
-        ? ` ${findings} validation finding${findings === 1 ? '' : 's'} require review.`
-        : ' No validation findings were added.';
-      const message = `Plan ready in ${elapsed}s: ${steps.length} command${steps.length === 1 ? '' : 's'} for ${rooms || args.room_count} room${rooms === 1 ? '' : 's'}. Nothing was applied yet.${findingText}`;
-      this._setGenerationFeedback(message, 'success');
-      this._setStatus(message, 'success');
-      if (this._dom.reviewGeneratedPlanBtn) {
-        this._dom.reviewGeneratedPlanBtn.hidden = false;
-      }
-      return envelope;
-    } finally {
-      window.clearInterval(progressTimer);
-      this._waitingOnGenerator = false;
-      this._setBusy(false);
     }
+    if (this._busy) {
+      return fail('Another editor operation is still running. Wait for it to finish, then generate the plan.');
+    }
+    const hasDungeonIdentity = () => Boolean(this.draft?.dungeon_id || this.model?.dungeon_id);
+    const needsEditableDraft = () => this.draft?.status === 'published'
+      || (!this.draft?.draft_id && hasDungeonIdentity());
+    const startEditableDraft = async () => {
+      this._setGenerationFeedback('Starting an editable dungeon draft…', 'info');
+      this._setBusy(true);
+      try {
+        const draft = await this._trackDraftLoad(this._ensureMutableDraft());
+        if (!draft?.draft_id) {
+          return fail('Dungeon identity is required before generating a layout.');
+        }
+        return draft;
+      } catch (error) {
+        return fail(`Could not start an editable draft: ${error?.message || 'unknown error'}`, error);
+      } finally {
+        this._setBusy(false);
+      }
+    };
+    try {
+      if (needsEditableDraft()) {
+        const ensured = await startEditableDraft();
+        if (!ensured) return null;
+      }
+      if (!this.draft?.draft_id) {
+        const fallbackDungeonId = this._dom.dungeonSelect?.value || this.settings.selectedDungeonId || '';
+        if (fallbackDungeonId) {
+          this._setGenerationFeedback(`Loading dungeon ${fallbackDungeonId}…`, 'info');
+          await this.loadDungeon(fallbackDungeonId);
+          if (needsEditableDraft()) {
+            const ensured = await startEditableDraft();
+            if (!ensured) return null;
+          }
+        }
+      }
+      if (!this.draft?.draft_id) {
+        return fail('Load or create a dungeon before generating a layout.');
+      }
+      this._setGenerationFeedback('Saving pending hex edits before generating…', 'info');
+      try {
+        await this._waitForHexSaveQueue();
+      } catch (error) {
+        return fail(
+          `Pending hex edits could not be saved before generation: ${error?.message || 'unknown error'}`,
+          error,
+        );
+      }
+      if (this._busy) {
+        return fail('Another editor operation is still running. Wait for it to finish, then generate the plan.');
+      }
+      this._waitingOnGenerator = true;
+      this._setGenerationFeedback('Selecting published rooms and checking connections…', 'info');
+      if (storylineDraftId) {
+        this._setGenerationFeedback('Building the site from the storyline brief…', 'info');
+      }
+      const progressTimer = window.setInterval(() => {
+        const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        this._setGenerationFeedback(
+          storylineDraftId
+            ? `Building the storyline site… ${elapsed}s elapsed.`
+            : `Generating the dungeon plan… ${elapsed}s elapsed.`,
+          'info',
+        );
+      }, 5000);
+      try {
+        this._lastGmError = null;
+        if (storylineDraftId) {
+          return await this._buildStorylineSite(storylineDraftId, startedAt);
+        }
+        const envelope = await this._invokeGmTool('generate_dungeon_layout', args, false);
+        if (!envelope) {
+          const message = this._lastGmError?.message || 'Dungeon generation failed.';
+          this._setStatus(message, 'error');
+          this._setGenerationFeedback(message, 'error');
+          return null;
+        }
+        const steps = Array.isArray(envelope.command_plan) ? envelope.command_plan : [];
+        const rooms = Array.isArray(envelope.tool_result?.selected_rooms)
+          ? envelope.tool_result.selected_rooms.length
+          : 0;
+        const findings = Array.isArray(envelope.validation?.findings)
+          ? envelope.validation.findings.length
+          : 0;
+        const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        const findingText = findings > 0
+          ? ` ${findings} validation finding${findings === 1 ? '' : 's'} require review.`
+          : ' No validation findings were added.';
+        const message = `Plan ready in ${elapsed}s: ${steps.length} command${steps.length === 1 ? '' : 's'} for ${rooms || args.room_count} room${rooms === 1 ? '' : 's'}. Nothing was applied yet.${findingText}`;
+        this._setGenerationFeedback(message, 'success');
+        this._setStatus(message, 'success');
+        if (this._dom.reviewGeneratedPlanBtn) {
+          this._dom.reviewGeneratedPlanBtn.hidden = false;
+        }
+        return envelope;
+      } catch (error) {
+        return fail(error?.message || 'Dungeon generation failed.', error);
+      } finally {
+        window.clearInterval(progressTimer);
+        this._waitingOnGenerator = false;
+      }
+    } catch (error) {
+      return fail(error?.message || 'Dungeon generation failed.', error);
+    }
+  }
+
+  async _buildStorylineSite(storylineDraftId, startedAt) {
+    // Each round builds as many story rooms as the server time budget allows,
+    // then one final round places and links every missing story room.
+    const maxRounds = 32;
+    for (let round = 0; round < maxRounds; round += 1) {
+      const revision = Number.isInteger(this.draft?.revision)
+        ? this.draft.revision
+        : Number(this.model?.revision);
+      if (!Number.isInteger(revision)) {
+        throw new Error('The dungeon draft revision is unavailable. Reload and try again.');
+      }
+      const envelope = await this._invokeGmTool('build_site_from_story_brief', {
+        expected_revision: revision,
+        storyline_draft_id: storylineDraftId,
+      }, false);
+      if (!envelope) {
+        throw this._lastGmError || new Error('Dungeon generation failed.');
+      }
+      const result = envelope.tool_result || {};
+      if (result.state === 'building_rooms') {
+        const built = Array.isArray(result.rooms_built_now) ? result.rooms_built_now.length : 0;
+        const waiting = Array.isArray(result.rooms_waiting) ? result.rooms_waiting.length : 0;
+        const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        const next = typeof result.next_step === 'string' ? result.next_step.trim() : '';
+        const progress = `Built ${built} story room${built === 1 ? '' : 's'} in ${elapsed}s.`
+          + `${waiting > 0 ? ` ${waiting} still queued.` : ''}${next ? ` ${next}` : ''}`;
+        this._setGenerationFeedback(progress, 'info');
+        if (Number.isInteger(result.final_revision) && this.draft) {
+          this.draft.revision = result.final_revision;
+        }
+        continue;
+      }
+      if (result.state === 'laid_out') {
+        const placed = Number.isInteger(result.placed_rooms) ? result.placed_rooms : 0;
+        const valid = result.is_valid === true;
+        const findings = Array.isArray(envelope.validation?.findings)
+          ? envelope.validation.findings.length
+          : 0;
+        const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        const findingText = valid
+          ? ' Publication checks pass.'
+          : (findings > 0
+            ? ` ${findings} validation finding${findings === 1 ? ' requires' : 's require'} review.`
+            : ' Validation findings require review.');
+        const next = typeof result.next_step === 'string' && result.next_step.trim() !== ''
+          ? ` ${result.next_step.trim()}`
+          : '';
+        const message = `Story site laid out in ${elapsed}s: ${placed} room${placed === 1 ? '' : 's'} placed.${findingText}${next}`;
+        this._setGenerationFeedback(message, 'success');
+        this._setStatus(message, 'success');
+        return envelope;
+      }
+      throw new Error(typeof result.next_step === 'string' && result.next_step.trim() !== ''
+        ? result.next_step.trim()
+        : 'Dungeon generation returned an unexpected result.');
+    }
+    throw new Error('The storyline site is still building rooms. Run Generate again to continue.');
   }
 
   _setGenerationFeedback(message, level = 'info') {
@@ -4273,15 +4413,21 @@ export class DungeonEditorShell {
    */
   async _sendGmRequest(intent, dryRun, label, background = false) {
     if (!this.draft?.draft_id) {
-      this._appendGmMessage('error', 'Load or create a dungeon before using the assistant.');
+      const message = 'Load or create a dungeon before using the assistant.';
+      this._lastGmError = new Error(message);
+      this._appendGmMessage('error', message);
       return null;
     }
     if (!this.urls.gm) {
-      this._appendGmMessage('error', 'Editor GM harness endpoint is not configured.');
+      const message = 'Editor GM harness endpoint is not configured.';
+      this._lastGmError = new Error(message);
+      this._appendGmMessage('error', message);
       return null;
     }
     if (this._busy && !background) {
-      this._appendGmMessage('error', 'Another request is still running.');
+      const message = 'Another request is still running.';
+      this._lastGmError = new Error(message);
+      this._appendGmMessage('error', message);
       return null;
     }
     const body = buildEditorGmRequest({
@@ -4314,7 +4460,8 @@ export class DungeonEditorShell {
 
     if (!background) {
       this._setBusy(true);
-      this._setGmState(label === 'generate_dungeon_layout' ? 'Waiting on generator (LLM)…' : `Running ${label}...`);
+      const generatorLabel = label === 'generate_dungeon_layout' || label === 'build_site_from_story_brief';
+      this._setGmState(generatorLabel ? 'Waiting on generator (LLM)…' : `Running ${label}...`);
     }
     let envelope = null;
     try {
@@ -4467,7 +4614,7 @@ export class DungeonEditorShell {
     }
     const commands = this._gmPlanCommands().map(({ type, payload }) => ({ type, payload }));
     const result = await this._invokeGmTool('apply_dungeon_commands', {
-      expected_revision: this.model?.revision,
+      expected_revision: this._gm.context?.draft?.revision ?? this.model?.revision,
       commands,
     }, false);
     if (result) {

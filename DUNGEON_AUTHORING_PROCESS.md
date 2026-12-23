@@ -125,6 +125,12 @@ A site a storyline names is built from that storyline's brief.
   budget; once they all exist it places and links them in this draft.
   Saved state is the cursor, so calling it again continues. It never
   publishes.
+- In the editor toolbar, Generate follows the selected storyline draft:
+  it calls `build_site_from_story_brief` in repeated rounds until the site
+  is laid out, showing each round's progress. A prompt is only required
+  when no storyline draft is selected. `GenerateDungeonLayoutTool` also
+  accepts the planner's optional `required_room_ids` and
+  `publication_ready` arguments.
 - The site is laid out as a path from its entrance. The entrance comes
   first; the last room in story order is the end of the path and is built
   with no exit. Every other room is built with one.

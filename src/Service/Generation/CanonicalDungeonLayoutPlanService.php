@@ -40,6 +40,9 @@ class CanonicalDungeonLayoutPlanService {
    */
   public function generateDungeonLayoutPlan(array $arguments, array $draft, array $dungeon, array $library, callable $simulate): array {
     $input = $this->normalizeDungeonInput($arguments);
+    // Existing occupancy must be resolved against the full library so a
+    // required-room subset still knows where rooms already in the draft sit.
+    $occupancy_library = $library;
     if ($input['required_room_ids'] !== []) {
       $required = array_fill_keys($input['required_room_ids'], TRUE);
       $library = array_values(array_filter($library, static fn(array $room): bool => isset($required[$room['room_id'] ?? ''])));
@@ -49,12 +52,13 @@ class CanonicalDungeonLayoutPlanService {
     }
     $operation = (string) ($arguments['operation'] ?? 'canonical_generation_dungeon_layout');
 
-    return $this->generation->completeJson('generate_dungeon_layout', $operation, $input['seed'], 3000,
+    $max_tokens = max(3000, 2000 + 400 * $input['room_count']);
+    return $this->generation->completeJson('generate_dungeon_layout', $operation, $input['seed'], $max_tokens,
       function (array $prior_findings) use ($input, $draft, $dungeon, $library): string {
         return $this->dungeonPrompt($input, $draft, $dungeon, $library, $prior_findings);
       },
-      function (array $decoded, array $provenance) use ($draft, $input, $library, $simulate): array {
-        return $this->dungeonPlanFromDecoded($decoded, $provenance, $draft, $input, $library, $simulate);
+      function (array $decoded, array $provenance) use ($draft, $dungeon, $input, $library, $occupancy_library, $simulate): array {
+        return $this->dungeonPlanFromDecoded($decoded, $provenance, $draft, $dungeon, $input, $library, $occupancy_library, $simulate);
       }
     );
   }
@@ -80,22 +84,9 @@ class CanonicalDungeonLayoutPlanService {
   }
 
   private function normalizeDungeonInput(array $arguments): array {
-    $input = [
-      'prompt' => $this->boundedString($arguments, 'prompt', TRUE, 1, 2000),
-      'theme' => $this->boundedString($arguments, 'theme', FALSE, 0, 100),
-      // A site whose rooms are named may be as small as the story makes it.
-      'room_count' => $this->intRange($arguments, 'room_count', ($arguments['required_room_ids'] ?? []) === [] ? 3 : 1, self::DUNGEON_MAX_PLACEMENTS, 3),
-      'level' => $this->intRange($arguments, 'level', -1, 25, 1),
-      'link_kind' => $this->enum($arguments, 'link_kind', GenerationVocabulary::LINK_KINDS, 'door'),
-      'link_direction' => $this->enum($arguments, 'link_direction', GenerationVocabulary::LINK_DIRECTIONS, 'bidirectional'),
-      'default_state' => $this->enum($arguments, 'default_state', GenerationVocabulary::LINK_STATES, 'closed'),
-      'seed' => $this->seed($arguments),
-      'publication_ready' => !empty($arguments['publication_ready']),
-    ];
     $required = $arguments['required_room_ids'] ?? [];
     if (!is_array($required) || !array_is_list($required)
-      || count($required) > self::DUNGEON_MAX_PLACEMENTS
-      || ($required !== [] && count($required) !== $input['room_count'])) {
+      || count($required) > self::DUNGEON_MAX_PLACEMENTS) {
       throw $this->exception('generation_input_invalid', [$this->finding('generation_input_invalid', '/required_room_ids', 'Required room IDs must be a list matching room_count.')], 400);
     }
     foreach ($required as $room_id) {
@@ -105,6 +96,22 @@ class CanonicalDungeonLayoutPlanService {
     }
     if (count(array_unique($required)) !== count($required)) {
       throw $this->exception('generation_input_invalid', [$this->finding('generation_input_invalid', '/required_room_ids', 'Required room IDs must be unique.')], 400);
+    }
+    $input = [
+      'prompt' => $this->boundedString($arguments, 'prompt', TRUE, 1, 2000),
+      'theme' => $this->boundedString($arguments, 'theme', FALSE, 0, 100),
+      // A site whose rooms are named may be as small as the story makes it,
+      // and its count defaults to the rooms the caller named.
+      'room_count' => $this->intRange($arguments, 'room_count', $required === [] ? 3 : 1, self::DUNGEON_MAX_PLACEMENTS, $required === [] ? 3 : count($required)),
+      'level' => $this->intRange($arguments, 'level', -1, 25, 1),
+      'link_kind' => $this->enum($arguments, 'link_kind', GenerationVocabulary::LINK_KINDS, 'door'),
+      'link_direction' => $this->enum($arguments, 'link_direction', GenerationVocabulary::LINK_DIRECTIONS, 'bidirectional'),
+      'default_state' => $this->enum($arguments, 'default_state', GenerationVocabulary::LINK_STATES, 'closed'),
+      'seed' => $this->seed($arguments),
+      'publication_ready' => !empty($arguments['publication_ready']),
+    ];
+    if ($required !== [] && count($required) !== $input['room_count']) {
+      throw $this->exception('generation_input_invalid', [$this->finding('generation_input_invalid', '/required_room_ids', 'Required room IDs must be a list matching room_count.')], 400);
     }
     $input['required_room_ids'] = $required;
     return $input;
@@ -166,9 +173,9 @@ class CanonicalDungeonLayoutPlanService {
     $publication_ready = !empty($input['publication_ready']);
     $nonterminal_library = array_values(array_filter($library, static fn(array $room): bool => ($room['entry_port_count'] ?? 0) > 0 && (!$publication_ready || (int) ($room['exit_port_count'] ?? 0) === 1) && ($room['exit_port_count'] ?? 0) > 0));
     $terminal_library = array_values(array_filter($library, static fn(array $room): bool => ($room['entry_port_count'] ?? 0) > 0 && ($room['exit_port_count'] ?? 0) === 0));
-    $prompt_library = $publication_ready
-      ? array_merge(array_slice($nonterminal_library, 0, self::DUNGEON_MAX_PLACEMENTS), array_slice($terminal_library, 0, 5))
-      : array_slice($nonterminal_library, 0, self::DUNGEON_MAX_PLACEMENTS);
+    $nonterminal_prompt = array_slice($nonterminal_library, 0, self::DUNGEON_MAX_PLACEMENTS);
+    $terminal_prompt = $publication_ready ? array_slice($terminal_library, 0, 5) : [];
+    $prompt_library = array_merge($nonterminal_prompt, $terminal_prompt);
     $rooms = array_map(static fn(array $room): array => [
       'room_id' => $room['room_id'],
       'version_id' => $room['version_id'],
@@ -194,8 +201,8 @@ class CanonicalDungeonLayoutPlanService {
         'placement_count' => count((array) ($dungeon['room_placements'] ?? [])),
       ],
       'published_room_library' => $rooms,
-      'nonterminal_room_ids' => array_values(array_map(static fn(array $room): string => (string) $room['room_id'], array_slice($nonterminal_library, 0, self::DUNGEON_MAX_PLACEMENTS))),
-      'terminal_room_ids' => array_values(array_map(static fn(array $room): string => (string) $room['room_id'], array_slice($terminal_library, 0, 20))),
+      'nonterminal_room_ids' => array_values(array_map(static fn(array $room): string => (string) $room['room_id'], $nonterminal_prompt)),
+      'terminal_room_ids' => array_values(array_map(static fn(array $room): string => (string) $room['room_id'], $terminal_prompt)),
       'allowed_room_ids' => $allowed_room_ids,
       'site_topology_contract' => CanonicalSiteTopologyContract::describe(),
       'required_output_shape' => $shape,
@@ -227,28 +234,46 @@ class CanonicalDungeonLayoutPlanService {
     return json_encode($document, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
   }
 
-  private function dungeonPlanFromDecoded(array $decoded, array $provenance, array $draft, array $input, array $library, callable $simulate): array {
+  private function dungeonPlanFromDecoded(array $decoded, array $provenance, array $draft, array $dungeon, array $input, array $library, array $occupancy_library, callable $simulate): array {
     $selected = $this->selectDungeonRooms($decoded, $library, $input);
     if (count($selected) > self::DUNGEON_MAX_PLACEMENTS) {
       throw $this->exception('generation_size_limit_exceeded', [$this->finding('generation_size_limit_exceeded', '/rooms', 'Generated dungeon exceeds placement cap.')]);
     }
+    $base_occupied = $this->existingPlacementOccupancy($dungeon, $occupancy_library);
     $sealed_plan = $this->orderSealedRooms(
       $selected,
       $input,
-      $input['publication_ready'] && $input['required_room_ids'] !== [],
+      !empty($input['publication_ready']),
+      $base_occupied,
     );
     $selected = $sealed_plan['rooms'];
 
+    $existing_dungeon = is_array($draft['dungeon'] ?? NULL) ? $draft['dungeon'] : $dungeon;
+    $generated_name = $this->requiredString($decoded, 'name', 1, 200);
+    $generated_description = $this->optionalString($decoded, 'description', 8000, 'Generated dungeon layout.');
+    $generated_theme = $this->optionalString($decoded, 'theme', 100, $input['theme'] !== '' ? $input['theme'] : 'generated');
+    $metadata_changes = [];
+    if (trim((string) ($existing_dungeon['name'] ?? '')) === '') {
+      $metadata_changes['name'] = $generated_name;
+    }
+    if (trim((string) ($existing_dungeon['description'] ?? '')) === '') {
+      $metadata_changes['description'] = $generated_description;
+    }
+    if (trim((string) ($existing_dungeon['theme'] ?? '')) === '') {
+      $metadata_changes['theme'] = $generated_theme;
+    }
+    if (!isset($existing_dungeon['depth']) || $existing_dungeon['depth'] === '') {
+      $metadata_changes['depth'] = max(0, $input['level']);
+    }
+    $existing_metadata = is_array($existing_dungeon['metadata'] ?? NULL) ? $existing_dungeon['metadata'] : [];
+    $metadata_changes['metadata'] = ['generated_by' => $provenance] + $existing_metadata;
+
     $steps = [];
-    $steps[] = $this->step(1, 'set_dungeon_metadata', [
-      'changes' => [
-        'name' => $this->requiredString($decoded, 'name', 1, 200),
-        'description' => $this->optionalString($decoded, 'description', 8000, 'Generated dungeon layout.'),
-        'theme' => $this->optionalString($decoded, 'theme', 100, $input['theme'] !== '' ? $input['theme'] : 'generated'),
-        'depth' => max(0, $input['level']),
-        'metadata' => ['generated_by' => $provenance],
-      ],
-    ], 'Record generated dungeon metadata and provenance.');
+    if ($metadata_changes !== ['metadata' => ['generated_by' => $provenance]]) {
+      $steps[] = $this->step(1, 'set_dungeon_metadata', [
+        'changes' => $metadata_changes,
+      ], 'Record generated dungeon metadata and provenance.');
+    }
 
     $placements = [];
     $occupied = [];
@@ -357,21 +382,24 @@ class CanonicalDungeonLayoutPlanService {
     if (count($requested) < $input['room_count']) {
       throw $this->nonconforming([$this->finding('required_missing', '/rooms', sprintf('Generated dungeon must include at least %d room references.', $input['room_count']))]);
     }
-    if (!empty($input['publication_ready']) && $input['required_room_ids'] !== []) {
-      // The room set is fixed, so both ends of the path are facts, not
-      // choices: the first required room is the entrance and the room
-      // without an exit goes last.
-      $entrance = $input['required_room_ids'][0];
-      $is_entrance = static fn(mixed $spec): bool => is_array($spec) && (string) ($spec['room_id'] ?? '') === $entrance;
-      $requested = [
-        ...array_values(array_filter($requested, $is_entrance)),
-        ...array_values(array_filter($requested, static fn(mixed $spec): bool => !$is_entrance($spec))),
-      ];
+    if (!empty($input['publication_ready'])) {
+      // A published path always ends at a room with no exit port. Model order
+      // is advisory: partition so nonterminal rooms precede the terminal room,
+      // and keep a named entrance first when the room set is fixed.
+      if ($input['required_room_ids'] !== []) {
+        $entrance = $input['required_room_ids'][0];
+        $is_entrance = static fn(mixed $spec): bool => is_array($spec) && (string) ($spec['room_id'] ?? '') === $entrance;
+        $requested = [
+          ...array_values(array_filter($requested, $is_entrance)),
+          ...array_values(array_filter($requested, static fn(mixed $spec): bool => !$is_entrance($spec))),
+        ];
+      }
       $has_exit = static fn(mixed $spec): bool => !is_array($spec) || (int) ($by_id[(string) ($spec['room_id'] ?? '')]['exit_port_count'] ?? 1) !== 0;
       $requested = [
         ...array_values(array_filter($requested, $has_exit)),
         ...array_values(array_filter($requested, static fn(mixed $spec): bool => !$has_exit($spec))),
       ];
+      $requested = array_slice($requested, 0, $input['room_count']);
     }
     $selected = [];
     foreach ($requested as $index => $spec) {
@@ -411,68 +439,116 @@ class CanonicalDungeonLayoutPlanService {
     return $selected;
   }
 
-  private function orderSealedRooms(array $selected, array $input, bool $fix_terminal): array {
+  /**
+   * Occupied level hexes held by rooms already placed in the draft.
+   *
+   * District ground/street rooms are left out: buildings deliberately sit on
+   * the street, and validation treats that overlap as legal.
+   *
+   * @return array<string, true>
+   */
+  private function existingPlacementOccupancy(array $dungeon, array $library): array {
+    $by_room = [];
+    foreach ($library as $room) {
+      if (is_array($room) && isset($room['room_id'])) {
+        $by_room[(string) $room['room_id']] = $room;
+      }
+    }
+    $occupied = [];
+    foreach ((array) ($dungeon['room_placements'] ?? []) as $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $room = $by_room[(string) ($placement['room_id'] ?? '')] ?? NULL;
+      if ($room === NULL || $this->isDistrictGround($room)) {
+        continue;
+      }
+      foreach ((array) ($room['footprint'] ?? []) as $hex) {
+        if (!is_array($hex) || !isset($hex['q'], $hex['r'])) {
+          continue;
+        }
+        $level = RoomPlacementTransformer::toLevel(['q' => (int) $hex['q'], 'r' => (int) $hex['r']], $placement);
+        $occupied[RoomPlacementTransformer::hexKey($level)] = TRUE;
+      }
+    }
+    return $occupied;
+  }
+
+  private function isDistrictGround(array $room): bool {
+    return ($room['room_type'] ?? NULL) === 'street'
+      || is_string($room['metadata']['district_footprint_anchor'] ?? NULL);
+  }
+
+  private function orderSealedRooms(array $selected, array $input, bool $fix_terminal, array $base_occupied = []): array {
     $terminal = $fix_terminal ? array_pop($selected) : NULL;
-    $attempts = 0;
+    $plan = NULL;
     $limit_reached = FALSE;
-    $search = function (array $ordered, array $remaining, array $placements, array $links, array $occupied) use (&$search, $terminal, $input, &$attempts, &$limit_reached): ?array {
-      if ($limit_reached) {
+    // Ordered placement candidates at the origin are tried before falling back
+    // to displaced origins around existing draft occupancy. Keeping the two
+    // passes separate prevents an empty origin from spawning a huge candidate
+    // fan-out before the room order itself has been explored.
+    foreach ([FALSE, TRUE] as $rings_only) {
+      $attempts = 0;
+      $pass_limit_reached = FALSE;
+      $search = function (array $ordered, array $remaining, array $placements, array $links, array $occupied) use (&$search, $terminal, $input, $rings_only, &$attempts, &$pass_limit_reached): ?array {
+        if ($pass_limit_reached) {
+          return NULL;
+        }
+        $candidates = $remaining === []
+          ? ($terminal === NULL ? [] : [$terminal])
+          : $remaining;
+        foreach ($candidates as $key => $room) {
+          $index = count($ordered);
+          $placement_id = $this->deterministicUuid($input['seed'], 'dungeon-placement', $index + 1);
+          if ($index === 0) {
+            $placement_options = $this->originPlacementCandidates($room, $placement_id, $input, $occupied, $rings_only);
+          }
+          else {
+            $placement_options = $this->sealedPlacementCandidates($placements[$index - 1], $ordered[$index - 1], $room, $occupied, $placement_id, $input, $index + 1);
+          }
+          foreach ($placement_options as [$placement, $link]) {
+            if (++$attempts > self::SEALED_ORDER_SEARCH_LIMIT) {
+              $pass_limit_reached = TRUE;
+              return NULL;
+            }
+            $next_occupied = $occupied;
+            foreach ((array) ($room['footprint'] ?? []) as $hex) {
+              $level = RoomPlacementTransformer::toLevel($hex, $placement);
+              $next_occupied[RoomPlacementTransformer::hexKey($level)] = TRUE;
+            }
+            $next_ordered = [...$ordered, $room];
+            $next_placements = [...$placements, $placement];
+            $next_links = $link === NULL ? $links : [...$links, $link];
+            $next_remaining = $remaining;
+            if ($terminal === NULL) {
+              unset($next_remaining[$key]);
+            }
+            if ($terminal === NULL && $next_remaining === []) {
+              return ['rooms' => $next_ordered, 'placements' => $next_placements, 'links' => $next_links];
+            }
+            if ($terminal !== NULL) {
+              unset($next_remaining[$key]);
+            }
+            if ($terminal !== NULL && $remaining === []) {
+              return ['rooms' => $next_ordered, 'placements' => $next_placements, 'links' => $next_links];
+            }
+            $result = $search($next_ordered, array_values($next_remaining), $next_placements, $next_links, $next_occupied);
+            if ($result !== NULL) {
+              return $result;
+            }
+          }
+        }
         return NULL;
+      };
+      $plan = $search([], $selected, [], [], $base_occupied);
+      if ($plan !== NULL) {
+        break;
       }
-      $candidates = $remaining === []
-        ? ($terminal === NULL ? [] : [$terminal])
-        : $remaining;
-      foreach ($candidates as $key => $room) {
-        $index = count($ordered);
-        $placement_id = $this->deterministicUuid($input['seed'], 'dungeon-placement', $index + 1);
-        if ($index === 0) {
-          $placement = [
-            'placement_id' => $placement_id,
-            'room_id' => $room['room_id'],
-            'version_id' => $room['version_id'],
-            'origin' => ['q' => 0, 'r' => 0],
-            'rotation_steps' => 0,
-          ];
-          $placement_options = [[$placement, NULL]];
-        }
-        else {
-          $placement_options = $this->sealedPlacementCandidates($placements[$index - 1], $ordered[$index - 1], $room, $occupied, $placement_id, $input, $index + 1);
-        }
-        foreach ($placement_options as [$placement, $link]) {
-          if (++$attempts > self::SEALED_ORDER_SEARCH_LIMIT) {
-            $limit_reached = TRUE;
-            return NULL;
-          }
-          $next_occupied = $occupied;
-          foreach ((array) ($room['footprint'] ?? []) as $hex) {
-            $level = RoomPlacementTransformer::toLevel($hex, $placement);
-            $next_occupied[RoomPlacementTransformer::hexKey($level)] = TRUE;
-          }
-          $next_ordered = [...$ordered, $room];
-          $next_placements = [...$placements, $placement];
-          $next_links = $link === NULL ? $links : [...$links, $link];
-          $next_remaining = $remaining;
-          if ($terminal === NULL) {
-            unset($next_remaining[$key]);
-          }
-          if ($terminal === NULL && $next_remaining === []) {
-            return ['rooms' => $next_ordered, 'placements' => $next_placements, 'links' => $next_links];
-          }
-          if ($terminal !== NULL) {
-            unset($next_remaining[$key]);
-          }
-          if ($terminal !== NULL && $remaining === []) {
-            return ['rooms' => $next_ordered, 'placements' => $next_placements, 'links' => $next_links];
-          }
-          $result = $search($next_ordered, array_values($next_remaining), $next_placements, $next_links, $next_occupied);
-          if ($result !== NULL) {
-            return $result;
-          }
-        }
+      if ($pass_limit_reached) {
+        $limit_reached = TRUE;
+        break;
       }
-      return NULL;
-    };
-    $plan = $search([], $selected, [], [], []);
+    }
     if ($plan === NULL) {
       throw $this->nonconforming([$this->finding('no_sealed_placement', '/selected_rooms', $limit_reached
         ? 'Sealed placement order search exceeded its bounded limit.'
@@ -488,6 +564,59 @@ class CanonicalDungeonLayoutPlanService {
     return $plan;
   }
 
+  /**
+   * Deterministic free origins for the first generated room.
+   *
+   * Rotation zero at the origin is tried first; other rotations and then
+   * expanding coordinate rings cover drafts that already hold placements.
+   */
+  private function originPlacementCandidates(array $room, string $placement_id, array $input, array $occupied, bool $rings_only = FALSE): \Generator {
+    if (!$rings_only) {
+      $origin = ['q' => 0, 'r' => 0];
+      for ($rotation = 0; $rotation < RoomPlacementTransformer::EDGE_COUNT; $rotation++) {
+        $placement = $this->originPlacement($room, $placement_id, $origin, $rotation);
+        if ($this->placementFits($placement, $room, $occupied)) {
+          yield [$placement, NULL];
+        }
+      }
+      return;
+    }
+    for ($rotation = 0; $rotation < RoomPlacementTransformer::EDGE_COUNT; $rotation++) {
+      for ($radius = 1; $radius <= 64; $radius++) {
+        foreach ($this->originRing($radius) as $origin) {
+          $placement = $this->originPlacement($room, $placement_id, $origin, $rotation);
+          if ($this->placementFits($placement, $room, $occupied)) {
+            yield [$placement, NULL];
+          }
+        }
+      }
+    }
+  }
+
+  private function originPlacement(array $room, string $placement_id, array $origin, int $rotation): array {
+    return [
+      'placement_id' => $placement_id,
+      'room_id' => $room['room_id'],
+      'version_id' => $room['version_id'],
+      'origin' => $origin,
+      'rotation_steps' => $rotation,
+      'label' => (string) ($room['role'] ?? $room['name']),
+      'is_level_entrance' => FALSE,
+      'tags' => [],
+    ];
+  }
+
+  private function originRing(int $radius): \Generator {
+    for ($q = -$radius; $q <= $radius; $q++) {
+      yield ['q' => $q, 'r' => -$radius];
+      yield ['q' => $q, 'r' => $radius];
+    }
+    for ($r = -$radius + 1; $r <= $radius - 1; $r++) {
+      yield ['q' => -$radius, 'r' => $r];
+      yield ['q' => $radius, 'r' => $r];
+    }
+  }
+
   private function sealedPlacement(array $anchor, array $anchor_room, array $room, array $occupied, string $placement_id, array $input, int $ordinal): array {
     foreach ($this->sealedPlacementCandidates($anchor, $anchor_room, $room, $occupied, $placement_id, $input, $ordinal) as $candidate) {
       return $candidate;
@@ -499,7 +628,9 @@ class CanonicalDungeonLayoutPlanService {
     $exits = array_values(array_filter((array) ($anchor_room['ports'] ?? []), static fn(array $p): bool => ($p['kind'] ?? '') === 'exit'));
     $entries = array_values(array_filter((array) ($room['ports'] ?? []), static fn(array $p): bool => ($p['kind'] ?? '') === 'entry'));
     if ($exits === [] || $entries === []) {
-      throw $this->exception('generation_catalog_reference_unresolved', [$this->finding('generation_catalog_reference_unresolved', '/selected_rooms/' . ($ordinal - 1), 'Selected rooms must expose entry and exit ports.')]);
+      // An unlinkable order is a placement failure, not a catalog failure;
+      // yield nothing so the sealed-order search can try another order.
+      return;
     }
     usort($exits, fn(array $a, array $b): int => [$this->stableScore($input['seed'], $a['port_id']), $a['port_id']] <=> [$this->stableScore($input['seed'], $b['port_id']), $b['port_id']]);
     usort($entries, fn(array $a, array $b): int => [$this->stableScore($input['seed'], $a['port_id']), $a['port_id']] <=> [$this->stableScore($input['seed'], $b['port_id']), $b['port_id']]);

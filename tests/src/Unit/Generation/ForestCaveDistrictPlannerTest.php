@@ -88,10 +88,34 @@ final class ForestCaveDistrictPlannerTest extends TestCase {
 
   public function testSingleCellFootprintRemainsTraversable(): void {
     $cell = H3SpatialHelper::latLngToH3Index(0.0, 0.0, 14);
-    foreach ([0, -1] as $level) {
+    foreach ([0, -1, 1, 2, -4] as $level) {
       $plan = ForestCaveDistrictPlanner::plan([$cell], $cell, [$cell], 'seed', $level);
       $this->assertTrue($plan['cells'][0]['passable']);
       $this->assertSame([], $plan['obstacles']);
+      $this->assertSame($level === 0 ? 'forest' : 'cave', $plan['profile']);
+      $this->assertSame($level, $plan['level']);
+    }
+  }
+
+  public function testPositiveLevelsUseCaveProfileAndDeterminism(): void {
+    $entrance = H3SpatialHelper::latLngToH3Index(41.8781, -87.6298, 14);
+    $footprint = H3SpatialHelper::h3GridDisk($entrance, 5);
+    $transitions = [$footprint[25], $footprint[55]];
+    foreach ([1, 3, 12] as $level) {
+      $plan = ForestCaveDistrictPlanner::plan($footprint, $entrance, $transitions, 'upper-seed', $level);
+      $this->assertSame($plan, ForestCaveDistrictPlanner::plan(array_reverse($footprint), $entrance, array_reverse($transitions), 'upper-seed', $level));
+      $this->assertSame('cave', $plan['profile']);
+      $this->assertSame($level, $plan['level']);
+      $this->assertSame([], $plan['obstacles']);
+      $roles = array_column($plan['cells'], 'role');
+      $this->assertContains('chamber', $roles);
+      $this->assertContains('corridor', $roles);
+      $open = array_column(array_filter($plan['cells'], static fn(array $cell): bool => $cell['passable']), 'h3_index');
+      $reachable = $this->reachable($entrance, $open);
+      $this->assertCount(count($open), $reachable);
+      foreach ($transitions as $cell) {
+        $this->assertArrayHasKey($cell, $reachable);
+      }
     }
   }
 
@@ -111,7 +135,6 @@ final class ForestCaveDistrictPlannerTest extends TestCase {
       [[strtoupper($cell)], strtoupper($cell), [], 'seed', 0],
       [['8e0000000000000'], '8e0000000000000', [], 'seed', 0],
       [[$cell], $cell, [], '', 0],
-      [[$cell], $cell, [], 'seed', 1],
     ];
     foreach ($cases as $arguments) {
       try {
@@ -150,6 +173,15 @@ final class ForestCaveDistrictPlannerTest extends TestCase {
     $positive = array_map(static fn(int $i): bool => ForestCaveDistrictPlanner::proposesDownward('campaign-' . $i, 'world', $cell, 1), range(0, 999));
     $this->assertNotSame($results, $positive);
     $this->assertContains(TRUE, $positive);
+    $this->assertSame($positive, array_map(static fn(int $i): bool => ForestCaveDistrictPlanner::proposesDownward('campaign-' . $i, 'world', $cell, 1), range(0, 999)));
+    $above = array_map(static fn(int $i): bool => ForestCaveDistrictPlanner::proposesDownward('campaign-' . $i, 'world', $cell, 2), range(0, 999));
+    $this->assertNotSame($positive, $above);
+    $this->assertContains(TRUE, $above);
+    $below = array_map(static fn(int $i): bool => ForestCaveDistrictPlanner::proposesDownward('campaign-' . $i, 'world', $cell, -2), range(0, 999));
+    $this->assertNotSame($positive, $below);
+    $this->assertContains(TRUE, $below);
+    $this->assertIsBool(ForestCaveDistrictPlanner::proposesDownward('campaign-1', 'world', $cell, PHP_INT_MIN));
+    $this->assertIsBool(ForestCaveDistrictPlanner::proposesDownward('campaign-1', 'world', $cell, PHP_INT_MAX));
     $this->expectException(\InvalidArgumentException::class);
     ForestCaveDistrictPlanner::proposesDownward(' ', 'world', $cell, 0);
   }

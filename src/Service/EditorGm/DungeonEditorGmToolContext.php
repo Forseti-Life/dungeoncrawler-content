@@ -110,6 +110,7 @@ final class DungeonEditorGmToolContext extends EditorGmToolContext {
   public function invalidate(): void {
     $this->draft = NULL;
     $this->model = NULL;
+    $this->roomLibrary = NULL;
     $this->validationByProfile = [];
   }
 

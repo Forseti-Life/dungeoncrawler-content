@@ -120,8 +120,12 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
     $seed = hash('sha256', json_encode([$request['seed'], $source_id], JSON_THROW_ON_ERROR));
     $transition_cells = array_values(array_unique(array_column($border, 'cell')));
     $stairs = [];
-    foreach (['down' => $request['level_id'], 'up' => $request['level_id'] + 1] as $direction => $upper_level) {
-      if ($upper_level > 0 || !ForestCaveDistrictPlanner::proposesDownward((string) $request['campaign_id'], $request['world_id'], $request['district_h3'], $upper_level)) {
+    $pairs = ['down' => $request['level_id']];
+    if ($request['level_id'] < PHP_INT_MAX) {
+      $pairs['up'] = $request['level_id'] + 1;
+    }
+    foreach ($pairs as $direction => $upper_level) {
+      if (!ForestCaveDistrictPlanner::proposesDownward((string) $request['campaign_id'], $request['world_id'], $request['district_h3'], $upper_level)) {
         continue;
       }
       $sign = abs($upper_level % 2) === 0 ? 1 : -1;

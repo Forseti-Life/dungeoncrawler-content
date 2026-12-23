@@ -15,12 +15,12 @@ final class ForestCaveDistrictPlanner {
   public const MAX_CELLS = 2401;
 
   /**
-   * Plan a forest at level zero or a cave at a negative level.
+   * Plan a forest at level zero or a cave at any nonzero signed level.
    *
    * Footprint and transition cells are lists of distinct, canonical lowercase
    * R14 H3 indexes. The nonempty footprint has at most 2401 cells, must be
    * connected, and must contain the entrance and every transition. Level is
-   * zero or negative. Seed is a nonblank, trimmed string of at most 256 bytes.
+   * any signed integer. Seed is a nonblank, trimmed string of at most 256 bytes.
    * Inputs are sorted internally and never modified.
    *
    * Each returned cell has h3_index, terrain_type, passable and role. Cave
@@ -34,7 +34,6 @@ final class ForestCaveDistrictPlanner {
    * @return array<string, mixed>
    */
   public static function plan(array $footprint, string $entrance_cell, array $transition_cells, string $seed, int $level): array {
-    self::assertLevel($level);
     self::assertIdentity($seed, 'seed');
     $cells = self::validateCells($footprint, 'footprint', FALSE);
     $transitions = self::validateCells($transition_cells, 'transition cells', TRUE);
@@ -74,7 +73,7 @@ final class ForestCaveDistrictPlanner {
     }
     $obstacles = [];
     $chambers = [];
-    if ($level < 0) {
+    if ($level !== 0) {
       $chambers[$entrance_cell] = TRUE;
       $centers = [$entrance_cell];
       foreach ($cells as $cell) {
@@ -139,7 +138,7 @@ final class ForestCaveDistrictPlanner {
       'seed' => $seed,
       'description' => $level === 0
         ? 'A forest of old trees and mossy ground, threaded by clear routes.'
-        : 'An underground cave with chambers joined by continuous stone passages.',
+        : 'A cave of rough stone with chambers joined by continuous passages.',
       'entrance_cell' => $entrance_cell,
       'transition_cells' => $transitions,
       'protected_cells' => $protected_cells,
@@ -149,12 +148,13 @@ final class ForestCaveDistrictPlanner {
   }
 
   /**
-   * Stable one-in-20 downward proposal, independent of seed and attempt count.
+   * Stable one-in-20 vertical-pair proposal for any signed upper level.
    *
-   * This is a proposal only: callers must separately validate and materialize
-   * both endpoints. Campaign and world identifiers must be stable, nonblank,
-   * trimmed strings up to 256 bytes; the cell is a canonical R10 district
-   * index and level is the signed source level.
+   * This selects a connection between $level and $level - 1, whether that lies
+   * above or below level zero. It is a proposal only: callers must separately
+   * validate and materialize both endpoints. Campaign and world identifiers
+   * must be stable, nonblank, trimmed strings up to 256 bytes; the cell is a
+   * canonical R10 district index and level is the upper level of the pair.
    * SHA-256 of length-prefixed identity components is bucketed modulo 20.
    */
   public static function proposesDownward(string $campaign_id, string $world_id, string $cell, int $level): bool {
@@ -165,12 +165,6 @@ final class ForestCaveDistrictPlanner {
       throw new \InvalidArgumentException('Downward selection requires a canonical R10 district cell.');
     }
     return self::bucket('downward', [$campaign_id, $world_id, $cell, (string) $level], 20) === 0;
-  }
-
-  private static function assertLevel(int $level): void {
-    if ($level > 0) {
-      throw new \InvalidArgumentException('Forest/cave generation requires a zero or negative level.');
-    }
   }
 
   private static function assertIdentity(string $value, string $name): void {

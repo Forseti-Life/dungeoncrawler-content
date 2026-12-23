@@ -7,10 +7,10 @@ const shell = fs.readFileSync(
   path.join(root, 'js/v2/editor/DungeonEditorShell.js'),
   'utf8',
 );
-const template = fs.readFileSync(
-  path.join(root, 'templates/dungeon-editor.html.twig'),
-  'utf8',
-);
+const template = [
+  'templates/dungeon-editor.html.twig',
+  'templates/dungeon-editor-author-tools.html.twig',
+].map((file) => fs.readFileSync(path.join(root, file), 'utf8')).join('\n');
 
 assert(template.includes('data-dungeon-editor-generation-status'));
 assert(template.includes('role="status" aria-live="polite"'));

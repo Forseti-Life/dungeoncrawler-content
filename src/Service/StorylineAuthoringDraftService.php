@@ -6896,6 +6896,7 @@ class StorylineAuthoringDraftService {
     $item_statuses = [];
     $institution_statuses = [];
     $dungeons = [];
+    $pinned_room_statuses = [];
     $primary_district_id = self::primaryDistrictId($payload);
     $dungeon_ids = [];
     $publication = [
@@ -6937,6 +6938,16 @@ class StorylineAuthoringDraftService {
       $status['required'] = $required;
       $status['optional'] = !$required;
       $dungeons[] = $status;
+      foreach (array_filter((array) ($status['rooms'] ?? []), 'is_array') as $pinned_room) {
+        $pinned_room_id = trim((string) ($pinned_room['room_id'] ?? ''));
+        if ($pinned_room_id === '') {
+          continue;
+        }
+        $pinned_room['canonical_valid'] ??= (bool) ($pinned_room['valid'] ?? FALSE);
+        if (!isset($pinned_room_statuses[$pinned_room_id]) || $required) {
+          $pinned_room_statuses[$pinned_room_id] = $pinned_room;
+        }
+      }
       if ($required) {
         $groups['dungeons'][] = (int) $status['completion_percent'];
       }
@@ -6971,8 +6982,9 @@ class StorylineAuthoringDraftService {
       if ($id === '') {
         continue;
       }
-      if (!isset($rooms[$id])) {
-        $rooms[$id] = $this->roomHierarchyStatus($id);
+      $is_new_room = !isset($rooms[$id]);
+      if ($is_new_room) {
+        $rooms[$id] = $pinned_room_statuses[$id] ?? $this->roomHierarchyStatus($id);
       }
       $status = $rooms[$id];
       $room_bindings[] = $status + [
@@ -6986,7 +6998,9 @@ class StorylineAuthoringDraftService {
           trim((string) ($spec['scene_id'] ?? '')),
         ]),
       ];
-      $groups['rooms'][] = (int) $status['completion_percent'];
+      if ($is_new_room) {
+        $groups['rooms'][] = (int) $status['completion_percent'];
+      }
       if (($status['valid'] ?? FALSE) !== TRUE) {
         $findings[] = [
           'severity' => 'error',
@@ -10099,13 +10113,11 @@ class StorylineAuthoringDraftService {
     $collect($payload);
     $collect($operations);
     $allocate = function (string $kind, string $seed) use ($draft_id, &$used): string {
-      $base = substr($this->sanitizeIdentifier('draft-' . $draft_id . '-' . $kind . '-' . $seed), 0, 110);
-      $id = $base;
-      for ($suffix = 2; isset($used[$id]); $suffix++) {
-        $id = $base . '-' . $suffix;
-      }
-      $used[$id] = TRUE;
-      return $id;
+      return $this->allocateScopedIdentifier(
+        'draft-' . $draft_id . '-' . $kind . '-',
+        $seed,
+        $used,
+      );
     };
     $decisions = [];
     $batch_decisions = [];
@@ -11856,6 +11868,42 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Allocates a draft-scoped identifier that satisfies the schema constraints.
+   *
+   * @param array<string, true> $used
+   */
+  private function allocateScopedIdentifier(string $prefix, string $seed, array &$used, int $max_length = StorylineDraftIdIntegrityService::ID_MAX_LENGTH): string {
+    $base = $this->sanitizeIdentifier(str_replace('_', '-', $prefix . $seed));
+    if ($base === '') {
+      $base = $this->sanitizeIdentifier(str_replace('_', '-', $prefix));
+    }
+    if ($base === '') {
+      $base = 'draft';
+    }
+    $id = self::truncateIdentifier($base, $max_length);
+    for ($suffix = 2; isset($used[$id]); $suffix++) {
+      $suffix_text = '-' . $suffix;
+      $id = self::truncateIdentifier($base, $max_length - strlen($suffix_text)) . $suffix_text;
+    }
+    $used[$id] = TRUE;
+    return $id;
+  }
+
+  private static function truncateIdentifier(string $id, int $max_length): string {
+    if (strlen($id) > $max_length) {
+      $id = substr($id, 0, $max_length);
+    }
+    $id = rtrim($id, '-');
+    if ($id === '') {
+      return 'draft';
+    }
+    if (strlen($id) < StorylineDraftIdIntegrityService::ID_MIN_LENGTH) {
+      return str_pad($id, StorylineDraftIdIntegrityService::ID_MIN_LENGTH, '0');
+    }
+    return $id;
+  }
+
+  /**
    * Build the raw task ID to scoped canonical quest ID map for a template.
    */
   private static function questIdMapForTemplate(string $template_id, array $tasks): array {
@@ -12631,9 +12679,9 @@ class StorylineAuthoringDraftService {
             'interaction' => 'complete',
             'source_id' => $objective_ids[0] ?? '',
           ],
-          'effects' => $this->normalizeBranchEffects([
+          'effects' => $this->normalizeProjectedBranchEffects([
             'summary' => trim((string) ($approach['outcome_label'] ?? $approach['label'] ?? '')),
-          ]),
+          ], $quest_id_map),
           'target_quest_id' => $this->scopedQuestReference($quest_id_map, (string) ($approach['target_task_id'] ?? '')),
           'target_scene_id' => trim((string) ($approach['target_scene_id'] ?? '')),
           'terminal' => $this->normalizeBranchTerminal($approach['terminal'] ?? FALSE),
@@ -12669,7 +12717,7 @@ class StorylineAuthoringDraftService {
         'choice_id' => trim((string) ($choice['choice_id'] ?? '')),
         'label' => trim((string) ($choice['label'] ?? '')),
         'trigger' => $this->normalizeBranchTrigger($choice['trigger'] ?? []),
-        'effects' => $this->normalizeBranchEffects($choice['effects'] ?? []),
+        'effects' => $this->normalizeProjectedBranchEffects($choice['effects'] ?? [], $quest_id_map),
         'target_quest_id' => $target_quest_id,
         'target_scene_id' => $target_scene_id,
         'terminal' => $terminal,
@@ -13003,6 +13051,20 @@ class StorylineAuthoringDraftService {
       'environment' => $environment,
       'storyline' => $storyline,
     ];
+  }
+
+  /**
+   * Normalize branch effects and scope owned task target references.
+   */
+  private function normalizeProjectedBranchEffects(mixed $effects, array $quest_id_map): array {
+    $normalized = $this->normalizeBranchEffects($effects);
+    foreach ($normalized['storyline'] as &$effect) {
+      if ($effect['target_type'] === 'task') {
+        $effect['target_id'] = $this->scopedQuestReference($quest_id_map, $effect['target_id']);
+      }
+    }
+    unset($effect);
+    return $normalized;
   }
 
   /**
@@ -13969,19 +14031,11 @@ class StorylineAuthoringDraftService {
 
     $allocate_id = function (string $kind, string $seed) use (&$used_choice_ids, &$used_decision_ids, $payload): string {
       $storyline_id = trim((string) ($payload['storyline_id'] ?? ''));
-      $base = substr($this->sanitizeIdentifier('draft-' . $storyline_id . '-' . $kind . '-' . $seed), 0, 96);
-      $used = $kind === 'choice' ? $used_choice_ids : $used_decision_ids;
-      $id = $base;
-      for ($suffix = 2; isset($used[$id]); $suffix++) {
-        $id = $base . '-' . $suffix;
-      }
+      $prefix = 'draft-' . $storyline_id . '-' . $kind . '-';
       if ($kind === 'choice') {
-        $used_choice_ids[$id] = TRUE;
+        return $this->allocateScopedIdentifier($prefix, $seed, $used_choice_ids);
       }
-      else {
-        $used_decision_ids[$id] = TRUE;
-      }
-      return $id;
+      return $this->allocateScopedIdentifier($prefix, $seed, $used_decision_ids);
     };
 
     $linked = $this->linkTaskApproachesToBranchChoices($tasks, $branch_choices);

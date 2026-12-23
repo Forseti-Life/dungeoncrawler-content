@@ -134,6 +134,15 @@ final class RuntimeCanonicalDungeonService {
   public function buildRuntimeGeneratedDungeon(array $context): array {
     $draft = $this->dungeonEditor->createDraft(NULL);
     $draft_id = (string) $draft['draft_id'];
+    try {
+      return $this->buildRuntimeGeneratedDungeonInDraft($draft_id, $draft, $context);
+    }
+    finally {
+      $this->dungeonEditor->discardRuntimeDraft($draft_id);
+    }
+  }
+
+  private function buildRuntimeGeneratedDungeonInDraft(string $draft_id, array $draft, array $context): array {
     $seed = $this->seed($context);
     $room_count = max(3, min(CanonicalDungeonLayoutPlanService::DUNGEON_MAX_PLACEMENTS, (int) ($context['room_count'] ?? $context['room_count_override'] ?? 3)));
     $theme = trim((string) ($context['theme'] ?? ''));
@@ -207,7 +216,6 @@ final class RuntimeCanonicalDungeonService {
       throw new RuntimeGenerationException('runtime_generation_failed', $errors);
     }
     $aggregate = is_array($draft['dungeon'] ?? NULL) ? $draft['dungeon'] : [];
-    $this->dungeonEditor->discardRuntimeDraft($draft_id);
     return [
       'aggregate' => $aggregate,
       'dungeon_id' => (string) ($aggregate['dungeon_id'] ?? $draft['dungeon_id'] ?? $draft_id),

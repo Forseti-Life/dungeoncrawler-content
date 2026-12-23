@@ -203,7 +203,7 @@ final class DistrictSurfaceCompiler {
           $hex['q'] = $level['q'];
           $hex['r'] = $level['r'];
           $hex['group_id'] = $group_id;
-          $hex['objects'] = [];
+          $hex['objects'] = is_array($hex['objects'] ?? NULL) ? array_values(array_filter($hex['objects'], 'is_array')) : [];
           $hexes[$key] = $hex;
           $owner[$key] = $group_id;
         }

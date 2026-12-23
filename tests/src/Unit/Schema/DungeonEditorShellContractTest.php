@@ -741,6 +741,45 @@ class DungeonEditorShellContractTest extends TestCase {
     $this->assertSame([], array_diff($enum, DungeonEditorService::SUPPORTED_COMMANDS), 'Every command in the frozen enum is now executable.');
   }
 
+  public function testDistrictDescribeWithoutBaseOverridesDoesNotWarn(): void {
+    $service = $this->service([]);
+    $dungeon = $this->aggregate([]);
+    $dungeon['kind'] = 'district';
+    $dungeon['metadata']['h3_origin'] = [
+      'latitude' => 39.95520271050027,
+      'longitude' => -75.16547528147959,
+    ];
+    $dungeon['metadata']['district_hex_overrides'] = [
+      'placement-1' => [
+        '0:0' => ['terrain_type' => 'stone_floor'],
+      ],
+    ];
+    $draft = $this->draft($dungeon) + ['dungeon_id' => 'contract-fixture', 'status' => 'active'];
+    $warnings = [];
+    set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+      $warnings[] = $message;
+      return TRUE;
+    });
+    try {
+      $model = (new \ReflectionMethod($service, 'describeDraft'))->invoke($service, $draft, []);
+    }
+    finally {
+      restore_error_handler();
+    }
+
+    $this->assertSame([], array_values(array_filter(
+      $warnings,
+      static fn(string $warning): bool => str_contains($warning, 'Undefined array key'),
+    )));
+    $this->assertNotEmpty($model['base_hexes']);
+    $this->assertSame([
+      'terrain_type' => 'wall',
+      'elevation_ft' => 0,
+      'lighting' => 'bright_light',
+    ], array_diff_key($model['base_hexes'][0], ['q' => TRUE, 'r' => TRUE]));
+    $this->assertSame('wall', $model['base_terrain_type']);
+  }
+
   public function testStorylineStartLocationCommandStoresDistrictTuple(): void {
     $version = self::uuid(1);
     $service = $this->service([$version => $this->room('plaza', [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]])]);

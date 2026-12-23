@@ -1933,12 +1933,10 @@ class DungeonEditorService {
     }
     $base_hexes = [];
     if (($dungeon['kind'] ?? 'dungeon') === 'district') {
-      $base_overrides = is_array($dungeon['metadata']['district_hex_overrides'] ?? NULL)
-        ? $dungeon['metadata']['district_hex_overrides']['']
+      $overrides = $dungeon['metadata']['district_hex_overrides'] ?? [];
+      $base_overrides = is_array($overrides) && is_array($overrides[''] ?? NULL)
+        ? $overrides['']
         : [];
-      if (!is_array($base_overrides)) {
-        $base_overrides = [];
-      }
       foreach (H3SpatialHelper::districtTacticalCells($origin_index) as $cell) {
         $offset = H3SpatialHelper::h3CellOffset($origin_index, $cell);
         $q = (int) $offset['q'];
@@ -2953,6 +2951,7 @@ class DungeonEditorService {
           'detail' => (string) ($finding['message'] ?? $finding['detail'] ?? ''),
         ];
       }
+      $story_briefs = $this->storiesUsing($dungeon_id);
       $dependency_graphs = $this->storylines->dependencyGraphsForSubject('district', $dungeon_id);
       foreach ($dependency_graphs as $entry) {
         foreach ((array) ($entry['graph']['findings'] ?? []) as $graph_finding) {
@@ -3231,10 +3230,18 @@ class DungeonEditorService {
       5 => $incorporated_rooms_stage,
       6 => [
         'label' => 'Published',
-        'checks' => [$draft['status'] === 'published'],
+        'checks' => array_merge(
+          EditorDraftStatusProjection::validationChecks($is['valid'], $review),
+          [$draft['status'] === 'published'],
+        ),
+        'check_ids' => ['canonical_validation'],
         'metrics' => ['published_version_id' => $draft['published_version_id']],
       ],
     ], $counts) + $review;
+    if (!$is['valid']) {
+      $result['canonical_valid'] = FALSE;
+      $result['completion_percent'] = min((int) $result['completion_percent'], 99);
+    }
     if ($image_result !== NULL) {
       $result['image'] = $image_result;
       if ($image_result['state'] === 'fail') {
@@ -3880,11 +3887,18 @@ class DungeonEditorService {
   /**
    * Compares a dungeon's rooms and default entrance with storyline briefs.
    */
-  private function storyFindings(array $dungeon, string $purpose = 'validation'): array {
+  private function storyFindings(array $dungeon, string $purpose = 'validation', ?array $placement_rooms = NULL): array {
     $placed = array_column($dungeon['room_placements'], 'room_id');
     if ($placed === []) {
       // Nothing is built yet; the status already says rooms are needed.
       return [];
+    }
+    $has_placed_ground = FALSE;
+    foreach ((array) $placement_rooms as $room) {
+      if (is_array($room) && self::isDistrictGroundRoom($room)) {
+        $has_placed_ground = TRUE;
+        break;
+      }
     }
     $entrance_rooms = array_column(array_filter(
       $dungeon['room_placements'],
@@ -3892,7 +3906,17 @@ class DungeonEditorService {
     ), 'room_id');
     $findings = [];
     foreach ($this->storiesUsing((string) $dungeon['dungeon_id']) as $story) {
-      $missing = array_values(array_unique(array_diff(array_column($story['rooms'], 'room_id'), $placed)));
+      $reconciled_ground_ids = [];
+      if ($has_placed_ground) {
+        foreach ((array) $story['rooms'] as $brief) {
+          $narrative = strtolower(trim((string) ($brief['narrative'] ?? '')));
+          if (in_array($narrative, ['road-connector', 'district-ground', 'district-ground-room'], TRUE)
+            && !in_array($brief['room_id'] ?? '', $placed, TRUE)) {
+            $reconciled_ground_ids[] = (string) ($brief['room_id'] ?? '');
+          }
+        }
+      }
+      $missing = array_values(array_unique(array_diff(array_column($story['rooms'], 'room_id'), $placed, $reconciled_ground_ids)));
       if ($missing !== []) {
         $findings[] = $this->finding($purpose === 'command' ? 'warning' : 'error', 'story_room_not_placed', sprintf(
           "The storyline '%s' puts %d room(s) in this dungeon that are not placed: %s.",
@@ -3902,7 +3926,7 @@ class DungeonEditorService {
         ), [['storyline_draft_id' => $story['draft_id']]]);
       }
       if ($story['entrance_room'] !== '' && !in_array($story['entrance_room'], $placed, TRUE)) {
-        if (!in_array($story['entrance_room'], $missing, TRUE)) {
+        if (!in_array($story['entrance_room'], $missing, TRUE) && !in_array($story['entrance_room'], $reconciled_ground_ids, TRUE)) {
           $findings[] = $this->finding($purpose === 'command' ? 'warning' : 'error', 'story_entrance_not_placed', sprintf(
             "The storyline '%s' names '%s' as its entrance, but that room is not placed in this dungeon.",
             $story['title'],
@@ -3910,7 +3934,7 @@ class DungeonEditorService {
           ), [['storyline_draft_id' => $story['draft_id']]]);
         }
       }
-      elseif ($story['entrance_room'] !== '' && $entrance_rooms !== [] && !in_array($story['entrance_room'], $entrance_rooms, TRUE)) {
+      elseif ($story['entrance_room'] !== '' && !in_array($story['entrance_room'], $reconciled_ground_ids, TRUE) && $entrance_rooms !== [] && !in_array($story['entrance_room'], $entrance_rooms, TRUE)) {
         $findings[] = $this->finding('info', 'story_entrance_differs', sprintf(
           "The storyline '%s' specifies '%s' as its entrance; campaigns started from this dungeon use the default entrance '%s'.",
           $story['title'],
@@ -5992,7 +6016,7 @@ class DungeonEditorService {
     if (($dungeon['kind'] ?? 'dungeon') === 'district' && $purpose !== 'command') {
       $findings = [...$findings, ...$this->districtSurfaceFindings($draft, $purpose === 'validation', !in_array(FALSE, $resolved, TRUE))];
     }
-    $findings = [...$findings, ...$this->storyFindings($dungeon, $purpose)];
+    $findings = [...$findings, ...$this->storyFindings($dungeon, $purpose, $placement_rooms)];
 
     $counts = ['error' => 0, 'warning' => 0, 'info' => 0];
     foreach ($findings as $finding) {
@@ -6114,6 +6138,7 @@ class DungeonEditorService {
     $run = json_decode((string) ($row['last_validation_run'] ?? ''), TRUE);
     if (is_array($run)
       && (int) ($run['rules_version'] ?? 1) === self::VALIDATION_RULES_VERSION
+      && (int) ($run['status_projection_version'] ?? 0) === EditorDraftStatusProjection::STATUS_PROJECTION_VERSION
       && (int) ($run['revision'] ?? -1) === (int) $row['revision']
       && (string) ($run['profile'] ?? '') === $profile
       && (string) ($run['payload_hash'] ?? '') === (string) $row['payload_hash']
@@ -6145,6 +6170,7 @@ class DungeonEditorService {
     $this->database->update('dungeoncrawler_content_dungeon_editor_drafts')
       ->fields(['last_validation_run' => json_encode([
         'rules_version' => self::VALIDATION_RULES_VERSION,
+        'status_projection_version' => EditorDraftStatusProjection::STATUS_PROJECTION_VERSION,
         'revision' => (int) $draft['revision'],
         'profile' => $profile,
         'payload_hash' => (string) $draft['payload_hash'],

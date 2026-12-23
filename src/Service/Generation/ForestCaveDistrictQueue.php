@@ -71,7 +71,7 @@ final class ForestCaveDistrictQueue {
    */
   public function enqueueNeighbors(int $campaign_id, string $world_id, int $level_id, string $entered_h3): int {
     if ($campaign_id <= 0 || $world_id === '' || trim($world_id) !== $world_id
-      || $level_id > 0 || !preg_match('/^[0-9a-f]{15}$/D', $entered_h3)
+      || !preg_match('/^[0-9a-f]{15}$/D', $entered_h3)
       || H3SpatialHelper::h3CellResolution($entered_h3) !== 14) {
       throw new \InvalidArgumentException('forest_cave_entry_identity_invalid');
     }
@@ -223,12 +223,17 @@ final class ForestCaveDistrictQueue {
    * Return the finite connected component of selected vertical pairs.
    */
   private function verticalComponent(array $request): array {
-    $upper = $request['level_id'];
-    while ($upper < 0 && ForestCaveDistrictPlanner::proposesDownward(
-      (string) $request['campaign_id'], $request['world_id'], $request['district_h3'], $upper + 1
-    )) {
+    $campaign_id = (string) $request['campaign_id'];
+    $world_id = $request['world_id'];
+    $district_h3 = $request['district_h3'];
+    $selected = static fn(int $upper_level): bool => ForestCaveDistrictPlanner::proposesDownward(
+      $campaign_id, $world_id, $district_h3, $upper_level
+    );
+    $requested_level = $request['level_id'];
+    $upper = $requested_level;
+    while ($upper < PHP_INT_MAX && $selected($upper + 1)) {
       $upper++;
-      if ($upper - $request['level_id'] > 32) {
+      if ($upper - $requested_level >= 32) {
         throw new \RuntimeException('forest_cave_stair_component_limit');
       }
     }
@@ -237,12 +242,10 @@ final class ForestCaveDistrictQueue {
       $part = $request;
       $part['level_id'] = $level;
       $component[] = $part;
-      if (!ForestCaveDistrictPlanner::proposesDownward(
-        (string) $request['campaign_id'], $request['world_id'], $request['district_h3'], $level
-      )) {
+      if ($level === PHP_INT_MIN || !$selected($level)) {
         break;
       }
-      if (count($component) >= 32 || $level === PHP_INT_MIN) {
+      if (count($component) >= 32) {
         throw new \RuntimeException('forest_cave_stair_component_limit');
       }
     }
@@ -423,7 +426,7 @@ final class ForestCaveDistrictQueue {
     if (array_keys($request) !== ['campaign_id', 'world_id', 'level_id', 'district_h3', 'seed', 'party_level', 'population_rule']
       || !is_int($request['campaign_id']) || $request['campaign_id'] <= 0
       || !is_string($request['world_id']) || $request['world_id'] === '' || trim($request['world_id']) !== $request['world_id'] || strlen($request['world_id']) > 128
-      || !is_int($request['level_id']) || $request['level_id'] > 0
+      || !is_int($request['level_id'])
       || !is_string($request['district_h3']) || !preg_match('/^[0-9a-f]{15}$/D', $request['district_h3'])
       || H3SpatialHelper::h3CellResolution($request['district_h3']) !== 10
       || !is_string($request['seed']) || $request['seed'] === '' || trim($request['seed']) !== $request['seed'] || strlen($request['seed']) > 256

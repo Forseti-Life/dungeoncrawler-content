@@ -15,6 +15,7 @@ use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\EncounterActionExecutor;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationException;
+use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictProvisionerInterface;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
 use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
@@ -251,6 +252,116 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
         \Drupal::unsetContainer();
       }
     }
+  }
+
+  public function testPositiveVerticalPairIsProvisionedLinkedAndOrdered(): void {
+    $campaign = $this->findCampaign(fn(int $c): bool => $this->selected($c, 1) && !$this->selected($c, 0) && !$this->selected($c, 2));
+    $requests = [];
+    $populated = [];
+    $linked = [];
+    $this->provisioner->expects($this->exactly(2))->method('provision')->willReturnCallback(function (array $request) use (&$requests): string {
+      $requests[] = $request;
+      return 'runtime:' . $request['level_id'];
+    });
+    $this->provisioner->expects($this->exactly(2))->method('populate')->willReturnCallback(function (array $request, string $runtime) use (&$populated): void {
+      $populated[] = [$request['level_id'], $runtime];
+    });
+    $this->provisioner->expects($this->once())->method('linkStairs')->willReturnCallback(function (int $campaign_id, string $upper, string $lower) use (&$linked): void {
+      $linked[] = [$campaign_id, $upper, $lower];
+    });
+    $this->service->enqueueInitial($campaign, 'world', $this->district, 'seed', 2, ForestCaveDistrictQueue::POPULATION_RULE);
+    $this->service->process($this->items[0]);
+    $this->assertSame([1, 0], array_column($requests, 'level_id'));
+    $this->assertSame([[1, 'runtime:1'], [0, 'runtime:0']], $populated);
+    $this->assertSame([[$campaign, 'runtime:1', 'runtime:0']], $linked);
+    $this->assertSame('runtime:1', $this->service->status($campaign, 'world', 1, $this->district)['runtime_district_id']);
+    $this->assertSame('ready', $this->service->status($campaign, 'world', 0, $this->district)['status']);
+  }
+
+  public function testDownwardVerticalPairIsProvisionedLinkedAndOrdered(): void {
+    $campaign = $this->findCampaign(fn(int $c): bool => $this->selected($c, 0) && !$this->selected($c, 1) && !$this->selected($c, -1));
+    $requests = [];
+    $populated = [];
+    $linked = [];
+    $this->provisioner->expects($this->exactly(2))->method('provision')->willReturnCallback(function (array $request) use (&$requests): string {
+      $requests[] = $request;
+      return 'runtime:' . $request['level_id'];
+    });
+    $this->provisioner->expects($this->exactly(2))->method('populate')->willReturnCallback(function (array $request, string $runtime) use (&$populated): void {
+      $populated[] = [$request['level_id'], $runtime];
+    });
+    $this->provisioner->expects($this->once())->method('linkStairs')->willReturnCallback(function (int $campaign_id, string $upper, string $lower) use (&$linked): void {
+      $linked[] = [$campaign_id, $upper, $lower];
+    });
+    $this->service->enqueueInitial($campaign, 'world', $this->district, 'seed', 2, ForestCaveDistrictQueue::POPULATION_RULE);
+    $this->service->process($this->items[0]);
+    $this->assertSame([0, -1], array_column($requests, 'level_id'));
+    $this->assertSame([[0, 'runtime:0'], [-1, 'runtime:-1']], $populated);
+    $this->assertSame([[$campaign, 'runtime:0', 'runtime:-1']], $linked);
+    $this->assertSame('ready', $this->service->status($campaign, 'world', 0, $this->district)['status']);
+    $this->assertSame('runtime:-1', $this->service->status($campaign, 'world', -1, $this->district)['runtime_district_id']);
+  }
+
+  public function testPositiveLevelRequestProcessesUpwardCompanionAndSchedulesPositiveNeighbors(): void {
+    $campaign = $this->findCampaign(fn(int $c): bool => $this->selected($c, 2) && !$this->selected($c, 1) && !$this->selected($c, 3));
+    $request = [
+      'campaign_id' => $campaign,
+      'world_id' => 'world',
+      'level_id' => 1,
+      'district_h3' => $this->district,
+      'seed' => 'seed',
+      'party_level' => 2,
+      'population_rule' => ForestCaveDistrictQueue::POPULATION_RULE,
+    ];
+    $this->database->insert('dc_forest_cave_district_jobs')->fields($request + [
+      'job_key' => hash('sha256', json_encode([$campaign, 'world', 1, $this->district], JSON_THROW_ON_ERROR)),
+      'status' => 'pending',
+      'runtime_district_id' => NULL,
+      'last_error' => NULL,
+      'updated' => time(),
+    ])->execute();
+    $requests = [];
+    $linked = [];
+    $this->provisioner->expects($this->exactly(2))->method('provision')->willReturnCallback(function (array $layer) use (&$requests): string {
+      $requests[] = $layer;
+      return 'runtime:' . $layer['level_id'];
+    });
+    $this->provisioner->expects($this->exactly(2))->method('populate');
+    $this->provisioner->expects($this->once())->method('linkStairs')->willReturnCallback(function (int $campaign_id, string $upper, string $lower) use (&$linked): void {
+      $linked[] = [$campaign_id, $upper, $lower];
+    });
+    $this->service->process(['kind' => ForestCaveDistrictQueue::ITEM_KIND, 'request' => $request]);
+    $this->assertSame([2, 1], array_column($requests, 'level_id'));
+    $this->assertSame([[$campaign, 'runtime:2', 'runtime:1']], $linked);
+    $this->assertSame('runtime:1', $this->service->status($campaign, 'world', 1, $this->district)['runtime_district_id']);
+    $this->assertSame('runtime:2', $this->service->status($campaign, 'world', 2, $this->district)['runtime_district_id']);
+    $this->assertNull($this->service->status($campaign, 'world', 3, $this->district));
+    $expected = array_values(array_diff(H3SpatialHelper::h3GridDisk($this->district, 1), [$this->district]));
+    $this->assertSame(count($expected), $this->service->enqueueNeighbors($campaign, 'world', 1, $this->entry));
+    $this->assertCount(count($expected), $this->items);
+    $actual = array_column(array_column($this->items, 'request'), 'district_h3');
+    sort($expected);
+    sort($actual);
+    $this->assertSame($expected, $actual);
+    foreach ($this->items as $item) {
+      $this->assertSame(1, $item['request']['level_id']);
+      $this->assertSame('world', $item['request']['world_id']);
+    }
+    $this->assertSame(0, $this->service->confirmedPlayerMovement($campaign, 'world', 1, [$this->entry]));
+    $this->assertCount(count($expected), $this->items);
+  }
+
+  private function selected(int $campaign, int $level): bool {
+    return ForestCaveDistrictPlanner::proposesDownward((string) $campaign, 'world', $this->district, $level);
+  }
+
+  private function findCampaign(callable $predicate): int {
+    for ($campaign = 1; $campaign < 100000; $campaign++) {
+      if ($predicate($campaign)) {
+        return $campaign;
+      }
+    }
+    $this->fail('Unable to find a deterministic campaign matching the vertical policy predicate.');
   }
 
   private function copyService(): PublishedDistrictCopyService {
