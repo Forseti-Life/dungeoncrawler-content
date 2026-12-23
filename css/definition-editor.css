@@ -81,7 +81,7 @@
   color: var(--text, #e2e8f0);
 }
 
-.definition-editor .dc-definition-form input:not([type="checkbox"]):not([type="radio"]),
+.definition-editor .dc-definition-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]),
 .definition-editor .dc-definition-form select,
 .definition-editor .dc-definition-form textarea {
   width: 100%;
@@ -107,7 +107,7 @@
   color: #e2e8f0;
 }
 
-.definition-editor .dc-definition-form input:not([type="checkbox"]):not([type="radio"]):focus,
+.definition-editor .dc-definition-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]):focus,
 .definition-editor .dc-definition-form select:focus,
 .definition-editor .dc-definition-form textarea:focus {
   outline: 2px solid var(--accent-strong, #38bdf8);
@@ -128,7 +128,9 @@
 
 .definition-editor .dc-definition-form__actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 0.75rem;
 }
 
 .definition-editor .dc-storyline-validation,
@@ -165,12 +167,55 @@
   }
 }
 
-.definition-editor .dc-definition-form .button--primary {
+.definition-editor .dc-definition-form__actions .dc-definition-form__save,
+.definition-editor .dc-definition-form__actions input[type="submit"],
+.definition-editor .dc-definition-form__actions button[type="submit"],
+.definition-editor .dc-definition-form__actions .button--primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 8rem;
+  padding: 0.7rem 1.6rem;
   background: var(--accent-strong, #38bdf8);
   border: 1px solid var(--accent-strong, #38bdf8);
-  color: #0f172a;
   border-radius: var(--radius-md, 6px);
-  font-weight: 600;
+  color: #0f172a;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(56, 189, 248, 0.35);
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.definition-editor .dc-definition-form__actions .dc-definition-form__save:hover,
+.definition-editor .dc-definition-form__actions input[type="submit"]:hover,
+.definition-editor .dc-definition-form__actions button[type="submit"]:hover,
+.definition-editor .dc-definition-form__actions .button--primary:hover {
+  background: var(--accent, #00d4ff);
+  border-color: var(--accent, #00d4ff);
+  color: #0f172a;
+  box-shadow: 0 6px 18px rgba(0, 212, 255, 0.45);
+  transform: translateY(-1px);
+}
+
+.definition-editor .dc-definition-form__actions .dc-definition-form__save:focus-visible,
+.definition-editor .dc-definition-form__actions input[type="submit"]:focus-visible,
+.definition-editor .dc-definition-form__actions button[type="submit"]:focus-visible,
+.definition-editor .dc-definition-form__actions .button--primary:focus-visible {
+  outline: 2px solid var(--accent-strong, #38bdf8);
+  outline-offset: 2px;
+}
+
+.definition-editor .dc-definition-form__actions input[type="submit"]:disabled,
+.definition-editor .dc-definition-form__actions button[type="submit"]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
 }
 
 .definition-editor .dc-placement-rule {

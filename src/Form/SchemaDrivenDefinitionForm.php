@@ -501,6 +501,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         '#value' => $definition_id === NULL ? $this->t('Create') : $this->t('Save'),
         '#button_type' => 'primary',
         '#name' => 'dc_def_save',
+        '#attributes' => ['class' => ['dc-definition-form__save']],
       ],
     ];
 
