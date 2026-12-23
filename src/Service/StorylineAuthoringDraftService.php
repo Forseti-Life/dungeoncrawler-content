@@ -11333,19 +11333,9 @@ class StorylineAuthoringDraftService {
       }
     }
 
-    $entry_location_id = trim((string) ($payload['entry_location_id'] ?? ''));
-    $entry_district_id = '';
-    if ($entry_location_id !== '') {
-      foreach ($rooms as $room) {
-        if (trim((string) ($room['room_id'] ?? '')) === $entry_location_id) {
-          $entry_district_id = trim((string) ($room['dungeon_id'] ?? ''));
-          break;
-        }
-      }
-    }
-    if ($entry_district_id === '' && count($dungeons) === 1) {
-      $entry_district_id = trim((string) ($dungeons[0]['dungeon_id'] ?? ''));
-    }
+    $entry_context = $this->resolveDraftEntryContext($payload);
+    $entry_location_id = $entry_context['location_id'];
+    $entry_district_id = $entry_context['district_id'];
 
     return [
       'template_id' => $template_id,
@@ -11362,11 +11352,14 @@ class StorylineAuthoringDraftService {
         ...(array_key_exists('dependencies', $payload) ? ['storyline_dependencies' => $payload['dependencies']] : []),
         'goal' => trim((string) ($payload['premise'] ?? $payload['description'] ?? $title)),
         'generated_outline' => [
-          'entry_point' => [
-            'primary_quest_giver_id' => trim((string) ($payload['entry_actor_id'] ?? '')),
+          'entry_point' => array_filter([
+            'primary_quest_giver_id' => $entry_context['actor_id'],
+            'primary_quest_giver_name' => $entry_context['actor_name'],
             'primary_district_id' => $entry_district_id,
             'primary_location_id' => $entry_location_id,
-          ],
+            'primary_chapter_id' => $entry_context['chapter_id'],
+            'primary_scene_id' => $entry_context['scene_id'],
+          ], static fn(string $value): bool => $value !== ''),
         ],
         'storyline_builder' => [
           'identity' => [
@@ -12571,6 +12564,7 @@ class StorylineAuthoringDraftService {
       }
     }
     $template['metadata']['generated_outline']['entry_point']['introduction_path'] = $introduction_path;
+    $template = $this->synchronizeCanonicalTemplateEntryOutline($payload, $template);
     $template['metadata']['storyline_builder']['institutions'] = array_values(array_filter((array) ($payload['objects']['institutions'] ?? []), 'is_array'));
     $template['metadata']['storyline_builder']['objectives'] = array_values(array_filter((array) ($payload['process_flow']['objectives'] ?? []), 'is_array'));
     if (is_array($payload['process_flow']['quest_defaults'] ?? NULL)) {
@@ -12615,6 +12609,314 @@ class StorylineAuthoringDraftService {
       'is_array'
     ));
     return $template;
+  }
+
+  /**
+   * Resolve the canonical entry anchor from draft objects.
+   *
+   * @return array{actor_id: string, actor_name: string, location_id: string, district_id: string, chapter_id: string, scene_id: string}
+   */
+  private function resolveDraftEntryContext(array $payload, array $preferred = []): array {
+    $actors = [];
+    foreach ((array) ($payload['objects']['actors']['generation_specs'] ?? []) as $actor) {
+      if (is_array($actor)) {
+        $actor_id = trim((string) ($actor['actor_id'] ?? ''));
+        if ($actor_id !== '') {
+          $actors[$actor_id] = $actor;
+        }
+      }
+    }
+    $rooms = [];
+    foreach ((array) ($payload['objects']['rooms']['generation_specs'] ?? []) as $room) {
+      if (is_array($room)) {
+        $room_id = trim((string) ($room['room_id'] ?? ''));
+        if ($room_id !== '') {
+          $rooms[$room_id] = $room;
+        }
+      }
+    }
+    $dungeons = [];
+    foreach ((array) ($payload['objects']['dungeons']['generation_specs'] ?? []) as $dungeon) {
+      if (is_array($dungeon)) {
+        $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
+        if ($dungeon_id !== '') {
+          $dungeons[$dungeon_id] = $dungeon;
+        }
+      }
+    }
+
+    $actor_id = '';
+    $actor_id_candidates = [
+      trim((string) ($payload['entry_actor_id'] ?? '')),
+      trim((string) ($preferred['primary_quest_giver_id'] ?? '')),
+    ];
+    foreach ($actor_id_candidates as $candidate) {
+      if ($candidate !== '' && isset($actors[$candidate])) {
+        $actor_id = $candidate;
+        break;
+      }
+    }
+    if ($actor_id === '') {
+      foreach ($actors as $id => $actor) {
+        if (trim((string) ($actor['role'] ?? '')) === 'quest_giver') {
+          $actor_id = $id;
+          break;
+        }
+      }
+    }
+    if ($actor_id === '') {
+      $actor_id = (string) (array_key_first($actors) ?? '');
+    }
+    $actor = $actors[$actor_id] ?? [];
+    $actor_location = trim((string) ($actor['location_id'] ?? $actor['room_id'] ?? ''));
+    $actor_scene_id = trim((string) ($actor['scene_id'] ?? ''));
+    $payload_location = trim((string) ($payload['entry_location_id'] ?? ''));
+    $preferred_location = trim((string) ($preferred['primary_location_id'] ?? ''));
+    $location_id = '';
+    foreach ([$payload_location, $actor_location, $preferred_location] as $candidate) {
+      if ($candidate !== '' && ($rooms === [] || isset($rooms[$candidate]))) {
+        $location_id = $candidate;
+        break;
+      }
+    }
+    if ($location_id === '' && $actor_scene_id !== '') {
+      foreach ($rooms as $room) {
+        if (trim((string) ($room['scene_id'] ?? '')) === $actor_scene_id) {
+          $location_id = trim((string) ($room['room_id'] ?? ''));
+          break;
+        }
+      }
+    }
+    if ($location_id === '') {
+      foreach ([$payload_location, $actor_location, $preferred_location] as $candidate) {
+        if ($candidate !== '') {
+          $location_id = $candidate;
+          break;
+        }
+      }
+    }
+
+    $chapter_id = trim((string) ($actor['chapter_id'] ?? ''));
+    if ($chapter_id === '') {
+      $chapter_id = trim((string) ($preferred['primary_chapter_id'] ?? ''));
+    }
+    $room = $rooms[$location_id] ?? [];
+    if ($chapter_id === '') {
+      $chapter_id = trim((string) ($room['chapter_id'] ?? ''));
+    }
+    if ($chapter_id === '') {
+      foreach ((array) ($payload['process_flow']['chapters'] ?? []) as $chapter) {
+        if (is_array($chapter) && trim((string) ($chapter['chapter_id'] ?? '')) !== '') {
+          $chapter_id = trim((string) ($chapter['chapter_id'] ?? ''));
+          break;
+        }
+      }
+    }
+    $scene_id = $actor_scene_id;
+    if ($scene_id === '') {
+      $scene_id = trim((string) ($preferred['primary_scene_id'] ?? ''));
+    }
+    if ($scene_id === '') {
+      $scene_id = trim((string) ($room['scene_id'] ?? ''));
+    }
+    if ($scene_id === '') {
+      foreach ($this->sceneRowsFromFlow((array) ($payload['process_flow'] ?? [])) as $scene) {
+        if ($chapter_id !== '' && trim((string) ($scene['chapter_id'] ?? '')) !== $chapter_id) {
+          continue;
+        }
+        $scene_id = trim((string) ($scene['scene_id'] ?? ''));
+        if ($scene_id !== '') {
+          break;
+        }
+      }
+    }
+
+    $district_id = '';
+    $preferred_dungeon = is_array($preferred['entry_dungeon'] ?? NULL) ? $preferred['entry_dungeon'] : [];
+    $district_candidates = [
+      trim((string) ($room['dungeon_id'] ?? '')),
+      trim((string) ($preferred['primary_district_id'] ?? '')),
+      trim((string) ($preferred['primary_dungeon_id'] ?? '')),
+      trim((string) ($preferred_dungeon['district_id'] ?? '')),
+      trim((string) ($preferred_dungeon['dungeon_id'] ?? '')),
+    ];
+    foreach ($district_candidates as $candidate) {
+      if ($candidate !== '' && ($dungeons === [] || isset($dungeons[$candidate]))) {
+        $district_id = $candidate;
+        break;
+      }
+    }
+    if ($district_id === '' && $scene_id !== '') {
+      foreach ($rooms as $scene_room) {
+        if (trim((string) ($scene_room['scene_id'] ?? '')) === $scene_id) {
+          $candidate = trim((string) ($scene_room['dungeon_id'] ?? ''));
+          if ($candidate !== '' && ($dungeons === [] || isset($dungeons[$candidate]))) {
+            $district_id = $candidate;
+            break;
+          }
+        }
+      }
+    }
+    if ($district_id === '' && count($dungeons) === 1) {
+      $district_id = (string) array_key_first($dungeons);
+    }
+    if ($district_id === '' && $chapter_id !== '') {
+      foreach ($dungeons as $id => $dungeon) {
+        if (trim((string) ($dungeon['chapter_id'] ?? '')) === $chapter_id) {
+          $district_id = (string) $id;
+          break;
+        }
+      }
+    }
+    if ($district_id === '' && $dungeons !== []) {
+      $district_id = (string) array_key_first($dungeons);
+    }
+
+    $actor_name = trim((string) ($actor['display_name'] ?? $actor['name'] ?? ''));
+    if ($actor_name === '') {
+      $actor_name = trim((string) ($preferred['primary_quest_giver_name'] ?? ''));
+    }
+
+    return [
+      'actor_id' => $actor_id,
+      'actor_name' => $actor_name,
+      'location_id' => $location_id,
+      'district_id' => $district_id,
+      'chapter_id' => $chapter_id,
+      'scene_id' => $scene_id,
+    ];
+  }
+
+  /**
+   * Migrate legacy canonical-template outline topology onto district contracts.
+   */
+  private function synchronizeCanonicalTemplateEntryOutline(array $payload, array $template): array {
+    if (!is_array($template['metadata']['generated_outline'] ?? NULL)) {
+      $template['metadata']['generated_outline'] = [];
+    }
+    $outline = $template['metadata']['generated_outline'];
+    if (!is_array($outline['entry_point'] ?? NULL)) {
+      $outline['entry_point'] = [];
+    }
+    $entry_point = $outline['entry_point'];
+    $entry_dungeon = is_array($outline['entry_dungeon'] ?? NULL) ? $outline['entry_dungeon'] : [];
+    $context = $this->resolveDraftEntryContext($payload, [
+      'primary_quest_giver_id' => $entry_point['primary_quest_giver_id'] ?? '',
+      'primary_quest_giver_name' => $entry_point['primary_quest_giver_name'] ?? '',
+      'primary_location_id' => $entry_point['primary_location_id'] ?? '',
+      'primary_district_id' => $entry_point['primary_district_id'] ?? '',
+      'primary_dungeon_id' => $entry_point['primary_dungeon_id'] ?? '',
+      'primary_chapter_id' => $entry_point['primary_chapter_id'] ?? '',
+      'primary_scene_id' => $entry_point['primary_scene_id'] ?? '',
+      'entry_dungeon' => $entry_dungeon,
+    ]);
+
+    $entry_point_fields = [
+      'primary_quest_giver_id' => $context['actor_id'],
+      'primary_quest_giver_name' => $context['actor_name'],
+      'primary_location_id' => $context['location_id'],
+      'primary_district_id' => $context['district_id'],
+      'primary_chapter_id' => $context['chapter_id'],
+      'primary_scene_id' => $context['scene_id'],
+    ];
+    foreach ($entry_point_fields as $key => $value) {
+      if ($value !== '') {
+        $entry_point[$key] = $value;
+      }
+      elseif (!array_key_exists($key, $entry_point)) {
+        $entry_point[$key] = '';
+      }
+    }
+    unset($entry_point['primary_dungeon_id']);
+    if (trim((string) ($entry_point['detail_summary'] ?? '')) === '') {
+      $entry_point['detail_summary'] = $context['actor_name'] !== ''
+        ? sprintf('%s briefs the party on the storyline details.', $context['actor_name'])
+        : 'The party receives the storyline introduction.';
+    }
+    $entry_point['broker_id'] = trim((string) ($entry_point['broker_id'] ?? ''));
+    $entry_point['broker_name'] = trim((string) ($entry_point['broker_name'] ?? ''));
+    $entry_point['introduction_path'] = trim((string) ($entry_point['introduction_path'] ?? '')) ?: 'direct';
+    $outline['entry_point'] = $entry_point;
+
+    if ($entry_dungeon !== []) {
+      $district_id = $context['district_id'];
+      if ($district_id === '') {
+        $district_id = trim((string) ($entry_dungeon['district_id'] ?? ''));
+      }
+      if ($district_id !== '') {
+        $entry_dungeon['district_id'] = $district_id;
+        if (trim((string) ($entry_dungeon['name'] ?? '')) === '') {
+          $entry_dungeon['name'] = $this->draftChapterName($payload, $context['chapter_id']) ?: 'Chapter 1';
+        }
+        if (trim((string) ($entry_dungeon['style'] ?? '')) === '') {
+          $entry_dungeon['style'] = 'storyline-builder';
+        }
+        $entry_dungeon['location_targets'] = array_values(array_filter(
+          (array) ($entry_dungeon['location_targets'] ?? []),
+          static fn(mixed $target): bool => is_scalar($target) || is_array($target)
+        ));
+        unset($entry_dungeon['dungeon_id'], $entry_dungeon['entrance_room_id'], $entry_dungeon['rooms']);
+        $outline['entry_dungeon'] = $entry_dungeon;
+      }
+      else {
+        unset($outline['entry_dungeon']);
+      }
+    }
+
+    $known_districts = [];
+    foreach ((array) ($payload['objects']['dungeons']['generation_specs'] ?? []) as $dungeon) {
+      if (is_array($dungeon)) {
+        $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
+        if ($dungeon_id !== '') {
+          $known_districts[$dungeon_id] = TRUE;
+        }
+      }
+    }
+    if ($context['district_id'] !== '') {
+      $known_districts[$context['district_id']] = TRUE;
+    }
+    $connectors = [];
+    foreach ((array) ($outline['progression_connectors'] ?? []) as $connector) {
+      if (!is_array($connector)) {
+        continue;
+      }
+      $target = trim((string) ($connector['target_district_id'] ?? ''));
+      if ($target === '' || ($known_districts !== [] && !isset($known_districts[$target]))) {
+        $legacy_target = trim((string) ($connector['target_dungeon_id'] ?? ''));
+        if ($legacy_target !== '' && ($known_districts === [] || isset($known_districts[$legacy_target]))) {
+          $target = $legacy_target;
+        }
+        elseif ($context['district_id'] !== '') {
+          $target = $context['district_id'];
+        }
+      }
+      if ($target !== '') {
+        $connector['target_district_id'] = $target;
+      }
+      unset($connector['target_dungeon_id'], $connector['target_room_id']);
+      $connectors[] = $connector;
+    }
+    if (array_key_exists('progression_connectors', $outline)) {
+      $outline['progression_connectors'] = $connectors;
+    }
+    $template['metadata']['generated_outline'] = $outline;
+    return $template;
+  }
+
+  private function draftChapterName(array $payload, string $chapter_id): string {
+    foreach ((array) ($payload['process_flow']['chapters'] ?? []) as $chapter) {
+      if (!is_array($chapter)) {
+        continue;
+      }
+      if ($chapter_id !== '' && trim((string) ($chapter['chapter_id'] ?? '')) !== $chapter_id) {
+        continue;
+      }
+      $name = trim((string) ($chapter['title'] ?? $chapter['name'] ?? ''));
+      if ($name !== '') {
+        return $name;
+      }
+    }
+    return '';
   }
 
   /**
