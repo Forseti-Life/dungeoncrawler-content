@@ -7,6 +7,7 @@ import {
   parseEditorGmMessage,
   rememberEditorGmMessage,
   renderEditorGmClarification,
+  renderEditorGmProposal,
   renderEditorGmToolCalls,
   renderEditorGmToolset,
   restoreEditorGmConversation,
@@ -49,7 +50,7 @@ import {
       this.institution = null;
       this._handlers = [];
       this._busy = false;
-      this._gm = { context: null, manifest: null };
+      this._gm = { context: null, manifest: null, proposal: null };
       this._conversationRestored = false;
       this._cacheDom();
     }
@@ -323,6 +324,16 @@ import {
         if (action === 'gm-send') {
           this._submitGmMessage();
         }
+        if (action === 'gm-preview-institution') {
+          this._previewProposal();
+        }
+        if (action === 'gm-apply-institution') {
+          this._applyProposal();
+        }
+        if (action === 'gm-discard-institution') {
+          this._gm.proposal = null;
+          this._dom.gmPlan.hidden = true;
+        }
       });
       bindEditorGmComposer(this._dom.gmInput, () => this._submitGmMessage());
     }
@@ -346,6 +357,9 @@ import {
     _describeUrl() {
       const url = new URL(this.settings.gmDescribeUrl, window.location.origin);
       url.searchParams.set('profile', 'editing');
+      if (this.settings.institutionId) {
+        url.searchParams.set('institution_id', this.settings.institutionId);
+      }
       return url.toString();
     }
 
@@ -357,6 +371,9 @@ import {
         this._gm.manifest = this._gm.context?.tools || null;
         if (!this._conversationRestored) {
           restoreEditorGmConversation(this._dom.gmTranscript, data.conversation);
+          if (data.pending_editor_proposal) {
+            this._renderProposal(data.pending_editor_proposal);
+          }
           this._conversationRestored = true;
         }
         this._renderGmContext();
@@ -390,11 +407,13 @@ import {
       const summary = context.validation_summary || {};
       const state = context.current_state || {};
       const rows = [
-        ['Surface', context.tool_id || 'storyline_builder'],
+        ['Surface', context.tool_id || 'institution_editor'],
+        ['Institution', context.institution?.name || this.settings.institutionId],
         ['Draft', context.draft?.draft_id || this.settings.draftId],
         ['Revision', context.draft?.revision ?? 'unavailable'],
         ['Validation', `${summary.error_count ?? 0} errors, ${summary.warning_count ?? 0} warnings`],
         ['Completion', state.completion_percent !== undefined ? `${state.completion_percent}%` : 'unavailable'],
+        ['May mutate from natural language', context.assistant?.natural_language_may_mutate ? 'yes, with validation and approval' : 'never'],
         ['Authority', context.authority_boundary?.publish_authority || context.authority_boundary?.draft_source_of_truth || 'unavailable'],
       ];
       const list = document.createElement('dl');
@@ -411,6 +430,77 @@ import {
 
     _renderGmToolset() {
       renderEditorGmToolset(this._dom.gmTools, this._gm.manifest);
+    }
+
+    _renderProposal(result) {
+      const proposal = result?.proposed_execution;
+      if (!proposal) return;
+      this._gm.proposal = proposal;
+      const list = this._dom.gmPlanList;
+      list.replaceChildren();
+      const operations = Array.isArray(proposal.arguments?.operations)
+        ? proposal.arguments.operations
+        : [];
+      if (operations.length > 0) {
+        operations.forEach((operation) => {
+          const kind = operation?.op || operation?.operation || operation?.type || 'operation';
+          const target = operation?.institution?.institution_id
+            || operation?.target?.institution_id
+            || operation?.institution_id
+            || operation?.target
+            || '';
+          const entry = document.createElement('li');
+          entry.textContent = `${kind}${target ? `: ${target}` : ''}`;
+          list.appendChild(entry);
+        });
+      } else if (proposal.tool_name) {
+        const entry = document.createElement('li');
+        entry.textContent = `${proposal.tool_name} (${proposal.authority || 'proposal'})`;
+        list.appendChild(entry);
+      } else {
+        const entry = document.createElement('li');
+        entry.textContent = 'No operations.';
+        list.appendChild(entry);
+      }
+      this._dom.gmPlan.hidden = false;
+      this._dom.gmPlan.focus?.();
+    }
+
+    async _previewProposal() {
+      const proposal = this._gm.proposal;
+      if (!proposal?.tool_name) {
+        this._appendGmMessage('error', 'There is no proposed institution update to preview.');
+        return;
+      }
+      const toolName = proposal.tool_name === 'validate_canonical_definition'
+        ? proposal.tool_name
+        : (proposal.tool_name.startsWith('validate_') ? proposal.tool_name : 'validate_draft');
+      const args = toolName === 'validate_draft'
+        ? { profile: 'editing' }
+        : (proposal.arguments || {});
+      await this._sendGmRequest({
+        type: 'tool_call',
+        tool_name: toolName,
+        arguments: args,
+      }, false, 'preview_institution_update');
+    }
+
+    async _applyProposal() {
+      const proposal = this._gm.proposal;
+      if (!proposal?.tool_name) {
+        this._appendGmMessage('error', 'There is no proposed institution update to apply.');
+        return;
+      }
+      const envelope = await this._sendGmRequest({
+        type: 'tool_call',
+        tool_name: proposal.tool_name,
+        arguments: proposal.arguments || {},
+      }, false, proposal.tool_name);
+      if (envelope) {
+        this._gm.proposal = null;
+        this._dom.gmPlan.hidden = true;
+        await this._refreshGmContext();
+      }
     }
 
     async _submitNaturalLanguageMessage(message) {
@@ -461,8 +551,9 @@ import {
       this._setGmState(`Running ${label}…`, 'info');
       try {
         const body = buildEditorGmRequest({
-          toolId: 'storyline_builder',
+          toolId: 'institution_editor',
           draftId: this.settings.draftId,
+          scope: { institution_id: this.settings.institutionId },
           intent,
           dryRun,
         });
@@ -501,9 +592,11 @@ import {
           this._setGmState('Request completed.', 'success');
         }
         if (toolResult.intent !== 'clarification') {
+          this._renderProposal(toolResult);
           const saved = toolResult.saved || envelope.saved;
           if (saved && typeof saved === 'object' && saved.payload) {
             this._hydrate(saved);
+            this._refreshGmContext();
             this._setStatus(`Game Master Agent saved draft revision ${this.revision}.`, 'success');
           }
           if (typeof toolResult.assistant_response !== 'string' || toolResult.assistant_response.trim() === '') {

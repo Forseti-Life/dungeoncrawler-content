@@ -188,7 +188,8 @@ final class DefinitionEditorGmContractTest extends TestCase {
     $controller = $this->source('src/Controller/EditorGmController.php');
     $shell = $this->source('js/v2/editor/DefinitionEditorShell.js');
 
-    $this->assertStringContainsString("'definition_editor', 'storyline_builder'", $controller);
+    $this->assertStringContainsString("'definition_editor', 'item_editor'", $controller);
+    $this->assertStringContainsString("'storyline_builder', 'institution_editor'", $controller);
     $this->assertStringContainsString("family . ':'", $controller);
     $this->assertStringContainsString('pending_definition_execution', $controller);
     $harness = $this->source('src/Service/EditorGm/EditorGmHarnessService.php');
@@ -291,7 +292,10 @@ final class DefinitionEditorGmContractTest extends TestCase {
 
     $schema = json_decode($this->source('config/schemas/editor_gm_request.schema.json'), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertContains('definition_editor', $schema['properties']['tool_context']['properties']['tool_id']['enum']);
-    $this->assertSame(['family'], $schema['properties']['tool_context']['properties']['scope']['required']);
+    $scope_schema = $schema['properties']['tool_context']['properties']['scope'];
+    $this->assertArrayHasKey('family', $scope_schema['properties']);
+    $this->assertArrayHasKey('definition_id', $scope_schema['properties']);
+    $this->assertSame([['required' => ['family']], ['required' => ['institution_id']]], $scope_schema['anyOf']);
 
     $controller = $this->source('src/Controller/DefinitionEditorController.php');
     $form = $this->source('src/Form/SchemaDrivenDefinitionForm.php');

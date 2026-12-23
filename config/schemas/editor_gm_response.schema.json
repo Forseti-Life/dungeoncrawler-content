@@ -21,7 +21,9 @@
     },
     "tool_id": {
       "enum": [
-        "room_editor"
+        "room_editor",
+        "item_editor",
+        "institution_editor"
       ]
     },
     "route_family": {

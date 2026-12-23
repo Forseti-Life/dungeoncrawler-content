@@ -7,7 +7,7 @@ use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 /**
  * Grounded context for the canonical definition editor GM surface.
  */
-final class DefinitionEditorGmToolContext extends EditorGmToolContext {
+class DefinitionEditorGmToolContext extends EditorGmToolContext {
 
   private ?array $catalog = NULL;
   private bool $entryResolved = FALSE;

@@ -8,7 +8,7 @@ use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 /**
  * Storyline Builder surface context backed by storyline authoring drafts.
  */
-final class StorylineBuilderGmToolContext extends EditorGmToolContext {
+class StorylineBuilderGmToolContext extends EditorGmToolContext {
 
   private ?array $draft = NULL;
   private array $validationByProfile = [];

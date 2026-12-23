@@ -81,6 +81,8 @@ class DungeonEditorGmContractTest extends TestCase {
     'describe_validation_troubleshooting',
     'route_to_editor',
     'delegate_room_editor_task',
+    'delegate_character_editor_task',
+    'delegate_item_editor_task',
     'summarize_level_topology',
     'list_published_rooms',
     'inspect_room_version',
@@ -406,7 +408,7 @@ class DungeonEditorGmContractTest extends TestCase {
     $this->assertStringNotContainsString('$this->registry', $this->source('src/Service/EditorGm/EditorGmIntentParser.php'), 'The parser is grounded per call on the surface registry.');
 
     $request = json_decode($this->source('config/schemas/editor_gm_request.schema.json'), TRUE, 512, JSON_THROW_ON_ERROR);
-    $this->assertSame(['room_editor', 'dungeon_editor', 'definition_editor', 'editor_suite'], $request['properties']['tool_context']['properties']['tool_id']['enum']);
+    $this->assertSame(['room_editor', 'dungeon_editor', 'definition_editor', 'editor_suite', 'item_editor', 'institution_editor'], $request['properties']['tool_context']['properties']['tool_id']['enum']);
   }
 
 }

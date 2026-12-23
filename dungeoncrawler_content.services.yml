@@ -989,6 +989,13 @@ services:
       - '@dungeoncrawler_content.editor_gm_intent_parser'
       - '@dungeoncrawler_content.editor_definition_generation'
 
+  dungeoncrawler_content.editor_gm_surface.item_editor:
+    class: Drupal\dungeoncrawler_content\Service\EditorGm\ItemEditorGmSurface
+    arguments:
+      - '@dungeoncrawler_content.canonical_definitions'
+      - '@dungeoncrawler_content.editor_gm_intent_parser'
+      - '@dungeoncrawler_content.editor_definition_generation'
+
   dungeoncrawler_content.editor_review_flags:
     class: Drupal\dungeoncrawler_content\Service\EditorSuite\EditorReviewFlagService
     arguments: ['@database']
@@ -1055,6 +1062,14 @@ services:
       - '@dungeoncrawler_content.storyline_realization_service'
       - '@dungeoncrawler_content.quest_validator'
 
+  dungeoncrawler_content.editor_gm_surface.institution_editor:
+    class: Drupal\dungeoncrawler_content\Service\EditorGm\InstitutionEditorGmSurface
+    arguments:
+      - '@dungeoncrawler_content.storyline_authoring_drafts'
+      - '@dungeoncrawler_content.canonical_definitions'
+      - '@dungeoncrawler_content.editor_suite'
+      - '@dungeoncrawler_content.editor_gm_intent_parser'
+
   dungeoncrawler_content.editor_gm_surface.character_creation:
     class: Drupal\dungeoncrawler_content\Service\EditorGm\CharacterCreationGmSurface
     arguments:
@@ -1075,6 +1090,8 @@ services:
         - '@dungeoncrawler_content.editor_gm_surface.editor_suite'
         - '@dungeoncrawler_content.editor_gm_surface.storyline_builder'
         - '@dungeoncrawler_content.editor_gm_surface.character_creation'
+        - '@dungeoncrawler_content.editor_gm_surface.item_editor'
+        - '@dungeoncrawler_content.editor_gm_surface.institution_editor'
       - '@dungeoncrawler_content.editor_gm_intent_parser'
       - '@?ai_conversation.ai_api_service'
       - '@logger.factory'

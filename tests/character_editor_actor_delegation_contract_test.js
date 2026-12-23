@@ -19,4 +19,17 @@ assert(characterTool.includes('generatePortrait('));
 assert(characterTool.includes('attachCharacterSheet('));
 assert(characterTool.includes('placement_target'));
 
+// Item and Institution GM delegation is wired from the Storyline and Dungeon GMs.
+assert(parser.includes("'tool_name' => 'delegate_item_editor_task'"));
+assert(parser.includes("'tool_name' => 'delegate_institution_editor_task'"));
+assert(harness.includes('executeItemEditorDelegation'));
+assert(harness.includes('executeInstitutionEditorDelegation'));
+
+const itemTool = read('src/Service/EditorGm/Tool/Delegation/DelegateItemEditorTaskTool.php');
+const institutionTool = read('src/Service/EditorGm/Tool/Delegation/DelegateInstitutionEditorTaskTool.php');
+assert(itemTool.includes("'delegate_item_editor_task'"));
+assert(institutionTool.includes("'delegate_institution_editor_task'"));
+assert(read('src/Service/EditorGm/DungeonEditorGmSurface.php').includes('new DelegateItemEditorTaskTool()'));
+assert(read('src/Service/EditorGm/StorylineBuilderGmSurface.php').includes('new DelegateInstitutionEditorTaskTool('));
+
 console.log('character editor actor delegation contract passed');

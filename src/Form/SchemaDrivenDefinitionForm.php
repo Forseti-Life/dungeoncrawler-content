@@ -140,9 +140,13 @@ final class SchemaDrivenDefinitionForm extends FormBase {
     }
     $form['#attached']['library'][] = 'dungeoncrawler_content/definition-editor';
     $form['#attached']['drupalSettings']['dungeoncrawlerContent']['definitionEditor'] = [
-      'gmUrl' => Url::fromRoute('dungeoncrawler_content.definition_editor_gm_describe')->toString(),
+      'gmUrl' => Url::fromRoute($storyline_item_surface
+        ? 'dungeoncrawler_content.item_editor_gm_describe'
+        : 'dungeoncrawler_content.definition_editor_gm_describe')->toString(),
       'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
       'scope' => $scope,
+      'toolId' => $storyline_item_surface ? 'item_editor' : 'definition_editor',
+      'surfaceLabel' => $storyline_item_surface ? 'Item Editor' : 'Definition Editor',
     ];
     $label = $definition_id === NULL
       ? (string) $this->t('New @family', ['@family' => $family])

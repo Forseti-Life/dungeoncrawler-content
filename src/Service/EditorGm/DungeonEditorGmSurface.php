@@ -18,6 +18,7 @@ use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ApplyDungeonCommandsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DescribePublicationReadinessTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DecideDungeonWarningsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Delegation\DelegateItemEditorTaskTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DelegateRoomEditorTaskTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DelegateCharacterEditorTaskTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ExplainDungeonValidationFindingsTool;
@@ -100,6 +101,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
       ...($suite === NULL ? [] : [new RouteToEditorTool($suite)]),
       new DelegateRoomEditorTaskTool(),
       new DelegateCharacterEditorTaskTool(),
+      new DelegateItemEditorTaskTool(),
       new SummarizeLevelTopologyTool(),
       new ListPublishedRoomsTool(),
       new InspectRoomVersionTool(),

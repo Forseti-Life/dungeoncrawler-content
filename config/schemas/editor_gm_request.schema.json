@@ -26,7 +26,9 @@
             "room_editor",
             "dungeon_editor",
             "definition_editor",
-            "editor_suite"
+            "editor_suite",
+            "item_editor",
+            "institution_editor"
           ]
         },
         "draft_id": {
@@ -43,9 +45,6 @@
         "scope": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "family"
-          ],
           "properties": {
             "family": {
               "enum": [
@@ -60,8 +59,25 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 150
+            },
+            "institution_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 150
             }
-          }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "family"
+              ]
+            },
+            {
+              "required": [
+                "institution_id"
+              ]
+            }
+          ]
         }
       }
     },

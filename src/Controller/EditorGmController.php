@@ -59,7 +59,7 @@ class EditorGmController extends ControllerBase {
         $data['conversation'] = $this->compactEditorConversation(
           $this->chatSessions->getRecentMessagesChronological((int) $session['id'], 20),
         );
-        if ($_surface === 'definition_editor') {
+        if (in_array($_surface, ['definition_editor', 'item_editor', 'institution_editor'], TRUE)) {
           $last_result = $this->latestEditorAssistantResult((int) $session['id']);
           if (!empty($last_result['proposed_execution'])) {
             $data['pending_editor_proposal'] = $last_result;
@@ -135,7 +135,7 @@ class EditorGmController extends ControllerBase {
       if ($session) {
         $last_result = $this->latestEditorAssistantResult((int) $session['id']);
         $proposal = $last_result['proposed_execution'] ?? [];
-        if ($_surface === 'storyline_builder') {
+        if (in_array($_surface, ['storyline_builder', 'institution_editor'], TRUE)) {
           if (!empty($last_result['requires_approval']) && ($proposal['tool_name'] ?? NULL) === 'apply_storyline_remediation') {
             $scope['pending_storyline_remediation'] = $proposal;
           }
@@ -151,7 +151,7 @@ class EditorGmController extends ControllerBase {
           $scope['pending_editor_execution'] = $proposal;
         }
         elseif (
-          $_surface === 'definition_editor'
+          in_array($_surface, ['definition_editor', 'item_editor'], TRUE)
           && !empty($last_result['requires_approval'])
           && is_array($proposal)
         ) {
@@ -222,20 +222,30 @@ class EditorGmController extends ControllerBase {
    * Resolves persistent conversation storage for draft-scoped Editor GM surfaces.
    */
   private function conversationSession(string $surface, ?string $draft_id, bool $create = TRUE, array $definition_scope = []): ?array {
-    if ($surface === 'definition_editor') {
+    if (in_array($surface, ['definition_editor', 'item_editor'], TRUE)) {
       $this->harness->surface($surface)->createContext(NULL, 'editing', $definition_scope);
-      $family = trim((string) ($definition_scope['family'] ?? ''));
       $definition_id = trim((string) ($definition_scope['definition_id'] ?? ''));
-      $draft_id = $family . ':' . ($definition_id !== '' ? $definition_id : 'new');
+      if ($surface === 'item_editor') {
+        $draft_id = 'item:' . ($definition_id !== '' ? $definition_id : 'new');
+      }
+      else {
+        $family = trim((string) ($definition_scope['family'] ?? ''));
+        $draft_id = $family . ':' . ($definition_id !== '' ? $definition_id : 'new');
+      }
     }
     if (
-      !in_array($surface, ['definition_editor', 'storyline_builder', 'dungeon_editor', 'room_editor', 'character_creation'], TRUE)
+      !in_array($surface, ['definition_editor', 'item_editor', 'institution_editor', 'storyline_builder', 'dungeon_editor', 'room_editor', 'character_creation'], TRUE)
       || $draft_id === NULL
       || trim($draft_id) === ''
     ) {
       return NULL;
     }
-    if ($surface === 'character_creation') {
+    if ($surface === 'institution_editor') {
+      $this->harness->surface($surface)->createContext($draft_id, 'editing', $definition_scope);
+      $institution_id = trim((string) ($definition_scope['institution_id'] ?? ''));
+      $draft_id = trim($draft_id) . ':' . $institution_id;
+    }
+    elseif ($surface === 'character_creation') {
       $this->harness->surface($surface)->createContext($draft_id, 'editing');
     }
     elseif ($surface === 'room_editor') {
@@ -250,6 +260,8 @@ class EditorGmController extends ControllerBase {
       'room_editor' => 'Room Editor GM',
       'character_creation' => 'Character Creation GM',
       'definition_editor' => 'Definition Editor GM',
+      'item_editor' => 'Item Editor GM',
+      'institution_editor' => 'Institution Editor GM',
       default => 'Editor GM',
     };
     return $this->chatSessions->ensureEditorGmSession($surface, $draft_id, $label);
@@ -366,6 +378,9 @@ class EditorGmController extends ControllerBase {
     }
     if ($request->query->has('room_id')) {
       $scope['room_id'] = (string) $request->query->get('room_id');
+    }
+    if ($request->query->has('institution_id')) {
+      $scope['institution_id'] = (string) $request->query->get('institution_id');
     }
     return $scope;
   }

@@ -893,12 +893,14 @@ TWIG,
       'object_id' => $institution_id,
     ])->toString();
     $gm_describe_url = Url::fromRoute(
-      'dungeoncrawler_content.storyline_builder_gm_describe',
+      'dungeoncrawler_content.institution_editor_gm_describe',
       $draft_route,
+      ['query' => ['institution_id' => $institution_id]],
     )->toString();
     $gm_execute_url = Url::fromRoute(
-      'dungeoncrawler_content.storyline_builder_gm_execute',
+      'dungeoncrawler_content.institution_editor_gm_execute',
       $draft_route,
+      ['query' => ['institution_id' => $institution_id]],
     )->toString();
 
     $actors = array_values(array_filter(

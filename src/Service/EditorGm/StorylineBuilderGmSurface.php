@@ -4,6 +4,7 @@ namespace Drupal\dungeoncrawler_content\Service\EditorGm;
 
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\CreateCanonicalDefinitionTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Delegation\DelegateItemEditorTaskTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\DescribeCanonicalDefinitionSchemaTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\ExplainValidationFindingsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\GenerateCanonicalDefinitionTool;
@@ -24,6 +25,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\CheckStoryline
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\DescribeStorylineAuthoringContractTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\GetStorylineDraftStatusTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\BindLibraryCharactersTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Delegation\DelegateInstitutionEditorTaskTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\FindExistingInstitutionsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\FindLibraryCharactersTool;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
@@ -111,6 +113,8 @@ final class StorylineBuilderGmSurface implements EditorGmSurfaceInterface {
       new FindLibraryCharactersTool(),
       new BindLibraryCharactersTool(),
       new FindExistingInstitutionsTool(new InstitutionLibraryService(\Drupal::database())),
+      new DelegateInstitutionEditorTaskTool(),
+      new DelegateItemEditorTaskTool(),
       new LoadExistingQuestsTool($questTemplates),
       new CompareObjectVersionsTool(new ObjectVersionComparisonService($database)),
       new StorylineActorSheetTool($actorSheets, FALSE),

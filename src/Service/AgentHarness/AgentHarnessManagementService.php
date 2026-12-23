@@ -541,7 +541,7 @@ class AgentHarnessManagementService {
    */
   public function filterToolsForNaturalLanguage(array $manifest, string $surface_label): array {
     $tools = [];
-    $allowlist = $surface_label === 'Storyline Builder' ? self::STORYLINE_NL_TOOLS : NULL;
+    $allowlist = in_array($surface_label, ['Storyline Builder', 'Institution Editor'], TRUE) ? self::STORYLINE_NL_TOOLS : NULL;
     $has_backlog_tool = FALSE;
 
     foreach ((array) ($manifest['families'] ?? []) as $family => $definitions) {
@@ -744,8 +744,8 @@ class AgentHarnessManagementService {
     }
     if ($tool_name === self::TOOL_SUBMIT_BACKLOG_SUGGESTION) {
       $response = $this->buildBacklogSuggestionSummary($tool_result, $context_snapshot);
-      if ($surface_label === 'Storyline Builder') {
-        $response['next_steps'] = $this->nextStepFromSavedState($context_snapshot, self::SURFACE_STORYLINE);
+      if (in_array($surface_label, ['Storyline Builder', 'Institution Editor'], TRUE)) {
+        $response['next_steps'] = $this->nextStepFromSavedState($context_snapshot, $surface_label);
       }
       return $response;
     }
@@ -808,7 +808,7 @@ class AgentHarnessManagementService {
       }
     }
 
-    if ($surface_label !== 'Storyline Builder') {
+    if (!in_array($surface_label, ['Storyline Builder', 'Institution Editor'], TRUE)) {
       return NULL;
     }
 
@@ -1225,6 +1225,11 @@ class AgentHarnessManagementService {
       'work' => 'room',
       'warning_work' => 'room',
     ],
+    'Institution Editor' => [
+      'recommend' => [StorylineAuthoringDraftService::class, 'recommendNextAuthoringAction'],
+      'work' => 'institution',
+      'warning_work' => 'institution',
+    ],
   ];
 
   /**
@@ -1263,6 +1268,9 @@ class AgentHarnessManagementService {
   public function nextStepFromSavedState(array $context_snapshot, string $surface_label): array {
     $guidance = self::SURFACE_GUIDANCE[$surface_label]
       ?? throw new \LogicException('next_step_surface_unsupported:' . $surface_label);
+    if ($surface_label === 'Institution Editor') {
+      return $this->institutionNextStepFromSavedState($context_snapshot);
+    }
     $active_work = $context_snapshot['authoring_workflow']['bounded_work']['active_work'] ?? NULL;
     if (is_array($active_work) && $active_work !== []) {
       $work_status = strtolower(trim((string) ($active_work['status'] ?? 'running')));
@@ -1331,6 +1339,39 @@ class AgentHarnessManagementService {
       }
     }
     return $next_steps;
+  }
+
+  /**
+   * The Institution Editor's next step from the saved institution status.
+   *
+   * @return string[]
+   */
+  private function institutionNextStepFromSavedState(array $context_snapshot): array {
+    $status = is_array($context_snapshot['institution_status'] ?? NULL)
+      ? $context_snapshot['institution_status']
+      : [];
+    $needed = array_values(array_filter(array_map(
+      static fn(mixed $item): string => is_array($item) ? trim((string) ($item['text'] ?? '')) : '',
+      (array) ($status['needed_items'] ?? []),
+    ), static fn(string $text): bool => $text !== ''));
+    $error_count = (int) ($status['error_count'] ?? 0);
+    $warning_count = (int) ($status['warning_count'] ?? 0);
+    if ($error_count > 0 && $needed !== []) {
+      return [sprintf(
+        'Validation finding: %s Options: ask the GM to fix this finding now, or continue institution changes.',
+        $needed[0],
+      )];
+    }
+    if ($warning_count > 0 && $needed !== []) {
+      return [sprintf(
+        'Validation warning: %s Options: ask the GM to fix this warning, or continue institution changes.',
+        $needed[0],
+      )];
+    }
+    if (trim((string) ($context_snapshot['institution']['institution_id'] ?? '')) === '') {
+      return ['Describe the institution to add to the storyline.'];
+    }
+    return ['Review the saved institution and continue with the institution changes.'];
   }
 
   /**

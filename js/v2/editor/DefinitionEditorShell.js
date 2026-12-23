@@ -36,6 +36,8 @@ export class DefinitionEditorShell {
     this.urls = { gm: String(settings.gmUrl || '') };
     this.csrfToken = String(settings.csrfToken || '');
     this.scope = settings.scope || { family: 'actor' };
+    this.toolId = String(settings.toolId || 'definition_editor');
+    this.surfaceLabel = String(settings.surfaceLabel || 'Definition Editor');
     this._handlers = [];
     this._busy = false;
     this._waitingOnGenerator = false;
@@ -48,7 +50,7 @@ export class DefinitionEditorShell {
     this._bindEvents();
     this._appendGmMessage(
       'assistant',
-      'Welcome to the Definition Editor GM. Creating consistent game definitions is hard; describe what you want to build, edit, inspect, or validate, and I will help you use the same definition-authoring capabilities available in this interface.',
+      `Welcome to the ${this.surfaceLabel} GM. Describe what you want to build, edit, inspect, or validate, and I will help you use the same definition-authoring capabilities available in this interface.`,
     );
     this._renderGenerationForm();
     await this._refreshGmContext();
@@ -106,7 +108,7 @@ export class DefinitionEditorShell {
       ['Validation', `${context.validation_summary?.warning_count || 0} warnings, ${context.validation_summary?.error_count || 0} errors`],
       ['Blast radius', `${(context.definition?.affected_published_rooms || []).length} published room version(s)`],
       ['Authority', context.authority_boundary?.mutation_gateway || '?'],
-      ['May mutate from natural language', 'never'],
+      ['May mutate from natural language', context.assistant?.natural_language_may_mutate ? 'yes, with validation and approval' : 'never'],
     ];
     const list = makeEl('dl', 'room-editor__gm-context-list');
     rows.forEach(([term, value]) => {
@@ -159,7 +161,7 @@ export class DefinitionEditorShell {
       return null;
     }
     const body = buildEditorGmRequest({
-      toolId: 'definition_editor',
+      toolId: this.toolId,
       scope: scopeOverride || this.scope,
       intent,
       dryRun,

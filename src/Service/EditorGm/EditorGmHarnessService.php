@@ -45,6 +45,8 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     'apply_storyline_work',
     'generate_storyline_room_image',
     'decide_storyline_warning',
+    'delegate_item_editor_task',
+    'delegate_institution_editor_task',
   ];
   private const DIRECT_EDITOR_FINALIZATIONS = [
     'publish_room_version',
@@ -247,13 +249,16 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($district_navigation !== NULL) {
       return $district_navigation;
     }
-    if ($surface->id() === StorylineBuilderGmSurface::ID) {
-      $scope['storyline_draft_write_intent'] = $snapshot['storyline_draft_write_intent'] = $this->storylineDraftWriteIntent($author_message);
+    $storyline_surface = $surface->id() === StorylineBuilderGmSurface::ID;
+    $institution_surface = $surface->id() === InstitutionEditorGmSurface::ID;
+    if ($storyline_surface || $institution_surface) {
+      $scope['storyline_draft_write_intent'] = $snapshot['storyline_draft_write_intent'] = !empty($scope['delegated_authorization'])
+        || $this->storylineDraftWriteIntent($author_message);
       $scope['storyline_request_mode'] = $snapshot['storyline_request_mode'] = $this->storylineRequestMode($author_message, $scope);
       $dry_run = $dry_run || $scope['storyline_draft_write_intent'] === FALSE;
       $progress_deferral_request = $scope['storyline_draft_write_intent'] === TRUE
         && preg_match("/^(?:please |let'?s |(?:can|could|would|will) you (?:please )?)*(?:defer|restore)\\b/u", $this->normalizeStorylineDraftApproval($author_message)) === 1;
-      if (($scope['storyline_request_mode'] ?? '') === 'mutation') {
+      if ($storyline_surface && ($scope['storyline_request_mode'] ?? '') === 'mutation') {
         $storyline_name_plan = $this->storylineRenamePlan($author_message, $snapshot);
         if ($storyline_name_plan !== NULL) {
           return $this->executeTool(
@@ -316,6 +321,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
           );
         }
       }
+      if ($storyline_surface) {
       $troubleshooting = is_array($snapshot['troubleshooting'] ?? NULL) ? $snapshot['troubleshooting'] : [];
       $warning_request = preg_match('/\b(?:fix|resolve|repair|correct|address)\s+(?:all\s+|the\s+|these\s+|those\s+)?warnings?\b/iu', $author_message) === 1
         || (preg_match('/\b(?:fix|resolve|repair|correct|address)\s+them[.!]?\s*$/iu', $author_message) === 1
@@ -435,9 +441,10 @@ class EditorGmHarnessService implements AgentHarnessInterface {
           $context->validation(),
         );
       }
+      }
     }
     $approval = $this->normalizeStorylineDraftApproval($utterance);
-    if ($surface->id() === StorylineBuilderGmSurface::ID
+    if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)
       && ($approval === 'apply the proposed draft edit' || (isset($scope['pending_storyline_draft_operations'])
         && $this->isStorylineDraftApproval($approval)))) {
       $proposal = $scope['pending_storyline_draft_operations'] ?? NULL;
@@ -453,7 +460,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $proposal['arguments'], $dry_run, 'Applied the approved draft edit.', $scope, [], $author_message,
       );
     }
-    if ($surface->id() === StorylineBuilderGmSurface::ID
+    if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)
       && in_array(strtolower(rtrim(trim($utterance), '.!')), ['apply this remediation batch', 'apply this batch', 'apply the batch'], TRUE)) {
       $proposal = $scope['pending_storyline_remediation'] ?? NULL;
       if (($proposal['tool_name'] ?? NULL) !== 'apply_storyline_remediation'
@@ -466,7 +473,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       );
     }
     if (
-      $surface->id() === 'definition_editor'
+      in_array($surface->id(), ['definition_editor', ItemEditorGmSurface::ID], TRUE)
       && $this->isExplicitApplyDirective($author_message)
       && is_array($scope['pending_definition_execution'] ?? NULL)
     ) {
@@ -689,6 +696,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($intent['type'] === 'task_queue') {
       $lookups = in_array($surface->id(), [
         StorylineBuilderGmSurface::ID,
+        InstitutionEditorGmSurface::ID,
         DungeonEditorGmSurface::ID,
         RoomEditorGmSurface::ID,
       ], TRUE)
@@ -761,7 +769,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         [],
       );
     }
-    if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, DungeonEditorGmSurface::ID, RoomEditorGmSurface::ID], TRUE)
+    if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID, DungeonEditorGmSurface::ID, RoomEditorGmSurface::ID], TRUE)
       && !$definition->mutating && $definition->family === EditorGmToolDefinition::FAMILY_CONTEXT) {
       return $this->continueStorylineLookups($surface, $draft_id, $profile, [$intent], $utterance, $author_message, $scope, $dry_run);
     }
@@ -857,7 +865,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $author_message,
       );
     }
-    if ($surface->id() === StorylineBuilderGmSurface::ID) {
+    if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)) {
       if (!in_array($definition->name, self::STORYLINE_DIRECT_MUTATIONS, TRUE)) {
         throw new \LogicException('storyline_gm_direct_mutation_tool_forbidden');
       }
@@ -1308,6 +1316,9 @@ class EditorGmHarnessService implements AgentHarnessInterface {
   }
 
   private function authorizesDirectStorylineMutation(array $scope, array $snapshot, string $tool_name): bool {
+    if (!empty($scope['delegated_authorization'])) {
+      return TRUE;
+    }
     if (($scope['storyline_request_mode'] ?? '') === 'mutation') {
       return TRUE;
     }
@@ -1604,7 +1615,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $snapshot['conversation_context'] = $scope['conversation_context'];
       }
       $intent = $this->intentParser->parse($utterance, $snapshot, $surface->registry(), $surface->label());
-      if ($surface->id() === StorylineBuilderGmSurface::ID
+      if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)
         && !empty($intent['answers_current_question'])) {
         $scope['storyline_draft_write_intent'] = TRUE;
         $snapshot['storyline_draft_write_intent'] = TRUE;
@@ -1676,13 +1687,13 @@ class EditorGmHarnessService implements AgentHarnessInterface {
           (string) $intent['reasoning'], $scope, [], $author_message, $tool_calls,
         );
       }
-      if ($surface->id() === StorylineBuilderGmSurface::ID
+      if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)
         && $definition->mutating && !in_array($name, self::STORYLINE_DIRECT_MUTATIONS, TRUE)) {
         throw new \LogicException('storyline_gm_direct_mutation_tool_forbidden');
       }
       $authorized = $this->authorizesEditorLookupChanges($surface, $intent, $scope, $author_message);
       $execution_scope = $scope;
-      if ($surface->id() === 'definition_editor' && $authorized) {
+      if (in_array($surface->id(), ['definition_editor', ItemEditorGmSurface::ID], TRUE) && $authorized) {
         $execution_scope['definition_write_intent'] = TRUE;
       }
       return $this->executeTool(
@@ -2156,7 +2167,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($surface->id() === RoomEditorGmSurface::ID) {
       return $this->isDirectEditorMutationDirective($author_message);
     }
-    if ($surface->id() === 'definition_editor') {
+    if (in_array($surface->id(), ['definition_editor', ItemEditorGmSurface::ID], TRUE)) {
       return ($intent['authorizes_changes'] ?? FALSE) === TRUE;
     }
     return $this->authorizesStorylineLookupChanges($intent, $scope);
@@ -2250,7 +2261,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         }
       }
     }
-    if ($surface->id() === StorylineBuilderGmSurface::ID) {
+    if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)) {
       foreach ($tasks as $task) {
         $name = (string) ($task['tool_name'] ?? '');
         if ($name === 'generate_storyline_room_image' && !self::isExplicitImageRequest($author_message)) {
@@ -2319,7 +2330,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $task_tool_name = 'plan_character_draft_updates';
         $task_arguments = ['updates' => $task_arguments['updates']];
       }
-      if ($surface->id() === StorylineBuilderGmSurface::ID
+      if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)
         && $task_tool_name !== 'record_storyline_quest_source'
         && array_key_exists('expected_revision', $task_arguments)) {
         $live_context = $this->createContext($surface, $draft_id, $profile, $scope);
@@ -3047,6 +3058,213 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     );
   }
 
+  /**
+   * Delegates one authorized canonical item task to the Item Editor GM authority.
+   */
+  private function executeItemEditorDelegation(
+    EditorGmSurfaceInterface $source_surface,
+    ?string $draft_id,
+    string $profile,
+    array $arguments,
+    array $scope,
+    bool $dry_run,
+    string $author_message,
+    array $prior_tool_calls,
+  ): array {
+    if (!in_array($source_surface->id(), [StorylineBuilderGmSurface::ID, DungeonEditorGmSurface::ID], TRUE)) {
+      throw new \LogicException('item_editor_delegation_requires_storyline_or_dungeon_surface');
+    }
+    $definition_id = trim((string) ($arguments['definition_id'] ?? ''));
+    if ($definition_id === '') {
+      $definition_id = trim((string) ($scope['definition_id'] ?? ''));
+    }
+    $name = trim((string) ($arguments['name'] ?? ''));
+    $task = EditorGmToolContext::requireString($arguments, 'task');
+    $source_context = $this->createContext($source_surface, $draft_id, $profile, $scope);
+    if ($dry_run) {
+      return $this->envelope(
+        $source_surface,
+        'editor_intent_proposal',
+        $source_surface->assembler()->assemble($source_context),
+        [
+          'tool' => 'delegate_item_editor_task',
+          'dry_run' => TRUE,
+          'would_mutate' => TRUE,
+          'definition_id' => $definition_id,
+          'name' => $name,
+          'task' => $task,
+        ],
+        $source_context->validation(),
+      );
+    }
+    $tool_calls = array_values($prior_tool_calls);
+    $tool_calls[] = $this->describeToolCall('delegate_item_editor_task', $arguments);
+    $item_scope = [
+      'family' => 'item',
+      'delegated_authorization' => TRUE,
+      'delegated_from_surface' => $source_surface->id(),
+      'definition_write_intent' => TRUE,
+    ];
+    if ($definition_id !== '') {
+      $item_scope['definition_id'] = $definition_id;
+    }
+    $task_utterance = $name !== '' ? sprintf('Item name: %s. %s', $name, $task) : $task;
+    $child = $this->handle(
+      ItemEditorGmSurface::ID,
+      NULL,
+      [
+        'schema_version' => self::REQUEST_CONTRACT_VERSION,
+        'tool_context' => [
+          'tool_id' => ItemEditorGmSurface::ID,
+          'validation_profile' => 'editing',
+          'scope' => $item_scope,
+        ],
+        'intent' => [
+          'type' => 'natural_language',
+          'utterance' => $task_utterance,
+          'author_message' => $author_message !== '' ? $author_message : $task_utterance,
+        ],
+        'options' => ['dry_run' => FALSE],
+      ],
+      $item_scope,
+    );
+    $tool_calls = array_merge($tool_calls, array_values((array) ($child['tool_calls'] ?? [])));
+    $child_result = (array) ($child['tool_result'] ?? []);
+    $saved_id = trim((string) ($child_result['definition_id'] ?? $child_result['result']['definition_id'] ?? $definition_id));
+    $target = $saved_id !== '' ? $saved_id : ($name !== '' ? $name : 'the requested item');
+    return $this->envelope(
+      $source_surface,
+      'editor_agent_delegation',
+      $source_surface->assembler()->assemble($source_context),
+      [
+        'tool' => 'delegate_item_editor_task',
+        'definition_id' => $saved_id,
+        'name' => $name,
+        'delegated_result' => $child_result,
+        'assistant_response' => sprintf(
+          "Delegated to Item Editor\n%s",
+          (string) (($child_result['assistant_response'] ?? '') ?: 'The Item Editor GM completed its delegated task.'),
+        ),
+        'next_steps' => array_values((array) ($child_result['next_steps'] ?? [])),
+        'tool_calls' => $tool_calls,
+      ],
+      $source_context->validation(),
+      [[
+        'level' => 'success',
+        'text' => sprintf('Delegated item work for %s to the Item Editor GM.', $target),
+      ]],
+      [],
+      $tool_calls,
+    );
+  }
+
+  /**
+   * Delegates one authorized institution task to the Institution Editor GM authority.
+   */
+  private function executeInstitutionEditorDelegation(
+    EditorGmSurfaceInterface $source_surface,
+    ?string $draft_id,
+    string $profile,
+    array $arguments,
+    array $scope,
+    bool $dry_run,
+    string $author_message,
+    array $prior_tool_calls,
+  ): array {
+    if (!in_array($source_surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)) {
+      throw new \LogicException('institution_editor_delegation_requires_storyline_surface');
+    }
+    $requested_draft = trim((string) ($arguments['draft_id'] ?? ''));
+    if ($requested_draft === '') {
+      $requested_draft = trim((string) ($draft_id ?? ''));
+    }
+    if ($requested_draft === '') {
+      throw new \LogicException('institution_editor_delegation_draft_missing');
+    }
+    $institution_id = trim((string) ($arguments['institution_id'] ?? ''));
+    if ($institution_id === '') {
+      $institution_id = trim((string) ($scope['institution_id'] ?? ''));
+    }
+    $name = trim((string) ($arguments['name'] ?? ''));
+    $task = EditorGmToolContext::requireString($arguments, 'task');
+    $source_context = $this->createContext($source_surface, $draft_id, $profile, $scope);
+    if ($dry_run) {
+      return $this->envelope(
+        $source_surface,
+        'editor_intent_proposal',
+        $source_surface->assembler()->assemble($source_context),
+        [
+          'tool' => 'delegate_institution_editor_task',
+          'dry_run' => TRUE,
+          'would_mutate' => TRUE,
+          'draft_id' => $requested_draft,
+          'institution_id' => $institution_id,
+          'name' => $name,
+          'task' => $task,
+        ],
+        $source_context->validation(),
+      );
+    }
+    $tool_calls = array_values($prior_tool_calls);
+    $tool_calls[] = $this->describeToolCall('delegate_institution_editor_task', $arguments);
+    $institution_scope = [
+      'institution_id' => $institution_id,
+      'delegated_authorization' => TRUE,
+      'delegated_from_surface' => $source_surface->id(),
+      'storyline_draft_write_intent' => TRUE,
+    ];
+    $task_utterance = $name !== '' ? sprintf('Institution name: %s. %s', $name, $task) : $task;
+    $child = $this->handle(
+      InstitutionEditorGmSurface::ID,
+      $requested_draft,
+      [
+        'schema_version' => self::REQUEST_CONTRACT_VERSION,
+        'tool_context' => [
+          'tool_id' => InstitutionEditorGmSurface::ID,
+          'draft_id' => $requested_draft,
+          'validation_profile' => 'editing',
+          'scope' => ['institution_id' => $institution_id],
+        ],
+        'intent' => [
+          'type' => 'natural_language',
+          'utterance' => $task_utterance,
+          'author_message' => $author_message !== '' ? $author_message : $task_utterance,
+        ],
+        'options' => ['dry_run' => FALSE],
+      ],
+      $institution_scope,
+    );
+    $tool_calls = array_merge($tool_calls, array_values((array) ($child['tool_calls'] ?? [])));
+    $child_result = (array) ($child['tool_result'] ?? []);
+    $saved_institution = trim((string) ($child_result['institution_id'] ?? $institution_id));
+    $target = $saved_institution !== '' ? $saved_institution : ($name !== '' ? $name : 'the requested institution');
+    return $this->envelope(
+      $source_surface,
+      'editor_agent_delegation',
+      $source_surface->assembler()->assemble($source_context),
+      [
+        'tool' => 'delegate_institution_editor_task',
+        'draft_id' => $requested_draft,
+        'institution_id' => $saved_institution,
+        'name' => $name,
+        'delegated_result' => $child_result,
+        'assistant_response' => sprintf(
+          "Delegated to Institution Editor\n%s",
+          (string) (($child_result['assistant_response'] ?? '') ?: 'The Institution Editor GM completed its delegated task.'),
+        ),
+        'next_steps' => array_values((array) ($child_result['next_steps'] ?? [])),
+        'tool_calls' => $tool_calls,
+      ],
+      $source_context->validation(),
+      [[
+        'level' => 'success',
+        'text' => sprintf('Delegated institution work for %s to the Institution Editor GM.', $target),
+      ]],
+      [],
+      $tool_calls,
+    );
+  }
+
   private function delegatedAnchorRoomId(EditorGmToolContext $context, string $task): string {
     $context = DungeonEditorGmToolContext::of($context);
     $text = mb_strtolower($task);
@@ -3171,6 +3389,30 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     bool $apply_character_plan = FALSE,
     bool $require_approval = FALSE,
   ): array {
+    if ($tool_name === 'delegate_item_editor_task') {
+      return $this->executeItemEditorDelegation(
+        $surface,
+        $draft_id,
+        $profile,
+        $arguments,
+        $scope,
+        $dry_run,
+        $utterance,
+        $prior_tool_calls,
+      );
+    }
+    if ($tool_name === 'delegate_institution_editor_task') {
+      return $this->executeInstitutionEditorDelegation(
+        $surface,
+        $draft_id,
+        $profile,
+        $arguments,
+        $scope,
+        $dry_run,
+        $utterance,
+        $prior_tool_calls,
+      );
+    }
     if ($tool_name === 'delegate_character_editor_task') {
       return $this->executeCharacterEditorDelegation(
         $surface,
@@ -3345,7 +3587,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     catch (\Throwable $exception) {
       $operations = array_values(array_filter((array) ($arguments['operations'] ?? []), 'is_array'));
       $findings = $this->storylineDraftOperationFindings($exception, $operations);
-      if ($surface->id() === StorylineBuilderGmSurface::ID
+      if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)
         && $definition->name === 'plan_storyline_draft_operations'
         && $findings !== []) {
         $result = [
@@ -3413,7 +3655,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       ? $result['proposed_execution']
       : [];
     if (
-      $surface->id() === 'definition_editor'
+      in_array($surface->id(), ['definition_editor', ItemEditorGmSurface::ID], TRUE)
       && !$dry_run
       && $definition->name === 'plan_definition_patch'
       && ($scope['definition_write_intent'] ?? NULL) === TRUE
@@ -3653,18 +3895,51 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       );
     }
     if (
-      $surface->id() === StorylineBuilderGmSurface::ID
+      $surface->id() === ItemEditorGmSurface::ID
+      && !$dry_run
+      && $definition->name === 'generate_item_definition'
+      && ($proposed_execution['tool_name'] ?? '') === 'create_definition'
+      && is_array($proposed_execution['arguments'] ?? NULL)
+      && (
+        ($scope['definition_write_intent'] ?? NULL) === TRUE
+        || !empty($scope['delegated_authorization'])
+        || $this->isDirectEditorMutationDirective($utterance)
+      )
+    ) {
+      return $this->executeTool(
+        $surface,
+        $draft_id,
+        $profile,
+        'create_definition',
+        (array) $proposed_execution['arguments'],
+        FALSE,
+        $reasoning !== '' ? $reasoning : 'Create the requested canonical item definition.',
+        $scope,
+        $next_steps,
+        $utterance,
+        $tool_calls,
+      );
+    }
+    if (
+      in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)
       && !$definition->mutating
       && trim((string) ($proposed_execution['tool_name'] ?? '')) !== ''
       && is_array($proposed_execution['arguments'] ?? NULL)
     ) {
-      if (!in_array((string) $proposed_execution['tool_name'], [
-        'apply_storyline_draft_operations',
-        'apply_storyline_work',
-        'apply_storyline_remediation',
-        'create_canonical_definition',
-        'update_canonical_definition',
-      ], TRUE)) {
+      $allowed_proposed = $surface->id() === InstitutionEditorGmSurface::ID
+        ? [
+          'apply_storyline_draft_operations',
+          'create_canonical_definition',
+          'update_canonical_definition',
+        ]
+        : [
+          'apply_storyline_draft_operations',
+          'apply_storyline_work',
+          'apply_storyline_remediation',
+          'create_canonical_definition',
+          'update_canonical_definition',
+        ];
+      if (!in_array((string) $proposed_execution['tool_name'], $allowed_proposed, TRUE)) {
         throw new \LogicException(sprintf(
           'storyline_gm_proposed_execution_unsupported:%s',
           (string) $proposed_execution['tool_name'],
@@ -3686,6 +3961,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         ], TRUE)
         && !(($scope['storyline_draft_write_intent'] ?? NULL) === TRUE
           && $proposed_execution['tool_name'] === 'apply_storyline_remediation')
+        && !(!empty($scope['delegated_authorization']))
         && !$this->authorizesStorylineRemediation($utterance)
       ) {
         $is_remediation = $proposed_execution['tool_name'] === 'apply_storyline_remediation';
@@ -3814,6 +4090,9 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       'current_state' => $snapshot['current_state'] ?? [],
       'dungeon' => $snapshot['dungeon'] ?? [],
       'room' => $snapshot['room'] ?? [],
+      'institution' => $snapshot['institution'] ?? [],
+      'institution_status' => $snapshot['institution_status'] ?? [],
+      'storyline' => $snapshot['storyline'] ?? [],
       'validation_summary' => $snapshot['validation_summary'] ?? [],
       'publication' => $snapshot['publication'] ?? [],
       'authority_boundary' => $snapshot['authority_boundary'] ?? [],
@@ -3823,12 +4102,24 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       $evidence['troubleshooting'] = is_array($packet) ? $packet : [];
       $evidence['finding_scope'] = 'When discussing a warning, focus on troubleshooting.finding rather than unrelated warnings. Answer other requested topics, including progression, from their own grounded context.';
     }
-    if ($surface->id() === StorylineBuilderGmSurface::ID && $focus === 'status') {
-      $next_steps = $this->harnessManagement->storylineNextStepFromSavedState($snapshot);
+    if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE) && $focus === 'status') {
+      $next_steps = $surface->id() === StorylineBuilderGmSurface::ID
+        ? $this->harnessManagement->storylineNextStepFromSavedState($snapshot)
+        : $this->harnessManagement->nextStepFromSavedState($snapshot, $surface->label());
       $state = is_array($snapshot['current_state'] ?? NULL) ? $snapshot['current_state'] : [];
-      $missing_count = count(array_filter((array) ($state['missing_content'] ?? []), 'is_string'));
-      $error_count = (int) ($snapshot['validation_summary']['error_count'] ?? $state['error_count'] ?? 0);
-      $warning_count = (int) ($snapshot['validation_summary']['warning_count'] ?? $state['warning_count'] ?? 0);
+      if ($surface->id() === InstitutionEditorGmSurface::ID) {
+        $institution_status = is_array($snapshot['institution_status'] ?? NULL) ? $snapshot['institution_status'] : [];
+        $missing_count = count(array_filter((array) ($institution_status['needed'] ?? []), 'is_string'));
+        $error_count = (int) ($institution_status['error_count'] ?? 0);
+        $warning_count = (int) ($institution_status['warning_count'] ?? 0);
+        $scope_label = 'institution';
+      }
+      else {
+        $missing_count = count(array_filter((array) ($state['missing_content'] ?? []), 'is_string'));
+        $error_count = (int) ($snapshot['validation_summary']['error_count'] ?? $state['error_count'] ?? 0);
+        $warning_count = (int) ($snapshot['validation_summary']['warning_count'] ?? $state['warning_count'] ?? 0);
+        $scope_label = 'saved validation state';
+      }
       $next = (string) ($next_steps[0] ?? 'Review the updated storyline.');
       $heading = str_starts_with($next, 'Validation finding:')
         || str_starts_with($next, 'Validation warning:')
@@ -3839,7 +4130,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
           . $next
           . "\n\nWorklist summary\n"
           . sprintf(
-            '%d minimum-content item(s), %d error(s), and %d warning(s) remain in the saved validation state.',
+            '%d minimum-content item(s), %d error(s), and %d warning(s) remain in the ' . $scope_label . '.',
             $missing_count,
             $error_count,
             $warning_count,
@@ -4035,6 +4326,8 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       'current_state' => $context_snapshot['current_state'] ?? [],
       'dungeon' => $context_snapshot['dungeon'] ?? [],
       'room' => $context_snapshot['room'] ?? [],
+      'institution' => $context_snapshot['institution'] ?? [],
+      'institution_status' => $context_snapshot['institution_status'] ?? [],
       'character' => $context_snapshot['character'] ?? [],
       'process_flow' => $context_snapshot['process_flow'] ?? [],
       'creation_contract' => $context_snapshot['creation_contract'] ?? [],
@@ -4061,16 +4354,16 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     // Status and validation reviews take their next step from saved state.
     // The model is not asked for one, so there is a single source for it.
     // A surface without a loaded draft has no saved state to take one from.
-    $harness_owns_next_step = in_array($surface_label, ['Storyline Builder', 'Dungeon Editor', 'Room Editor'], TRUE)
+    $harness_owns_next_step = in_array($surface_label, ['Storyline Builder', 'Institution Editor', 'Dungeon Editor', 'Room Editor'], TRUE)
       && is_array($context_snapshot['current_state'] ?? NULL) && (
       $tool_name === 'governing_harness_validation_review'
-      || ($surface_label === 'Storyline Builder' && $tool_name === 'governing_harness_context')
+      || (in_array($surface_label, ['Storyline Builder', 'Institution Editor'], TRUE) && $tool_name === 'governing_harness_context')
       || ($tool_name === 'governing_harness_context' && in_array($tool_result['focus'] ?? '', ['status', 'validation_review'], TRUE))
     );
     $saved_next_steps = $harness_owns_next_step
       ? $this->harnessManagement->nextStepFromSavedState($context_snapshot, $surface_label)
       : [];
-    if ($surface_label === 'Storyline Builder' && $tool_name === 'governing_harness_context') {
+    if (in_array($surface_label, ['Storyline Builder', 'Institution Editor'], TRUE) && $tool_name === 'governing_harness_context') {
       $storyline = $context_snapshot['storyline'] ?? [];
       $grounding['storyline_advice'] = [
         'saved_next_step' => $saved_next_steps[0] ?? '',
@@ -4171,14 +4464,14 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         'next_steps' => $saved_next_steps,
       ];
     }
-    if ($surface_label === 'Storyline Builder') {
+    if (in_array($surface_label, ['Storyline Builder', 'Institution Editor'], TRUE)) {
       AgentHarnessManagementService::assertStorylineNextSteps($decoded['next_steps'] ?? []);
     }
     $next_steps = array_values(array_filter(
       (array) ($decoded['next_steps'] ?? []),
       static fn($step): bool => is_string($step) && trim($step) !== '',
     ));
-    if ($surface_label === 'Storyline Builder' && count($next_steps) !== 1) {
+    if (in_array($surface_label, ['Storyline Builder', 'Institution Editor'], TRUE) && count($next_steps) !== 1) {
       throw new \DomainException('editor_gm_response_next_steps_invalid');
     }
 
@@ -4489,6 +4782,11 @@ PROMPT, $surface_label, $next_step_rule);
       && isset($tool_context['scope']['room_id'])) {
       $scope['room_id'] = (string) $tool_context['scope']['room_id'];
     }
+    if ($surface->id() === InstitutionEditorGmSurface::ID
+      && is_array($tool_context['scope'] ?? NULL)
+      && isset($tool_context['scope']['institution_id'])) {
+      $scope['institution_id'] = (string) $tool_context['scope']['institution_id'];
+    }
     $profile = (string) ($tool_context['validation_profile'] ?? 'editing');
     if (!in_array($profile, $surface->validationProfiles(), TRUE)) {
       throw new \InvalidArgumentException('validation_profile_invalid');
@@ -4656,7 +4954,7 @@ PROMPT, $surface_label, $next_step_rule);
     array $command_plan = [],
     array $tool_calls = [],
   ): array {
-    if ($surface->id() === StorylineBuilderGmSurface::ID) {
+    if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)) {
       AgentHarnessManagementService::assertStorylineNextSteps($tool_result['next_steps'] ?? []);
       foreach (['question', 'assistant_response'] as $field) {
         if (is_string($tool_result[$field] ?? NULL)) {
