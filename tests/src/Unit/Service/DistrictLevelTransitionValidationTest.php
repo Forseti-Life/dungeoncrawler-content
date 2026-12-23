@@ -7,6 +7,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
+use Drupal\dungeoncrawler_content\Geometry\DistrictTransitionRules;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Tests\UnitTestCase;
@@ -24,28 +25,26 @@ final class DistrictLevelTransitionValidationTest extends UnitTestCase {
     $findings = $service->transitionFindings();
 
     $this->assertCount(1, $findings);
-    $this->assertSame(
-      ['district_level_transition_missing'],
-      array_values(array_unique(array_column($findings, 'code'))),
-    );
-    $this->assertSame(
-      [$cells[0]],
-      array_map(
-        static fn(array $finding): string => $finding['subjects'][0]['h3_index_res14'],
-        $findings,
-      ),
-    );
+    $this->assertSame('district_level_transition_path_invalid', $findings[0]['code']);
+    $this->assertSame('lower-district', $findings[0]['subjects'][0]['dungeon_id']);
+    $this->assertSame(-1, $findings[0]['subjects'][0]['source_level_id']);
+    $this->assertStringContainsString('expected 5 canonical stairs cells', $findings[0]['message']);
   }
 
   public function testMatchingStairHexesRequireConnectorsInBothDirections(): void {
     [$service] = $this->service(TRUE);
     $this->assertSame([], $service->transitionFindings());
 
-    [$service] = $this->service(FALSE, TRUE);
+    [$service] = $this->service(TRUE, FALSE, FALSE);
     $findings = $service->transitionFindings();
-    $this->assertCount(1, $findings);
-    $this->assertSame('district_level_transition_missing', $findings[0]['code']);
-    $this->assertStringContainsString('no level-qualified connector', $findings[0]['message']);
+    $this->assertCount(2, $findings);
+    $this->assertSame(
+      ['district_level_transition_missing'],
+      array_values(array_unique(array_column($findings, 'code'))),
+    );
+    foreach ($findings as $finding) {
+      $this->assertStringContainsString('no level-qualified connector', $finding['message']);
+    }
   }
 
   /**
@@ -161,11 +160,12 @@ final class DistrictLevelTransitionValidationTest extends UnitTestCase {
     [$service] = $this->service(FALSE, TRUE);
     $findings = $service->transitionFindings();
     $this->assertCount(1, $findings);
-    $this->assertSame('district_level_transition_missing', $findings[0]['code']);
-    $this->assertStringContainsString('no level-qualified connector', $findings[0]['message']);
+    $this->assertSame('district_level_transition_object_invalid', $findings[0]['code']);
+    $this->assertSame('upper-district', $findings[0]['subjects'][0]['dungeon_id']);
+    $this->assertStringContainsString('comes from placement source "object"', $findings[0]['message']);
   }
 
-  private function service(bool $current_has_stairs, bool $adjacent_has_ladder = FALSE): array {
+  private function service(bool $current_has_stairs, bool $adjacent_has_ladder = FALSE, bool $include_connectors = TRUE): array {
     $cell = H3SpatialHelper::latLngToH3Index(64.75, -147.35, H3SpatialHelper::TACTICAL_RESOLUTION);
     $parent = H3SpatialHelper::h3CellParent($cell, H3SpatialHelper::DISTRICT_RESOLUTION);
     $origin = H3SpatialHelper::h3CellCenter($parent);
@@ -176,7 +176,7 @@ final class DistrictLevelTransitionValidationTest extends UnitTestCase {
     );
     $cells = [];
     $hexes = [];
-    for ($q = 0; $q < 3; $q++) {
+    for ($q = 0; $q < DistrictTransitionRules::PATH_LENGTH; $q++) {
       $h3 = H3SpatialHelper::h3CellAtOffset($anchor, $q, 0);
       $cells[] = $h3;
       $hexes[] = H3SpatialHelper::h3CellOffset($anchor, $h3);
@@ -196,25 +196,35 @@ final class DistrictLevelTransitionValidationTest extends UnitTestCase {
     }
     $current = $this->dungeon('lower-district', -1, $origin, 'lower-ground', 'lower-room', 'lower-version');
     $adjacent = $this->dungeon('upper-district', 0, $origin, 'upper-ground', 'upper-room', 'upper-version');
-    $connectors = $current_has_stairs ? [
-      [
-        'dungeon_id' => 'lower-district',
-        'to_dungeon_id' => 'upper-district',
-        'from_level_id' => -1,
-        'to_level_id' => 0,
-        'from_h3_index_res14' => $cells[0],
-        'to_h3_index_res14' => $cells[0],
-        'direction' => 'one_way',
-      ],
-      [
-        'dungeon_id' => 'upper-district',
-        'to_dungeon_id' => 'lower-district',
-        'from_level_id' => 0,
-        'to_level_id' => -1,
-        'from_h3_index_res14' => $cells[1],
-        'to_h3_index_res14' => $cells[1],
-        'direction' => 'one_way',
-      ],
+    $anchor_hex = ['q' => 2, 'r' => 0];
+    $anchor_cell = $cells[DistrictTransitionRules::ANCHOR_INDEX];
+    $connectors = ($current_has_stairs && $include_connectors) ? [
+      DistrictTransitionRules::expectedConnector(
+        'Forseti',
+        'lower-district',
+        'lower-room',
+        -1,
+        $anchor_cell,
+        'upper-district',
+        'upper-room',
+        0,
+        $anchor_cell,
+        $anchor_hex,
+        $anchor_hex,
+      ),
+      DistrictTransitionRules::expectedConnector(
+        'Forseti',
+        'upper-district',
+        'upper-room',
+        0,
+        $anchor_cell,
+        'lower-district',
+        'lower-room',
+        -1,
+        $anchor_cell,
+        $anchor_hex,
+        $anchor_hex,
+      ),
     ] : [];
     $service = new class(
       $this->createMock(Connection::class),

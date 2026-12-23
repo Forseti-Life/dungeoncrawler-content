@@ -2258,7 +2258,7 @@ class DungeonEditorStatusTest extends TestCase {
       'Published',
     ], $labels);
     $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
-    $this->assertSame(5, $stored['rules_version']);
+    $this->assertSame(6, $stored['rules_version']);
     $this->assertSame(2, $stored['status_projection_version']);
     $this->assertCount(6, $stored['status']['stages']);
   }
@@ -2392,7 +2392,7 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertCount(6, $run['status']['stages']);
     $this->assertSame(100, $run['status']['completion_percent']);
     $stored = json_decode($captured['last_validation_run'], TRUE, 512, JSON_THROW_ON_ERROR);
-    $this->assertSame(5, $stored['rules_version']);
+    $this->assertSame(6, $stored['rules_version']);
     $this->assertSame(2, $stored['status_projection_version']);
   }
 

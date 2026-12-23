@@ -101,8 +101,16 @@
             "district_infill_disconnected",
             "district_infill_overlap",
             "district_infill_port_blocked",
+            "district_level_transition_adjacent_missing",
+            "district_level_transition_connector_duplicate",
+            "district_level_transition_connector_invalid",
+            "district_level_transition_elevation_invalid",
             "district_level_transition_endpoint_missing",
+            "district_level_transition_legacy_connector",
             "district_level_transition_missing",
+            "district_level_transition_object_invalid",
+            "district_level_transition_path_invalid",
+            "district_level_transition_terrain_invalid",
             "district_r10_id_conflict",
             "district_r10_id_missing",
             "district_r10_parent_mismatch",
@@ -222,6 +230,45 @@
               "target_h3_index_res14": {
                 "type": "string",
                 "pattern": "^[a-f0-9]+$"
+              },
+              "connection_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "to_dungeon_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"
+              },
+              "direction": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "maxItems": 50
+              },
+              "terrain_type": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50
+              },
+              "elevation_ft": {
+                "type": "integer"
+              },
+              "expected_elevation_ft": {
+                "type": "integer"
+              },
+              "path_index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4
               }
             }
           }

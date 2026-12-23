@@ -10,6 +10,9 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\BuildSiteFromSto
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreateLocatedDistrictTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreatePairedDistrictStairsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\EnsureAdjacentDistrictTransitionTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\InspectVerticalDistrictOverlapTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\SyncVerticalDistrictTransitionsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\VerticalDistrictOverlapService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DistrictInstantiationService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ListUnattachedDungeonsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\LoadStoryBriefTool;
@@ -158,6 +161,9 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
         throw new \LogicException('Paired district stair authoring requires the canonical connector authority.');
       }
       $tools[] = new CreatePairedDistrictStairsTool($roomBuild, $connectors, $uuid);
+      $vertical_overlap = new VerticalDistrictOverlapService($roomBuild, $connectors, $uuid);
+      $tools[] = new InspectVerticalDistrictOverlapTool($vertical_overlap);
+      $tools[] = new SyncVerticalDistrictTransitionsTool($vertical_overlap);
       if ($ensure_adjacent !== NULL) {
         $tools[] = $ensure_adjacent;
       }

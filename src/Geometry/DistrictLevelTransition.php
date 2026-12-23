@@ -45,21 +45,12 @@ final class DistrictLevelTransition {
       return [];
     }
     $dungeon_id = (string) ($dungeon['dungeon_id'] ?? '');
-    $markers = [];
+    $markers = self::effectiveTerrainMarkers($dungeon, $dungeon_id, $origin, $roomVersion);
     foreach ((array) ($dungeon['room_placements'] ?? []) as $placement) {
       $version_id = (string) ($placement['version_id'] ?? '');
       $room = $roomVersion($version_id);
       if (!is_array($room)) {
-        throw new \RuntimeException('district_level_transition_room_unresolved:' . $version_id);
-      }
-      foreach ((array) ($room['hexes'] ?? []) as $hex) {
-        if (!in_array((string) ($hex['terrain_type'] ?? ''), self::VERTICAL_TERRAINS, TRUE)) {
-          continue;
-        }
-        $markers += self::marker($dungeon_id, $dungeon, $origin, $placement, $hex, 'terrain', [
-          'terrain_type' => (string) $hex['terrain_type'],
-          'elevation_ft' => (int) ($hex['elevation_ft'] ?? 0),
-        ]);
+        continue;
       }
       foreach ((array) ($room['exit_ports'] ?? []) as $port) {
         if (!in_array((string) ($port['kind'] ?? ''), self::VERTICAL_PORT_KINDS, TRUE)) {
@@ -91,6 +82,140 @@ final class DistrictLevelTransition {
     return $markers;
   }
 
+  /**
+   * @return array<string, array<string, mixed>>
+   *   Effective stair terrain markers keyed by H3 R14 cell.
+   */
+  private static function effectiveTerrainMarkers(array $dungeon, string $dungeon_id, array $origin, callable $roomVersion): array {
+    $markers = [];
+    $entries = [];
+    $ground = NULL;
+    foreach ((array) ($dungeon['room_placements'] ?? []) as $index => $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $room = $roomVersion((string) ($placement['version_id'] ?? ''));
+      if (!is_array($room)) {
+        continue;
+      }
+      $entry = ['index' => $index, 'placement' => $placement, 'room' => $room];
+      $entries[] = $entry;
+      if ($ground === NULL && self::isGroundPlacement($placement, $room)) {
+        $ground = $entry;
+      }
+    }
+    if ($ground !== NULL) {
+      foreach ((array) ($ground['room']['hexes'] ?? []) as $hex) {
+        if (is_array($hex)) {
+          self::addTerrainMarker($markers, $dungeon_id, $dungeon, $origin, $ground['placement'], $hex);
+        }
+      }
+      return $markers;
+    }
+    self::addBaseTerrainMarkers($markers, $dungeon_id, $dungeon, $origin);
+    usort($entries, static fn(array $a, array $b): int =>
+      count((array) ($b['room']['hexes'] ?? [])) <=> count((array) ($a['room']['hexes'] ?? []))
+      ?: ($a['index'] <=> $b['index']));
+    foreach ($entries as $entry) {
+      foreach ((array) ($entry['room']['hexes'] ?? []) as $hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        $level = RoomPlacementTransformer::toLevel($hex, $entry['placement']);
+        $key = H3SpatialHelper::projectDungeonLevelCell(
+          $dungeon_id,
+          (int) $level['q'],
+          (int) $level['r'],
+          (string) ($dungeon['kind'] ?? 'district'),
+          $origin,
+        )['h3_index'];
+        unset($markers[$key]);
+        self::addTerrainMarker($markers, $dungeon_id, $dungeon, $origin, $entry['placement'], $hex);
+      }
+    }
+    return $markers;
+  }
+
+  private static function addBaseTerrainMarkers(array &$markers, string $dungeon_id, array $dungeon, array $origin): void {
+    $origin_index = H3SpatialHelper::latLngToH3Index(
+      (float) $origin['latitude'],
+      (float) $origin['longitude'],
+      H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    $overrides = $dungeon['metadata']['district_hex_overrides'][''] ?? [];
+    $overrides = is_array($overrides) ? $overrides : [];
+    foreach (H3SpatialHelper::districtTacticalCells($origin_index) as $cell) {
+      $level = H3SpatialHelper::h3CellOffset($origin_index, $cell);
+      $key = (int) $level['q'] . ':' . (int) $level['r'];
+      $override = is_array($overrides[$key] ?? NULL) ? $overrides[$key] : [];
+      $terrain = (string) ($override['terrain_type'] ?? 'wall');
+      if (!in_array($terrain, self::VERTICAL_TERRAINS, TRUE)) {
+        continue;
+      }
+      $h3 = H3SpatialHelper::projectDungeonLevelCell(
+        $dungeon_id,
+        (int) $level['q'],
+        (int) $level['r'],
+        (string) ($dungeon['kind'] ?? 'district'),
+        $origin,
+      )['h3_index'];
+      $markers[$h3] = [
+        'h3_index_res14' => $h3,
+        'q' => (int) $level['q'],
+        'r' => (int) $level['r'],
+        'local_q' => (int) $level['q'],
+        'local_r' => (int) $level['r'],
+        'level_id' => (int) ($dungeon['metadata']['level_id'] ?? 0),
+        'placement_id' => '',
+        'room_id' => $dungeon_id,
+        'source' => 'terrain',
+        'terrain_source' => 'base',
+        'terrain_type' => $terrain,
+        'elevation_ft' => is_int($override['elevation_ft'] ?? NULL) ? $override['elevation_ft'] : 0,
+      ];
+    }
+  }
+
+  private static function addTerrainMarker(
+    array &$markers,
+    string $dungeon_id,
+    array $dungeon,
+    array $origin,
+    array $placement,
+    array $hex,
+  ): void {
+    if (!is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+      return;
+    }
+    $overrides = $dungeon['metadata']['district_hex_overrides'][(string) ($placement['placement_id'] ?? '')] ?? [];
+    $overrides = is_array($overrides) ? $overrides : [];
+    $override = $overrides[(int) $hex['q'] . ':' . (int) $hex['r']] ?? [];
+    $override = is_array($override) ? $override : [];
+    $terrain = (string) ($override['terrain_type'] ?? $hex['terrain_type'] ?? '');
+    if (!in_array($terrain, self::VERTICAL_TERRAINS, TRUE)) {
+      return;
+    }
+    $elevation = is_int($override['elevation_ft'] ?? NULL)
+      ? $override['elevation_ft']
+      : (int) ($hex['elevation_ft'] ?? 0);
+    $markers += self::marker($dungeon_id, $dungeon, $origin, $placement, [
+      'q' => (int) $hex['q'],
+      'r' => (int) $hex['r'],
+    ], 'terrain', [
+      'terrain_type' => $terrain,
+      'elevation_ft' => $elevation,
+    ]);
+  }
+
+  public static function isGroundPlacement(array $placement, array $room): bool {
+    $hex_count = count((array) ($room['hexes'] ?? []));
+    return strtolower((string) ($room['room_type'] ?? '')) === 'street'
+      || str_contains(strtolower((string) ($room['room_id'] ?? '')), 'district-ground')
+      || str_contains(strtolower((string) ($room['room_id'] ?? '')), 'district-streets')
+      || (in_array($hex_count, [2001, 2401], TRUE) && !empty($placement['is_level_entrance']))
+      || str_contains(strtolower((string) ($room['metadata']['purpose'] ?? '')), 'district ground');
+  }
+
   private static function marker(
     string $dungeon_id,
     array $dungeon,
@@ -112,7 +237,11 @@ final class DistrictLevelTransition {
       'h3_index_res14' => $h3,
       'q' => (int) $level['q'],
       'r' => (int) $level['r'],
+      'local_q' => (int) ($room_hex['q'] ?? 0),
+      'local_r' => (int) ($room_hex['r'] ?? 0),
       'level_id' => (int) ($dungeon['metadata']['level_id'] ?? 0),
+      'placement_id' => (string) ($placement['placement_id'] ?? ''),
+      'room_id' => (string) ($placement['room_id'] ?? ''),
       'source' => $source,
     ] + $details];
   }
