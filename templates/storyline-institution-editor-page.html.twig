@@ -170,6 +170,7 @@
     {% set seat_id = institution_data.seat_id|default('') %}
     {% set leader_id = institution_data.leader_actor_id|default('') %}
     {% set parent_id = institution_data.parent_institution_id|default('') %}
+    {% set background = institution_data.background|default(false) %}
     {% set stances = institution_data.stances|default([]) %}
     {% set passed_checks = checks|filter(check => check.status|upper == 'PASS')|length %}
     {% set room_ids = rooms|map(room => room.room_id|default('')) %}
@@ -242,6 +243,10 @@
           </label>
           <label>{{ 'Purpose'|t }}
             <textarea name="purpose" rows="3" data-institution-field="purpose">{{ purpose_value }}</textarea>
+          </label>
+          <label>
+            <input type="checkbox" name="background" data-institution-field="background"{{ background ? ' checked' }}>
+            {{ 'Background worldbuilding (not part of the story flow)'|t }}
           </label>
         </section>
 

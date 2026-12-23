@@ -45,6 +45,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     'apply_storyline_work',
     'generate_storyline_room_image',
     'decide_storyline_warning',
+    'mark_storyline_institutions_background',
     'delegate_item_editor_task',
     'delegate_institution_editor_task',
   ];
@@ -4213,6 +4214,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     }
     if ($this->isStorylineDraftApproval($text)
       || EditorGmIntentParser::isNoActorRequiredDirective($text)
+      || EditorGmIntentParser::isInstitutionBackgroundDirective($text)
       || preg_match('/\b(?:review and (?:create|publish)|finalize the storyline|publish the (?:storyline|draft))\b/', $text) === 1
       || preg_match("/^{$polite}(?:build|generate)\\b.*\\b(?:characters?|actors?|character sheets?|actor sheets?)\\b/u", $text) === 1
       || preg_match("/^{$polite}(?:defer|restore)\\b.*\\b(?:checks?|requirements?|beats?|conflicts?|decisions?|scaffolding|elements?)\\b/u", $text) === 1

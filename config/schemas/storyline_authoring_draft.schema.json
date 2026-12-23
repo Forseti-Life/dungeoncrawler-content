@@ -1996,6 +1996,10 @@
           "type": "string",
           "description": "The cast member who leads it."
         },
+        "background": {
+          "type": "boolean",
+          "description": "Background worldbuilding only; this institution is not part of the story flow and needs no flow tie."
+        },
         "stances": {
           "type": "array",
           "description": "How it regards other institutions of this story.",

@@ -22,6 +22,7 @@ import {
     'name',
     'description',
     'purpose',
+    'background',
     'seat_id',
     'leader_actor_id',
     'parent_institution_id',
@@ -170,6 +171,10 @@ import {
       INSTITUTION_FIELDS.forEach((name) => {
         const element = this._dom.fields[name];
         const value = institution[name] ?? '';
+        if (element.type === 'checkbox') {
+          element.checked = value === true;
+          return;
+        }
         if (element.tagName === 'SELECT') {
           this._ensureOption(element, value, value);
         }
@@ -228,6 +233,7 @@ import {
       this.institution.name = this._dom.fields.name.value.trim();
       this.institution.description = this._dom.fields.description.value.trim();
       this.institution.purpose = this._dom.fields.purpose.value.trim();
+      this.institution.background = this._dom.fields.background.checked === true;
       this.institution.seat_id = this._dom.fields.seat_id.value;
       this.institution.leader_actor_id = this._dom.fields.leader_actor_id.value;
       this.institution.parent_institution_id = this._dom.fields.parent_institution_id.value;

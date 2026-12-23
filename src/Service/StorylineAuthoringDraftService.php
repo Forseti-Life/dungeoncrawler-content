@@ -4521,6 +4521,7 @@ class StorylineAuthoringDraftService {
         }
       }
       $active = $purpose !== '' || $leader !== '' || $seat !== '' || $members !== [] || $stances !== [] || $parent !== '';
+      $background = ($institution['background'] ?? FALSE) === TRUE;
       $occurrences = $refs;
       if ($refs !== []) {
         if ($leader !== '' && ($actor_facts[$leader]['occurrences'] ?? []) !== []) {
@@ -4534,6 +4535,7 @@ class StorylineAuthoringDraftService {
         }
       }
       $prompt = NULL;
+      $finding_code = 'storyline_institution_flow_invalid';
       if ($issues !== []) {
         $state = 'fail';
         $resolution = 'automated';
@@ -4544,11 +4546,18 @@ class StorylineAuthoringDraftService {
         $resolution = NULL;
         $detail = sprintf("Institution '%s' resolves to authored flow references and its members or site can occur in the storyline.", $name);
       }
+      elseif ($background) {
+        $state = 'na';
+        $resolution = NULL;
+        $detail = sprintf("Institution '%s' is marked as background worldbuilding and is not part of this storyline's flow.", $name);
+        $finding_code = '';
+      }
       elseif ($active) {
         $state = 'warn';
         $resolution = 'creative';
         $prompt = "How does this institution affect the story?";
         $detail = $prompt;
+        $finding_code = 'storyline_institution_flow_unlinked';
       }
       else {
         $state = 'na';
@@ -4566,7 +4575,7 @@ class StorylineAuthoringDraftService {
         'occurrences' => $occurrences,
         'active' => $active,
         'creative_prompt' => $prompt,
-        'finding_code' => $prompt !== NULL ? 'storyline_institution_flow_unlinked' : 'storyline_institution_flow_invalid',
+        'finding_code' => $finding_code,
       ];
     }
     return ['institutions' => $facts];

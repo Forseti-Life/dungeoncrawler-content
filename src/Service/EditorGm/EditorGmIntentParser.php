@@ -256,6 +256,12 @@ class EditorGmIntentParser {
       return $actor_opt_out;
     }
     if ($surface_label === 'Storyline Builder' && !isset($context_snapshot['bounded_work_step'])
+      && self::isInstitutionBackgroundDirective($utterance)
+      && $registry->has('mark_storyline_institutions_background')
+      && ($institution_background = $this->storylineInstitutionBackgroundIntent($utterance, $context_snapshot)) !== NULL) {
+      return $institution_background;
+    }
+    if ($surface_label === 'Storyline Builder' && !isset($context_snapshot['bounded_work_step'])
       && ($answer = $this->storylineCurrentQuestionAnswerIntent($utterance, $context_snapshot)) !== NULL) {
       return $answer;
     }
@@ -558,6 +564,12 @@ STEP;
         if ($tool['name'] === 'publish_storyline_quest_templates' && $argument['name'] === 'task_ids') {
           $properties['task_ids'] += [
             'minItems' => 1, 'maxItems' => 100, 'uniqueItems' => TRUE,
+            'items' => ['type' => 'string', 'minLength' => 1],
+          ];
+        }
+        if ($tool['name'] === 'mark_storyline_institutions_background' && $argument['name'] === 'institution_ids') {
+          $properties['institution_ids'] += [
+            'minItems' => 1, 'maxItems' => 200, 'uniqueItems' => TRUE,
             'items' => ['type' => 'string', 'minLength' => 1],
           ];
         }
@@ -1177,6 +1189,59 @@ STEP;
   }
 
   /**
+   * Recognizes author feedback that institutions are background worldbuilding
+   * rather than part of the storyline flow.
+   */
+  public static function isInstitutionBackgroundDirective(string $utterance): bool {
+    if (str_ends_with(rtrim(trim($utterance)), '?')) {
+      return FALSE;
+    }
+    $normalized = str_replace(["\u{2019}", "\u{2018}"], "'", mb_strtolower(trim($utterance)));
+    $normalized = preg_replace('/\s+/u', ' ', $normalized) ?? $normalized;
+    if (preg_match("/^(?:please |let'?s |(?:can|could|would|will) you (?:please )?)*(?:preview|propose|suggest|explain|show me)\\b/u", $normalized) === 1
+      || preg_match("/\\b(?:do not|don't|dont|never)\\s+(?:mark|set|treat|flag|make|consider|classify|put)\\b/u", $normalized) === 1) {
+      return FALSE;
+    }
+    $subject = '(?:institutions?|factions?|clans?|guilds?|groups?|organizations?|organisations?)';
+    $negated = '(?:do not|don\'t|dont|does not|doesn\'t|never|will not|won\'t)';
+    $affected = '(?:affect|impact|matter|relate|connect|tie|belong|contribute|influence|shape|play|feature)';
+    $relevant = '(?:affect|impact|part of|relevant|related|connected|tied|involved|central|important|matter)';
+    return preg_match('/\b(?:mark|set|treat|flag|make|consider)\b(?:\s+\w+){0,5}\s+\b' . $subject . '\b(?:\s+\w+){0,5}\s+\bbackground\b/u', $normalized) === 1
+      || preg_match('/\b' . $subject . '\b(?:\s+\w+){0,4}\s+\b(?:are|is)\b(?:\s+(?:just|only|merely|simply|purely|pure))?\s+background\b/u', $normalized) === 1
+      || preg_match('/\b' . $subject . '\b(?:\s+\w+){0,4}\s+\b' . $negated . '\b(?:\s+\w+){0,3}\s+\b' . $affected . '\b/u', $normalized) === 1
+      || preg_match('/\b' . $subject . '\b(?:\s+\w+){0,4}\s+\b(?:not|aren\'t|are not|is not|isn\'t|never)\b(?:\s+\w+){0,2}\s+\b' . $relevant . '\b/u', $normalized) === 1
+      || preg_match('/\b(?:none|no)\b(?:\s+\w+){0,4}\s+\b' . $subject . '\b(?:\s+\w+){0,4}\s+\b' . $relevant . '\b/u', $normalized) === 1
+      || preg_match('/\b' . $subject . '\b(?:\s+\w+){0,4}\s+\b(?:have|has)\s+nothing\s+to\s+do\s+with\b/u', $normalized) === 1
+      || preg_match('/\b(?:background|worldbuilding|flavor|flavour)\b[\s-]+(?:only|worldbuilding|lore|detail)\b/u', $normalized) === 1
+      || preg_match('/\b(?:only|just|purely)\s+(?:background|worldbuilding|flavor|flavour)\b/u', $normalized) === 1;
+  }
+
+  private function storylineInstitutionBackgroundIntent(string $utterance, array $snapshot): ?array {
+    $payload = is_array($snapshot['storyline'] ?? NULL) ? $snapshot['storyline'] : [];
+    $institutions = array_values(array_filter(
+      (array) ($payload['objects']['institutions'] ?? []),
+      'is_array',
+    ));
+    if ($institutions === []) {
+      return NULL;
+    }
+    $arguments = [
+      'expected_revision' => (int) ($snapshot['draft']['revision'] ?? 0),
+      'background' => TRUE,
+    ];
+    if (preg_match_all('/\b(?:institution_id|institution id)\s*[:=]\s*([a-z0-9][a-z0-9_-]{2,})/iu', $utterance, $matches) > 0) {
+      $arguments['institution_ids'] = array_values(array_unique($matches[1]));
+    }
+    return [
+      'type' => 'tool_call',
+      'tool_name' => 'mark_storyline_institutions_background',
+      'arguments' => $arguments,
+      'reasoning' => 'Mark the institutions as background worldbuilding so they no longer require a story-flow tie.',
+      'answers_current_question' => TRUE,
+    ];
+  }
+
+  /**
    * Recognizes a semantic request to author a cast-free storyline.
    */
   public static function isNoActorRequiredDirective(string $utterance): bool {
@@ -1702,7 +1767,7 @@ STEP;
    */
   private function systemPrompt(string $surface_label): string {
     $mutation_rule = match ($surface_label) {
-      'Storyline Builder' => 'For Storyline Builder, a request to define, add or choose an institution (clan, family, settlement, faction, guard, guild, cult or other group) MUST first use find_existing_institutions so one that already exists is reused under the same domain and name; institutions and the cast\'s affiliations to them are then saved with plan_storyline_draft_operations. For Storyline Builder, a question about goals, tasks or objectives that were established earlier, or a request to write objectives for a task that already exists as a published quest, MUST first use load_existing_quests. For Storyline Builder, a request to bind, add, attach or use a character the author names, or one found earlier in this conversation, MUST use bind_library_characters with every name in one call; it looks the characters up itself, so never search first and never repeat a lookup already answered. For Storyline Builder, a request to suggest or choose a character, quest giver, contact or hook whose identity the author has not fixed MUST first use find_library_characters (quest_givers_only for a quest giver or hook) so library characters can be offered before a new one is invented. For Storyline Builder, explicit requests or selected options to build roster actor character sheets MUST use build_storyline_actor_sheets with the grounded expected_revision. Omit actor_ids for the whole roster; otherwise use grounded roster IDs. This tool creates missing character drafts, derives native classes from authored roles, completes and links the sheets itself; it needs no existing character context. Role-driven generation is already a complete decision: never ask for classes, more confirmation or a separate draft ID. Sheet inspection uses inspect_storyline_actor_sheets. These sheet tools take precedence over generic draft and remediation routing. For other draft changes use plan_storyline_draft_operations, and for other missing canonical assets use plan_storyline_remediation only when explicitly requested; the harness may immediately apply the authorized plan through the owning authorities.',
+      'Storyline Builder' => 'For Storyline Builder, a request to define, add or choose an institution (clan, family, settlement, faction, guard, guild, cult or other group) MUST first use find_existing_institutions so one that already exists is reused under the same domain and name; institutions and the cast\'s affiliations to them are then saved with plan_storyline_draft_operations. For Storyline Builder, a question about goals, tasks or objectives that were established earlier, or a request to write objectives for a task that already exists as a published quest, MUST first use load_existing_quests. For Storyline Builder, a request to bind, add, attach or use a character the author names, or one found earlier in this conversation, MUST use bind_library_characters with every name in one call; it looks the characters up itself, so never search first and never repeat a lookup already answered. For Storyline Builder, a request to suggest or choose a character, quest giver, contact or hook whose identity the author has not fixed MUST first use find_library_characters (quest_givers_only for a quest giver or hook) so library characters can be offered before a new one is invented. For Storyline Builder, explicit requests or selected options to build roster actor character sheets MUST use build_storyline_actor_sheets with the grounded expected_revision. Omit actor_ids for the whole roster; otherwise use grounded roster IDs. This tool creates missing character drafts, derives native classes from authored roles, completes and links the sheets itself; it needs no existing character context. Role-driven generation is already a complete decision: never ask for classes, more confirmation or a separate draft ID. Sheet inspection uses inspect_storyline_actor_sheets. These sheet tools take precedence over generic draft and remediation routing. For other draft changes use plan_storyline_draft_operations, and for other missing canonical assets use plan_storyline_remediation only when explicitly requested; the harness may immediately apply the authorized plan through the owning authorities. For Storyline Builder, when the author says institutions are background worldbuilding or do not affect the story, storyline flow or plot, use mark_storyline_institutions_background instead of replying without a change; omit institution_ids to mark every institution still prompting for a story-flow tie, and pass institution_ids only when the author names specific institutions.',
       'Character Creation' => 'For Character Creation, use plan_character_draft_updates for requested changes. The GM has authority to overwrite unsaved form edits and applies validated patches against the latest locked character; never ask for save/discard, conflict resolution, or approval. Present genuine unresolved player decisions as numbered choices, one option per line. Read-only inspection and local catalog lookups never save changes. Use inspect_actor for the canonical actor view, its revision and change history. Use apply_actor_changes only for typed actor commands: actor.narrative.patch and actor.identity.patch for free-text identity and narrative paths listed by inspect_actor, and actor.archive or actor.restore when the player explicitly asks to archive or restore the character; wizard choices always go through plan_character_draft_updates. When the player asks you to build, create, make, roll up, finish, complete or auto-fill the character, or to choose, pick or decide for them, use autofill_character_draft once: put every choice the player stated or plainly implied into preferences with native IDs from the grounded reference (an evoker is subclass evocation, a former miner is the closest listed background), write the free-text fields they did not give (an original in-world personal name of at least two characters, concept, appearance, personality, backstory, age, gender) yourself so they fit the request, and leave every other rules choice out so it is filled from the native options. Never return a clarification on Character Creation and never ask the player to confirm, approve or choose before acting: act on the most reasonable reading, save it, and let the player revise afterwards.',
       'Room Editor' => 'When the room belongs to a storyline, load_story_brief says what the story needs from it (its scene, tasks, objectives and starting cast); read it before generating a layout or placing contents, and build the room to serve it. In the Room Editor, "create/make/build X" means create the canonical placeable definition for X unless the request explicitly says room, chamber, hallway, dungeon, corridor, tunnel, or site; do not clarify between an object and a new room in that case. A request to shrink or reshape a street/district hub must use plan_room_commands goal reshape_street_footprint, never shrink_footprint without an explicit hex list; the street tool derives the valid band and preserves its sole entrance. A request to revert or restore the published/base version loads the grounded base_version_id with restore_published_base; command-level undo/redo is unavailable. When validation reports an empty room, present all five recommended_features and all five catalog_matches from empty_room_recommendations, distinguishing original room-fitting ideas from existing catalog definitions. Before publication, repeatedly use furnishing_recommendations from the grounded context to recommend specific actors, obstacles, items, hazards, or traps that fit the room name and description, including an exact suggested anchor hex and why each belongs there. Do not declare a room finished while those recommendations remain unreviewed; ask the author to choose, or explicitly apply a clear request through the native command. A vague or missing room description and geometry that contradicts the declared scale/shape are validation failures, not stylistic preferences. Use create_room_draft to start a room without asking for ID mechanics. Use list_room_drafts and load_room_draft to resume/switch drafts. If no draft is active, create/load must precede draft tools. Use apply_room_command for one fully specified edit and plan_room_commands for larger plans.  Explicit fix/place/move/add/update/apply requests execute once after command preflight; ambiguous mutations are not applied. Abandon preserves the draft payload, never deletes it, and does not restore abandoned drafts. Inspect definition lifecycle before retire/restore; those tools require administrator authority, definition version and lifecycle revision (not room revision), plus a reason. Do not change published references.',
       'District Editor' => 'When the author asks to instantiate a district, use create_located_district with the canonical world_id, signed level_id, free H3 R10 cell, map_context_id, and the intended storyline draft/chapter; it creates the standard fixed-footprint district draft and attaches the storyline spec atomically without publishing either. R9 is only a display aggregate, not a district identity. For "create the adjacent level above or below and connect it" or equivalent, use ensure_adjacent_district_transition; it reuses or creates the same-H3 adjacent-level district, binds it to the storyline, creates matching stairs and both connectors, and applies the pins. For a reported validation finding, first call describe_validation_troubleshooting with its exact finding_code, then use the returned required_tool with the finding subjects and revalidate; never answer from the summary when a native repair tool is available. A request to create, generate, or put a character, NPC, creature, or actor in the district must use delegate_character_editor_task: the Character GM creates and promotes the actor, then the Room Editor GM places that exact canonical actor. A request to create, generate, or edit a canonical item definition must use delegate_item_editor_task; the Item Editor GM creates or updates the item and returns its canonical definition. Do not answer with a catalog workaround or loop on draft lookup. For existing objects and non-character assets, first use list_catalog_definitions with family item, obstacle, trap, or hazard and the search term, then inspect_catalog_entry for the exact definition. Place assets by delegating the authorized edit to the Room Editor GM with delegate_room_editor_task, passing the exact room and definition IDs; never mutate room contents from the District Editor. For stairs between adjacent district levels, prefer ensure_adjacent_district_transition; use create_paired_district_stairs only when the other district and both exact ground placements are already known. The paired tool writes complementary 5-foot elevations and the two directional H3-to-H3 connectors. When validation reports district_level_transition_missing or district_level_transition_endpoint_missing, use create_paired_district_stairs or ensure_adjacent_district_transition to repair both connector directions and their level geometry together. When the district belongs to a storyline, load_story_brief says what the story needs from it (purpose, entrance, rooms in story order and starting cast); read it before placing rooms, linking them or generating a layout, and build the site to serve it. A district may have a street ground, but it is not required before placing rooms. When a street is desired, build_district_street can create it; omit background_url for generated original neutral artwork, and use plan_district_buildings with reflow=true when appropriate. When a street is present and the first room is known, use prepare_district_navigation to carve the path from the ground external entry port to that room and make all remaining uncovered ground wall or void in one publication. Hexes under placed rooms are protected; after moving rooms, rerun prepare_district_navigation to rebuild the route, or use carve_district_corridor for additional paths. If an existing street needs more room, use resize_room before reflowing buildings; never invent a competing container or road system. To find one published room, use list_published_rooms with a distinctive search and room_type when known. For every missing or changed room, actor placement, item placement, or object-placement task, use the matching delegated tool to the owning editor. When the author selects an approach that creates multiple named rooms, call task_queue with one delegate_room_editor_task per room, in narrative order, and set authorizes_changes=true; never return only the last room as a proposal. Each task description must name the predecessor and say that the room is published, placed, and linked for the resulting graph. After Room Editor publication returns, the harness places or repins each room; once validation-clean, publish_dungeon_version publishes the district itself. Prefer delegation over route_to_editor for actual room work; route_to_editor is only for navigation. Delegated tasks already carry execution approval.',

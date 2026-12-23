@@ -1800,6 +1800,8 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'domain' => 'organization',
       'name' => 'Watch',
       'description' => 'Keeps the watch.',
+      'purpose' => 'Protect the roads.',
+      'background' => TRUE,
     ]]);
     $hierarchy = $this->entityFlowHierarchy($payload);
     $status = $hierarchy['institutions'][0];
@@ -1809,10 +1811,11 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('na', $flow_check['state']);
     $this->assertFalse($flow_check['applicable']);
     $this->assertFalse($flow_check['counts_toward_completion']);
-    $this->assertStringContainsString('background worldbuilding', (string) $flow_check['detail']);
+    $this->assertStringContainsString('marked as background worldbuilding', (string) $flow_check['detail']);
     $this->assertSame('na', $status['institution_flow']['state']);
     $this->assertTrue($status['valid']);
     $this->assertSame([], $hierarchy['findings']);
+    $this->assertSame([], $hierarchy['creative_findings']);
   }
 
   public function testInstitutionFlowActiveUnlinkedInstitutionYieldsCreativeFindingOnly(): void {

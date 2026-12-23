@@ -60,6 +60,47 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $this->assertNull($method->invoke($parser, 'No actor required.', $snapshot));
   }
 
+  public function testInstitutionBackgroundDirectiveRoutesToolCall(): void {
+    foreach ([
+      'None of these institutions affect the story.',
+      'The institutions do not affect the storyline.',
+      'The clans don’t affect the plot.',
+      'These factions are only background worldbuilding.',
+      'Mark these institutions as background worldbuilding.',
+      'Treat the guilds as background lore only.',
+    ] as $directive) {
+      $this->assertTrue(EditorGmIntentParser::isInstitutionBackgroundDirective($directive), $directive);
+    }
+    foreach ([
+      'Do these institutions affect the story?',
+      'These institutions affect the story.',
+      'Institutions are central to the plot.',
+      'Preview marking these institutions as background.',
+      'Do not change the institutions.',
+    ] as $not_directive) {
+      $this->assertFalse(EditorGmIntentParser::isInstitutionBackgroundDirective($not_directive), $not_directive);
+    }
+
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod(EditorGmIntentParser::class, 'storylineInstitutionBackgroundIntent');
+    $snapshot = [
+      'draft' => ['revision' => 12],
+      'storyline' => ['objects' => ['institutions' => [
+        ['institution_id' => 'institution-watch'],
+        ['institution_id' => 'institution-guild'],
+      ]]],
+    ];
+    $intent = $method->invoke($parser, 'None of these institutions affect the story.', $snapshot);
+    $this->assertSame('mark_storyline_institutions_background', $intent['tool_name']);
+    $this->assertSame(12, $intent['arguments']['expected_revision']);
+    $this->assertTrue($intent['arguments']['background']);
+    $this->assertArrayNotHasKey('institution_ids', $intent['arguments']);
+
+    $scoped = $method->invoke($parser, 'Mark institution_id: institution-watch as background.', $snapshot);
+    $this->assertSame(['institution-watch'], $scoped['arguments']['institution_ids']);
+    $this->assertNull($method->invoke($parser, 'None of these institutions affect the story.', ['draft' => ['revision' => 12], 'storyline' => ['objects' => ['institutions' => []]]]));
+  }
+
   public function testDistrictTopologyGuidanceDoesNotRequireWalkingGateways(): void {
     $contract = CanonicalSiteTopologyContract::describe();
     $this->assertStringContainsString('does not by itself require a separate district', $contract['boundary_rule']);

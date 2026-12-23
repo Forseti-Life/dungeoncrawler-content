@@ -172,6 +172,18 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     $this->assertFalse($method->invoke($harness, 'Preview generate the Elf Prostitute named Samantha'));
   }
 
+  public function testStorylineWriteIntentTreatsInstitutionBackgroundFeedbackAsMutation(): void {
+    $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod($harness, 'storylineDraftWriteIntent');
+
+    $this->assertTrue($method->invoke($harness, 'None of these institutions affect the story.'));
+    $this->assertTrue($method->invoke($harness, 'Mark these institutions as background worldbuilding.'));
+    $this->assertNull($method->invoke($harness, 'Do these institutions affect the story?'));
+    $this->assertFalse($method->invoke($harness, 'Preview marking these institutions as background.'));
+    $this->assertNull($method->invoke($harness, 'Do not mark these institutions as background.'));
+    $this->assertFalse($method->invoke($harness, 'Do not change the institutions.'));
+  }
+
   public function testStorylineRenamePlanUsesTitleDirective(): void {
     $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
     $method = new \ReflectionMethod($harness, 'storylineRenamePlan');

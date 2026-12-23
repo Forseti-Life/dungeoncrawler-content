@@ -55,6 +55,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RevalidateChil
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\GenerateStorylineRoomImageTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RevalidateStorylineRoomsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\StorylineWarningReviewTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\MarkStorylineInstitutionsBackgroundTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineSitePinsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RecordStorylineQuestSourceTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineChoiceRewardRepairTool;
@@ -139,6 +140,7 @@ final class StorylineBuilderGmSurface implements EditorGmSurfaceInterface {
       new GenerateStorylineRoomImageTool($images, $account),
       new StorylineWarningReviewTool($warningReview, $account, FALSE),
       new StorylineWarningReviewTool($warningReview, $account, TRUE),
+      new MarkStorylineInstitutionsBackgroundTool($account),
       new InspectStorylineSitePinsTool($database, $dungeonManifests, $realization),
       new InspectStorylineSharingTool($sharedObjects),
       new InspectStorylineQuestReferencesTool($database, $questTemplates, $realization, $questValidator),
