@@ -83,7 +83,7 @@ final class RuntimeCanonicalDungeonService {
       return [
         'level_id' => sprintf('level_%d_%d', (int) $context['campaign_id'], $depth),
         'depth' => $depth,
-        'theme' => (string) ($context['theme'] ?? $generated['theme'] ?? 'generated'),
+        'theme' => GenerationVocabulary::normalizeTheme($context['theme'] ?? ($generated['theme'] ?? '')),
         'dungeon_type' => 'canonical_runtime',
         'layout_algorithm' => 'canonical_projection',
         'name' => sprintf('Level %d - %s', $depth, (string) ($generated['name'] ?? 'Generated Dungeon')),
@@ -145,10 +145,7 @@ final class RuntimeCanonicalDungeonService {
   private function buildRuntimeGeneratedDungeonInDraft(string $draft_id, array $draft, array $context): array {
     $seed = $this->seed($context);
     $room_count = max(3, min(CanonicalDungeonLayoutPlanService::DUNGEON_MAX_PLACEMENTS, (int) ($context['room_count'] ?? $context['room_count_override'] ?? 3)));
-    $theme = trim((string) ($context['theme'] ?? ''));
-    if ($theme === '') {
-      $theme = 'generated';
-    }
+    $theme = GenerationVocabulary::normalizeTheme($context['theme'] ?? '');
     $prompt = trim((string) ($context['prompt'] ?? ''));
     if ($prompt === '') {
       $prompt = sprintf('Generate a connected %d-room %s dungeon for party level %d.', $room_count, $theme, (int) ($context['party_level'] ?? 1));

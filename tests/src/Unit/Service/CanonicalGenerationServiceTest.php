@@ -14,6 +14,7 @@ use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationExceptio
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalDungeonLayoutPlanService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
+use Drupal\dungeoncrawler_content\Service\Generation\GenerationVocabulary;
 use Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
 use PHPUnit\Framework\TestCase;
@@ -361,6 +362,22 @@ final class CanonicalGenerationServiceTest extends TestCase {
       'max_hexes' => 301,
       'seed' => 42,
     ], $this->roomContext($roomEditor, $definitions));
+  }
+
+  public function testRoomGenerationThemeInputIsStrictlyValidated(): void {
+    $service = $this->service(NULL, $this->definitions([]));
+    $normalize = new \ReflectionMethod($service, 'normalizeRoomInput');
+    foreach (GenerationVocabulary::GENERATION_THEMES as $theme) {
+      $this->assertSame($theme, $normalize->invoke($service, ['prompt' => 'A room.', 'theme' => $theme])['theme']);
+    }
+    $this->assertSame('', $normalize->invoke($service, ['prompt' => 'A room.'])['theme']);
+    try {
+      $normalize->invoke($service, ['prompt' => 'A room.', 'theme' => 'lava']);
+      $this->fail('Unknown themes must be rejected.');
+    }
+    catch (CanonicalGenerationException $e) {
+      $this->assertSame('generation_input_invalid', $e->getMessage());
+    }
   }
 
   public function testGeneratedRoomReplacesDefaultEntryBeforeExpandingHexes(): void {
@@ -890,6 +907,27 @@ final class CanonicalGenerationServiceTest extends TestCase {
       $this->assertSame('generation_nonconforming', $e->getMessage());
     }
     $this->assertSame(6000, $ai->options[0]['max_tokens']);
+  }
+
+  public function testDungeonLayoutThemeInputIsStrictlyValidated(): void {
+    $layout = new CanonicalDungeonLayoutPlanService(new CanonicalGenerationService(NULL, $this->time(), $this->loggerFactory()));
+    $normalize = new \ReflectionMethod($layout, 'normalizeDungeonInput');
+    foreach (GenerationVocabulary::GENERATION_THEMES as $theme) {
+      $this->assertSame($theme, $normalize->invoke($layout, ['prompt' => 'A site.', 'theme' => $theme])['theme']);
+    }
+    $this->assertSame('', $normalize->invoke($layout, ['prompt' => 'A site.'])['theme']);
+    try {
+      $normalize->invoke($layout, ['prompt' => 'A site.', 'theme' => 'lava']);
+      $this->fail('Unknown themes must be rejected.');
+    }
+    catch (\ReflectionException $e) {
+      $this->fail($e->getMessage());
+    }
+    catch (CanonicalGenerationException $e) {
+      $this->assertSame('generation_input_invalid', $e->getMessage());
+      $this->assertSame(400, $e->httpStatus());
+      $this->assertSame('/theme', $e->getFindings()[0]['pointer']);
+    }
   }
 
   public function testDungeonCommandIdsAreStableWithinADraftButDistinctAcrossDrafts(): void {

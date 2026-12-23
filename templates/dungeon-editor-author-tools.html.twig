@@ -20,6 +20,12 @@
   </label>
   <label class="room-editor__field">{{ 'Room count'|t }}<input type="number" data-dungeon-editor-generation-room-count min="3" max="30" step="1" value="3"></label>
   <label class="room-editor__field">{{ 'Seed (optional)'|t }}<input type="number" data-dungeon-editor-generation-seed min="0" max="2147483647" step="1"></label>
+  <fieldset class="room-editor__field" data-dungeon-editor-generation-openings>
+    <legend>{{ 'Adjacent level openings'|t }}</legend>
+    <label><input type="checkbox" data-dungeon-editor-generation-open-above> {{ 'Open level above'|t }}</label>
+    <label><input type="checkbox" data-dungeon-editor-generation-open-below> {{ 'Open level below'|t }}</label>
+    <span class="room-editor__hint">{{ 'Creates or reuses the adjacent district at the same cell and connects paired stairs. Storyline site generation only.'|t }}</span>
+  </fieldset>
   <button type="button" class="room-editor__button room-editor__button--primary" data-dungeon-editor-action="generate-dungeon-layout">{{ 'Generate dungeon plan'|t }}</button>
   <p class="room-editor__status" data-dungeon-editor-generation-status role="status" aria-live="polite" hidden></p>
   <button type="button" class="room-editor__button" data-dungeon-editor-action="review-generated-plan" hidden>{{ 'Review generated plan'|t }}</button>

@@ -93,17 +93,21 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
 
     $upper_profile = $this->profile($upper['local_hexes'], 0, -5);
     $lower_profile = $this->profile($lower['local_hexes'], 20, -5);
-    if (!empty($upper['base']) || !empty($lower['base'])) {
-      $upper_result = !empty($upper['base'])
+    $upper_changed = !empty($upper['base'])
+      ? $this->baseProfileNeedsChanges($upper_context, $upper_profile)
+      : $this->profileNeedsChanges($upper['room'], $upper_profile, $upper['dungeon_id']);
+    $lower_changed = !empty($lower['base'])
+      ? $this->baseProfileNeedsChanges($lower_context, $lower_profile)
+      : $this->profileNeedsChanges($lower['room'], $lower_profile, $lower['dungeon_id']);
+    if (!empty($upper['base']) && !empty($lower['base'])) {
+      $upper_result = $upper_changed
         ? $this->applyBaseProfile($upper_context, $upper, $upper_profile)
         : $this->unchangedProfileResult($upper);
-      $lower_result = !empty($lower['base'])
+      $lower_result = $lower_changed
         ? $this->applyBaseProfile($lower_context, $lower, $lower_profile)
         : $this->unchangedProfileResult($lower);
     }
-    else {
-      $upper_changed = $this->profileNeedsChanges($upper['room'], $upper_profile, $upper['dungeon_id']);
-      $lower_changed = $this->profileNeedsChanges($lower['room'], $lower_profile, $lower['dungeon_id']);
+    elseif (empty($upper['base']) && empty($lower['base'])) {
       if ($upper_changed || $lower_changed) {
         $built = $this->rooms->createPairedSlopeSets(
           $upper['room_id'],
@@ -121,6 +125,18 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
         $upper_result = $this->unchangedProfileResult($upper);
         $lower_result = $this->unchangedProfileResult($lower);
       }
+    }
+    else {
+      $upper_result = !empty($upper['base'])
+        ? ($upper_changed
+          ? $this->applyBaseProfile($upper_context, $upper, $upper_profile)
+          : $this->unchangedProfileResult($upper))
+        : $this->applyRoomProfile($upper_context, $upper, $upper_profile, $upper_changed);
+      $lower_result = !empty($lower['base'])
+        ? ($lower_changed
+          ? $this->applyBaseProfile($lower_context, $lower, $lower_profile)
+          : $this->unchangedProfileResult($lower))
+        : $this->applyRoomProfile($lower_context, $lower, $lower_profile, $lower_changed);
     }
     $upper_context->invalidate();
     $lower_context->invalidate();
@@ -419,6 +435,45 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
       $profile[] = $hex + ['elevation_ft' => $first_elevation + ($step * $index)];
     }
     return $profile;
+  }
+
+  private function baseProfileNeedsChanges(DungeonEditorGmToolContext $context, array $profile): bool {
+    $hexes = [];
+    foreach ((array) ($context->model()['base_hexes'] ?? []) as $hex) {
+      if (is_array($hex) && isset($hex['q'], $hex['r'])) {
+        $hexes[RoomPlacementTransformer::hexKey($hex)] = $hex;
+      }
+    }
+    foreach ($profile as $point) {
+      $hex = $hexes[RoomPlacementTransformer::hexKey($point)] ?? NULL;
+      if (!is_array($hex)) {
+        throw new \DomainException(sprintf('paired_stair_h3_cell_missing_from_ground:%s', (string) ($context->draftId ?? 'base')));
+      }
+      if (($hex['terrain_type'] ?? NULL) !== 'stairs'
+        || ($hex['elevation_ft'] ?? 0) !== $point['elevation_ft']) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  private function applyRoomProfile(
+    DungeonEditorGmToolContext $context,
+    array $layer,
+    array $profile,
+    bool $changed,
+  ): array {
+    if (!$changed) {
+      return $this->unchangedProfileResult($layer);
+    }
+    $built = $this->rooms->createSlopeSet(
+      $layer['room_id'],
+      $profile,
+      'Paired five-foot stairs between adjacent world levels.',
+    );
+    $result = $this->repinPlan($context, $layer, $built);
+    $result['applied_command_plan'] = $this->applyRepinPlan($context, $result);
+    return $result;
   }
 
   private function profileNeedsChanges(array $room, array $profile, string $dungeon_id): bool {

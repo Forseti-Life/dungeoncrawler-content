@@ -8,6 +8,7 @@ use Drupal\dungeoncrawler_content\Service\H3ProjectionQueueService;
 use Drupal\dungeoncrawler_content\Service\MapGeneratorService;
 use Drupal\dungeoncrawler_content\Service\NarrationEngine;
 use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
+use Drupal\dungeoncrawler_content\Service\Generation\GenerationVocabulary;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalDungeonService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalRoomService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
@@ -920,12 +921,19 @@ class LocationGenerationController extends ControllerBase {
   protected function inferRemoteDungeonTheme(string $destination, array $current_dungeon_data): string {
     $normalized = strtolower($destination);
     $theme_map = [
-      'crypt' => ['crypt', 'cemetery', 'grave', 'catacomb', 'mausoleum'],
-      'cave' => ['cave', 'mine', 'tunnel', 'mountain', 'cliff'],
-      'ruins' => ['ruin', 'castle', 'fort', 'keep', 'tower', 'temple'],
+      'crypt' => ['crypt', 'cemetery', 'grave', 'catacomb', 'mausoleum', 'barrow'],
+      'mine' => ['mine', 'quarry', 'excavation'],
+      'sewer' => ['sewer', 'drain', 'basement', 'undercity'],
+      'cave' => ['cave', 'cavern', 'tunnel', 'mountain', 'cliff'],
+      'forest' => ['forest', 'wood', 'grove', 'jungle'],
+      'ruins' => ['ruin', 'tower', 'temple', 'ancient', 'castle'],
+      'fortress' => ['fortress', 'fort', 'keep', 'stronghold', 'bastion'],
+      'outpost' => ['outpost', 'encampment', 'station', 'camp'],
+      'city' => ['city', 'town', 'market', 'street', 'settlement'],
       'underdark' => ['underdark', 'abyss', 'chasm', 'deep road'],
       'demonic' => ['hell', 'infernal', 'demon', 'abyssal', 'fiend'],
-      'underground' => ['sewer', 'basement', 'undercity', 'catacomb'],
+      'underground' => ['underground', 'depths', 'subterranean'],
+      'dungeon' => ['dungeon', 'lair'],
     ];
 
     foreach ($theme_map as $theme => $keywords) {
@@ -936,12 +944,7 @@ class LocationGenerationController extends ControllerBase {
       }
     }
 
-    $current_theme = strtolower((string) ($current_dungeon_data['theme'] ?? ''));
-    if (in_array($current_theme, ['dungeon', 'cave', 'crypt', 'ruins', 'underground', 'demonic', 'underdark'], TRUE)) {
-      return $current_theme;
-    }
-
-    return 'dungeon';
+    return GenerationVocabulary::normalizeTheme($current_dungeon_data['theme'] ?? '');
   }
 
   /**

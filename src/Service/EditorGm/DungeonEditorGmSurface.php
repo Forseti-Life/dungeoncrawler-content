@@ -134,8 +134,18 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
         $tools[] = new CreateLocatedDistrictTool($districtInstantiation);
       }
     }
+    $ensure_adjacent = NULL;
+    if ($districtInstantiation !== NULL && $storylines !== NULL && $roomBuild !== NULL && $connectors !== NULL) {
+      $ensure_adjacent = new EnsureAdjacentDistrictTransitionTool(
+        $districtInstantiation,
+        $storylines,
+        $roomBuild,
+        $connectors,
+        $uuid,
+      );
+    }
     if ($storylines !== NULL && $roomBuild !== NULL && $generation !== NULL) {
-      $tools[] = new BuildSiteFromStoryBriefTool($storylines, $roomBuild, $generation, $uuid);
+      $tools[] = new BuildSiteFromStoryBriefTool($storylines, $roomBuild, $generation, $uuid, $ensure_adjacent);
     }
     if ($roomBuild !== NULL) {
       $tools[] = new BuildDistrictStreetTool($roomBuild);
@@ -148,14 +158,8 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
         throw new \LogicException('Paired district stair authoring requires the canonical connector authority.');
       }
       $tools[] = new CreatePairedDistrictStairsTool($roomBuild, $connectors, $uuid);
-      if ($districtInstantiation !== NULL && $storylines !== NULL) {
-        $tools[] = new EnsureAdjacentDistrictTransitionTool(
-          $districtInstantiation,
-          $storylines,
-          $roomBuild,
-          $connectors,
-          $uuid,
-        );
+      if ($ensure_adjacent !== NULL) {
+        $tools[] = $ensure_adjacent;
       }
       $tools[] = new RepairDistrictLevelTransitionTool($roomBuild, $uuid);
       $tools[] = new CarveDistrictCorridorTool($roomBuild);

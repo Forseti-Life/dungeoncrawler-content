@@ -24,6 +24,10 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
     'remove_placements',
     'label_placements',
     'set_level_entrance',
+    'set_district_hex_properties',
+    'set_storyline_start_location',
+    'set_storyline_item_location',
+    'set_storyline_actor_location',
     'define_region',
     'update_region',
     'remove_regions',
@@ -42,6 +46,10 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
     'remove_placements' => 'placement_ids: [string] (required)',
     'label_placements' => 'labels: [{placement_id, label (optional), tags (optional)}] (required)',
     'set_level_entrance' => 'placement_id (required), is_level_entrance (boolean, default true)',
+    'set_district_hex_properties' => 'placement_id (required; blank for the district ground layer), q (integer, required), r (integer, required), changes: {terrain_type, elevation_ft (-20..20), lighting} (required, at least one key)',
+    'set_storyline_start_location' => 'placement_id (required; blank for the district ground layer), q (integer, required), r (integer, required)',
+    'set_storyline_item_location' => 'storyline_draft_id (required), storyline_revision (integer >= 0, required), item_id (required), placement_id (required; blank for the district ground layer), q (integer, required), r (integer, required)',
+    'set_storyline_actor_location' => 'storyline_draft_id (required), storyline_revision (integer >= 0, required), actor_id (required), placement_id (required; blank for the district ground layer), q (integer, required), r (integer, required)',
     'define_region' => 'region_id (required, [a-z0-9][a-z0-9_-]*), name (required), placement_ids: [string] (required, non-empty), description (optional)',
     'update_region' => 'region_id (required), changes: {name, placement_ids, description, environmental_effects, ambient_hazard_level} (required, at least one key)',
     'remove_regions' => 'region_ids: [string] (required)',
@@ -93,6 +101,10 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
       'remove_placements' => $this->planRemove($parameters, $model),
       'label_placements' => $this->planLabels($parameters, $model),
       'set_level_entrance' => $this->planEntrance($parameters, $model),
+      'set_district_hex_properties' => $this->planSetDistrictHexProperties($parameters, $model),
+      'set_storyline_start_location' => $this->planStorylineStartLocation($parameters, $model),
+      'set_storyline_item_location' => $this->planStorylineLocation('set_storyline_item_location', 'item_id', $parameters, $model),
+      'set_storyline_actor_location' => $this->planStorylineLocation('set_storyline_actor_location', 'actor_id', $parameters, $model),
       'define_region' => $this->planRegion($parameters, $model),
       'update_region' => $this->planUpdateRegion($parameters, $model),
       'remove_regions' => $this->planRemoveRegions($parameters, $model),
@@ -238,6 +250,125 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
       throw new \InvalidArgumentException('is_level_entrance_must_be_boolean');
     }
     return [DungeonPlanSteps::step(1, 'set_placement_metadata', ['placement_id' => $placement_id, 'changes' => ['is_level_entrance' => $flag]], sprintf('%s "%s" as a level entrance.', $flag ? 'Mark' : 'Unmark', $placement['label']))];
+  }
+
+  private function planSetDistrictHexProperties(array $parameters, array $model): array {
+    $placement_id = array_key_exists('placement_id', $parameters) ? $parameters['placement_id'] : NULL;
+    if (!is_string($placement_id)) {
+      throw new \InvalidArgumentException('placement_id_required');
+    }
+    $placement_id = trim($placement_id);
+    $q = EditorGmToolContext::requireInt($parameters, 'q');
+    $r = EditorGmToolContext::requireInt($parameters, 'r');
+    $key = sprintf('%d:%d', $q, $r);
+    $hex = NULL;
+    if ($placement_id === '') {
+      if (($model['kind'] ?? 'dungeon') !== 'district' || ($model['base_hexes'] ?? []) === []) {
+        throw new \DomainException('district_hex_base_layer_unavailable');
+      }
+      foreach ((array) $model['base_hexes'] as $candidate) {
+        if ((int) ($candidate['q'] ?? PHP_INT_MIN) === $q && (int) ($candidate['r'] ?? PHP_INT_MIN) === $r) {
+          $hex = $candidate;
+          break;
+        }
+      }
+    }
+    else {
+      $placement = DungeonPlanSteps::placement($model, $placement_id);
+      foreach ((array) ($placement['room']['hexes'] ?? []) as $candidate) {
+        if ((int) ($candidate['q'] ?? PHP_INT_MIN) === $q && (int) ($candidate['r'] ?? PHP_INT_MIN) === $r) {
+          $hex = $candidate;
+          break;
+        }
+      }
+    }
+    if (!is_array($hex)) {
+      throw new \DomainException('district_hex_not_found:' . $key);
+    }
+    $changes = $this->requireChanges($parameters, ['terrain_type', 'elevation_ft', 'lighting']);
+    $clean = [];
+    if (array_key_exists('terrain_type', $changes)) {
+      if (!is_string($changes['terrain_type']) || trim($changes['terrain_type']) === '') {
+        throw new \InvalidArgumentException('terrain_type_invalid');
+      }
+      $clean['terrain_type'] = trim($changes['terrain_type']);
+    }
+    if (array_key_exists('elevation_ft', $changes)) {
+      if (!is_int($changes['elevation_ft']) || $changes['elevation_ft'] < -20 || $changes['elevation_ft'] > 20) {
+        throw new \InvalidArgumentException('elevation_ft_out_of_range');
+      }
+      $clean['elevation_ft'] = $changes['elevation_ft'];
+    }
+    if (array_key_exists('lighting', $changes)) {
+      if (!is_string($changes['lighting']) || !in_array($changes['lighting'], ['bright_light', 'dim_light', 'darkness', 'magical_darkness'], TRUE)) {
+        throw new \InvalidArgumentException('lighting_invalid');
+      }
+      $clean['lighting'] = $changes['lighting'];
+    }
+    if ($clean === []) {
+      throw new \InvalidArgumentException('district_hex_changes_required');
+    }
+    return [DungeonPlanSteps::step(1, 'set_district_hex_properties', ['placement_id' => $placement_id, 'q' => $q, 'r' => $r, 'changes' => $clean], sprintf('Update district hex (%d, %d): %s.', $q, $r, implode(', ', array_keys($clean))))];
+  }
+
+  private function planStorylineStartLocation(array $parameters, array $model): array {
+    $placement_id = $this->requireStorylinePlacementId($parameters);
+    $q = EditorGmToolContext::requireInt($parameters, 'q');
+    $r = EditorGmToolContext::requireInt($parameters, 'r');
+    $this->requireStorylineLocationHex($model, $placement_id, $q, $r);
+    return [DungeonPlanSteps::step(1, 'set_storyline_start_location', [
+      'placement_id' => $placement_id,
+      'q' => $q,
+      'r' => $r,
+    ], sprintf('Set the campaign start location at (%d, %d).', $q, $r))];
+  }
+
+  private function planStorylineLocation(string $command_type, string $target_key, array $parameters, array $model): array {
+    $storyline_draft_id = EditorGmToolContext::requireString($parameters, 'storyline_draft_id');
+    $storyline_revision = EditorGmToolContext::requireInt($parameters, 'storyline_revision');
+    if ($storyline_revision < 0) {
+      throw new \InvalidArgumentException('storyline_revision_invalid');
+    }
+    $target_id = EditorGmToolContext::requireString($parameters, $target_key);
+    $placement_id = $this->requireStorylinePlacementId($parameters);
+    $q = EditorGmToolContext::requireInt($parameters, 'q');
+    $r = EditorGmToolContext::requireInt($parameters, 'r');
+    $this->requireStorylineLocationHex($model, $placement_id, $q, $r);
+    return [DungeonPlanSteps::step(1, $command_type, [
+      'storyline_draft_id' => $storyline_draft_id,
+      'storyline_revision' => $storyline_revision,
+      $target_key => $target_id,
+      'placement_id' => $placement_id,
+      'q' => $q,
+      'r' => $r,
+    ], sprintf('Place storyline %s %s at (%d, %d).', $target_key === 'item_id' ? 'item' : 'actor', $target_id, $q, $r))];
+  }
+
+  private function requireStorylinePlacementId(array $parameters): string {
+    $placement_id = $parameters['placement_id'] ?? NULL;
+    if (!is_string($placement_id)) {
+      throw new \InvalidArgumentException('placement_id_required');
+    }
+    return trim($placement_id);
+  }
+
+  private function requireStorylineLocationHex(array $model, string $placement_id, int $q, int $r): void {
+    if ($placement_id === '') {
+      if (($model['kind'] ?? 'dungeon') !== 'district' || ($model['base_hexes'] ?? []) === []) {
+        throw new \DomainException('district_hex_base_layer_unavailable');
+      }
+      $hexes = (array) $model['base_hexes'];
+    }
+    else {
+      $placement = DungeonPlanSteps::placement($model, $placement_id);
+      $hexes = (array) ($placement['room']['hexes'] ?? []);
+    }
+    foreach ($hexes as $candidate) {
+      if ((int) ($candidate['q'] ?? PHP_INT_MIN) === $q && (int) ($candidate['r'] ?? PHP_INT_MIN) === $r) {
+        return;
+      }
+    }
+    throw new \DomainException(sprintf('district_hex_not_found:%d:%d', $q, $r));
   }
 
   private function planRegion(array $parameters, array $model): array {

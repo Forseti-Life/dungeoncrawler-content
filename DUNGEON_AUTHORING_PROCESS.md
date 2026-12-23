@@ -97,6 +97,16 @@ placed next to it.
   hexes under buildings and already-blocked hexes stay clear and are
   counted by reason in `skipped`. It publishes a new street version and
   returns a plan that repins the street placement.
+- Adjacent levels: a district can join the district one level above or below
+  at the same cell with a shared five-hex stair (see
+  `docs/dungeoncrawler/underworld-staircase.md`). `create_paired_district_stairs`
+  writes both staircase directions; `ensure_adjacent_district_transition`
+  finds or creates the adjacent district first. `build_site_from_story_brief`
+  takes `level_openings` (`above`/`below`, aliases `up`/`down`) and runs the
+  opening after layout, returning each transition under
+  `level_openings.transitions`. In the Generate panel, the adjacent-level
+  checkboxes pass those openings for storyline site generation; the generic
+  prompt path has no draft to pair yet and refuses them.
 - Not built yet: runtime travel. Stepping onto a door in play does not yet
   load the building beside the street.
 
@@ -139,6 +149,10 @@ A site a storyline names is built from that storyline's brief.
   anything is built; split it in the storyline.
 - Opening the Dungeon Editor on a site that does not exist yet starts a
   draft for it under that ID.
+- The Generate panel's theme dropdown uses the shared 13-theme generation
+  vocabulary; storyline generation forwards the choice to
+  `build_site_from_story_brief`. Adjacent-level opening checkboxes there
+  request the paired staircase after the site is laid out.
 
 The Storyline GM does not build rooms or dungeons. A storyline finding
 that needs a site sends the author here.

@@ -43,5 +43,23 @@ assert(
   shell.includes("theme: String(this._dom.generateTheme?.value || '').trim()"),
   'Dungeon editor shell reads the selected generation theme.',
 );
+assert(
+  shell.includes('toolArguments.theme = theme;'),
+  'Storyline generation forwards the selected generation theme.',
+);
+
+assert(
+  authorTools.includes('data-dungeon-editor-generation-open-above')
+    && authorTools.includes('data-dungeon-editor-generation-open-below'),
+  'Generate panel exposes adjacent-level opening controls.',
+);
+assert(
+  shell.includes("toolArguments.level_openings = levelOpenings;"),
+  'Storyline generation forwards requested adjacent level openings.',
+);
+assert(
+  shell.includes('if (levelOpenings.length > 0 && !storylineDraftId)'),
+  'Non-storyline generation refuses adjacent openings before invoking a tool.',
+);
 
 console.log('dungeon editor generation theme contract passed');

@@ -52,6 +52,28 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
     $this->assertSame(['down', 'up'], $result['connector_ids']);
   }
 
+  public function testCreatesBaseAndRoomStairProfilesWhenOneDistrictUsesBaseGround(): void {
+    $fixture = $this->stairFixture(FALSE, FALSE, 'upper');
+    $result = $fixture['tool']->execute($fixture['arguments'], $fixture['context']);
+
+    $this->assertSame('', $result['upper']['version_id']);
+    $this->assertSame(5, $result['upper']['applied_command_plan']['applied_count']);
+    $this->assertSame('lower-stairs-version', $result['lower']['version_id']);
+    $this->assertSame('retarget_room_placement', $result['lower']['command_plan']['steps'][0]['command_type']);
+    $this->assertSame(1, $result['lower']['applied_command_plan']['applied_count']);
+    $this->assertCount(2, $result['connector_ids']);
+  }
+
+  public function testLeavesAlreadyAuthoredStairsUnchanged(): void {
+    $fixture = $this->stairFixture(FALSE, FALSE, '', TRUE);
+    $result = $fixture['tool']->execute($fixture['arguments'], $fixture['context']);
+
+    $this->assertSame('upper-version', $result['upper']['version_id']);
+    $this->assertSame('lower-version', $result['lower']['version_id']);
+    $this->assertSame(0, $result['upper']['applied_command_plan']['applied_count']);
+    $this->assertSame(0, $result['lower']['applied_command_plan']['applied_count']);
+  }
+
   public function testRepairsOnlyTheMissingDistrictLevel(): void {
     $initial_cell = H3SpatialHelper::latLngToH3Index(64.75, -147.35, H3SpatialHelper::TACTICAL_RESOLUTION);
     $parent = H3SpatialHelper::h3CellParent($initial_cell, H3SpatialHelper::DISTRICT_RESOLUTION);
@@ -138,7 +160,7 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
   /**
    * @return array<string, mixed>
    */
-  private function stairFixture(bool $mismatched_origin = FALSE, bool $distinct_lower_path = FALSE): array {
+  private function stairFixture(bool $mismatched_origin = FALSE, bool $distinct_lower_path = FALSE, string $base_side = '', bool $already_authored = FALSE): array {
     $initial_cell = H3SpatialHelper::latLngToH3Index(64.75, -147.35, H3SpatialHelper::TACTICAL_RESOLUTION);
     $parent = H3SpatialHelper::h3CellParent($initial_cell, H3SpatialHelper::DISTRICT_RESOLUTION);
     $centre = H3SpatialHelper::h3CellCenter($parent);
@@ -170,6 +192,18 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
 
     $upper_room = $this->groundRoom('upper-room', $anchor, $local_hexes);
     $lower_room = $this->groundRoom('lower-room', $anchor, $other_local_hexes);
+    if ($already_authored) {
+      foreach ($upper_room['hexes'] as $index => &$hex) {
+        $hex['terrain_type'] = 'stairs';
+        $hex['elevation_ft'] = -5 * $index;
+      }
+      unset($hex);
+      foreach ($lower_room['hexes'] as $index => &$hex) {
+        $hex['terrain_type'] = 'stairs';
+        $hex['elevation_ft'] = 20 - (5 * $index);
+      }
+      unset($hex);
+    }
     $upper_placement = $this->groundPlacement('upper-ground', 'upper-room', 'upper-version');
     $lower_placement = $this->groundPlacement('lower-ground', 'lower-room', 'lower-version');
     $upper_origin_cell = $mismatched_origin
@@ -182,33 +216,52 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
       ['upper-draft', $upper_draft],
       ['lower-draft', $lower_draft],
     ]);
+    $upper_model = $base_side === 'upper'
+      ? $this->model($upper_placement, $local_hexes, $local_hexes)
+      : $this->model($upper_placement, $local_hexes);
+    $lower_model = $base_side === 'lower'
+      ? $this->model($lower_placement, $other_local_hexes, $other_local_hexes)
+      : $this->model($lower_placement, $other_local_hexes);
     $editor->method('describe')->willReturnMap([
-      ['upper-draft', $this->model($upper_placement, $local_hexes)],
-      ['lower-draft', $this->model($lower_placement, $other_local_hexes)],
+      ['upper-draft', $upper_model],
+      ['lower-draft', $lower_model],
     ]);
     $editor->method('roomVersion')->willReturnMap([
       ['upper-version', $upper_room],
       ['lower-version', $lower_room],
     ]);
-    $editor->expects($mismatched_origin ? $this->never() : $this->exactly(2))
+    $apply_count = $mismatched_origin || $already_authored ? 0 : ($base_side === 'upper' ? 6 : 2);
+    $editor->expects($this->exactly($apply_count))
       ->method('applyCommand')
       ->willReturnCallback(static fn(string $draft_id): array => ['result_revision' => 4]);
     $rooms = $this->createMock(CanonicalRoomBuildService::class);
     $connectors = $this->createMock(ConnectorDefinitionService::class);
     if (!$mismatched_origin) {
-      $rooms->expects($this->once())
-        ->method('createPairedSlopeSets')
-        ->with(
-          'upper-room',
-          $this->profile($local_hexes, 0),
-          'lower-room',
-          $this->profile($other_local_hexes, 20),
-          'Paired five-foot stairs between adjacent world levels.',
-        )
-        ->willReturn([
-          'upper' => ['version_id' => 'upper-stairs-version'],
-          'lower' => ['version_id' => 'lower-stairs-version'],
-        ]);
+      if ($base_side === 'upper') {
+        $rooms->expects($this->once())
+          ->method('createSlopeSet')
+          ->with(
+            'lower-room',
+            $this->profile($other_local_hexes, 20),
+            'Paired five-foot stairs between adjacent world levels.',
+          )
+          ->willReturn(['version_id' => 'lower-stairs-version']);
+      }
+      elseif (!$already_authored) {
+        $rooms->expects($this->once())
+          ->method('createPairedSlopeSets')
+          ->with(
+            'upper-room',
+            $this->profile($local_hexes, 0),
+            'lower-room',
+            $this->profile($other_local_hexes, 20),
+            'Paired five-foot stairs between adjacent world levels.',
+          )
+          ->willReturn([
+            'upper' => ['version_id' => 'upper-stairs-version'],
+            'lower' => ['version_id' => 'lower-stairs-version'],
+          ]);
+      }
       $connectors->expects($this->once())
         ->method('saveCanonicalConnectors')
         ->with($this->callback(static function (array $payloads) use ($h3_cells, $other_h3_cells): bool {
@@ -247,8 +300,8 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
       'context' => $context,
       'arguments' => [
         'other_district_draft_id' => 'lower-draft',
-        'current_ground_placement_id' => 'upper-ground',
-        'other_ground_placement_id' => 'lower-ground',
+        ...($base_side === 'upper' ? [] : ['current_ground_placement_id' => 'upper-ground']),
+        ...($base_side === 'lower' ? [] : ['other_ground_placement_id' => 'lower-ground']),
         'h3_cells' => $h3_cells,
         ...($distinct_lower_path ? ['other_h3_cells' => $other_h3_cells] : []),
       ],
@@ -298,7 +351,7 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
     ];
   }
 
-  private function model(array $placement, array $local_hexes): array {
+  private function model(array $placement, array $local_hexes, ?array $base_hexes = NULL): array {
     $occupancy = [];
     foreach ($local_hexes as $hex) {
       $occupancy[RoomPlacementTransformer::hexKey($hex)] = [$placement['placement_id']];
@@ -306,6 +359,10 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
     return [
       'placements' => [$placement],
       'occupancy' => $occupancy,
+      'base_hexes' => $base_hexes === NULL ? [] : array_map(
+        static fn(array $hex): array => $hex + ['terrain_type' => 'dirt', 'elevation_ft' => 0],
+        $base_hexes,
+      ),
     ];
   }
 

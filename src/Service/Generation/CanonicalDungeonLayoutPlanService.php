@@ -99,7 +99,7 @@ class CanonicalDungeonLayoutPlanService {
     }
     $input = [
       'prompt' => $this->boundedString($arguments, 'prompt', TRUE, 1, 2000),
-      'theme' => $this->boundedString($arguments, 'theme', FALSE, 0, 100),
+      'theme' => $this->enum($arguments, 'theme', GenerationVocabulary::GENERATION_THEMES, ''),
       // A site whose rooms are named may be as small as the story makes it,
       // and its count defaults to the rooms the caller named.
       'room_count' => $this->intRange($arguments, 'room_count', $required === [] ? 3 : 1, self::DUNGEON_MAX_PLACEMENTS, $required === [] ? 3 : count($required)),
@@ -251,7 +251,9 @@ class CanonicalDungeonLayoutPlanService {
     $existing_dungeon = is_array($draft['dungeon'] ?? NULL) ? $draft['dungeon'] : $dungeon;
     $generated_name = $this->requiredString($decoded, 'name', 1, 200);
     $generated_description = $this->optionalString($decoded, 'description', 8000, 'Generated dungeon layout.');
-    $generated_theme = $this->optionalString($decoded, 'theme', 100, $input['theme'] !== '' ? $input['theme'] : 'generated');
+    $generated_theme = $input['theme'] !== ''
+      ? $input['theme']
+      : GenerationVocabulary::normalizeTheme($this->optionalString($decoded, 'theme', 100, 'dungeon'));
     $metadata_changes = [];
     if (trim((string) ($existing_dungeon['name'] ?? '')) === '') {
       $metadata_changes['name'] = $generated_name;

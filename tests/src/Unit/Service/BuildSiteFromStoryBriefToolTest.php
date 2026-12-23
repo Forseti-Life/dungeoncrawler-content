@@ -9,6 +9,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonValidationTroubleshootingGuide;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorCanonicalGenerationPlanService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\BuildSiteFromStoryBriefTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\EnsureAdjacentDistrictTransitionTool;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\Tests\UnitTestCase;
@@ -143,12 +144,170 @@ class BuildSiteFromStoryBriefToolTest extends UnitTestCase {
     ];
   }
 
-  private function tool(array $brief, CanonicalRoomBuildService $rooms, EditorCanonicalGenerationPlanService $generation): BuildSiteFromStoryBriefTool {
+  private function tool(array $brief, CanonicalRoomBuildService $rooms, EditorCanonicalGenerationPlanService $generation, ?EnsureAdjacentDistrictTransitionTool $vertical = NULL): BuildSiteFromStoryBriefTool {
     $storylines = $this->createMock(StorylineAuthoringDraftService::class);
     $storylines->method('storyBriefs')->with('dungeon', 'kobold-caves')->willReturn($brief);
     $uuid = $this->createMock(UuidInterface::class);
     $uuid->method('generate')->willReturn('00000000-0000-4000-8000-000000000000');
-    return new BuildSiteFromStoryBriefTool($storylines, $rooms, $generation, $uuid);
+    return new BuildSiteFromStoryBriefTool($storylines, $rooms, $generation, $uuid, $vertical);
+  }
+
+  /**
+   * Requested adjacent openings run after layout and report the final revision.
+   */
+  public function testMaterializesRequestedAdjacentLevelOpeningsAfterLayout(): void {
+    $rooms = $this->createMock(CanonicalRoomBuildService::class);
+    $rooms->method('isPublished')->willReturn(TRUE);
+    $generation = $this->createMock(EditorCanonicalGenerationPlanService::class);
+    $generation->expects($this->once())->method('generateDungeonLayout')->willReturn(['command_plan' => ['steps' => [
+      ['command_type' => 'place_room', 'payload' => ['room_id' => 'cave-mouth']],
+    ]]]);
+    $revision = 3;
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('getDraft')->willReturnCallback(static function () use (&$revision): array {
+      return ['draft_id' => 'd1', 'revision' => $revision, 'dungeon' => [
+        'dungeon_id' => 'kobold-caves',
+        'kind' => 'district',
+        'metadata' => ['level_id' => 0],
+        'room_placements' => [],
+      ]];
+    });
+    $editor->method('applyCommand')->willReturnCallback(static function (string $draft_id, array $command) use (&$revision): array {
+      $revision = $command['expected_revision'] + 1;
+      return ['draft' => ['revision' => $revision]];
+    });
+    $editor->method('roomLibrary')->willReturn([['room_id' => 'cave-mouth', 'exit_port_count' => 0]]);
+    $editor->expects($this->once())->method('validateDraft')->with('d1', 'publication')->willReturn([
+      'is_valid' => TRUE,
+      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ]);
+    $vertical = $this->getMockBuilder(EnsureAdjacentDistrictTransitionTool::class)
+      ->disableOriginalConstructor()
+      ->onlyMethods(['execute'])
+      ->getMock();
+    $targets = [];
+    $vertical->expects($this->exactly(2))->method('execute')->willReturnCallback(
+      static function (array $arguments) use (&$targets, &$revision): array {
+        $targets[] = [$arguments['target_level_id'], $arguments['name']];
+        $revision += 5;
+        return [
+          'state' => 'adjacent_district_transition_ensured',
+          'created' => $arguments['target_level_id'] === 1,
+          'other_district_draft_id' => 'other-' . $arguments['target_level_id'],
+          'target_level_id' => $arguments['target_level_id'],
+          'paired_transition' => [
+            'connector_ids' => ['connector-' . $arguments['target_level_id']],
+            'upper' => ['applied_command_plan' => ['final_revision' => $revision]],
+            'lower' => ['applied_command_plan' => ['final_revision' => 9]],
+          ],
+        ];
+      },
+    );
+
+    $result = $this->tool($this->brief(['cave-mouth']), $rooms, $generation, $vertical)->execute([
+      'expected_revision' => 3,
+      'level_openings' => ['above', 'below'],
+    ], $this->context($editor));
+
+    $this->assertSame('laid_out', $result['state']);
+    $this->assertSame(4 + 10, $result['final_revision']);
+    $this->assertSame(4 + 10, $result['revision']);
+    $this->assertSame([1, -1], array_column($targets, 0));
+    $this->assertSame("The Clan's Blight — Above level", $targets[0][1]);
+    $this->assertSame(['above', 'below'], $result['level_openings']['requested']);
+    $transitions = $result['level_openings']['transitions'];
+    $this->assertCount(2, $transitions);
+    $this->assertTrue($transitions[0]['created']);
+    $this->assertSame('other-1', $transitions[0]['other_district_draft_id']);
+    $this->assertSame(['connector-1'], $transitions[0]['connector_ids']);
+    $this->assertSame(9, $transitions[0]['upper_final_revision']);
+    $this->assertFalse($transitions[1]['created']);
+    $this->assertSame(-1, $transitions[1]['target_level_id']);
+  }
+
+  /**
+   * Re-running an already placed site still ensures requested openings.
+   */
+  public function testMaterializesOpeningsWhenRoomsAreAlreadyPlaced(): void {
+    $rooms = $this->createMock(CanonicalRoomBuildService::class);
+    $rooms->method('isPublished')->willReturn(TRUE);
+    $generation = $this->createMock(EditorCanonicalGenerationPlanService::class);
+    $generation->expects($this->never())->method('generateDungeonLayout');
+    $revision = 7;
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('getDraft')->willReturnCallback(static function () use (&$revision): array {
+      return ['draft_id' => 'd1', 'revision' => $revision, 'dungeon' => [
+        'dungeon_id' => 'kobold-caves',
+        'kind' => 'district',
+        'metadata' => ['level_id' => 2],
+        'room_placements' => [['room_id' => 'cave-mouth']],
+      ]];
+    });
+    $editor->method('roomLibrary')->willReturn([['room_id' => 'cave-mouth', 'exit_port_count' => 0]]);
+    $editor->expects($this->once())->method('validateDraft')->willReturn([
+      'is_valid' => TRUE,
+      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ]);
+    $vertical = $this->getMockBuilder(EnsureAdjacentDistrictTransitionTool::class)
+      ->disableOriginalConstructor()
+      ->onlyMethods(['execute'])
+      ->getMock();
+    $vertical->expects($this->once())->method('execute')->with(
+      $this->callback(static fn(array $arguments): bool => $arguments['target_level_id'] === 3),
+      $this->anything(),
+    )->willReturnCallback(static function () use (&$revision): array {
+      $revision = 8;
+      return [
+        'state' => 'adjacent_district_transition_ensured',
+        'created' => TRUE,
+        'other_district_draft_id' => 'd3',
+        'paired_transition' => ['connector_ids' => ['c3']],
+      ];
+    });
+
+    $result = $this->tool($this->brief(['cave-mouth']), $rooms, $generation, $vertical)->execute([
+      'expected_revision' => 7,
+      'level_openings' => ['up'],
+    ], $this->context($editor));
+
+    $this->assertSame('laid_out', $result['state']);
+    $this->assertSame(8, $result['final_revision']);
+    $this->assertSame(['above'], $result['level_openings']['requested']);
+    $this->assertSame(3, $result['level_openings']['transitions'][0]['target_level_id']);
+  }
+
+  public function testRejectsOpeningsWithoutAdjacentDistrictServices(): void {
+    $rooms = $this->createMock(CanonicalRoomBuildService::class);
+    $rooms->expects($this->never())->method('build');
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('getDraft')->willReturn(['draft_id' => 'd1', 'revision' => 3, 'dungeon' => [
+      'dungeon_id' => 'kobold-caves',
+      'kind' => 'district',
+      'metadata' => ['level_id' => 0],
+      'room_placements' => [],
+    ]]);
+
+    $this->expectException(\LogicException::class);
+    $this->expectExceptionMessage('level_openings_require_adjacent_district_services');
+    $this->tool($this->brief(['cave-mouth']), $rooms, $this->createMock(EditorCanonicalGenerationPlanService::class))
+      ->execute(['expected_revision' => 3, 'level_openings' => ['above']], $this->context($editor));
+  }
+
+  public function testRejectsUnknownLevelOpeningNames(): void {
+    $rooms = $this->createMock(CanonicalRoomBuildService::class);
+    $rooms->expects($this->never())->method('build');
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('getDraft')->willReturn(['draft_id' => 'd1', 'revision' => 3, 'dungeon' => [
+      'dungeon_id' => 'kobold-caves',
+      'kind' => 'district',
+      'metadata' => ['level_id' => 0],
+      'room_placements' => [],
+    ]]);
+
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('level_opening_invalid:sideways');
+    $this->tool($this->brief(['cave-mouth']), $rooms, $this->createMock(EditorCanonicalGenerationPlanService::class))
+      ->execute(['expected_revision' => 3, 'level_openings' => ['sideways']], $this->context($editor));
   }
 
   /**
@@ -205,6 +364,38 @@ class BuildSiteFromStoryBriefToolTest extends UnitTestCase {
 
     $this->assertSame('laid_out', $result['state']);
     $this->assertSame(['warren'], $result['rooms_built_now']);
+  }
+
+  /**
+   * The selected theme is passed through and omitted when no theme was chosen.
+   *
+   * @dataProvider themeArguments
+   */
+  public function testForwardsSelectedThemeToLayout(array $arguments, bool $expected_forwarded): void {
+    $rooms = $this->createMock(CanonicalRoomBuildService::class);
+    $rooms->method('isPublished')->willReturn(TRUE);
+    $generation = $this->createMock(EditorCanonicalGenerationPlanService::class);
+    $generation->expects($this->once())->method('generateDungeonLayout')->with(
+      $this->callback(static fn(array $layout): bool => array_key_exists('theme', $layout) === $expected_forwarded
+        && (!$expected_forwarded || $layout['theme'] === 'crypt')),
+    )->willReturn(['command_plan' => ['steps' => [
+      ['command_type' => 'place_room', 'payload' => ['room_id' => 'cave-mouth']],
+    ]]]);
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('getDraft')->willReturn(['draft_id' => 'd1', 'revision' => 3, 'dungeon' => ['dungeon_id' => 'kobold-caves', 'room_placements' => []]]);
+    $editor->method('validateDraft')->willReturn(['is_valid' => TRUE, 'counts' => ['error' => 0, 'warning' => 0, 'info' => 0]]);
+    $editor->method('applyCommand')->willReturn(['draft' => ['revision' => 4]]);
+    $editor->method('roomLibrary')->willReturn([['room_id' => 'cave-mouth', 'exit_port_count' => 0]]);
+
+    $this->tool($this->brief(['cave-mouth']), $rooms, $generation)->execute($arguments, $this->context($editor));
+  }
+
+  public static function themeArguments(): array {
+    return [
+      'selected theme' => [['expected_revision' => 3, 'theme' => ' crypt '], TRUE],
+      'no selected theme' => [['expected_revision' => 3], FALSE],
+      'empty selected theme' => [['expected_revision' => 3, 'theme' => ''], FALSE],
+    ];
   }
 
   private function context(DungeonEditorService $editor): DungeonEditorGmToolContext {

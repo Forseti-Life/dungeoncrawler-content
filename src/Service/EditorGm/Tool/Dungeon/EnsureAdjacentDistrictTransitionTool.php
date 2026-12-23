@@ -18,7 +18,7 @@ use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 /**
  * Ensures one adjacent-level district exists and connects it to this district.
  */
-final class EnsureAdjacentDistrictTransitionTool implements EditorGmToolInterface {
+class EnsureAdjacentDistrictTransitionTool implements EditorGmToolInterface {
 
   public function __construct(
     private readonly DistrictInstantiationService $districts,
@@ -47,9 +47,9 @@ final class EnsureAdjacentDistrictTransitionTool implements EditorGmToolInterfac
   public function execute(array $arguments, EditorGmToolContext $context): array {
     $context = DungeonEditorGmToolContext::of($context);
     $current = $context->dungeon();
-    $current_level = (int) ($current['metadata']['level_id'] ?? PHP_INT_MIN);
+    $current_level = $current['metadata']['level_id'] ?? NULL;
     $target_level = EditorGmToolContext::requireInt($arguments, 'target_level_id');
-    if ($current_level === PHP_INT_MIN || abs($current_level - $target_level) !== 1) {
+    if (!is_int($current_level) || abs($current_level - $target_level) !== 1) {
       throw new \DomainException('adjacent_district_level_invalid');
     }
     $world_id = trim((string) ($current['metadata']['world_id'] ?? ''));

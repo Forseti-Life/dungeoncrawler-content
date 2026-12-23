@@ -650,6 +650,8 @@ export class DungeonEditorShell {
       generateTheme: q('[data-dungeon-editor-generation-theme]'),
       generateRoomCount: q('[data-dungeon-editor-generation-room-count]'),
       generateSeed: q('[data-dungeon-editor-generation-seed]'),
+      generateOpenAbove: q('[data-dungeon-editor-generation-open-above]'),
+      generateOpenBelow: q('[data-dungeon-editor-generation-open-below]'),
       generateBtn: q('[data-dungeon-editor-action="generate-dungeon-layout"]'),
       generateStatus: q('[data-dungeon-editor-generation-status]'),
       reviewGeneratedPlanBtn: q('[data-dungeon-editor-action="review-generated-plan"]'),
@@ -4208,6 +4210,19 @@ export class DungeonEditorShell {
     if (seed !== '') {
       args.seed = Number.parseInt(seed, 10);
     }
+    const levelOpenings = [];
+    if (this._dom.generateOpenAbove?.checked) {
+      levelOpenings.push('above');
+    }
+    if (this._dom.generateOpenBelow?.checked) {
+      levelOpenings.push('below');
+    }
+    if (levelOpenings.length > 0 && !storylineDraftId) {
+      const message = 'Adjacent level openings require a storyline-linked dungeon site. Select a storyline draft, then generate.';
+      this._setStatus(message, 'error');
+      this._setGenerationFeedback(message, 'error');
+      return null;
+    }
     const startedAt = Date.now();
     const fail = (message, error = null) => {
       const failure = error instanceof Error
@@ -4340,6 +4355,14 @@ export class DungeonEditorShell {
     // Each round builds as many story rooms as the server time budget allows,
     // then one final round places and links every missing story room.
     const maxRounds = 32;
+    const theme = String(this._dom.generateTheme?.value || '').trim();
+    const levelOpenings = [];
+    if (this._dom.generateOpenAbove?.checked) {
+      levelOpenings.push('above');
+    }
+    if (this._dom.generateOpenBelow?.checked) {
+      levelOpenings.push('below');
+    }
     for (let round = 0; round < maxRounds; round += 1) {
       const revision = Number.isInteger(this.draft?.revision)
         ? this.draft.revision
@@ -4347,10 +4370,17 @@ export class DungeonEditorShell {
       if (!Number.isInteger(revision)) {
         throw new Error('The dungeon draft revision is unavailable. Reload and try again.');
       }
-      const envelope = await this._invokeGmTool('build_site_from_story_brief', {
+      const toolArguments = {
         expected_revision: revision,
         storyline_draft_id: storylineDraftId,
-      }, false);
+      };
+      if (theme !== '') {
+        toolArguments.theme = theme;
+      }
+      if (levelOpenings.length > 0) {
+        toolArguments.level_openings = levelOpenings;
+      }
+      const envelope = await this._invokeGmTool('build_site_from_story_brief', toolArguments, false);
       if (!envelope) {
         throw this._lastGmError || new Error('Dungeon generation failed.');
       }
@@ -4383,7 +4413,13 @@ export class DungeonEditorShell {
         const next = typeof result.next_step === 'string' && result.next_step.trim() !== ''
           ? ` ${result.next_step.trim()}`
           : '';
-        const message = `Story site laid out in ${elapsed}s: ${placed} room${placed === 1 ? '' : 's'} placed.${findingText}${next}`;
+        const transitions = Array.isArray(result.level_openings?.transitions)
+          ? result.level_openings.transitions
+          : [];
+        const openingText = transitions.length > 0
+          ? ` Adjacent openings: ${transitions.map((transition) => `${transition.direction} level ${transition.target_level_id} (${transition.created ? 'created' : 'connected'})`).join(', ')}.`
+          : '';
+        const message = `Story site laid out in ${elapsed}s: ${placed} room${placed === 1 ? '' : 's'} placed.${findingText}${openingText}${next}`;
         this._setGenerationFeedback(message, 'success');
         this._setStatus(message, 'success');
         return envelope;

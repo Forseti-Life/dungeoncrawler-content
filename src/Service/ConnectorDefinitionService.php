@@ -206,11 +206,45 @@ class ConnectorDefinitionService {
     if (count($drafts) !== 1) {
       return FALSE;
     }
-    $district = json_decode((string) $drafts[0], TRUE, 512, JSON_THROW_ON_ERROR);
+    try {
+      $district = json_decode((string) $drafts[0], TRUE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException) {
+      return FALSE;
+    }
     if (!is_array($district)
       || ($district['metadata']['world_id'] ?? NULL) !== $world_id
       || (int) ($district['metadata']['level_id'] ?? PHP_INT_MIN) !== $level_id) {
       return FALSE;
+    }
+    $target = strtolower(trim($h3_index));
+    $base_overrides = $district['metadata']['district_hex_overrides'][''] ?? [];
+    if (is_array($base_overrides) && $base_overrides !== []) {
+      try {
+        $origin = H3SpatialHelper::districtOrigin($district);
+        if ($origin !== NULL) {
+          $anchor = H3SpatialHelper::latLngToH3Index(
+            (float) $origin['latitude'],
+            (float) $origin['longitude'],
+            H3SpatialHelper::TACTICAL_RESOLUTION,
+          );
+          foreach ($base_overrides as $key => $override) {
+            if (!is_array($override) || ($override['terrain_type'] ?? NULL) !== 'stairs') {
+              continue;
+            }
+            if (!is_string($key) || !preg_match('/^(-?\d+):(-?\d+)$/', trim($key), $matches)) {
+              continue;
+            }
+            $cell = H3SpatialHelper::h3CellAtOffset($anchor, (int) $matches[1], (int) $matches[2]);
+            if ($cell === $target) {
+              return TRUE;
+            }
+          }
+        }
+      }
+      catch (\Throwable) {
+        // Invalid or incomplete base metadata cannot match an endpoint.
+      }
     }
     foreach ((array) ($district['room_placements'] ?? []) as $placement) {
       if (!is_array($placement)) {
@@ -229,7 +263,12 @@ class ConnectorDefinitionService {
       if (!is_string($room_payload)) {
         continue;
       }
-      $room = json_decode($room_payload, TRUE, 512, JSON_THROW_ON_ERROR);
+      try {
+        $room = json_decode($room_payload, TRUE, 512, JSON_THROW_ON_ERROR);
+      }
+      catch (\JsonException) {
+        continue;
+      }
       $anchor = (string) ($room['metadata']['district_footprint_anchor'] ?? '');
       if ($anchor === '') {
         continue;
@@ -244,7 +283,7 @@ class ConnectorDefinitionService {
           (int) ($level_hex['q'] ?? 0),
           (int) ($level_hex['r'] ?? 0),
         );
-        if ($cell === strtolower($h3_index)) {
+        if ($cell === $target) {
           return TRUE;
         }
       }

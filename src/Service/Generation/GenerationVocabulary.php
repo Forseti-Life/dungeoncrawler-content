@@ -51,6 +51,21 @@ final class GenerationVocabulary {
     'outpost',
     'forest',
   ];
+
+  /**
+   * Normalize an optional generation theme against the shared list.
+   *
+   * Canonical plan inputs reject unknown themes; this helper is for runtime
+   * callers that historically accepted arbitrary or empty strings.
+   */
+  public static function normalizeTheme(mixed $theme, string $default = 'dungeon'): string {
+    if (!is_string($theme)) {
+      return $default;
+    }
+    $normalized = strtolower(trim($theme));
+    return in_array($normalized, self::GENERATION_THEMES, TRUE) ? $normalized : $default;
+  }
+
   public const LINK_STATES = ['open', 'closed', 'locked', 'barred', 'trapped', 'triggered', 'destroyed'];
   public const ITEM_TYPES = ['weapon', 'armor', 'shield', 'consumable', 'potion', 'scroll', 'wand', 'talisman', 'worn_item', 'held_item', 'material', 'adventuring_gear', 'relic', 'artifact', 'magic_item', 'collectible_item', 'quest_item', 'vehicle'];
   public const ITEM_RARITIES = ['common', 'uncommon', 'rare', 'epic', 'legendary'];

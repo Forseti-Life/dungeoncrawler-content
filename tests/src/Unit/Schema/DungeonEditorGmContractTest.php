@@ -76,6 +76,119 @@ class DungeonEditorGmContractTest extends TestCase {
     ], $result['command_plan']['steps'][0]['payload']);
   }
 
+  public function testSetDistrictHexPropertiesPlansBaseAndRoomHexes(): void {
+    $model = [
+      'revision' => 7,
+      'kind' => 'district',
+      'base_hexes' => [['q' => 1, 'r' => 2, 'terrain_type' => 'wall', 'elevation_ft' => 0, 'lighting' => 'darkness']],
+      'placements' => [[
+        'placement_id' => 'placement-1',
+        'label' => 'Gatehouse',
+        'room' => ['hexes' => [['q' => 3, 'r' => 4, 'terrain_type' => 'floor', 'elevation_ft' => 0, 'lighting' => 'dim_light']]],
+      ]],
+    ];
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('describe')->willReturn($model);
+    $context = new DungeonEditorGmToolContext('draft', 'editing', $editor, $this->createMock(CanonicalDefinitionService::class));
+
+    $tool = new PlanDungeonCommandsTool();
+    $base = $tool->execute([
+      'goal' => 'set_district_hex_properties',
+      'parameters' => ['placement_id' => '', 'q' => 1, 'r' => 2, 'changes' => ['terrain_type' => 'stairs', 'elevation_ft' => -10]],
+    ], $context);
+    $this->assertSame([
+      'placement_id' => '',
+      'q' => 1,
+      'r' => 2,
+      'changes' => ['terrain_type' => 'stairs', 'elevation_ft' => -10],
+    ], $base['command_plan']['steps'][0]['payload']);
+
+    $room = $tool->execute([
+      'goal' => 'set_district_hex_properties',
+      'parameters' => ['placement_id' => 'placement-1', 'q' => 3, 'r' => 4, 'changes' => ['lighting' => 'bright_light']],
+    ], $context);
+    $this->assertSame('set_district_hex_properties', $room['command_plan']['steps'][0]['command_type']);
+    $this->assertSame(['placement_id' => 'placement-1', 'q' => 3, 'r' => 4, 'changes' => ['lighting' => 'bright_light']], $room['command_plan']['steps'][0]['payload']);
+  }
+
+  public function testSetDistrictHexPropertiesRejectsInvalidBaseLayerAndChanges(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('describe')->willReturn([
+      'revision' => 1,
+      'kind' => 'district',
+      'base_hexes' => [['q' => 0, 'r' => 0]],
+      'placements' => [],
+    ]);
+    $context = new DungeonEditorGmToolContext('draft', 'editing', $editor, $this->createMock(CanonicalDefinitionService::class));
+    $tool = new PlanDungeonCommandsTool();
+    foreach ([
+      [['placement_id' => '', 'q' => 9, 'r' => 9, 'changes' => ['elevation_ft' => 5]], 'district_hex_not_found:9:9'],
+      [['placement_id' => '', 'q' => 0, 'r' => 0, 'changes' => ['elevation_ft' => 25]], 'elevation_ft_out_of_range'],
+      [['placement_id' => '', 'q' => 0, 'r' => 0, 'changes' => ['lighting' => 'neon']], 'lighting_invalid'],
+      [['placement_id' => '', 'q' => 0, 'r' => 0, 'changes' => []], 'changes_required'],
+    ] as [$parameters, $message]) {
+      try {
+        $tool->execute(['goal' => 'set_district_hex_properties', 'parameters' => $parameters], $context);
+        $this->fail('Expected ' . $message);
+      }
+      catch (\InvalidArgumentException|\DomainException $e) {
+        $this->assertSame($message, $e->getMessage());
+      }
+    }
+
+    $dungeon_editor = $this->createMock(DungeonEditorService::class);
+    $dungeon_editor->method('describe')->willReturn(['revision' => 1, 'kind' => 'dungeon', 'placements' => []]);
+    $dungeon_context = new DungeonEditorGmToolContext('draft', 'editing', $dungeon_editor, $this->createMock(CanonicalDefinitionService::class));
+    $this->expectExceptionMessage('district_hex_base_layer_unavailable');
+    $tool->execute([
+      'goal' => 'set_district_hex_properties',
+      'parameters' => ['placement_id' => '', 'q' => 0, 'r' => 0, 'changes' => ['elevation_ft' => 5]],
+    ], $dungeon_context);
+  }
+
+  public function testStorylineLocationCommandsPlanValidatedDistrictHexes(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('describe')->willReturn([
+      'revision' => 4,
+      'kind' => 'district',
+      'base_hexes' => [['q' => 1, 'r' => 2]],
+      'placements' => [[
+        'placement_id' => 'placement-1',
+        'label' => 'Taproom',
+        'room' => ['hexes' => [['q' => 3, 'r' => 4]]],
+      ]],
+    ]);
+    $context = new DungeonEditorGmToolContext('draft', 'editing', $editor, $this->createMock(CanonicalDefinitionService::class));
+    $tool = new PlanDungeonCommandsTool();
+
+    $start = $tool->execute([
+      'goal' => 'set_storyline_start_location',
+      'parameters' => ['placement_id' => '', 'q' => 1, 'r' => 2],
+    ], $context);
+    $this->assertSame('set_storyline_start_location', $start['command_plan']['steps'][0]['command_type']);
+    $this->assertSame(['placement_id' => '', 'q' => 1, 'r' => 2], $start['command_plan']['steps'][0]['payload']);
+
+    $item = $tool->execute([
+      'goal' => 'set_storyline_item_location',
+      'parameters' => ['storyline_draft_id' => 'story-1', 'storyline_revision' => 2, 'item_id' => 'item-1', 'placement_id' => 'placement-1', 'q' => 3, 'r' => 4],
+    ], $context);
+    $this->assertSame('set_storyline_item_location', $item['command_plan']['steps'][0]['command_type']);
+    $this->assertSame('item-1', $item['command_plan']['steps'][0]['payload']['item_id']);
+
+    $actor = $tool->execute([
+      'goal' => 'set_storyline_actor_location',
+      'parameters' => ['storyline_draft_id' => 'story-1', 'storyline_revision' => 2, 'actor_id' => 'actor-1', 'placement_id' => 'placement-1', 'q' => 3, 'r' => 4],
+    ], $context);
+    $this->assertSame('set_storyline_actor_location', $actor['command_plan']['steps'][0]['command_type']);
+    $this->assertSame('actor-1', $actor['command_plan']['steps'][0]['payload']['actor_id']);
+
+    $this->expectExceptionMessage('district_hex_not_found:9:9');
+    $tool->execute([
+      'goal' => 'set_storyline_start_location',
+      'parameters' => ['placement_id' => 'placement-1', 'q' => 9, 'r' => 9],
+    ], $context);
+  }
+
   private const DUNGEON_TOOLS = [
     'load_dungeon_draft',
     'describe_validation_troubleshooting',
@@ -372,7 +485,7 @@ class DungeonEditorGmContractTest extends TestCase {
     $this->assertSame('dungeon_editor', $snapshot['tool_id']);
     $this->assertSame('dungeon_editor', $snapshot['context_snapshot']['tool_id']);
     $this->assertFalse($snapshot['context_snapshot']['assistant']['natural_language_available']);
-    $this->assertFalse($snapshot['context_snapshot']['assistant']['natural_language_may_mutate']);
+    $this->assertTrue($snapshot['context_snapshot']['assistant']['natural_language_may_mutate']);
     $this->assertSame('DungeonEditorService', $snapshot['context_snapshot']['authority_boundary']['mutation_gateway']);
   }
 

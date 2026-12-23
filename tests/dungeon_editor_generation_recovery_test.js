@@ -33,6 +33,8 @@ function makeShell() {
     generateTheme: { value: 'crypt' },
     generateRoomCount: { value: '2' },
     generateSeed: { value: '' },
+    generateOpenAbove: { checked: false },
+    generateOpenBelow: { checked: false },
     dungeonSelect: { value: '' },
     reviewGeneratedPlanBtn: { hidden: false },
     generateStatus: { textContent: '', dataset: {}, hidden: true },
@@ -326,6 +328,7 @@ async function testStorylineGenerationBuildsRoomsThenLaysOut() {
     assert.equal(call.dryRun, false);
     assert.equal(call.args.storyline_draft_id, '18e7292a-5d21-48d1-b2b3-c4b52ec27345');
     assert.equal(call.args.expected_revision, 3);
+    assert.equal(call.args.theme, 'crypt', 'storyline generation forwards the selected generation theme');
   }
   assert.equal(shell._dom.reviewGeneratedPlanBtn.hidden, true, 'applied storyline layouts do not offer a pending plan review');
   assert.equal(shell._dom.generateStatus.dataset.statusLevel, 'success');
@@ -355,6 +358,63 @@ async function testStorylineGenerationReportsValidationFindings() {
   assert.equal(shell._dom.generateStatus.dataset.statusLevel, 'success');
   assert.match(shell._dom.generateStatus.textContent, /2 rooms placed\. 1 validation finding requires review\./);
   assert.match(shell._dom.generateStatus.textContent, /Address the validation findings before publishing\./);
+}
+
+async function testStorylineGenerationForwardsAdjacentLevelOpenings() {
+  const shell = makeShell();
+  shell.settings.selectedStorylineDraftId = '18e7292a-5d21-48d1-b2b3-c4b52ec27345';
+  shell._dom.generateOpenAbove.checked = true;
+  shell.draft = { draft_id: 'story-draft', status: 'active', revision: 3 };
+  const calls = [];
+  shell._invokeGmTool = async (tool, args) => {
+    calls.push({ tool, args });
+    return {
+      tool_result: {
+        state: 'laid_out',
+        final_revision: 12,
+        placed_rooms: 2,
+        is_valid: true,
+        level_openings: {
+          requested: ['above'],
+          transitions: [{
+            direction: 'above',
+            target_level_id: 1,
+            created: true,
+            other_district_draft_id: 'upper-draft',
+          }],
+        },
+      },
+      validation: { findings: [] },
+    };
+  };
+
+  const envelope = await shell._generateDungeonLayout();
+
+  assert.ok(envelope);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].tool, 'build_site_from_story_brief');
+  assert.deepEqual(calls[0].args.level_openings, ['above']);
+  assert.match(shell._dom.generateStatus.textContent, /Adjacent openings: above level 1 \(created\)\./);
+}
+
+async function testNonStorylineGenerationRejectsAdjacentOpenings() {
+  const shell = makeShell();
+  shell._dom.generateOpenBelow.checked = true;
+  shell.draft = { draft_id: 'editable-draft', status: 'active', revision: 3 };
+  let invokes = 0;
+  shell._invokeGmTool = async () => {
+    invokes += 1;
+    return {};
+  };
+
+  const result = await shell._generateDungeonLayout();
+
+  assert.equal(result, null);
+  assert.equal(invokes, 0, 'unsupported opening requests never reach the generator');
+  assert.equal(shell._dom.generateStatus.dataset.statusLevel, 'error');
+  assert.match(shell._dom.generateStatus.textContent, /require a storyline-linked dungeon site/);
+  assert.equal(shell._waitingOnGenerator, false);
+  assert.equal(shell._busy, false);
 }
 
 async function testStorylineGenerationSurfacesToolFailure() {

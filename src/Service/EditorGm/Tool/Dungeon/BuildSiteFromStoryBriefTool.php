@@ -10,6 +10,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalDungeonLayoutPlanService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
+use Drupal\dungeoncrawler_content\Service\Generation\GenerationVocabulary;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 
 /**
@@ -30,6 +31,7 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
     private readonly CanonicalRoomBuildService $rooms,
     private readonly EditorCanonicalGenerationPlanService $generation,
     private readonly UuidInterface $uuid,
+    private readonly ?EnsureAdjacentDistrictTransitionTool $vertical = NULL,
   ) {}
 
   public function definition(): EditorGmToolDefinition {
@@ -42,6 +44,8 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
       [
         EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current dungeon draft revision.'),
         EditorGmToolDefinition::argument('storyline_draft_id', 'string', FALSE, 'Which storyline to build for, when more than one names this dungeon.'),
+        EditorGmToolDefinition::argument('theme', 'string', FALSE, 'Optional generation theme: ' . implode('|', GenerationVocabulary::GENERATION_THEMES) . '.'),
+        EditorGmToolDefinition::argument('level_openings', 'array', FALSE, 'Optional adjacent level openings to connect and materialize after layout: above and/or below. Each resolves or creates the adjacent signed-level district at the same H3 R10 cell and writes paired stair terrain and connectors.'),
       ],
     );
   }
@@ -51,6 +55,15 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
     $draft = $context->draft();
     if (EditorGmToolContext::requireInt($arguments, 'expected_revision') !== (int) $draft['revision']) {
       throw new \DomainException('dungeon_draft_revision_conflict');
+    }
+    $openings = $this->requestedLevelOpenings($arguments);
+    if ($openings !== []) {
+      if ($this->vertical === NULL) {
+        throw new \LogicException('level_openings_require_adjacent_district_services');
+      }
+      if (!is_int($context->dungeon()['metadata']['level_id'] ?? NULL)) {
+        throw new \DomainException('level_openings_require_district_level');
+      }
     }
     $dungeon_id = (string) $context->dungeon()['dungeon_id'];
     $storyline_draft_id = $arguments['storyline_draft_id'] ?? NULL;
@@ -138,22 +151,25 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
     $missing_ids = array_values(array_filter($site_ids, static fn(string $room_id): bool => !isset($placed_ids[$room_id])));
     $this->assertRoomsFormOnePath($site_ids, $context->roomLibrary(), $story['title']);
     if ($missing_ids === []) {
+      $revision = (int) $draft['revision'];
+      $opening_result = $this->ensureLevelOpenings($context, $story, $openings, $revision);
+      $revision = $opening_result['final_revision'];
       $validation = $context->dungeonEditor->validateDraft($context->draftId, 'publication');
       return $progress + [
         'state' => 'laid_out',
-        'revision' => (int) $draft['revision'],
-        'final_revision' => (int) $draft['revision'],
+        'revision' => $revision,
+        'final_revision' => $revision,
         'placed_rooms' => count($site_ids),
         'is_valid' => $validation['is_valid'],
         'counts' => $validation['counts'],
         'next_step' => $validation['is_valid']
           ? 'Every room in the story is placed and passes publication checks. Review the layout, then publish.'
           : 'Every room in the story is placed. Address the validation findings before publishing.',
-      ];
+      ] + $this->openingResultField($opening_result);
     }
 
     $entrance_room = isset($site_briefs[$entrance]) ? $entrance : (string) reset($missing_ids);
-    $plan = $this->generation->generateDungeonLayout([
+    $layout_arguments = [
       'prompt' => mb_substr(sprintf(
         '%s Connect every room so each can be reached from the entrance. The level entrance is the room %s.',
         $story['purpose'],
@@ -162,7 +178,12 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
       'room_count' => count($missing_ids),
       'required_room_ids' => $missing_ids,
       'publication_ready' => TRUE,
-    ], $context);
+    ];
+    $theme = trim((string) ($arguments['theme'] ?? ''));
+    if ($theme !== '') {
+      $layout_arguments['theme'] = $theme;
+    }
+    $plan = $this->generation->generateDungeonLayout($layout_arguments, $context);
     $revision = (int) $draft['revision'];
     foreach ($plan['command_plan']['steps'] as $step) {
       $result = $context->dungeonEditor->applyCommand($context->draftId, [
@@ -174,6 +195,8 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
       ]);
       $revision = (int) $result['draft']['revision'];
     }
+    $opening_result = $this->ensureLevelOpenings($context, $story, $openings, $revision);
+    $revision = $opening_result['final_revision'];
     $validation = $context->dungeonEditor->validateDraft($context->draftId, 'publication');
     return $progress + [
       'state' => 'laid_out',
@@ -186,7 +209,97 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
       'next_step' => $validation['is_valid']
         ? 'The site is laid out and passes publication checks. Review it, then publish.'
         : 'The site is laid out. Address the validation findings before publishing.',
+    ] + $this->openingResultField($opening_result);
+  }
+
+  /**
+   * Normalizes requested adjacent level openings into signed level deltas.
+   *
+   * @return array<string, int>
+   *   Keys are above/below, values are the signed level delta.
+   */
+  private function requestedLevelOpenings(array $arguments): array {
+    $raw = $arguments['level_openings'] ?? [];
+    if ($raw === NULL || $raw === '' || $raw === []) {
+      return [];
+    }
+    if (is_string($raw)) {
+      $raw = preg_split('/[\s,]+/', trim($raw), -1, PREG_SPLIT_NO_EMPTY);
+    }
+    if (!is_array($raw)) {
+      throw new \InvalidArgumentException('level_openings_must_be_an_array');
+    }
+    $aliases = ['above' => 'above', 'up' => 'above', 'below' => 'below', 'down' => 'below'];
+    $deltas = ['above' => 1, 'below' => -1];
+    $openings = [];
+    foreach ($raw as $value) {
+      if (!is_string($value)) {
+        throw new \InvalidArgumentException('level_openings_must_be_strings');
+      }
+      $key = strtolower(trim($value));
+      if (!isset($aliases[$key])) {
+        throw new \DomainException('level_opening_invalid:' . $key);
+      }
+      $direction = $aliases[$key];
+      $openings[$direction] = $deltas[$direction];
+    }
+    return $openings;
+  }
+
+  /**
+   * Resolves or creates adjacent districts and materializes paired stairs.
+   */
+  private function ensureLevelOpenings(
+    DungeonEditorGmToolContext $context,
+    array $story,
+    array $openings,
+    int $revision,
+  ): array {
+    if ($openings === []) {
+      return ['requested' => [], 'transitions' => [], 'final_revision' => $revision];
+    }
+    $current_level = (int) $context->dungeon()['metadata']['level_id'];
+    $transitions = [];
+    foreach ($openings as $direction => $delta) {
+      $target_level = $current_level + $delta;
+      $context->invalidate();
+      $result = $this->vertical->execute([
+        'target_level_id' => $target_level,
+        'name' => sprintf('%s — %s level', $story['title'], ucfirst($direction)),
+        'purpose' => sprintf('%s Adjacent level opening (%s) for %s.', $story['purpose'], $direction, $story['title']),
+      ], $context);
+      $paired = is_array($result['paired_transition'] ?? NULL) ? $result['paired_transition'] : [];
+      $transitions[] = [
+        'direction' => $direction,
+        'target_level_id' => $target_level,
+        'state' => (string) ($result['state'] ?? ''),
+        'created' => (bool) ($result['created'] ?? FALSE),
+        'other_district_draft_id' => (string) ($result['other_district_draft_id'] ?? ''),
+        'connector_ids' => is_array($paired['connector_ids'] ?? NULL) ? $paired['connector_ids'] : [],
+        'upper_final_revision' => $paired['upper']['applied_command_plan']['final_revision'] ?? NULL,
+        'lower_final_revision' => $paired['lower']['applied_command_plan']['final_revision'] ?? NULL,
+      ];
+    }
+    $context->invalidate();
+    $fresh = $context->draft();
+    return [
+      'requested' => array_keys($openings),
+      'transitions' => $transitions,
+      'final_revision' => (int) ($fresh['revision'] ?? $revision),
     ];
+  }
+
+  /**
+   * Adds the level_openings result only when openings were requested.
+   */
+  private function openingResultField(array $opening_result): array {
+    if (($opening_result['requested'] ?? []) === []) {
+      return [];
+    }
+    return ['level_openings' => [
+      'requested' => $opening_result['requested'],
+      'transitions' => $opening_result['transitions'],
+    ]];
   }
 
   /**

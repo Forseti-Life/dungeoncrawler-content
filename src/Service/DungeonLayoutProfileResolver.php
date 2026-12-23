@@ -51,6 +51,9 @@ class DungeonLayoutProfileResolver {
     'ruins' => self::DUNGEON_TYPE_RUINS,
     'fortress' => self::DUNGEON_TYPE_FORTRESS,
     'outpost' => self::DUNGEON_TYPE_OUTPOST,
+    'mine' => self::DUNGEON_TYPE_CAVERN,
+    'sewer' => self::DUNGEON_TYPE_UNDERWORLD,
+    'forest' => self::DUNGEON_TYPE_GENERIC,
     'dungeon' => self::DUNGEON_TYPE_GENERIC,
   ];
 

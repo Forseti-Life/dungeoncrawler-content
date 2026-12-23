@@ -103,7 +103,7 @@ class EditorCanonicalGenerationPlanService {
 
   private function normalizeRoomInput(array $arguments): array {
     $prompt = $this->boundedString($arguments, 'prompt', TRUE, 1, 2000);
-    $theme = $this->boundedString($arguments, 'theme', FALSE, 0, 100);
+    $theme = $this->enum($arguments, 'theme', GenerationVocabulary::GENERATION_THEMES, '');
     $size = $this->enum($arguments, 'size_category', GenerationVocabulary::SIZE_CATEGORIES, 'medium');
     $type = $this->enum($arguments, 'room_type', GenerationVocabulary::ROOM_TYPES, 'chamber');
     $level = $this->intRange($arguments, 'level', -1, 25, 1);
