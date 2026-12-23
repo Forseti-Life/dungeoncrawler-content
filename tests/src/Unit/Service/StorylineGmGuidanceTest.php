@@ -1544,6 +1544,54 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     );
   }
 
+  public function testInstitutionReferenceQuestionsCanBeDeferredDirectly(): void {
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    foreach ([
+      [
+        'id' => 'content_institution_seats',
+        'label' => 'Every institution has a seat reference',
+        'question' => 'Would you like to add a seat reference for the next institution, or defer that check because it does not fit this story?',
+      ],
+      [
+        'id' => 'content_institution_leaders',
+        'label' => 'Every institution has a leader reference',
+        'question' => 'Would you like to add a leader reference for the next institution, or defer that check because it does not fit this story?',
+      ],
+    ] as $case) {
+      $state = [
+        'missing_content' => [$case['label'], 'At least one district binding'],
+        'checklist' => [[
+          'id' => $case['id'],
+          'label' => $case['label'],
+          'complete' => FALSE,
+          'deferred' => FALSE,
+        ]],
+      ];
+      $this->assertSame(
+        [$case['question']],
+        StorylineAuthoringDraftService::recommendNextAuthoringAction($state),
+      );
+      $intent = $parser->parse(
+        'Defer it',
+        [
+          'draft' => ['revision' => 13],
+          'current_state' => $state,
+          'storyline' => ['process_flow' => ['narrative_architecture' => [
+            'deferred_checks' => ['content_conflicts'],
+          ]]],
+          'authoring_workflow' => ['bounded_work' => ['active_work' => NULL]],
+        ],
+        new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL),
+        'Storyline Builder',
+      );
+      $this->assertTrue($intent['answers_current_question']);
+      $this->assertSame(
+        ['content_conflicts', $case['id']],
+        $intent['arguments']['operations'][0]['value'],
+      );
+    }
+  }
+
   public function testCollectionObjectiveQuestionCreatesItemAndCountedObjective(): void {
     $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
     $intent = $parser->parse(

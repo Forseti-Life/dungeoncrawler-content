@@ -413,7 +413,7 @@ final class StorylinePublicationCheckProjection {
     if ($institution_id === '') {
       throw new \InvalidArgumentException('publication_check_subject_invalid');
     }
-    $early = self::earlyResult('institution', $institution_id, $publication, 'Published institution intact');
+    $early = self::earlyResult('institution', $institution_id, $publication, 'Published institution intact', TRUE);
     if ($early !== NULL) {
       return $early;
     }
@@ -440,7 +440,7 @@ final class StorylinePublicationCheckProjection {
     }
     if ($row === NULL) {
       $add('pub_institution_missing', sprintf('Published snapshot does not contain institution %s.', $institution_id), ['institution_id' => $institution_id]);
-      return self::finish('institution', $institution_id, $publication, 'Published institution intact', '', $violations, ['institution_id' => $institution_id]);
+      return self::finish('institution', $institution_id, $publication, 'Published institution intact', '', $violations, ['institution_id' => $institution_id], TRUE);
     }
     $row_id = trim((string) ($row['institution_id'] ?? ''));
     if ($row_id === '') {
@@ -573,7 +573,7 @@ final class StorylinePublicationCheckProjection {
       }
     }
 
-    return self::finish('institution', $institution_id, $publication, 'Published institution intact', 'Published institution is intact in the verified snapshot.', $violations, ['institution_id' => $institution_id]);
+    return self::finish('institution', $institution_id, $publication, 'Published institution intact', 'Published institution is intact in the verified snapshot.', $violations, ['institution_id' => $institution_id], TRUE);
   }
 
   /**
@@ -782,7 +782,7 @@ final class StorylinePublicationCheckProjection {
   /**
    * Returns unpublished/error early results shared by all evaluators.
    */
-  private static function earlyResult(string $type, string $object_id, array $publication, string $label): ?array {
+  private static function earlyResult(string $type, string $object_id, array $publication, string $label, bool $non_blocking = FALSE): ?array {
     $status = (string) ($publication['status'] ?? '');
     if ($status === '' && isset($publication['template_data'])) {
       $status = 'loaded';
@@ -814,8 +814,8 @@ final class StorylinePublicationCheckProjection {
         'detail' => 'Published snapshot cannot be verified: ' . $error,
         'evidence' => ['error' => $error, 'template_id' => (string) ($publication['template_id'] ?? '')],
       ]];
-      $check = self::failedCheck($type, $object_id, $label, $violations);
-      return self::bundle('fail', $check, ['error' => $error], $violations);
+      $check = self::failedCheck($type, $object_id, $label, $violations, [], $non_blocking);
+      return self::bundle($check['state'] ?? 'fail', $check, ['error' => $error], $violations);
     }
     return NULL;
   }
@@ -823,7 +823,7 @@ final class StorylinePublicationCheckProjection {
   /**
    * Builds the final result bundle from collected violations.
    */
-  private static function finish(string $type, string $object_id, array $publication, string $label, string $pass_detail, array $violations, array $base_evidence): array {
+  private static function finish(string $type, string $object_id, array $publication, string $label, string $pass_detail, array $violations, array $base_evidence, bool $non_blocking = FALSE): array {
     $evidence = $base_evidence + [
       'template_id' => (string) ($publication['template_id'] ?? (self::snapshotOf($publication)['template_id'] ?? '')),
       'publication_id' => $publication['publication_id'] ?? NULL,
@@ -848,14 +848,14 @@ final class StorylinePublicationCheckProjection {
       );
       return self::bundle('pass', $check, $evidence, []);
     }
-    $check = self::failedCheck($type, $object_id, $label, $violations, $evidence);
-    return self::bundle('fail', $check, $check['evidence'], $violations);
+    $check = self::failedCheck($type, $object_id, $label, $violations, $evidence, $non_blocking);
+    return self::bundle((string) ($check['state'] ?? 'fail'), $check, $check['evidence'], $violations);
   }
 
   /**
    * Builds a failed check row.
    */
-  private static function failedCheck(string $type, string $object_id, string $label, array $violations, array $base_evidence = []): array {
+  private static function failedCheck(string $type, string $object_id, string $label, array $violations, array $base_evidence = [], bool $non_blocking = FALSE): array {
     $first = $violations[0];
     $details = array_map(static fn(array $violation): string => (string) $violation['detail'], $violations);
     $evidence = $base_evidence + [
@@ -866,13 +866,13 @@ final class StorylinePublicationCheckProjection {
       'pub:' . $type . ':' . $object_id,
       'pub',
       $label,
-      'fail',
+      $non_blocking ? 'warn' : 'fail',
       [
         'object_type' => $type,
         'object_id' => $object_id,
         'detail' => implode(' ', array_filter($details)),
-        'blocks_publish' => TRUE,
-        'counts_toward_completion' => TRUE,
+        'blocks_publish' => !$non_blocking,
+        'counts_toward_completion' => !$non_blocking,
         'source' => self::SOURCE,
         'evidence' => $evidence,
         'finding_code' => (string) $first['code'],

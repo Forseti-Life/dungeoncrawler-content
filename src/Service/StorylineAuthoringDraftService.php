@@ -100,7 +100,14 @@ class StorylineAuthoringDraftService {
     'scene_location_missing' => 'draft_operation',
     'institution_leader_unknown' => 'draft_operation',
     'institution_leader_not_member' => 'draft_operation',
+    'institution_leader_missing' => 'draft_operation',
     'institution_seat_unknown' => 'draft_operation',
+    'institution_seat_missing' => 'draft_operation',
+    'storyline_institution_canonical_invalid' => 'draft_operation',
+    'storyline_institution_published_invalid' => 'draft_operation',
+    'pub_institution_invalid' => 'draft_operation',
+    'pub_institution_canonical_invalid' => 'draft_operation',
+    'pub_institution_dependency_invalid' => 'draft_operation',
     'actor_home_missing' => 'draft_operation',
     'DCV_STORYLINE_PRIMARY_CHAPTER_MISMATCH' => 'draft_operation',
     'DCV_STORYLINE_CONTACT_CHAPTER_UNKNOWN' => 'draft_operation',
@@ -221,6 +228,24 @@ class StorylineAuthoringDraftService {
 
   public static function deferrableProgressChecks(): array {
     return self::loadAuthoringSchema()['$defs']['narrative_architecture']['properties']['deferred_checks']['items']['enum'];
+  }
+
+  /**
+   * Deferrable checklist rows backed by institution reference warnings.
+   *
+   * @return array<string, array{label: string, codes: string[]}>
+   */
+  private static function institutionReferenceWarningGroups(): array {
+    return [
+      'content_institution_seats' => [
+        'label' => 'Every institution has a seat reference',
+        'codes' => ['institution_seat_missing', 'institution_seat_unknown'],
+      ],
+      'content_institution_leaders' => [
+        'label' => 'Every institution has a leader reference',
+        'codes' => ['institution_leader_missing', 'institution_leader_unknown', 'institution_leader_not_member'],
+      ],
+    ];
   }
 
   public function __construct(
@@ -2317,10 +2342,16 @@ class StorylineAuthoringDraftService {
       self::actorSheetFindings($draft['payload'] ?? []),
     );
     $home_findings = $this->actorHomeFindings($draft['payload'] ?? []);
+    $sheet_errors = array_values(array_filter($sheet_findings, static fn(array $finding): bool => ($finding['severity'] ?? '') === 'error'));
+    $sheet_warnings = array_values(array_filter($sheet_findings, static fn(array $finding): bool => ($finding['severity'] ?? '') === 'warning'));
     $stages['actor_character_sheets'] = [
-      'valid' => $sheet_findings === [],
-      'errors' => array_column($sheet_findings, 'message'),
-      'warnings' => array_merge($this->questGiverWarnings($draft), $this->actorTieWarnings($draft['payload'] ?? [])),
+      'valid' => $sheet_errors === [],
+      'errors' => array_column($sheet_errors, 'message'),
+      'warnings' => array_values(array_unique(array_merge(
+        $this->questGiverWarnings($draft),
+        $this->actorTieWarnings($draft['payload'] ?? []),
+        array_column($sheet_warnings, 'message'),
+      ))),
       'findings' => array_merge($sheet_findings, $home_findings),
     ];
     $actor_specs = (array) ($draft['payload']['objects']['actors']['generation_specs'] ?? []);
@@ -2380,10 +2411,12 @@ class StorylineAuthoringDraftService {
     $hierarchy = $this->draftHierarchyStatus($draft);
     $world = $this->worldPlacementStatus($draft);
     $hierarchy_findings = (array) ($hierarchy['findings'] ?? []);
+    $hierarchy_errors = array_values(array_filter($hierarchy_findings, static fn(array $finding): bool => ($finding['severity'] ?? '') === 'error'));
+    $hierarchy_warnings = array_values(array_filter($hierarchy_findings, static fn(array $finding): bool => ($finding['severity'] ?? '') === 'warning'));
     $stages['district_room_validation'] = [
-      'valid' => $hierarchy_findings === [],
-      'errors' => array_column($hierarchy_findings, 'message'),
-      'warnings' => [],
+      'valid' => $hierarchy_errors === [],
+      'errors' => array_column($hierarchy_errors, 'message'),
+      'warnings' => array_values(array_unique(array_column($hierarchy_warnings, 'message'))),
       'findings' => $hierarchy_findings,
     ];
     $stages['world_placement'] = [
@@ -2987,26 +3020,42 @@ class StorylineAuthoringDraftService {
       $needed[] = $text;
       $needed_items[] = ['text' => $text, 'target' => $check['target']];
     }
+    $warning_findings = [];
+    $error_findings = [];
     foreach ($findings as $finding) {
-      if (($finding['severity'] ?? '') !== 'error') {
+      $message = (string) ($finding['message'] ?? '');
+      if (($finding['severity'] ?? '') === 'error') {
+        $error_findings[] = $finding;
+        $needed[] = $message;
+        $needed_items[] = ['text' => $message, 'target' => 'institution-role'];
         continue;
       }
-      $message = (string) ($finding['message'] ?? '');
+      $warning_findings[] = $finding;
       $needed[] = $message;
       $needed_items[] = ['text' => $message, 'target' => 'institution-role'];
     }
 
-    $error_count = $fail_checks + count($findings);
-    $warning_count = $warn_checks;
-    $pass_fail = $error_count === 0 && $warning_count === 0 ? 'PASS' : 'FAIL';
-    $status_label = $pass_fail === 'PASS' ? 'Success' : ($error_count > 0 ? 'Error' : 'Warning');
+    $error_count = $fail_checks + count($error_findings);
+    $warning_count = $warn_checks + count($warning_findings);
+    if ($error_count > 0) {
+      $pass_fail = 'FAIL';
+      $status_label = 'Error';
+    }
+    elseif ($warning_count > 0) {
+      $pass_fail = 'WARN';
+      $status_label = 'Warning';
+    }
+    else {
+      $pass_fail = 'PASS';
+      $status_label = 'Success';
+    }
     $total_checks = count($checks) + count($findings);
     $percent_complete = $total_checks > 0 ? (int) round(($pass_checks / $total_checks) * 100) : 100;
     return [
       'checks' => $checks,
       'pass_checks' => $pass_checks,
-      'warning_findings' => [],
-      'error_findings' => $findings,
+      'warning_findings' => $warning_findings,
+      'error_findings' => $error_findings,
       'error_count' => $error_count,
       'warning_count' => $warning_count,
       'total_checks' => $total_checks,
@@ -4385,7 +4434,7 @@ class StorylineAuthoringDraftService {
       }
       $prompt = NULL;
       if ($issues !== []) {
-        $state = 'fail';
+        $state = 'warn';
         $resolution = 'automated';
         $detail = (string) ($issues[0]['message'] ?? '');
       }
@@ -4623,7 +4672,7 @@ class StorylineAuthoringDraftService {
       $prompt = NULL;
       $finding_code = 'storyline_institution_flow_invalid';
       if ($issues !== []) {
-        $state = 'fail';
+        $state = 'warn';
         $resolution = 'automated';
         $detail = (string) ($issues[0]['message'] ?? '');
       }
@@ -4731,7 +4780,9 @@ class StorylineAuthoringDraftService {
       $options['counts_toward_completion'] = FALSE;
       $options['finding_code'] = (string) ($facts['finding_code'] ?? $default_code);
       $options['route'] = 'draft_operation';
-      $options['resolution'] = 'creative';
+      $options['resolution'] = in_array($facts['resolution'] ?? NULL, ['creative', 'automated', 'editorial'], TRUE)
+        ? $facts['resolution']
+        : 'creative';
       $detail = trim((string) ($facts['detail'] ?? ''));
       if ($detail === '') {
         $detail = trim((string) ($facts['creative_prompt'] ?? ''));
@@ -5223,7 +5274,9 @@ class StorylineAuthoringDraftService {
       $options['counts_toward_completion'] = FALSE;
       $options['finding_code'] = (string) ($facts['finding_code'] ?? $default_code);
       $options['route'] = 'draft_operation';
-      $options['resolution'] = 'creative';
+      $options['resolution'] = in_array($facts['resolution'] ?? NULL, ['creative', 'automated', 'editorial'], TRUE)
+        ? $facts['resolution']
+        : 'creative';
       $detail = trim((string) ($facts['detail'] ?? ''));
       if ($detail === '') {
         $detail = trim((string) ($facts['creative_prompt'] ?? ''));
@@ -5638,6 +5691,7 @@ class StorylineAuthoringDraftService {
         $facts['targets'][] = ['family' => 'location', 'id' => $location_target, 'placed' => $placed];
       }
     }
+    $institution_issues = [];
     foreach ($this->objectiveInstitutionReferences($objective, $context['institutions']) as $institution_id) {
       $evaluated = TRUE;
       $entry = $context['institutions'][$institution_id] ?? NULL;
@@ -5660,7 +5714,7 @@ class StorylineAuthoringDraftService {
         }
       }
       if (!$placed) {
-        $issues[] = sprintf("Institution '%s' targeted by objective '%s' has no placed seat (%s).", $institution_id, $objective_id, $reason);
+        $institution_issues[] = sprintf("Institution '%s' targeted by objective '%s' has no placed seat (%s).", $institution_id, $objective_id, $reason);
       }
       $facts['targets'][] = [
         'family' => 'institution',
@@ -5678,6 +5732,15 @@ class StorylineAuthoringDraftService {
       $facts['detail'] = $issues[0];
       foreach ($issues as $issue) {
         $facts['issues'][] = ['code' => 'storyline_objective_placement_invalid', 'message' => $issue];
+      }
+      return $facts;
+    }
+    if ($institution_issues !== []) {
+      $facts['state'] = 'warn';
+      $facts['resolution'] = 'automated';
+      $facts['detail'] = $institution_issues[0];
+      foreach ($institution_issues as $issue) {
+        $facts['issues'][] = ['code' => 'storyline_objective_placement_invalid', 'message' => $issue, 'resolution' => 'automated'];
       }
       return $facts;
     }
@@ -5845,19 +5908,25 @@ class StorylineAuthoringDraftService {
     foreach (array_filter((array) ($payload['objects']['institutions'] ?? []), 'is_array') as $institution) {
       $id = (string) $institution['institution_id'];
       $name = trim((string) $institution['name']);
-      $finding = static fn(string $code, string $message): array => ['severity' => 'error', 'code' => $code, 'institution_id' => $id, 'display_name' => $name, 'message' => $message];
+      $finding = static fn(string $code, string $message): array => ['severity' => 'warning', 'code' => $code, 'institution_id' => $id, 'display_name' => $name, 'message' => $message];
       $leader = trim((string) ($institution['leader_actor_id'] ?? ''));
-      if ($leader !== '' && !isset($cast[$leader])) {
+      if ($leader === '') {
+        $findings[] = $finding('institution_leader_missing', sprintf('Institution %s has no leader reference.', $name));
+      }
+      elseif (!isset($cast[$leader])) {
         $findings[] = $finding('institution_leader_unknown', sprintf("Institution '%s' is led by '%s', who is not in this storyline's cast. Name a cast member or clear the leader.", $name, $leader));
       }
-      elseif ($leader !== '') {
+      else {
         $ties = array_column(array_filter((array) ($cast[$leader]['affiliations'] ?? []), 'is_array'), NULL, 'institution_id');
         if (!isset($ties[$id]) || !self::belongs($ties[$id])) {
           $findings[] = $finding('institution_leader_not_member', sprintf("Institution '%s' is led by '%s', who does not belong to it. Give that cast member an affiliation to it with standing leader.", $name, trim((string) ($cast[$leader]['display_name'] ?? '')) ?: $leader));
         }
       }
       $seat = trim((string) ($institution['seat_id'] ?? ''));
-      if ($seat !== '' && !isset($places[$seat])) {
+      if ($seat === '') {
+        $findings[] = $finding('institution_seat_missing', sprintf('Institution %s has no seat reference.', $name));
+      }
+      elseif (!isset($places[$seat])) {
         $findings[] = $finding('institution_seat_unknown', sprintf("Institution '%s' is based at '%s', which is not a district or placed room of this storyline. Set its seat to one that is, or clear it.", $name, $seat));
       }
     }
@@ -6079,7 +6148,7 @@ class StorylineAuthoringDraftService {
         'canon:institution:' . $institution_id,
         'canon',
         'Institution canonical identity valid',
-        'fail',
+        'warn',
         [
           'object_type' => 'institution',
           'object_id' => $institution_id,
@@ -6087,7 +6156,8 @@ class StorylineAuthoringDraftService {
           'source' => 'institution_canonical_identity',
           'evidence' => $evidence,
           'resolution' => 'automated',
-          'blocks_publish' => TRUE,
+          'blocks_publish' => FALSE,
+          'counts_toward_completion' => FALSE,
         ],
       );
     };
@@ -7429,6 +7499,7 @@ class StorylineAuthoringDraftService {
       }
     }
     $institution_context_by_id = [];
+    $institution_finding_codes_by_id = [];
     $institution_flow_facts = $this->institutionFlowFacts($payload)['institutions'] ?? [];
     $normalizer = new InstitutionNormalizationService();
     foreach (self::institutionFindings($payload) as $institution_finding) {
@@ -7438,8 +7509,13 @@ class StorylineAuthoringDraftService {
       }
       $finding_entry = $institution_entries_by_id[$finding_institution_id] ?? [];
       $finding_code = (string) ($institution_finding['code'] ?? '');
+      $institution_finding_codes_by_id[$finding_institution_id][] = $finding_code;
+      // Missing references are presence warnings, not dependency edges.
+      if (in_array($finding_code, ['institution_leader_missing', 'institution_seat_missing'], TRUE)) {
+        continue;
+      }
       $is_leader = str_starts_with($finding_code, 'institution_leader_');
-      $is_seat = $finding_code === 'institution_seat_unknown';
+      $is_seat = str_starts_with($finding_code, 'institution_seat_');
       $target_id = $is_leader
         ? trim((string) ($finding_entry['leader_actor_id'] ?? ''))
         : ($is_seat ? trim((string) ($finding_entry['seat_id'] ?? '')) : '');
@@ -7749,6 +7825,7 @@ class StorylineAuthoringDraftService {
               [
                 'route' => 'draft_operation',
                 'na_detail' => 'No institutional dependencies authored.',
+                'non_blocking' => TRUE,
               ],
             );
             $institution_validation[] = $institution_dependency['check'];
@@ -7769,7 +7846,8 @@ class StorylineAuthoringDraftService {
             ];
           $flow_check = $this->institutionFlowCheck($institution_id, $flow_facts);
           $institution_validation[] = $flow_check;
-          $institution_flow_failed = ($flow_check['state'] ?? '') === 'fail';
+          $institution_flow_failed = in_array($flow_check['state'] ?? '', ['warn', 'fail'], TRUE)
+            && ($flow_facts['resolution'] ?? '') === 'automated';
           if (($flow_facts['state'] ?? '') === 'warn' && trim((string) ($flow_facts['creative_prompt'] ?? '')) !== '') {
             $prompt = trim((string) $flow_facts['creative_prompt']);
             $creative_findings[] = [
@@ -7784,12 +7862,14 @@ class StorylineAuthoringDraftService {
               'blocks_publish' => FALSE,
             ];
           }
-          if ($canonical_check['state'] === 'fail') {
+          if (in_array($canonical_check['state'] ?? '', ['warn', 'fail'], TRUE)) {
             $findings[] = [
-              'severity' => 'error',
+              'severity' => 'warning',
               'code' => 'storyline_institution_canonical_invalid',
               'entity_type' => 'institution',
               'entity_id' => $institution_id,
+              'resolution' => 'automated',
+              'blocks_publish' => FALSE,
               'message' => (string) ($canonical_check['detail'] ?? 'Institution canonical identity is invalid.'),
             ];
           }
@@ -7827,23 +7907,44 @@ class StorylineAuthoringDraftService {
           }
           $institution_statuses[] = $institution_status;
           if ($publication_result !== NULL
-            && ($publication_result['state'] ?? '') === 'fail'
+            && in_array($publication_result['state'] ?? '', ['warn', 'fail'], TRUE)
             && !isset($seen_institution_publication_findings[$institution_id])) {
-            $seen_institution_publication_findings[$institution_id] = TRUE;
-            $findings[] = [
-              'severity' => 'error',
-              'code' => 'storyline_institution_published_invalid',
-              'entity_type' => 'institution',
-              'entity_id' => $institution_id,
-              'completion_percent' => $percent,
-              'resolution' => 'automated',
-              'message' => (string) ($publication_result['check']['detail'] ?? 'Published institution is no longer intact.'),
-            ];
+            $publication_violations = array_values(array_filter(
+              is_array($publication_result['violations'] ?? NULL) ? $publication_result['violations'] : [],
+              'is_array',
+            ));
+            $direct_codes = $institution_finding_codes_by_id[$institution_id] ?? [];
+            $violation_covered = static function (array $violation) use ($direct_codes): bool {
+              $code = (string) ($violation['code'] ?? '');
+              $evidence = is_array($violation['evidence'] ?? NULL) ? $violation['evidence'] : [];
+              return match ($code) {
+                'pub_institution_leader_missing' => (bool) array_intersect($direct_codes, ['institution_leader_missing', 'institution_leader_unknown']),
+                'pub_institution_seat_missing' => (bool) array_intersect($direct_codes, ['institution_seat_missing', 'institution_seat_unknown']),
+                'pub_institution_member_missing' => trim((string) ($evidence['leader_actor_id'] ?? '')) !== ''
+                  ? in_array('institution_leader_not_member', $direct_codes, TRUE)
+                  : in_array('institution_leader_missing', $direct_codes, TRUE),
+                default => FALSE,
+              };
+            };
+            $publication_covered = $publication_violations !== []
+              && array_filter($publication_violations, static fn(array $violation): bool => !$violation_covered($violation)) === [];
+            if (!$publication_covered) {
+              $seen_institution_publication_findings[$institution_id] = TRUE;
+              $findings[] = [
+                'severity' => 'warning',
+                'code' => 'storyline_institution_published_invalid',
+                'entity_type' => 'institution',
+                'entity_id' => $institution_id,
+                'completion_percent' => $percent,
+                'resolution' => 'automated',
+                'blocks_publish' => FALSE,
+                'message' => (string) ($publication_result['check']['detail'] ?? 'Published institution is no longer intact.'),
+              ];
+            }
           }
           if ($institution_dependency !== NULL
-            && $institution_dependency['state'] === 'fail'
+            && in_array($institution_dependency['state'], ['warn', 'fail'], TRUE)
             && !isset($seen_institution_dependency_findings[$institution_id])) {
-            $seen_institution_dependency_findings[$institution_id] = TRUE;
             $context_by_key = [];
             $context_by_reference = [];
             foreach ($institution_dependency_context as $context_finding) {
@@ -7868,6 +7969,11 @@ class StorylineAuthoringDraftService {
               : [];
             $fallback_finding = NULL;
             $selected_finding = NULL;
+            $covered_finding = NULL;
+            $covered_dependency = static function (array $finding): bool {
+              $code = (string) ($finding['code'] ?? '');
+              return str_starts_with($code, 'institution_leader_') || str_starts_with($code, 'institution_seat_');
+            };
             foreach ($dependency_evidence as $candidate) {
               if (!is_array($candidate)) {
                 continue;
@@ -7885,6 +7991,11 @@ class StorylineAuthoringDraftService {
               ]);
               $matched_context = $context_by_key[$candidate_key]
                 ?? (($candidate_reference !== '||' ? ($context_by_reference[$candidate_reference] ?? NULL) : NULL));
+              $candidate_finding = is_array($matched_context) ? $matched_context : $candidate;
+              if ($covered_dependency($candidate_finding)) {
+                $covered_finding = $covered_finding ?? $candidate_finding;
+                continue;
+              }
               if (is_array($matched_context)) {
                 $selected_finding = $matched_context;
                 break;
@@ -7893,7 +8004,15 @@ class StorylineAuthoringDraftService {
                 $fallback_finding = $candidate;
               }
             }
+            if ($selected_finding === NULL && $fallback_finding === NULL && $covered_finding !== NULL) {
+              $selected_finding = NULL;
+              $fallback_finding = NULL;
+            }
             $dependency_finding = $selected_finding ?? $fallback_finding;
+            if ($dependency_finding === NULL) {
+              $dependency_finding = $covered_finding;
+            }
+            $dependency_covered = $selected_finding === NULL && $fallback_finding === NULL && $covered_finding !== NULL;
             $dependency_code = is_array($dependency_finding) && !empty($dependency_finding['code'])
               ? (string) $dependency_finding['code']
               : 'storyline_institution_dependency_invalid';
@@ -7922,25 +8041,31 @@ class StorylineAuthoringDraftService {
                 $dependency_message = (string) ($institution_dependency['check']['detail'] ?? 'Institution dependencies do not resolve.');
               }
             }
-            $findings[] = [
-              'severity' => 'error',
-              'code' => $dependency_code,
-              'entity_type' => 'institution',
-              'entity_id' => $institution_id,
-              'message' => $dependency_message,
-            ];
+            if (!$dependency_covered) {
+              $seen_institution_dependency_findings[$institution_id] = TRUE;
+              $findings[] = [
+                'severity' => 'warning',
+                'code' => $dependency_code,
+                'entity_type' => 'institution',
+                'entity_id' => $institution_id,
+                'resolution' => 'automated',
+                'blocks_publish' => FALSE,
+                'message' => $dependency_message,
+              ];
+            }
           }
           if ($institution_flow_failed
             && !isset($seen_institution_dependency_findings[$institution_id])
-            && ($canonical_check['state'] ?? '') !== 'fail') {
+            && !in_array($canonical_check['state'] ?? '', ['warn', 'fail'], TRUE)) {
             $seen_institution_dependency_findings[$institution_id] = TRUE;
             $issues = array_values(array_filter((array) ($flow_facts['issues'] ?? []), 'is_array'));
             $findings[] = [
-              'severity' => 'error',
+              'severity' => 'warning',
               'code' => (string) ($issues[0]['code'] ?? ($flow_facts['finding_code'] ?? 'storyline_institution_flow_invalid')),
               'entity_type' => 'institution',
               'entity_id' => $institution_id,
               'resolution' => $flow_facts['resolution'] ?? 'automated',
+              'blocks_publish' => FALSE,
               'message' => (string) ($issues[0]['message'] ?? ($flow_check['detail'] ?? 'Institution cannot occur in the authored flow.')),
             ];
           }
@@ -8133,18 +8258,35 @@ class StorylineAuthoringDraftService {
       }
       elseif (($placement_check['state'] ?? '') === 'warn' && !isset($seen_objective_placement_findings['warn:' . $objective_id])) {
         $seen_objective_placement_findings['warn:' . $objective_id] = TRUE;
-        $prompt = (string) ($placement_facts['creative_prompt'] ?? $placement_check['detail'] ?? 'Objective placement needs authored locations.');
-        $creative_findings[] = [
-          'severity' => 'warning',
-          'code' => 'storyline_objective_placement_invalid',
-          'finding_code' => 'storyline_objective_placement_invalid',
-          'resolution' => 'creative',
-          'entity_type' => 'objective',
-          'entity_id' => $objective_id,
-          'message' => $prompt,
-          'prompt' => $prompt,
-          'blocks_publish' => FALSE,
-        ];
+        $placement_resolution = (string) ($placement_facts['resolution'] ?? 'creative');
+        if (in_array($placement_resolution, ['automated', 'editorial'], TRUE)) {
+          $findings[] = [
+            'severity' => 'warning',
+            'code' => 'storyline_objective_placement_invalid',
+            'entity_type' => 'objective',
+            'entity_id' => $objective_id,
+            'task_id' => trim((string) ($objective['task_id'] ?? '')),
+            'scene_id' => trim((string) ($placement_facts['scene_id'] ?? $tasks_by_id[trim((string) ($objective['task_id'] ?? ''))]['scene_id'] ?? '')),
+            'completion_percent' => $percent,
+            'resolution' => $placement_resolution,
+            'blocks_publish' => FALSE,
+            'message' => (string) ($placement_facts['detail'] ?? $placement_check['detail'] ?? 'Objective placement does not resolve.'),
+          ];
+        }
+        else {
+          $prompt = (string) ($placement_facts['creative_prompt'] ?? $placement_check['detail'] ?? 'Objective placement needs authored locations.');
+          $creative_findings[] = [
+            'severity' => 'warning',
+            'code' => 'storyline_objective_placement_invalid',
+            'finding_code' => 'storyline_objective_placement_invalid',
+            'resolution' => 'creative',
+            'entity_type' => 'objective',
+            'entity_id' => $objective_id,
+            'message' => $prompt,
+            'prompt' => $prompt,
+            'blocks_publish' => FALSE,
+          ];
+        }
       }
       $objective_statuses[] = $status;
     }
@@ -8252,18 +8394,33 @@ class StorylineAuthoringDraftService {
       }
       elseif (($placement_check['state'] ?? '') === 'warn' && !isset($seen_task_placement_findings['warn:' . $task_id])) {
         $seen_task_placement_findings['warn:' . $task_id] = TRUE;
-        $prompt = (string) ($placement_facts['creative_prompt'] ?? $placement_check['detail'] ?? 'Task placement needs authored locations.');
-        $creative_findings[] = [
-          'severity' => 'warning',
-          'code' => 'storyline_task_placement_invalid',
-          'finding_code' => 'storyline_task_placement_invalid',
-          'resolution' => 'creative',
-          'entity_type' => 'task',
-          'entity_id' => $task_id,
-          'message' => $prompt,
-          'prompt' => $prompt,
-          'blocks_publish' => FALSE,
-        ];
+        $placement_resolution = (string) ($placement_facts['resolution'] ?? 'creative');
+        if (in_array($placement_resolution, ['automated', 'editorial'], TRUE)) {
+          $findings[] = [
+            'severity' => 'warning',
+            'code' => 'storyline_task_placement_invalid',
+            'entity_type' => 'task',
+            'entity_id' => $task_id,
+            'completion_percent' => $percent,
+            'resolution' => $placement_resolution,
+            'blocks_publish' => FALSE,
+            'message' => (string) ($placement_facts['detail'] ?? $placement_check['detail'] ?? 'Task placement does not resolve.'),
+          ];
+        }
+        else {
+          $prompt = (string) ($placement_facts['creative_prompt'] ?? $placement_check['detail'] ?? 'Task placement needs authored locations.');
+          $creative_findings[] = [
+            'severity' => 'warning',
+            'code' => 'storyline_task_placement_invalid',
+            'finding_code' => 'storyline_task_placement_invalid',
+            'resolution' => 'creative',
+            'entity_type' => 'task',
+            'entity_id' => $task_id,
+            'message' => $prompt,
+            'prompt' => $prompt,
+            'blocks_publish' => FALSE,
+          ];
+        }
       }
       $task_statuses[] = $status;
     }
@@ -8278,7 +8435,7 @@ class StorylineAuthoringDraftService {
         ? 0
         : EditorDraftStatusProjection::averageCompletionPercent(array_values($group_percentages)),
       'group_completion_percent' => $group_percentages,
-      'valid' => $findings === [],
+      'valid' => array_filter($findings, static fn ($finding): bool => ((string) ($finding['severity'] ?? 'error')) === 'error') === [],
       'dungeons' => $dungeons,
       'rooms' => $room_bindings,
       'unique_rooms' => array_values($rooms),
@@ -8890,18 +9047,37 @@ class StorylineAuthoringDraftService {
       $reviewable_warnings = isset($this->warningReview)
         ? $this->warningReview->warnings('storyline', (string) ($draft['draft_id'] ?? ''), $validation)
         : [];
-      $completion_review_rows = $reviewable_warnings;
-      $completion_review_fraction = $completion_review_rows === []
-        ? NULL
-        : (float) count(array_filter(
-          $completion_review_rows,
-          static fn(array $row): bool => !empty($row['accepted']),
-        )) / count($completion_review_rows);
       $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
       $process_flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
       $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
       $narrative = $this->narrativeArchitectureStatus($process_flow['narrative_architecture'] ?? []);
       $deferred = array_fill_keys($narrative['deferred_checks'], TRUE);
+      $institution_reference_groups = self::institutionReferenceWarningGroups();
+      $deferred_warning_codes = [];
+      foreach ($institution_reference_groups as $check_id => $group) {
+        if (isset($deferred[$check_id])) {
+          $deferred_warning_codes = array_merge($deferred_warning_codes, $group['codes']);
+        }
+      }
+      $completion_review_rows = array_map(
+        static function (array $row) use ($deferred_warning_codes): array {
+          if (in_array((string) ($row['code'] ?? ''), $deferred_warning_codes, TRUE)) {
+            $row['deferred'] = TRUE;
+          }
+          return $row;
+        },
+        $reviewable_warnings,
+      );
+      $completion_review_fraction = $completion_review_rows === []
+        ? NULL
+        : (float) count(array_filter(
+          $completion_review_rows,
+          static fn(array $row): bool => !empty($row['accepted']) || !empty($row['deferred']),
+        )) / count($completion_review_rows);
+      $deferred_unaccepted_warning_count = count(array_filter(
+        $completion_review_rows,
+        static fn(array $row): bool => !empty($row['deferred']) && empty($row['accepted']),
+      ));
       $rows = static fn(mixed $value): array => array_values(array_filter((array) $value, 'is_array'));
       $decision_choice_counts = [];
       foreach ($rows($process_flow['branch_choices'] ?? []) as $choice) {
@@ -9015,6 +9191,29 @@ class StorylineAuthoringDraftService {
         'minimum_content',
         sprintf('%d/%d', $ties['new_cast'] - $ties['new_cast_untied'], $ties['new_cast']),
       );
+      foreach ($institution_reference_groups as $check_id => $group) {
+        $matching_warnings = array_values(array_filter(
+          $reviewable_warnings,
+          static fn(array $warning): bool => in_array((string) ($warning['code'] ?? ''), $group['codes'], TRUE),
+        ));
+        $open_warnings = count(array_filter(
+          $matching_warnings,
+          static fn(array $warning): bool => empty($warning['accepted']),
+        ));
+        $check_deferred = isset($deferred[$check_id]);
+        $check_complete = $matching_warnings === [] || $check_deferred || $open_warnings === 0;
+        $add(
+          $check_id,
+          $group['label'],
+          $check_complete,
+          'minimum_content',
+          $check_deferred
+            ? 'warning deferred'
+            : ($matching_warnings !== [] && $open_warnings === 0
+              ? 'warning accepted'
+              : sprintf('%d/%d', count($matching_warnings) - $open_warnings, count($matching_warnings))),
+        );
+      }
       $content([
         'dungeons' => 'At least one district binding',
       ]);
@@ -9314,6 +9513,16 @@ class StorylineAuthoringDraftService {
     ];
     $result['findings'] = array_values(array_filter((array) ($validation['findings'] ?? []), 'is_array'));
     $result += $review;
+    if ($deferred_unaccepted_warning_count > 0) {
+      $result['open_warning_count'] = max(
+        0,
+        (int) ($result['open_warning_count'] ?? $result['warning_count'] ?? 0) - $deferred_unaccepted_warning_count,
+      );
+      $result['accepted_warning_count'] = (int) ($result['accepted_warning_count'] ?? 0) + $deferred_unaccepted_warning_count;
+    }
+    if ($completion_review_fraction !== NULL) {
+      $result['warning_review_fraction'] = $completion_review_fraction;
+    }
     $result['reviewable_warnings'] = $reviewable_warnings;
     $result['next_steps'] = self::recommendNextAuthoringAction($result);
     return $result;
@@ -9351,6 +9560,8 @@ class StorylineAuthoringDraftService {
           $question_label = match ($missing[0]) {
             'At least one conflict' => 'a conflict',
             'At least one branching decision' => 'a branching decision',
+            'Every institution has a seat reference' => 'a seat reference for the next institution',
+            'Every institution has a leader reference' => 'a leader reference for the next institution',
             default => strtolower((string) $missing[0]),
           };
           return [sprintf(
@@ -9375,6 +9586,8 @@ class StorylineAuthoringDraftService {
         'At least one actor binding' => 'Who is the first story character?',
         'Every institution has a cast member' => 'Which cast member belongs to the next institution?',
         'Every new cast member is tied to an institution' => 'Which institution should this cast member belong to?',
+        'Every institution has a seat reference' => 'Which district or placed room is the seat of the next institution?',
+        'Every institution has a leader reference' => 'Which cast member leads the next institution?',
         'Every actor has a current character sheet' => 'Which missing actor character sheet should I build next?',
         'Every item is created canonically and attached' => 'Which pending item should be created canonically next?',
         'At least one district binding' => 'Which district contains this adventure?',

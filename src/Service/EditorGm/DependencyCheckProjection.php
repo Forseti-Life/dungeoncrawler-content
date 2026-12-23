@@ -22,7 +22,7 @@ final class DependencyCheckProjection {
    * @param array<int, array<string, mixed>> $context_findings
    *   Structural findings from existing rule owners, canonical object_type/id.
    * @param array<string, mixed> $options
-   *   Optional keys: na_detail, route.
+   *   Optional keys: na_detail, route, non_blocking.
    *
    * @return array<string, mixed>
    *   Keys: state, check, counts, evidence.
@@ -122,16 +122,17 @@ final class DependencyCheckProjection {
       $references,
       static fn(array $edge): bool => ($edge['resolved'] ?? TRUE) !== TRUE,
     ));
+    $non_blocking = (bool) ($options['non_blocking'] ?? FALSE);
     $state = 'pass';
     if ($findings !== [] || $unresolved_edges > 0) {
-      $state = 'fail';
+      $state = $non_blocking ? 'warn' : 'fail';
     }
     elseif ($references === []) {
       $state = 'na';
     }
     $ref_count = count($references);
     $detail = match ($state) {
-      'fail' => sprintf(
+      'fail', 'warn' => sprintf(
         '%d issue(s) across %d reference(s)%s.',
         max(count($findings), $unresolved_edges),
         $ref_count,
@@ -146,22 +147,26 @@ final class DependencyCheckProjection {
       'drafts' => count($drafts),
       'findings' => $findings,
     ];
+    $check_options = [
+      'object_type' => $object_type,
+      'object_id' => $object_id,
+      'detail' => $detail,
+      'blocks_publish' => $state === 'fail',
+      'source' => 'dependency_graph',
+      'evidence' => $evidence,
+      'finding_code' => $findings === [] ? NULL : $findings[0]['code'],
+      'route' => $options['route'] ?? NULL,
+      'resolution' => 'automated',
+    ];
+    if ($state === 'warn') {
+      $check_options['counts_toward_completion'] = FALSE;
+    }
     $check = EditorDraftStatusProjection::check(
       'dependency:' . $object_type . ':' . $object_id,
       'dependency',
       'Dependency links resolve',
       $state,
-      [
-        'object_type' => $object_type,
-        'object_id' => $object_id,
-        'detail' => $detail,
-        'blocks_publish' => $state === 'fail',
-        'source' => 'dependency_graph',
-        'evidence' => $evidence,
-        'finding_code' => $findings === [] ? NULL : $findings[0]['code'],
-        'route' => $options['route'] ?? NULL,
-        'resolution' => 'automated',
-      ],
+      $check_options,
     );
     return [
       'state' => $state,

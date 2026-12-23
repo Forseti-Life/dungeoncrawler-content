@@ -321,7 +321,9 @@
               "adventure_requirement_physical_quest",
               "adventure_requirement_antagonistic_force",
               "adventure_requirement_mentor_guide",
-              "adventure_requirement_boon_macguffin"
+              "adventure_requirement_boon_macguffin",
+              "content_institution_seats",
+              "content_institution_leaders"
             ]
           }
         },

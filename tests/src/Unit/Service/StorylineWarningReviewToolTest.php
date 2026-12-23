@@ -72,6 +72,68 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
     $this->assertSame(['completion_percent' => 75], $result['current_state']);
   }
 
+  public function testAcceptingInstitutionWarningDefersInstitutionChecklist(): void {
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('hasPermission')->willReturn(TRUE);
+    $account->method('id')->willReturn(7);
+    $finding = [
+      'severity' => 'warning',
+      'code' => 'institution_seat_missing',
+      'message' => 'Institution Village Watch has no seat reference.',
+    ];
+    $draft = [
+      'draft_id' => 'draft-1',
+      'revision' => 3,
+      'status' => 'editing',
+      'payload' => [
+        'process_flow' => [
+          'narrative_architecture' => [
+            'deferred_checks' => ['content_items'],
+          ],
+        ],
+      ],
+    ];
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn($draft);
+    $drafts->method('validateDraft')->willReturn(['findings' => [$finding], 'errors' => []]);
+    $drafts->method('persistedDraftStatus')->willReturn(['completion_percent' => 100]);
+    $drafts->expects($this->once())
+      ->method('saveDraft')
+      ->with(
+        'draft-1',
+        3,
+        $this->callback(static function (array $payload): bool {
+          $deferred = $payload['process_flow']['narrative_architecture']['deferred_checks'] ?? [];
+          return $deferred === ['content_items', 'content_institution_seats'];
+        }),
+      );
+    $drafts->expects($this->once())
+      ->method('validateAndStoreDraft')
+      ->with('draft-1', 'editing')
+      ->willReturn(['findings' => [$finding], 'errors' => []]);
+    $context = new StorylineBuilderGmToolContext(
+      'draft-1',
+      'editing',
+      $drafts,
+      $this->createMock(CanonicalDefinitionService::class),
+    );
+    $tool = new StorylineWarningReviewTool(
+      new EditorWarningReview(new KeyValueMemoryFactory()),
+      $account,
+      TRUE,
+    );
+    $warning_id = $this->warningId($finding);
+
+    $result = $tool->execute([
+      'expected_revision' => 3,
+      'warning_id' => $warning_id,
+      'decision' => 'accept',
+    ], $context);
+
+    $this->assertSame('accept', $result['decision']);
+    $this->assertSame(['completion_percent' => 100], $result['current_state']);
+  }
+
   /**
    * @dataProvider rejectedDecisions
    */
@@ -103,6 +165,11 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
     $this->assertFalse($method->invoke(NULL, 'Accept the warning', 'accept', $id));
     $this->assertFalse($method->invoke(NULL, "Reopen warning $id", 'accept', $id));
     $this->assertFalse($method->invoke(NULL, "Accept warning $id if it is safe", 'accept', $id));
+  }
+
+  private function warningId(array $finding): string {
+    unset($finding['stage'], $finding['path'], $finding['route'], $finding['actions'], $finding['object_ref'], $finding['entity_type'], $finding['entity_id']);
+    return hash('sha256', json_encode($finding));
   }
 
   private function fixture(bool $allowed = TRUE, string $status = 'editing'): array {

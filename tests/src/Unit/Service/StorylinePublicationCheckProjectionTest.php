@@ -178,11 +178,11 @@ final class StorylinePublicationCheckProjectionTest extends UnitTestCase {
     $this->assertSame('pub', $check['check_type']);
     $this->assertSame('publication_snapshot', $check['source']);
     $this->assertSame($state === 'fail', $check['blocks_publish']);
-    $this->assertSame($state !== 'na', $check['counts_toward_completion']);
+    $this->assertSame(in_array($state, ['pass', 'fail'], TRUE), $check['counts_toward_completion']);
     $this->assertSame($state === 'na' ? NULL : 'automated', $check['resolution']);
-    $this->assertSame($state === 'fail', $check['finding_code'] !== NULL);
+    $this->assertSame(in_array($state, ['fail', 'warn'], TRUE), $check['finding_code'] !== NULL);
     $this->assertSame(EditorDraftStatusProjection::checkCounts([$check]), $result['counts']);
-    if ($state === 'fail') {
+    if (in_array($state, ['fail', 'warn'], TRUE)) {
       $this->assertSame($result['violations'][0]['code'], $check['finding_code']);
       $this->assertNotSame([], $result['violations']);
     }
@@ -429,7 +429,7 @@ final class StorylinePublicationCheckProjectionTest extends UnitTestCase {
     $this->assertSame('institution_state_dawn-watch', $result['check']['evidence']['institution_id']);
   }
 
-  public function testInstitutionPublicationFailsForMissingSeatLeaderMemberAndReferences(): void {
+  public function testInstitutionPublicationWarnsForMissingSeatLeaderMemberAndReferences(): void {
     $database = $this->database();
     $this->seedActor($database);
     $snapshot = $this->snapshot();
@@ -445,7 +445,7 @@ final class StorylinePublicationCheckProjectionTest extends UnitTestCase {
     $publication = $this->publish($database, $snapshot);
 
     $result = StorylinePublicationCheckProjection::institution($publication, 'institution_state_dawn-watch', ['database' => $database]);
-    $this->assertCheckContract($result, 'institution', 'institution_state_dawn-watch', 'fail');
+    $this->assertCheckContract($result, 'institution', 'institution_state_dawn-watch', 'warn');
     $codes = $this->codes($result);
     $this->assertContains('pub_institution_leader_missing', $codes);
     $this->assertContains('pub_institution_seat_missing', $codes);
@@ -462,11 +462,11 @@ final class StorylinePublicationCheckProjectionTest extends UnitTestCase {
     $this->assertContains('pub_institution_member_missing', $this->codes($member));
 
     $missing = StorylinePublicationCheckProjection::institution($publication, 'institution_unknown', ['database' => $database]);
-    $this->assertCheckContract($missing, 'institution', 'institution_unknown', 'fail');
+    $this->assertCheckContract($missing, 'institution', 'institution_unknown', 'warn');
     $this->assertSame('pub_institution_missing', $missing['check']['finding_code']);
   }
 
-  public function testInstitutionPublicationFailsForNonDeterministicIdentity(): void {
+  public function testInstitutionPublicationWarnsForNonDeterministicIdentity(): void {
     $database = $this->database();
     $this->seedActor($database);
     $snapshot = $this->snapshot();
@@ -476,7 +476,7 @@ final class StorylinePublicationCheckProjectionTest extends UnitTestCase {
     $publication = $this->publish($database, $snapshot);
 
     $result = StorylinePublicationCheckProjection::institution($publication, 'institution_state_dawn-watch', ['database' => $database]);
-    $this->assertCheckContract($result, 'institution', 'institution_state_dawn-watch', 'fail');
+    $this->assertCheckContract($result, 'institution', 'institution_state_dawn-watch', 'warn');
     $this->assertSame('pub_institution_identity_invalid', $result['check']['finding_code']);
 
     $snapshot['metadata']['storyline_builder']['institutions'] = [

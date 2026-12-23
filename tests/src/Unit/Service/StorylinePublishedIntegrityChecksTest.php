@@ -626,7 +626,7 @@ final class StorylinePublishedIntegrityChecksTest extends UnitTestCase {
     $this->assertArrayNotHasKey('resolution', $finding);
   }
 
-  public function testPublishedInstitutionIntactThenMissingLeaderFailsInstitutionPublishedIntegrity(): void {
+  public function testPublishedInstitutionIntactThenMissingLeaderWarnsInstitutionPublishedIntegrity(): void {
     $database = $this->seededDatabase();
     $institution_id = 'institution_organization_village-watch';
     $this->publish($database, $this->snapshot());
@@ -645,13 +645,13 @@ final class StorylinePublishedIntegrityChecksTest extends UnitTestCase {
     $service = $this->service($broken_database);
     $this->setProperty($service, 'institutionLibrary', $this->normalizedInstitutionLibrary($institution_id));
     $hierarchy = $this->institutionHierarchy($service, [$this->institutionRow()], ['published_template_id' => self::TEMPLATE_ID]);
-    $this->assertFalse($hierarchy['valid']);
+    $this->assertTrue($hierarchy['valid'], json_encode($hierarchy['findings']));
     $institution = $hierarchy['institutions'][0];
-    $this->assertFalse($institution['valid']);
-    $check = $this->assertPublishedCheck($institution['validation_checks'], 'institution', $institution_id, 'fail');
+    $this->assertTrue($institution['valid']);
+    $check = $this->assertPublishedCheck($institution['validation_checks'], 'institution', $institution_id, 'warn');
     $this->assertSame('pub_institution_leader_missing', $check['finding_code']);
-    $finding = $this->finding($hierarchy['findings'], 'storyline_institution_published_invalid', 'institution', $institution_id);
-    $this->assertSame('automated', $finding['resolution']);
+    $this->assertSame('automated', $check['resolution']);
+    $this->assertSame([], $hierarchy['findings']);
   }
 
   public function testMissingQuestPinFailsTaskPublishedIntegrity(): void {
@@ -745,12 +745,12 @@ final class StorylinePublishedIntegrityChecksTest extends UnitTestCase {
     $this->assertSame('pub', $matched['check_type']);
     $this->assertSame('publication_snapshot', $matched['source']);
     $this->assertSame($state === 'fail', $matched['blocks_publish']);
-    $this->assertSame($state !== 'na', $matched['counts_toward_completion']);
+    $this->assertSame(in_array($state, ['pass', 'fail'], TRUE), $matched['counts_toward_completion']);
     $this->assertSame($state === 'na' ? NULL : 'automated', $matched['resolution']);
     if ($state === 'na') {
       $this->assertSame('unpublished', $matched['evidence']['reason'] ?? NULL);
     }
-    if ($state === 'fail') {
+    if (in_array($state, ['fail', 'warn'], TRUE)) {
       $this->assertNotNull($matched['finding_code']);
     }
     return $matched;

@@ -537,11 +537,14 @@ class StorylineDraftPatchTest extends UnitTestCase {
   public function testOnlyOptionalProgressDeferralsCanCarryValidationForward(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'isProgressDeferralOnly');
     $check = StorylineAuthoringDraftService::deferrableProgressChecks()[0];
+    $institution_checks = ['content_institution_seats', 'content_institution_leaders'];
+    $this->assertContains($institution_checks[0], StorylineAuthoringDraftService::deferrableProgressChecks());
+    $this->assertContains($institution_checks[1], StorylineAuthoringDraftService::deferrableProgressChecks());
 
     $this->assertTrue($method->invoke(NULL, [[
       'type' => 'set',
       'path' => '/process_flow/narrative_architecture/deferred_checks',
-      'value' => [$check],
+      'value' => array_merge([$check], $institution_checks),
     ]]));
     $this->assertFalse($method->invoke(NULL, [[
       'type' => 'set',
@@ -1351,6 +1354,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(1, $status['dependency']['counts']['references_checked']);
     $this->assertSame('pass', $checks['dependency:institution:' . $id]['state']);
     $this->assertFalse($checks['dependency:institution:' . $id]['blocks_publish']);
+    $this->assertTrue($checks['dependency:institution:' . $id]['counts_toward_completion']);
     $this->assertSame('draft_operation', $checks['dependency:institution:' . $id]['route']);
     $this->assertSame(100, $status['completion_percent']);
     $this->assertTrue($status['valid']);
@@ -1370,16 +1374,15 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $status = $hierarchy['institutions'][0];
     $checks = array_column($status['validation_checks'], NULL, 'check_id');
 
-    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame('warn', $status['dependency']['state']);
     $this->assertSame('institution_leader_unknown', $checks['dependency:institution:' . $id]['finding_code']);
-    $this->assertTrue($checks['dependency:institution:' . $id]['blocks_publish']);
+    $this->assertFalse($checks['dependency:institution:' . $id]['blocks_publish']);
+    $this->assertFalse($checks['dependency:institution:' . $id]['counts_toward_completion']);
     $this->assertSame(EditorDraftStatusProjection::checkPercent($status['validation_checks']), $status['completion_percent']);
-    $this->assertLessThan(100, $status['completion_percent']);
-    $this->assertFalse($status['valid']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['valid']);
     $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_type'] === 'institution' && $finding['entity_id'] === $id));
-    $this->assertCount(1, $findings);
-    $this->assertSame('institution_leader_unknown', $findings[0]['code']);
-    $this->assertStringContainsString('missing-leader', $findings[0]['message']);
+    $this->assertSame([], $findings);
   }
 
   public function testInstitutionDependencyRelaysParentCycleMembership(): void {
@@ -1426,12 +1429,14 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $status = $hierarchy['institutions'][0];
     $checks = array_column($status['validation_checks'], NULL, 'check_id');
 
-    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame('warn', $status['dependency']['state']);
     $this->assertSame('graph_parent_cycle', $checks['dependency:institution:' . $id]['finding_code']);
-    $this->assertFalse($status['valid']);
+    $this->assertFalse($checks['dependency:institution:' . $id]['blocks_publish']);
+    $this->assertTrue($status['valid']);
     $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_id'] === $id));
     $this->assertCount(1, $findings);
     $this->assertSame('graph_parent_cycle', $findings[0]['code']);
+    $this->assertSame('warning', $findings[0]['severity']);
     $this->assertStringContainsString('cycle', $findings[0]['message']);
   }
 
@@ -1464,13 +1469,15 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $status = $hierarchy['institutions'][0];
     $checks = array_column($status['validation_checks'], NULL, 'check_id');
 
-    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame('warn', $status['dependency']['state']);
     $this->assertSame(1, $status['dependency']['counts']['unresolved']);
-    $this->assertSame('fail', $checks['dependency:institution:' . $id]['state']);
-    $this->assertTrue($checks['dependency:institution:' . $id]['blocks_publish']);
+    $this->assertSame('warn', $checks['dependency:institution:' . $id]['state']);
+    $this->assertFalse($checks['dependency:institution:' . $id]['blocks_publish']);
     $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_id'] === $id));
     $this->assertCount(1, $findings);
     $this->assertSame('storyline_institution_dependency_invalid', $findings[0]['code']);
+    $this->assertSame('warning', $findings[0]['severity']);
+    $this->assertFalse($findings[0]['blocks_publish']);
   }
 
   public function testInstitutionDependencyFailsInvalidDomainNestingAndUnsupportedDomain(): void {
@@ -1524,12 +1531,14 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $parent_checks = array_column($by_id[$parent_id]['validation_checks'], NULL, 'check_id');
     $unsupported_checks = array_column($by_id[$unsupported_id]['validation_checks'], NULL, 'check_id');
 
-    $this->assertSame('fail', $by_id[$child_id]['dependency']['state']);
+    $this->assertSame('warn', $by_id[$child_id]['dependency']['state']);
     $this->assertSame('storyline_draft_institution_parent_type', $child_checks['dependency:institution:' . $child_id]['finding_code']);
+    $this->assertFalse($child_checks['dependency:institution:' . $child_id]['blocks_publish']);
     $this->assertSame('pass', $by_id[$parent_id]['dependency']['state']);
     $this->assertSame('pass', $parent_checks['dependency:institution:' . $parent_id]['state']);
-    $this->assertSame('fail', $by_id[$unsupported_id]['dependency']['state']);
+    $this->assertSame('warn', $by_id[$unsupported_id]['dependency']['state']);
     $this->assertSame('storyline_draft_institution_domain_unsupported', $unsupported_checks['dependency:institution:' . $unsupported_id]['finding_code']);
+    $this->assertFalse($unsupported_checks['dependency:institution:' . $unsupported_id]['blocks_publish']);
     $codes = array_column(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_type'] === 'institution'), 'code');
     $this->assertContains('storyline_draft_institution_parent_type', $codes);
     $this->assertContains('storyline_draft_institution_domain_unsupported', $codes);
@@ -1582,11 +1591,13 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $status = $hierarchy['institutions'][0];
     $checks = array_column($status['validation_checks'], NULL, 'check_id');
 
-    $this->assertSame('fail', $status['dependency']['state']);
+    $this->assertSame('warn', $status['dependency']['state']);
     $this->assertSame('graph_self_stance', $checks['dependency:institution:' . $id]['finding_code']);
+    $this->assertFalse($checks['dependency:institution:' . $id]['blocks_publish']);
     $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_id'] === $id));
     $this->assertCount(1, $findings);
     $this->assertSame('graph_self_stance', $findings[0]['code']);
+    $this->assertSame('warning', $findings[0]['severity']);
     $this->assertStringContainsString('cannot hold a stance toward itself', $findings[0]['message']);
   }
 
@@ -1779,17 +1790,18 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $checks = array_column($status['validation_checks'], NULL, 'check_id');
     $flow_check = $checks['flow:institution:institution_organization_watch'];
 
-    $this->assertSame('fail', $flow_check['state']);
-    $this->assertTrue($flow_check['blocks_publish']);
+    $this->assertSame('warn', $flow_check['state']);
+    $this->assertFalse($flow_check['blocks_publish']);
     $this->assertSame('storyline_institution_flow_invalid', $flow_check['finding_code']);
-    $this->assertSame(67, $status['completion_percent']);
-    $this->assertFalse($status['valid']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['valid']);
     $findings = array_values(array_filter($hierarchy['findings'], static fn(array $finding): bool => $finding['entity_type'] === 'institution' && $finding['entity_id'] === 'institution_organization_watch'));
     $this->assertCount(1, $findings);
     $this->assertSame('storyline_institution_flow_invalid', $findings[0]['code']);
+    $this->assertSame('warning', $findings[0]['severity']);
     $this->assertSame('automated', $findings[0]['resolution']);
     $this->assertStringContainsString('no cast members', $findings[0]['message']);
-    $this->assertFalse($hierarchy['valid']);
+    $this->assertTrue($hierarchy['valid']);
     $routes = (new \ReflectionClassConstant(StorylineAuthoringDraftService::class, 'FINDING_FIX_ROUTES'))->getValue();
     $this->assertSame('draft_operation', $routes['storyline_institution_flow_invalid']);
   }
@@ -5904,6 +5916,117 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(0, $stage['metrics']['flow_validation_warnings']);
   }
 
+  public function testInstitutionReferenceWarningsAreOpenDeferrableChecklistRows(): void {
+    [$service, $draft] = $this->fixtureWithFlow([]);
+    $validation = $this->institutionReferenceWarningValidation();
+    $state = $this->summarizeWithOpenWarningReview($service, $draft, $validation);
+    $checks = array_column($state['checklist'], NULL, 'id');
+    $stage = array_column($state['stages'], NULL, 'stage')[7];
+    $this->assertSame(0, $state['error_count']);
+    $this->assertSame(6, $state['warning_count']);
+    $this->assertSame(6, $state['open_warning_count']);
+    $this->assertSame(0, $state['accepted_warning_count']);
+    $this->assertSame(0.0, $state['warning_review_fraction']);
+    $this->assertSame(0, $stage['metrics']['errors']);
+    $this->assertSame(6, $stage['metrics']['warnings']);
+    foreach ([
+      'content_institution_seats' => 'Every institution has a seat reference',
+      'content_institution_leaders' => 'Every institution has a leader reference',
+    ] as $id => $label) {
+      $this->assertSame($label, $checks[$id]['label']);
+      $this->assertTrue($checks[$id]['deferrable']);
+      $this->assertFalse($checks[$id]['complete']);
+      $this->assertFalse($checks[$id]['deferred']);
+      $this->assertContains($label, $state['missing_content']);
+    }
+    $this->assertSame('0/4', $checks['content_institution_seats']['detail']);
+    $this->assertSame('0/2', $checks['content_institution_leaders']['detail']);
+  }
+
+  public function testDeferringInstitutionReferenceChecksClosesTheirWarnings(): void {
+    [$service, $draft] = $this->fixtureWithFlow([]);
+    $draft['payload']['process_flow']['narrative_architecture']['deferred_checks'] = [
+      'content_institution_seats',
+      'content_institution_leaders',
+    ];
+    $validation = $this->institutionReferenceWarningValidation();
+    $state = $this->summarizeWithOpenWarningReview($service, $draft, $validation);
+    $checks = array_column($state['checklist'], NULL, 'id');
+    $stage = array_column($state['stages'], NULL, 'stage')[7];
+    $this->assertSame(0, $state['error_count']);
+    $this->assertSame(6, $state['warning_count']);
+    $this->assertSame(0, $state['open_warning_count']);
+    $this->assertSame(6, $state['accepted_warning_count']);
+    $this->assertSame(1.0, $state['warning_review_fraction']);
+    $this->assertSame(100, $stage['completion_percent']);
+    $this->assertSame(2, $state['deferred_checks']);
+    foreach (['content_institution_seats', 'content_institution_leaders'] as $id) {
+      $this->assertTrue($checks[$id]['complete']);
+      $this->assertTrue($checks[$id]['deferred']);
+      $this->assertSame('warning deferred', $checks[$id]['detail']);
+      $this->assertNotContains($checks[$id]['label'], $state['missing_content']);
+    }
+  }
+
+  private function institutionReferenceWarningValidation(): array {
+    $findings = [];
+    foreach ([
+      'institution_kin_blackblack-clan',
+      'institution_kin_bloodoath-clan',
+      'institution_organization_pathfinder-society',
+      'institution_kin_blackblack-chieftain-s-household',
+    ] as $institution_id) {
+      $findings[] = [
+        'severity' => 'warning',
+        'code' => 'institution_seat_missing',
+        'message' => sprintf('Institution %s has no seat reference.', $institution_id),
+        'path' => '/' . $institution_id . '/seat',
+      ];
+    }
+    foreach ([
+      'institution_place_blackroot-gathering-ground',
+      'institution_place_absalom-watch-barracks',
+    ] as $institution_id) {
+      $findings[] = [
+        'severity' => 'warning',
+        'code' => 'institution_leader_missing',
+        'message' => sprintf('Institution %s has no leader reference.', $institution_id),
+        'path' => '/' . $institution_id . '/leader',
+      ];
+    }
+    return $this->flowValidation([
+      'valid' => TRUE,
+      'error_count' => 0,
+      'warning_count' => count($findings),
+      'findings' => $findings,
+      'warnings' => array_column($findings, 'message'),
+      'stages' => [],
+    ]);
+  }
+
+  private function summarizeWithOpenWarningReview(StorylineAuthoringDraftService $service, array $draft, array $validation): array {
+    $store = $this->createMock(KeyValueStoreInterface::class);
+    $store->method('getAll')->willReturn([]);
+    $factory = $this->createMock(KeyValueFactoryInterface::class);
+    $factory->method('get')->willReturn($store);
+    $property = new \ReflectionProperty(StorylineAuthoringDraftService::class, 'warningReview');
+    $property->setAccessible(TRUE);
+    $property->setValue($service, new EditorWarningReview($factory));
+    $url_generator = $this->createMock(UrlGeneratorInterface::class);
+    $url_generator->method('generateFromRoute')->willReturn('/warning-review');
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $container->set('url_generator', $url_generator);
+    \Drupal::setContainer($container);
+
+    try {
+      return $service->summarizeDraftState($draft, $validation);
+    }
+    finally {
+      $previous === NULL ? \Drupal::unsetContainer() : \Drupal::setContainer($previous);
+    }
+  }
+
   /**
    * A canonical institution ID is accepted when its canonical identity derives from the authored domain and name.
    */
@@ -5981,11 +6104,11 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $status = $hierarchy['institutions'][0];
     $checks = array_column($status['validation_checks'], NULL, 'check_id');
 
-    $this->assertSame('fail', $checks['canon:institution:' . $institution_id]['state']);
-    $this->assertTrue($checks['canon:institution:' . $institution_id]['blocks_publish']);
+    $this->assertSame('warn', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertFalse($checks['canon:institution:' . $institution_id]['blocks_publish']);
     $this->assertStringContainsString('institution_organization_village-watch', $checks['canon:institution:' . $institution_id]['detail']);
-    $this->assertSame(50, $status['completion_percent']);
-    $this->assertFalse($status['valid']);
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertTrue($status['valid']);
     $this->assertContains('storyline_institution_canonical_invalid', array_column($hierarchy['findings'], 'code'));
   }
 
@@ -6004,9 +6127,10 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $status = $hierarchy['institutions'][0];
     $checks = array_column($status['validation_checks'], NULL, 'check_id');
 
-    $this->assertSame('fail', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertSame('warn', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertFalse($checks['canon:institution:' . $institution_id]['blocks_publish']);
     $this->assertStringContainsString('normalize', $checks['canon:institution:' . $institution_id]['detail']);
-    $this->assertFalse($status['valid']);
+    $this->assertTrue($status['valid']);
   }
 
   /**
@@ -6028,9 +6152,9 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $status = $hierarchy['institutions'][0];
     $checks = array_column($status['validation_checks'], NULL, 'check_id');
 
-    $this->assertSame('fail', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertSame('warn', $checks['canon:institution:' . $institution_id]['state']);
     $this->assertStringContainsString('institution_place_missing', $checks['canon:institution:' . $institution_id]['detail']);
-    $this->assertFalse($status['valid']);
+    $this->assertTrue($status['valid']);
   }
 
   /**
@@ -6050,9 +6174,9 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $status = $hierarchy['institutions'][0];
     $checks = array_column($status['validation_checks'], NULL, 'check_id');
 
-    $this->assertSame('fail', $checks['canon:institution:' . $institution_id]['state']);
+    $this->assertSame('warn', $checks['canon:institution:' . $institution_id]['state']);
     $this->assertStringContainsString('quarantined', $checks['canon:institution:' . $institution_id]['detail']);
-    $this->assertFalse($status['valid']);
+    $this->assertTrue($status['valid']);
   }
 
   /**
@@ -7213,8 +7337,10 @@ class StorylineDraftPatchTest extends UnitTestCase {
         [],
         $institutions,
       );
-      $this->assertSame('fail', $facts['state'], $institution_id);
+      $this->assertSame('warn', $facts['state'], $institution_id);
       $this->assertSame($message, $facts['detail'], $institution_id);
+      $this->assertSame('automated', $facts['issues'][0]['resolution'] ?? NULL, $institution_id);
+      $this->assertSame('storyline_objective_placement_invalid', $facts['issues'][0]['code'] ?? NULL, $institution_id);
       $this->assertSame($institution_id, $facts['targets'][0]['id'], $institution_id);
       $this->assertFalse($facts['targets'][0]['placed'], $institution_id);
     }
