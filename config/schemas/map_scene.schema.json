@@ -1,0 +1,816 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://dungeoncrawler.forseti.life/schemas/map_scene.schema.json",
+  "title": "MapScene",
+  "description": "Normalized render and interaction contract shared by gameplay map, room editor, dungeon editor, and world map. Semantic invariants (layer order/uniqueness, cell limits, asset presence, reference integrity, profile/capability consistency) are enforced by MapSceneValidator in addition to this schema.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "scene_id",
+    "revision",
+    "profile",
+    "surface_binding",
+    "coordinate_system",
+    "capabilities",
+    "bounds",
+    "camera",
+    "layers",
+    "cells",
+    "placements",
+    "assets",
+    "selection"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": [
+        "map-scene-v1"
+      ]
+    },
+    "scene_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]*$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "profile": {
+      "enum": [
+        "gameplay_map",
+        "room_editor",
+        "dungeon_editor",
+        "world_map"
+      ]
+    },
+    "surface_binding": {
+      "$ref": "#/definitions/surface_binding"
+    },
+    "coordinate_system": {
+      "$ref": "#/definitions/coordinate_system"
+    },
+    "capabilities": {
+      "$ref": "#/definitions/capabilities"
+    },
+    "bounds": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ],
+      "properties": {
+        "min_x": {
+          "type": [
+            "number",
+            "integer"
+          ]
+        },
+        "min_y": {
+          "type": [
+            "number",
+            "integer"
+          ]
+        },
+        "max_x": {
+          "type": [
+            "number",
+            "integer"
+          ]
+        },
+        "max_y": {
+          "type": [
+            "number",
+            "integer"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "camera": {
+      "$ref": "#/definitions/camera"
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 10,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/definitions/layer"
+      }
+    },
+    "cells": {
+      "type": "array",
+      "maxItems": 50000,
+      "items": {
+        "$ref": "#/definitions/cell"
+      }
+    },
+    "placements": {
+      "type": "array",
+      "maxItems": 50000,
+      "items": {
+        "$ref": "#/definitions/placement"
+      }
+    },
+    "assets": {
+      "type": "array",
+      "maxItems": 20000,
+      "items": {
+        "$ref": "#/definitions/asset"
+      }
+    },
+    "selection": {
+      "$ref": "#/definitions/selection"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "point": {
+      "type": "object",
+      "required": [
+        "x",
+        "y"
+      ],
+      "properties": {
+        "x": {
+          "type": [
+            "number",
+            "integer"
+          ]
+        },
+        "y": {
+          "type": [
+            "number",
+            "integer"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "axial": {
+      "type": "object",
+      "required": [
+        "q",
+        "r"
+      ],
+      "properties": {
+        "q": {
+          "type": "integer"
+        },
+        "r": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "nullable_point": {
+      "$ref": "#/definitions/point",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "cell_ref": {
+      "type": "object",
+      "required": [
+        "domain"
+      ],
+      "properties": {
+        "domain": {
+          "enum": [
+            "axial",
+            "h3"
+          ]
+        },
+        "axial": {
+          "$ref": "#/definitions/axial"
+        },
+        "h3": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{15}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "surface_binding": {
+      "type": "object",
+      "required": [
+        "surface",
+        "context_id",
+        "campaign_id"
+      ],
+      "properties": {
+        "surface": {
+          "enum": [
+            "gameplay_map",
+            "room_editor",
+            "dungeon_editor",
+            "world_map"
+          ]
+        },
+        "context_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "campaign_id": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "coordinate_system": {
+      "type": "object",
+      "required": [
+        "domain",
+        "orientation",
+        "hex_size",
+        "width",
+        "height"
+      ],
+      "properties": {
+        "domain": {
+          "enum": [
+            "axial",
+            "h3"
+          ]
+        },
+        "orientation": {
+          "enum": [
+            "pointy_top",
+            "flat_top"
+          ]
+        },
+        "hex_size": {
+          "type": [
+            "number",
+            "integer"
+          ],
+          "minimum": 0.01
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "capabilities": {
+      "type": "object",
+      "required": [
+        "edit",
+        "overlays",
+        "fog_of_war",
+        "tokens",
+        "labels",
+        "source_art",
+        "measure",
+        "pan",
+        "zoom"
+      ],
+      "properties": {
+        "edit": {
+          "type": "boolean"
+        },
+        "overlays": {
+          "type": "boolean"
+        },
+        "fog_of_war": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "boolean"
+        },
+        "source_art": {
+          "type": "boolean"
+        },
+        "measure": {
+          "type": "boolean"
+        },
+        "pan": {
+          "type": "boolean"
+        },
+        "zoom": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "camera": {
+      "type": "object",
+      "required": [
+        "focus",
+        "center",
+        "zoom",
+        "rotation_degrees",
+        "fit_mode",
+        "padding",
+        "viewport_size"
+      ],
+      "properties": {
+        "focus": {
+          "$ref": "#/definitions/nullable_cell_key"
+        },
+        "center": {
+          "$ref": "#/definitions/nullable_point"
+        },
+        "zoom": {
+          "type": [
+            "number",
+            "integer"
+          ],
+          "minimum": 0.01,
+          "maximum": 100
+        },
+        "rotation_degrees": {
+          "type": [
+            "number",
+            "integer"
+          ],
+          "minimum": -360,
+          "maximum": 360
+        },
+        "fit_mode": {
+          "enum": [
+            "manual",
+            "fit_bounds",
+            "fit_cells",
+            "fit_active_cell"
+          ]
+        },
+        "padding": {
+          "type": [
+            "number",
+            "integer"
+          ],
+          "minimum": 0,
+          "maximum": 512
+        },
+        "viewport_size": {
+          "type": "object",
+          "required": [
+            "width",
+            "height"
+          ],
+          "properties": {
+            "width": {
+              "type": [
+                "number",
+                "integer"
+              ],
+              "minimum": 0
+            },
+            "height": {
+              "type": [
+                "number",
+                "integer"
+              ],
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "layer_id": {
+      "enum": [
+        "source_art",
+        "terrain",
+        "district_cells",
+        "objects",
+        "grid",
+        "labels",
+        "fog",
+        "tokens",
+        "overlays",
+        "hud"
+      ]
+    },
+    "layer": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "z_index",
+        "surface_scope",
+        "visible",
+        "interactive",
+        "asset_key"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/layer_id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "z_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "surface_scope": {
+          "enum": [
+            "world",
+            "screen"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "interactive": {
+          "type": "boolean"
+        },
+        "asset_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 3,
+          "maxLength": 200
+        }
+      },
+      "additionalProperties": false
+    },
+    "cell_key": {
+      "type": "string",
+      "pattern": "^(axial:-?[0-9]+,-?[0-9]+|h3:[0-9a-f]{15})$"
+    },
+    "object_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]*$"
+    },
+    "cell": {
+      "type": "object",
+      "required": [
+        "cell_key",
+        "cell_ref",
+        "terrain_type",
+        "terrain_asset_key",
+        "source_asset_key",
+        "label",
+        "visible",
+        "tags"
+      ],
+      "properties": {
+        "cell_key": {
+          "$ref": "#/definitions/cell_key"
+        },
+        "cell_ref": {
+          "$ref": "#/definitions/cell_ref"
+        },
+        "terrain_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "terrain_asset_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "source_asset_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 120
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "hit_area": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "shape",
+        "width",
+        "height"
+      ],
+      "properties": {
+        "shape": {
+          "enum": [
+            "circle",
+            "rect",
+            "hex"
+          ]
+        },
+        "width": {
+          "type": [
+            "number",
+            "integer"
+          ],
+          "minimum": 0
+        },
+        "height": {
+          "type": [
+            "number",
+            "integer"
+          ],
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "placement": {
+      "type": "object",
+      "required": [
+        "placement_id",
+        "kind",
+        "object_ref",
+        "cell_key",
+        "position",
+        "layer_id",
+        "asset_key",
+        "label",
+        "rotation_degrees",
+        "scale",
+        "z_order",
+        "visible",
+        "interactive",
+        "hit_area"
+      ],
+      "properties": {
+        "placement_id": {
+          "$ref": "#/definitions/object_id"
+        },
+        "kind": {
+          "enum": [
+            "object",
+            "token",
+            "label",
+            "marker"
+          ]
+        },
+        "object_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "cell_key": {
+          "$ref": "#/definitions/nullable_cell_key"
+        },
+        "position": {
+          "$ref": "#/definitions/nullable_point"
+        },
+        "layer_id": {
+          "$ref": "#/definitions/layer_id"
+        },
+        "asset_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        },
+        "rotation_degrees": {
+          "type": [
+            "number",
+            "integer"
+          ],
+          "minimum": -360,
+          "maximum": 360
+        },
+        "scale": {
+          "type": [
+            "number",
+            "integer"
+          ],
+          "minimum": 0.01,
+          "maximum": 100
+        },
+        "z_order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "interactive": {
+          "type": "boolean"
+        },
+        "hit_area": {
+          "$ref": "#/definitions/hit_area"
+        }
+      },
+      "additionalProperties": false
+    },
+    "asset": {
+      "type": "object",
+      "required": [
+        "asset_key",
+        "kind",
+        "variant",
+        "status",
+        "url",
+        "missing_reason",
+        "source",
+        "hash",
+        "width",
+        "height",
+        "mime_type"
+      ],
+      "properties": {
+        "asset_key": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "kind": {
+          "enum": [
+            "terrain",
+            "object",
+            "token",
+            "source_map",
+            "overlay"
+          ]
+        },
+        "variant": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80
+        },
+        "status": {
+          "enum": [
+            "available",
+            "missing",
+            "not_applicable"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "missing_reason": {
+          "enum": [
+            "unset",
+            "file_missing",
+            "permission_denied",
+            "load_failed",
+            "unsupported_type",
+            null
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "hash": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "mime_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false
+    },
+    "selection": {
+      "type": "object",
+      "required": [
+        "selected_cell_keys",
+        "selected_placement_ids",
+        "hovered_cell_key",
+        "hovered_placement_id"
+      ],
+      "properties": {
+        "selected_cell_keys": {
+          "type": "array",
+          "maxItems": 1000,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/cell_key"
+          }
+        },
+        "selected_placement_ids": {
+          "type": "array",
+          "maxItems": 1000,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/object_id"
+          }
+        },
+        "hovered_cell_key": {
+          "$ref": "#/definitions/nullable_cell_key"
+        },
+        "hovered_placement_id": {
+          "$ref": "#/definitions/nullable_object_id"
+        }
+      },
+      "additionalProperties": false
+    },
+    "nullable_cell_key": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^(axial:-?[0-9]+,-?[0-9]+|h3:[0-9a-f]{15})$"
+    },
+    "nullable_object_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]*$"
+    }
+  }
+}

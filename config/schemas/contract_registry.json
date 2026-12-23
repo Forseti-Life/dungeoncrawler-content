@@ -165,6 +165,14 @@
     "canonical_actor": {
       "schema": "canonical_actor.schema.json",
       "description": "Canonical actor definition stored in dc_canonical_actors."
+    },
+    "map_scene": {
+      "schema": "map_scene.schema.json",
+      "description": "Normalized MapScene render and interaction contract shared by all map surfaces."
+    },
+    "map_scene_patch": {
+      "schema": "map_scene_patch.schema.json",
+      "description": "Revision-guarded MapScenePatch interaction contract."
     }
   }
 }

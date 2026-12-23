@@ -4443,6 +4443,13 @@ class StateValidationService {
   }
 
   /**
+   * Validate data against a registered contract id through the public API.
+   */
+  public function validateRegisteredContract(array $data, string $contract_id): array {
+    return $this->validateAgainstContract($data, $contract_id);
+  }
+
+  /**
    * Validate data against a registered contract id.
    */
   private function validateAgainstContract(array $data, string $contract_id): array {
