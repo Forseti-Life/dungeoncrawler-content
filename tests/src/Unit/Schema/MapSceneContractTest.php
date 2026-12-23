@@ -320,6 +320,65 @@ class MapSceneContractTest extends UnitTestCase {
     $this->assertStringContainsString('.visible: required for operation "set_layer_visibility"', implode("\n", $missing_result['errors']));
   }
 
+  public function testPatchCapabilityAndLayerVisibilityParity(): void {
+    $scene = $this->validScene();
+
+    $show_overlays = [
+      'schema_version' => 'map-scene-patch-v1',
+      'scene_id' => 'room_editor:room-1',
+      'base_revision' => 3,
+      'source' => 'surface',
+      'operations' => [[
+        'op' => 'set_layer_visibility',
+        'layer_id' => 'overlays',
+        'visible' => TRUE,
+      ]],
+    ];
+    $result = $this->validator->validatePatch($show_overlays, $scene);
+    $this->assertFalse($result['valid']);
+    $this->assertStringContainsString(
+      'cannot be visible when capability "overlays" is false',
+      implode("\n", $result['errors'])
+    );
+
+    $disable_overlays = [
+      'schema_version' => 'map-scene-patch-v1',
+      'scene_id' => 'room_editor:room-1',
+      'base_revision' => 3,
+      'source' => 'surface',
+      'operations' => [[
+        'op' => 'set_capabilities',
+        'capabilities' => array_merge($scene['capabilities'], ['labels' => FALSE]),
+      ]],
+    ];
+    $result = $this->validator->validatePatch($disable_overlays, $scene);
+    $this->assertFalse($result['valid']);
+    $this->assertStringContainsString(
+      'disables "labels" while layer "labels" is visible',
+      implode("\n", $result['errors'])
+    );
+
+    $drop_source_capability = [
+      'schema_version' => 'map-scene-patch-v1',
+      'scene_id' => 'room_editor:room-1',
+      'base_revision' => 3,
+      'source' => 'surface',
+      'operations' => [[
+        'op' => 'set_capabilities',
+        'capabilities' => array_merge($scene['capabilities'], [
+          'source_art' => FALSE,
+          'labels' => FALSE,
+        ]),
+      ]],
+    ];
+    $result = $this->validator->validatePatch($drop_source_capability, $scene);
+    $this->assertFalse($result['valid']);
+    $this->assertStringContainsString(
+      'source_art layer must not reference an asset when capability is false',
+      implode("\n", $result['errors'])
+    );
+  }
+
   public function testMapSceneContractsAreRegisteredAndStrict(): void {
     $root = dirname(__DIR__, 4);
     $registry = json_decode((string) file_get_contents($root . '/config/schemas/contract_registry.json'), TRUE, 512, JSON_THROW_ON_ERROR);

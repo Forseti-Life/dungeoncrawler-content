@@ -67,6 +67,17 @@ class MapSceneValidator {
   ];
 
   /**
+   * Capability gating layer visibility.
+   */
+  private const LAYER_CAPABILITY = [
+    'source_art' => 'source_art',
+    'overlays' => 'overlays',
+    'labels' => 'labels',
+    'fog' => 'fog_of_war',
+    'tokens' => 'tokens',
+  ];
+
+  /**
    * Surfaces allowed to edit a scene.
    */
   private const EDITOR_PROFILES = ['room_editor', 'dungeon_editor'];
@@ -360,13 +371,7 @@ class MapSceneValidator {
       }
 
       $asset_key = $layer['asset_key'] ?? NULL;
-      $capability_key = [
-        'source_art' => 'source_art',
-        'overlays' => 'overlays',
-        'labels' => 'labels',
-        'fog' => 'fog_of_war',
-        'tokens' => 'tokens',
-      ][$id] ?? NULL;
+      $capability_key = self::LAYER_CAPABILITY[$id] ?? NULL;
 
       if ($id === 'source_art') {
         if (($capabilities['source_art'] ?? FALSE) === TRUE && !is_string($asset_key)) {
@@ -1078,11 +1083,44 @@ class MapSceneValidator {
       if (is_string($layer_id) && !isset($layer_lookup[$layer_id])) {
         $errors[] = $path . '.layer_id: unknown layer "' . $layer_id . '".';
       }
+      elseif (is_string($layer_id) && ($operation['visible'] ?? NULL) === TRUE) {
+        $capability_key = self::LAYER_CAPABILITY[$layer_id] ?? NULL;
+        $capabilities = is_array($scene['capabilities'] ?? NULL) ? $scene['capabilities'] : [];
+        if ($capability_key !== NULL && ($capabilities[$capability_key] ?? NULL) !== TRUE) {
+          $errors[] = $path . '.visible: layer "' . $layer_id . '" cannot be visible when capability "' . $capability_key . '" is false.';
+        }
+      }
     }
 
     if ($op === 'set_capabilities' && is_array($operation['capabilities'] ?? NULL)) {
       $profile = is_array($scene) ? ($scene['profile'] ?? NULL) : NULL;
       $errors = array_merge($errors, $this->validateCapabilities($operation['capabilities'], $profile, $path . '.capabilities'));
+      if (is_array($scene)) {
+        $capabilities = $operation['capabilities'];
+        $layers = is_array($scene['layers'] ?? NULL) ? $scene['layers'] : [];
+        foreach ($layers as $layer) {
+          if (!is_array($layer) || !is_string($layer['id'] ?? NULL)) {
+            continue;
+          }
+          $layer_id = $layer['id'];
+          $capability_key = self::LAYER_CAPABILITY[$layer_id] ?? NULL;
+          if ($capability_key !== NULL && ($layer['visible'] ?? NULL) === TRUE && ($capabilities[$capability_key] ?? NULL) !== TRUE) {
+            $errors[] = $path . '.capabilities: disables "' . $capability_key . '" while layer "' . $layer_id . '" is visible.';
+          }
+          $asset_key = $layer['asset_key'] ?? NULL;
+          if ($layer_id === 'source_art') {
+            if (($capabilities['source_art'] ?? NULL) === TRUE && !is_string($asset_key)) {
+              $errors[] = $path . '.capabilities: source_art capability requires a source_map asset_key.';
+            }
+            if (($capabilities['source_art'] ?? NULL) === FALSE && $asset_key !== NULL) {
+              $errors[] = $path . '.capabilities: source_art layer must not reference an asset when capability is false.';
+            }
+          }
+          elseif ($layer_id === 'overlays' && ($capabilities['overlays'] ?? NULL) === FALSE && $asset_key !== NULL) {
+            $errors[] = $path . '.capabilities: overlays layer must not reference an asset when capability is false.';
+          }
+        }
+      }
     }
 
     if ($op === 'set_asset' && is_array($operation['asset'] ?? NULL)) {
