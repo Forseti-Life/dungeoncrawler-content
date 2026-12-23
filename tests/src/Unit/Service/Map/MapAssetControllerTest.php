@@ -16,9 +16,15 @@ class MapAssetControllerTest extends UnitTestCase {
 
   use MapTestSupport;
 
-  private function controller(bool $allowed): MapAssetController {
+  /**
+   * @param list<string>|bool $permissions
+   */
+  private function controller(array|bool $permissions): MapAssetController {
+    $granted = is_bool($permissions) ? NULL : array_fill_keys($permissions, TRUE);
     $account = $this->createMock(AccountProxyInterface::class);
-    $account->method('hasPermission')->willReturn($allowed);
+    $account->method('hasPermission')->willReturnCallback(
+      static fn(string $permission): bool => $granted === NULL ? $permissions : isset($granted[$permission])
+    );
     return new MapAssetController(
       $this->catalog(
         $this,
@@ -78,6 +84,35 @@ class MapAssetControllerTest extends UnitTestCase {
     $this->assertSame('missing', $payload['assets'][0]['status']);
     $this->assertSame('permission_denied', $payload['assets'][0]['missing_reason']);
     $this->assertSame('map_asset_catalog', $payload['assets'][0]['source']);
+  }
+
+  public function testAdminPermissionGrantsAllContexts(): void {
+    foreach (['room', 'dungeon', 'district', 'world'] as $context) {
+      $request = Request::create('/api/map/assets', 'GET', [
+        'context' => $context,
+        'terrain_types' => 'grass',
+      ]);
+
+      $response = $this->controller(['administer dungeoncrawler content'])->assets($request);
+
+      $this->assertSame(200, $response->getStatusCode(), $context);
+      $payload = json_decode((string) $response->getContent(), TRUE);
+      $this->assertSame('available', $payload['assets'][0]['status'], $context);
+    }
+  }
+
+  public function testContextPermissionDoesNotGrantOtherContext(): void {
+    $request = Request::create('/api/map/assets', 'GET', [
+      'context' => 'room',
+      'terrain_types' => 'grass',
+    ]);
+
+    $response = $this->controller(['edit canonical dungeoncrawler dungeons'])->assets($request);
+
+    $this->assertSame(200, $response->getStatusCode());
+    $payload = json_decode((string) $response->getContent(), TRUE);
+    $this->assertSame('missing', $payload['assets'][0]['status']);
+    $this->assertSame('permission_denied', $payload['assets'][0]['missing_reason']);
   }
 
   public function testNonStringListQueryReturns400(): void {

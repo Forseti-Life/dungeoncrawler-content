@@ -32,7 +32,7 @@ final class MapAssetController extends ControllerBase {
     if (!in_array($context, self::CONTEXTS, TRUE)) {
       return $this->error('map_asset_context_invalid', 'The map asset context is invalid.', 400);
     }
-    $allowed = match ($context) {
+    $allowed = $this->account->hasPermission('administer dungeoncrawler content') || match ($context) {
       'room' => $this->account->hasPermission('edit canonical dungeoncrawler rooms'),
       'dungeon', 'district' => $this->account->hasPermission('edit canonical dungeoncrawler dungeons'),
       default => $this->account->hasPermission('edit canonical dungeoncrawler definitions'),
