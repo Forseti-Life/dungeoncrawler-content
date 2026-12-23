@@ -332,6 +332,281 @@ final class StorylineValidationTroubleshootingGuide {
     if (($entry['resolver'] ?? 'generic') === 'storyline_objective_placement') {
       $packet += self::objectivePlacementPacket($payload, $finding, $entry);
     }
+    $code = (string) ($finding['code'] ?? '');
+    if (in_array($code, [
+      'institution_leader_missing',
+      'institution_leader_unknown',
+      'institution_leader_not_member',
+      'institution_seat_missing',
+      'institution_seat_unknown',
+    ], TRUE)) {
+      $institution_id = trim((string) ($finding['institution_id'] ?? ''));
+      $institutions = array_values(array_filter(
+        (array) ($payload['objects']['institutions'] ?? []),
+        static fn(mixed $row): bool => is_array($row) && ($row['institution_id'] ?? '') === $institution_id,
+      ));
+      $institution = $institutions[0] ?? [];
+      $institution_name = trim((string) ($institution['name'] ?? $finding['display_name'] ?? $institution_id));
+      $is_leader = str_starts_with($code, 'institution_leader_');
+      if ($is_leader) {
+        $cast = array_values(array_filter(
+          (array) ($payload['objects']['actors']['generation_specs'] ?? []),
+          'is_array',
+        ));
+        $leader_choices = [];
+        foreach ($cast as $actor) {
+          $actor_id = trim((string) ($actor['actor_id'] ?? ''));
+          if ($actor_id === '') {
+            continue;
+          }
+          $leader_choices[] = [
+            'actor_id' => $actor_id,
+            'name' => trim((string) ($actor['display_name'] ?? $actor['name'] ?? $actor_id)),
+          ];
+        }
+        $current = trim((string) ($institution['leader_actor_id'] ?? ''));
+        $suggested = '';
+        foreach ($cast as $actor) {
+          foreach ((array) ($actor['affiliations'] ?? []) as $affiliation) {
+            if (is_array($affiliation)
+              && ($affiliation['institution_id'] ?? '') === $institution_id
+              && ($affiliation['standing'] ?? '') === 'leader') {
+              $suggested = trim((string) ($actor['actor_id'] ?? ''));
+              break 2;
+            }
+          }
+        }
+        $suggested = $suggested !== '' ? $suggested : (string) ($leader_choices[0]['actor_id'] ?? '');
+        $packet += [
+          'object' => [
+            'type' => 'storyline_institution_leader',
+            'institution_id' => $institution_id,
+            'name' => $institution_name,
+            'current_leader_actor_id' => $current,
+            'available_cast' => $leader_choices,
+            'suggested_leader_actor_id' => $suggested,
+          ],
+          'editable' => [
+            'tool' => 'plan_storyline_draft_operations',
+            'path' => '/objects/institutions',
+            'match' => ['field' => 'institution_id', 'value' => $institution_id],
+            'fields' => ['leader_actor_id'],
+          ],
+          'user_action' => $leader_choices === []
+            ? "Institution '{$institution_name}' has no leader reference. Needed: a cast member who leads it. Recommendation: add the leader to the cast first, then set leader_actor_id; or defer this warning if the institution does not need an on-screen leader."
+            : "Institution '{$institution_name}' has no valid leader reference. Needed: a cast member who leads it (for not_member, give that actor a leader affiliation to the institution). Recommendation: choose one of object.available_cast for leader_actor_id; if none fits, add the leader to the cast first; or defer this warning.",
+          'verification_codes' => [
+            'institution_leader_missing',
+            'institution_leader_unknown',
+            'institution_leader_not_member',
+          ],
+          'code_change_required' => FALSE,
+          'coding_handoff' => [],
+        ];
+      }
+      else {
+        $places = [];
+        foreach ((array) ($payload['objects']['dungeons']['generation_specs'] ?? []) as $district) {
+          if (is_array($district) && trim((string) ($district['dungeon_id'] ?? '')) !== '') {
+            $places[] = [
+              'id' => (string) $district['dungeon_id'],
+              'type' => 'district',
+              'name' => trim((string) ($district['name'] ?? $district['dungeon_id'])),
+            ];
+          }
+        }
+        foreach ((array) ($payload['objects']['rooms']['generation_specs'] ?? []) as $room) {
+          if (is_array($room) && trim((string) ($room['room_id'] ?? '')) !== '') {
+            $places[] = [
+              'id' => (string) $room['room_id'],
+              'type' => 'room',
+              'name' => trim((string) ($room['name'] ?? $room['room_id'])),
+            ];
+          }
+        }
+        $current = trim((string) ($institution['seat_id'] ?? ''));
+        $packet += [
+          'object' => [
+            'type' => 'storyline_institution_seat',
+            'institution_id' => $institution_id,
+            'name' => $institution_name,
+            'current_seat_id' => $current,
+            'available_places' => $places,
+            'suggested_seat_id' => (string) ($places[0]['id'] ?? ''),
+          ],
+          'editable' => [
+            'tool' => 'plan_storyline_draft_operations',
+            'path' => '/objects/institutions',
+            'match' => ['field' => 'institution_id', 'value' => $institution_id],
+            'fields' => ['seat_id'],
+          ],
+          'user_action' => $places === []
+            ? "Institution '{$institution_name}' has no seat reference and the story has no district or placed room yet. Needed: a location where it is based. Recommendation: create or bind a district/room first, then set seat_id; or defer this warning if the institution needs no physical seat."
+            : "Institution '{$institution_name}' has no valid seat reference. Needed: the district or placed room where it is based. Recommendation: set seat_id to one of object.available_places; if none fits, create the location first; or defer this warning.",
+          'verification_codes' => ['institution_seat_missing', 'institution_seat_unknown'],
+          'code_change_required' => FALSE,
+          'coding_handoff' => [],
+        ];
+      }
+    }
+    if ($code === 'task_unlock_target_unknown') {
+      $task_id = trim((string) ($finding['entity_id'] ?? $finding['task_id'] ?? ''));
+      $path = (string) ($finding['path'] ?? '');
+      $field = str_contains($path, 'unlocks_to') ? 'unlocks_to' : 'unlocks_after';
+      $unknown = [];
+      if (preg_match("/unknown\\s+{$field}\\s+task\\s+'([^']+)'/i", (string) ($finding['message'] ?? ''), $match)) {
+        $unknown = array_values(array_filter(array_map('trim', explode(',', (string) $match[1]))));
+      }
+      $task_ids = [];
+      foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $task) {
+        if (is_array($task) && trim((string) ($task['task_id'] ?? '')) !== '') {
+          $task_ids[] = (string) $task['task_id'];
+        }
+      }
+      $packet += [
+        'object' => [
+          'type' => 'storyline_task_unlock',
+          'task_id' => $task_id,
+          'field' => $field,
+          'unknown_target_ids' => $unknown,
+          'available_task_ids' => array_values(array_unique($task_ids)),
+        ],
+        'editable' => [
+          'tool' => 'plan_storyline_draft_operations',
+          'path' => "/process_flow/tasks/{$task_id}",
+          'fields' => [$field],
+        ],
+        'user_action' => "Task '{$task_id}' has a {$field} entry that is not a single existing task ID. Needed: one or more existing task IDs from object.available_task_ids. Recommendation: replace the unknown value with matching task ID(s), one per list entry; if the intent is an OR/branch condition, express it with a branch choice instead; or remove the stale unlock.",
+        'verification_codes' => ['task_unlock_target_unknown'],
+        'code_change_required' => FALSE,
+        'coding_handoff' => [],
+      ];
+    }
+    if ($code === 'task_failure_strands_story') {
+      $task_id = trim((string) ($finding['task_id'] ?? $finding['entity_id'] ?? ''));
+      $tasks = array_values(array_filter(
+        (array) ($payload['process_flow']['tasks'] ?? []),
+        static fn(mixed $task): bool => is_array($task) && trim((string) ($task['task_id'] ?? '')) !== '',
+      ));
+      $candidates = [];
+      foreach ($tasks as $task) {
+        $candidate_id = (string) $task['task_id'];
+        if ($candidate_id !== $task_id) {
+          $candidates[] = [
+            'task_id' => $candidate_id,
+            'label' => trim((string) ($task['title'] ?? $task['name'] ?? $candidate_id)),
+          ];
+        }
+      }
+      $suggested = [
+        'source_task_id' => NULL,
+        'trigger' => [
+          'when' => [
+            'subject_type' => 'task',
+            'subject_id' => $task_id,
+            'measure' => 'failed',
+          ],
+        ],
+        'suggested_follow_up_task_id' => (string) ($candidates[0]['task_id'] ?? ''),
+      ];
+      $packet += [
+        'object' => [
+          'type' => 'storyline_task_failure_continuation',
+          'task_id' => $task_id,
+          'missing_choice' => $suggested,
+          'candidate_follow_up_tasks' => $candidates,
+        ],
+        'editable' => [
+          'tool' => 'plan_storyline_draft_operations',
+          'path' => '/process_flow/branch_choices',
+          'fields' => ['source_task_id', 'trigger', 'effects'],
+        ],
+        'suggested_operations' => [[
+          'type' => 'append',
+          'path' => '/process_flow/branch_choices',
+          'value' => $suggested,
+        ]],
+        'user_action' => "Escort task '{$task_id}' can fail, and failure currently leads nowhere. Needed: a storyline-wide choice (source_task_id: null) whose trigger is when {subject_type: task, subject_id: {$task_id}, measure: failed}, leading to a follow-up task. Recommendation: add that choice targeting one of object.candidate_follow_up_tasks; or defer this warning if a dead-end failure is acceptable in play.",
+        'verification_codes' => ['task_failure_strands_story'],
+        'code_change_required' => FALSE,
+        'coding_handoff' => [],
+      ];
+    }
+    if ($code === 'orphan_reference') {
+      $kind = trim((string) ($finding['entity_type'] ?? 'object'));
+      $id_value = trim((string) ($finding['entity_id'] ?? ''));
+      $path = (string) ($finding['path'] ?? '');
+      $available = [];
+      foreach (match ($kind) {
+        'task' => (array) ($payload['process_flow']['tasks'] ?? []),
+        'scene' => (array) ($payload['process_flow']['scenes'] ?? []),
+        'objective' => (array) ($payload['process_flow']['objectives'] ?? []),
+        'actor' => (array) ($payload['objects']['actors']['generation_specs'] ?? []),
+        'institution' => (array) ($payload['objects']['institutions'] ?? []),
+        default => [],
+      } as $row) {
+        if (!is_array($row)) {
+          continue;
+        }
+        $row_id = trim((string) ($row[$kind . '_id'] ?? $row['task_id'] ?? $row['scene_id'] ?? $row['objective_id'] ?? $row['actor_id'] ?? $row['institution_id'] ?? $row['id'] ?? ''));
+        if ($row_id !== '') {
+          $available[] = $row_id;
+        }
+      }
+      $packet += [
+        'object' => [
+          'type' => 'storyline_orphan_reference',
+          'reference_type' => $kind,
+          'referenced_id' => $id_value,
+          'path' => $path,
+          'available_ids' => array_values(array_unique($available)),
+        ],
+        'editable' => [
+          'tool' => 'plan_storyline_draft_operations',
+          'path' => $path,
+          'fields' => ['target_id'],
+        ],
+        'user_action' => "The {$kind} reference '{$id_value}' at {$path} no longer exists in this draft. Needed: point it at a current {$kind} or remove it. Recommendation: choose a matching ID from object.available_ids, or recreate the missing {$kind} if it should still exist, then revalidate.",
+        'verification_codes' => ['orphan_reference'],
+        'code_change_required' => FALSE,
+        'coding_handoff' => [],
+      ];
+    }
+    if ($code === 'storyline_institution_flow_unlinked') {
+      $institution_id = trim((string) ($finding['institution_id'] ?? ''));
+      $institution_name = trim((string) ($finding['display_name'] ?? $institution_id));
+      $scene_ids = [];
+      foreach ((array) ($payload['process_flow']['scenes'] ?? []) as $scene) {
+        if (is_array($scene) && trim((string) ($scene['scene_id'] ?? '')) !== '') {
+          $scene_ids[] = (string) $scene['scene_id'];
+        }
+      }
+      $task_ids = [];
+      foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $task) {
+        if (is_array($task) && trim((string) ($task['task_id'] ?? '')) !== '') {
+          $task_ids[] = (string) $task['task_id'];
+        }
+      }
+      $packet += [
+        'object' => [
+          'type' => 'storyline_institution_flow',
+          'institution_id' => $institution_id,
+          'name' => $institution_name,
+          'available_scene_ids' => $scene_ids,
+          'available_task_ids' => $task_ids,
+        ],
+        'editable' => [
+          'tool' => 'plan_storyline_draft_operations',
+          'path' => '/objects/institutions',
+          'match' => ['field' => 'institution_id', 'value' => $institution_id],
+          'fields' => ['description', 'purpose'],
+        ],
+        'user_action' => "Institution '{$institution_name}' is in the cast's world but is not connected to the story flow. Needed: a reason it matters. Recommendation: reference it from a scene, task, or actor interaction in the flow (available scenes/tasks are in object), or explicitly mark it as background worldbuilding so it needs no flow role.",
+        'verification_codes' => ['storyline_institution_flow_unlinked'],
+        'code_change_required' => FALSE,
+        'coding_handoff' => [],
+      ];
+    }
     if (($entry['resolver'] ?? 'generic') === 'storyline_entry_broker') {
       $primary_actor_id = trim((string) ($payload['entry_actor_id'] ?? $finding['primary_quest_giver_id'] ?? ''));
       $broker_ids = [];

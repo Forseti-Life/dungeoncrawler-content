@@ -5938,7 +5938,11 @@ class StorylineDraftPatchTest extends UnitTestCase {
       $this->assertFalse($checks[$id]['complete']);
       $this->assertFalse($checks[$id]['deferred']);
       $this->assertContains($label, $state['missing_content']);
+      $this->assertStringContainsString('Needed:', $checks[$id]['recommendation']);
+      $this->assertStringContainsString('Recommendation:', $checks[$id]['recommendation']);
     }
+    $this->assertStringContainsString('district or placed room', $checks['content_institution_seats']['recommendation']);
+    $this->assertStringContainsString('cast member', $checks['content_institution_leaders']['recommendation']);
     $this->assertSame('0/4', $checks['content_institution_seats']['detail']);
     $this->assertSame('0/2', $checks['content_institution_leaders']['detail']);
   }

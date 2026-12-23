@@ -1066,6 +1066,25 @@
   font-weight: 600;
 }
 
+.gm-storyline-wizard__assistant-guidance,
+.gm-storyline-wizard__validation-guidance,
+.gm-storyline-status__guidance {
+  margin: 0.15rem 0 0;
+  color: #f3d9a4;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.gm-storyline-wizard__validation-guidance {
+  display: block;
+  margin: 0.2rem 0 0.3rem;
+}
+
+.gm-storyline-status__guidance {
+  display: block;
+  margin: 0.2rem 0 0.45rem;
+}
+
 .gm-storyline-wizard__assistant-item pre {
   margin: 0.3rem 0 0;
   max-height: 220px;

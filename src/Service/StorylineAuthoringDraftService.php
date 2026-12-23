@@ -231,6 +231,24 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Plain-language direction for checklist rows shown in the GM worklist.
+   *
+   * @return array<string, string>
+   */
+  private static function checklistRecommendations(): array {
+    return [
+      'content_institution_seats' => 'Needed: a seat reference for each institution. Recommendation: choose the district or placed room where the institution is based, create that location first if it does not exist, or defer the check if the seat is not relevant to this story.',
+      'content_institution_leaders' => 'Needed: a leader reference for each institution. Recommendation: choose a cast member to lead it (and give them a leader affiliation if needed), add the leader to the cast first, or defer the check if no leader matters in play.',
+      'content_institution_members' => 'Needed: at least one cast member affiliated with each institution. Recommendation: assign an existing cast member to the institution, or create the missing character, then revalidate.',
+      'content_actor_institutions' => 'Needed: an institution tie for every new cast member. Recommendation: choose the institution each character belongs to, or create a fitting institution first.',
+      'content_room_bindings' => 'Needed: both a district and a scene binding for every placed room. Recommendation: pick the containing district and the scene where the room is used, or defer if the rooms are still being designed.',
+      'content_actor_sheets' => 'Needed: a current character sheet for every actor. Recommendation: build the missing sheets from the actor roster, then revalidate.',
+      'content_dungeons' => 'Needed: at least one district/location where the adventure takes place. Recommendation: add or bind the district that contains the story scenes, or defer if this storyline intentionally uses only abstract scenes.',
+      'content_items_canonical' => 'Needed: each item created canonically and attached to the storyline. Recommendation: publish or create the pending canonical items, or defer if the story needs no items.',
+    ];
+  }
+
+  /**
    * Deferrable checklist rows backed by institution reference warnings.
    *
    * @return array<string, array{label: string, codes: string[]}>
@@ -9128,12 +9146,14 @@ class StorylineAuthoringDraftService {
         return TRUE;
       };
       $checklist = [];
+      $recommendations = self::checklistRecommendations();
       $deferrable_progress = array_fill_keys(self::deferrableProgressChecks(), TRUE);
-      $add = static function (string $id, string $label, bool $complete, string $group, string $detail = '') use (&$checklist, $deferred, $deferrable_progress): void {
+      $add = static function (string $id, string $label, bool $complete, string $group, string $detail = '') use (&$checklist, $deferred, $deferrable_progress, $recommendations): void {
         $is_deferred = isset($deferred[$id]);
         $checklist[] = compact('id', 'label', 'complete', 'group', 'detail') + [
           'deferred' => $is_deferred,
           'deferrable' => isset($deferrable_progress[$id]),
+          'recommendation' => $recommendations[$id] ?? '',
         ];
       };
       foreach ([

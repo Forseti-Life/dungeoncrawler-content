@@ -377,6 +377,82 @@
         "label"
       ],
       "verification": "same_object"
+    },
+    "institution_leader_missing": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "leader_actor_id"
+      ],
+      "verification": "same_object"
+    },
+    "institution_leader_unknown": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "leader_actor_id"
+      ],
+      "verification": "same_object"
+    },
+    "institution_leader_not_member": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "leader_actor_id",
+        "affiliations"
+      ],
+      "verification": "same_object"
+    },
+    "institution_seat_missing": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "seat_id"
+      ],
+      "verification": "same_object"
+    },
+    "institution_seat_unknown": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "seat_id"
+      ],
+      "verification": "same_object"
+    },
+    "storyline_institution_flow_unlinked": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "institution_id"
+      ],
+      "verification": "selected_code"
+    },
+    "task_unlock_target_unknown": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "unlocks_after",
+        "unlocks_to"
+      ],
+      "verification": "same_object"
+    },
+    "task_failure_strands_story": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "task_id",
+        "trigger",
+        "effects"
+      ],
+      "verification": "selected_code"
+    },
+    "orphan_reference": {
+      "resolver": "generic",
+      "route": "draft_operation",
+      "fields": [
+        "target_id"
+      ],
+      "verification": "selected_code"
     }
   },
   "default": {

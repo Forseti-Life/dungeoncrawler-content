@@ -739,4 +739,160 @@ class StorylineValidationTroubleshootingGuideTest extends UnitTestCase {
     $this->assertStringContainsString('ambiguous objective identity', $packet['user_action']);
   }
 
+  public function testValidationGuidancePacketsNameNeededValuesAndRecommendations(): void {
+    $seat_message = 'Institution institution_kin_blackblack-clan has no seat reference.';
+    $seat_packet = StorylineValidationTroubleshootingGuide::packet([
+      'objects' => [
+        'institutions' => [[
+          'institution_id' => 'institution_kin_blackblack-clan',
+          'name' => 'Blackblack Clan',
+          'seat_id' => '',
+        ]],
+        'dungeons' => ['generation_specs' => [[
+          'dungeon_id' => 'blackroot-gathering-ground',
+          'name' => 'Blackroot Gathering Ground',
+        ]]],
+      ],
+    ], [
+      'stages' => [[
+        'stage' => 'entity_linkage',
+        'warnings' => [$seat_message],
+        'findings' => [[
+          'severity' => 'warning',
+          'code' => 'institution_seat_missing',
+          'institution_id' => 'institution_kin_blackblack-clan',
+          'display_name' => 'Blackblack Clan',
+          'message' => $seat_message,
+        ]],
+      ]],
+    ], ['first_open_warning' => $seat_message]);
+    $this->assertStringContainsString('Needed:', $seat_packet['user_action']);
+    $this->assertStringContainsString('Recommendation:', $seat_packet['user_action']);
+    $this->assertSame('blackroot-gathering-ground', $seat_packet['object']['suggested_seat_id']);
+    $this->assertSame(['seat_id'], $seat_packet['editable']['fields']);
+
+    $leader_message = 'Institution institution_place_absalom-watch-barracks has no leader reference.';
+    $leader_packet = StorylineValidationTroubleshootingGuide::packet([
+      'objects' => [
+        'institutions' => [[
+          'institution_id' => 'institution_place_absalom-watch-barracks',
+          'name' => 'Absalom Watch Barracks',
+          'leader_actor_id' => '',
+        ]],
+        'actors' => ['generation_specs' => [[
+          'actor_id' => 'actor_captain',
+          'display_name' => 'Captain Vell',
+        ]]],
+      ],
+    ], [
+      'stages' => [[
+        'stage' => 'entity_linkage',
+        'warnings' => [$leader_message],
+        'findings' => [[
+          'severity' => 'warning',
+          'code' => 'institution_leader_missing',
+          'institution_id' => 'institution_place_absalom-watch-barracks',
+          'display_name' => 'Absalom Watch Barracks',
+          'message' => $leader_message,
+        ]],
+      ]],
+    ], ['first_open_warning' => $leader_message]);
+    $this->assertSame('actor_captain', $leader_packet['object']['suggested_leader_actor_id']);
+    $this->assertStringContainsString('Recommendation:', $leader_packet['user_action']);
+
+    $unlock_message = "Task 'confront-blight-wolf' references unknown unlocks_after task 'confront-kobold-clan-caves, negotiate-blackblack-shelter'.";
+    $unlock_packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => ['tasks' => [
+        ['task_id' => 'confront-blight-wolf'],
+        ['task_id' => 'confront-kobold-clan-caves'],
+        ['task_id' => 'negotiate-blackblack-shelter'],
+      ]],
+    ], [
+      'stages' => [[
+        'stage' => 'cross_references',
+        'errors' => [$unlock_message],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'task_unlock_target_unknown',
+          'entity_type' => 'task',
+          'entity_id' => 'confront-blight-wolf',
+          'path' => 'process_flow.tasks[0].unlocks_after',
+          'message' => $unlock_message,
+        ]],
+      ]],
+    ], ['first_open_error' => $unlock_message]);
+    $this->assertSame('unlocks_after', $unlock_packet['object']['field']);
+    $this->assertSame(['confront-kobold-clan-caves', 'negotiate-blackblack-shelter'], $unlock_packet['object']['unknown_target_ids']);
+    $this->assertStringContainsString('Recommendation:', $unlock_packet['user_action']);
+
+    $escort_message = "Task 'escort-northern-road-ambush' is an escort, which fails when the one escorted is lost, and a failed task opens nothing after it.";
+    $escort_packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => ['tasks' => [
+        ['task_id' => 'escort-northern-road-ambush'],
+        ['task_id' => 'lead-escorted-clan-north'],
+      ]],
+    ], [
+      'stages' => [[
+        'stage' => 'questline_progression',
+        'warnings' => [$escort_message],
+        'findings' => [[
+          'severity' => 'warning',
+          'code' => 'task_failure_strands_story',
+          'task_id' => 'escort-northern-road-ambush',
+          'message' => $escort_message,
+        ]],
+      ]],
+    ], ['first_open_warning' => $escort_message]);
+    $this->assertSame('escort-northern-road-ambush', $escort_packet['object']['missing_choice']['trigger']['when']['subject_id']);
+    $this->assertSame('failed', $escort_packet['object']['missing_choice']['trigger']['when']['measure']);
+    $this->assertSame('lead-escorted-clan-north', $escort_packet['object']['missing_choice']['suggested_follow_up_task_id']);
+    $this->assertStringContainsString('Recommendation:', $escort_packet['user_action']);
+
+    $orphan_message = 'Reference to task "the-clans-blight-escort-northern-approach-5d6e4d20" at /process_flow/branch_choices/4/effects/storyline/0/target_id does not match any task in this draft.';
+    $orphan_packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => ['tasks' => [['task_id' => 'escort-northern-approach']]],
+    ], [
+      'stages' => [[
+        'stage' => 'cross_references',
+        'warnings' => [$orphan_message],
+        'findings' => [[
+          'severity' => 'warning',
+          'code' => 'orphan_reference',
+          'entity_type' => 'task',
+          'entity_id' => 'the-clans-blight-escort-northern-approach-5d6e4d20',
+          'path' => '/process_flow/branch_choices/4/effects/storyline/0/target_id',
+          'message' => $orphan_message,
+        ]],
+      ]],
+    ], ['first_open_warning' => $orphan_message]);
+    $this->assertSame(['escort-northern-approach'], $orphan_packet['object']['available_ids']);
+    $this->assertStringContainsString('Recommendation:', $orphan_packet['user_action']);
+
+    $flow_message = 'Institution "institution_kin_blackroot-clan": How does this institution affect the story?';
+    $flow_packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => [
+        'scenes' => [['scene_id' => 'scene-one']],
+        'tasks' => [['task_id' => 'task-one']],
+      ],
+      'objects' => ['institutions' => [[
+        'institution_id' => 'institution_kin_blackroot-clan',
+        'name' => 'Blackroot Clan',
+      ]]],
+    ], [
+      'stages' => [[
+        'stage' => 'narrative_analysis',
+        'warnings' => [$flow_message],
+        'findings' => [[
+          'severity' => 'warning',
+          'code' => 'storyline_institution_flow_unlinked',
+          'institution_id' => 'institution_kin_blackroot-clan',
+          'display_name' => 'Blackroot Clan',
+          'message' => $flow_message,
+        ]],
+      ]],
+    ], ['first_open_warning' => $flow_message]);
+    $this->assertSame(['scene-one'], $flow_packet['object']['available_scene_ids']);
+    $this->assertStringContainsString('Recommendation:', $flow_packet['user_action']);
+  }
+
 }

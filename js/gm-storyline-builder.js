@@ -295,6 +295,14 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           row.appendChild(button);
         }
         item.appendChild(row);
+        const recommendation = String(check.recommendation || '').trim()
+          || validationGuidanceForLabel(check.label);
+        if (recommendation) {
+          const guidance = document.createElement('p');
+          guidance.className = 'gm-storyline-status__guidance';
+          guidance.textContent = recommendation;
+          item.appendChild(guidance);
+        }
         storylineStatusMissing.appendChild(item);
       });
     }
@@ -886,6 +894,76 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
     return unique;
   }
 
+  function validationGuidanceForFinding(finding, message) {
+    const code = String(finding?.finding_code || finding?.code || '').trim();
+    const raw = String(message || finding?.message || '').trim();
+    if (!code && !raw) return '';
+    if (/\bOptions:/i.test(raw)) return '';
+    if (code === 'task_unlock_target_unknown'
+      || /references unknown unlocks_after task|references unknown unlocks?_(?:to|after) task/i.test(raw)) {
+      const match = raw.match(/references unknown \w+ task '([^']+)'/i);
+      const target = match ? match[1] : '';
+      return target
+        ? `Needed: every unlocks_after entry must be one existing task ID. Recommendation: remove the combined or stale ID "${target}" and reference each prerequisite task separately (or model the order through task choices/branch effects), then revalidate.`
+        : 'Needed: every unlocks_after entry must be one existing task ID. Recommendation: remove the combined or stale ID and reference each prerequisite task separately (or model the order through task choices/branch effects), then revalidate.';
+    }
+    if (code === 'orphan_reference' || /does not match any (task|scene|actor|item|institution|location|district|room|objective|conflict|chapter|approach)/i.test(raw)) {
+      return 'Needed: this reference must point to a draft object that still exists. Recommendation: use Locate reference to find the pointer, then repoint it to an existing ID or Clear reference if it is stale; if the target was deleted, recreate it or update the flow that depended on it.';
+    }
+    if (code === 'task_failure_strands_story'
+      || /is an escort.*failed task opens nothing|failed task opens nothing after it/i.test(raw)) {
+      const match = raw.match(/Task '([^']+)' is an escort/i);
+      const taskId = match ? match[1] : '<task-id>';
+      return `Needed: a defined story path for when this escort task fails. Recommendation: add a storyline-wide choice with no source task whose trigger is {subject_type: task, subject_id: ${taskId}, measure: failed} leading to a follow-up task; if a dead-end is intended, accept or defer the warning.`;
+    }
+    if (code === 'institution_seat_missing' || /has no seat reference/i.test(raw)) {
+      return 'Needed: a district or placed room to serve as this institution\'s seat. Recommendation: choose an existing district or placed room in the institution editor, or create and place a district/room first; defer the warning if the seat is intentionally undefined.';
+    }
+    if (code === 'institution_seat_unknown' || /which is not a district or placed room/i.test(raw)) {
+      return 'Needed: the seat must reference a district or placed room that exists in this storyline. Recommendation: set the seat to an existing district/placed room, or create the missing location first and then select it; clear the seat and defer if it is intentionally undefined.';
+    }
+    if (code === 'institution_leader_missing' || /has no leader reference/i.test(raw)) {
+      return 'Needed: an existing cast member (actor) who leads this institution. Recommendation: choose a cast member in the institution editor, or add the leader to the cast first; defer the warning if the role is intentionally vacant.';
+    }
+    if (code === 'institution_leader_unknown' || /not in this storyline's cast/i.test(raw)) {
+      return 'Needed: the leader must reference an actor in this storyline\'s cast. Recommendation: add the actor to the cast, choose a different cast member, or clear the leader and defer the warning if the role is intentionally vacant.';
+    }
+    if (code === 'institution_leader_not_member' || /does not belong to it/i.test(raw)) {
+      return 'Needed: the institution leader must belong to that institution. Recommendation: give the cast member an affiliation to the institution with standing leader, or choose a member of the institution as leader.';
+    }
+    if (code === 'storyline_institution_flow_unlinked' || /How does this institution affect the story\?/i.test(raw)) {
+      return 'Needed: say how this institution matters to the story. Recommendation: link it to a scene, task, or actor in the story flow, or mark it as background worldbuilding if it should not drive scenes; you can also answer the question here and the GM will record your intent.';
+    }
+    if (/district binding/i.test(raw)) {
+      return 'Needed: at least one district bound to this storyline so locations can be placed. Recommendation: open the World Editor to select or create a district, or defer this item if districts are not needed yet.';
+    }
+    return '';
+  }
+
+  function validationGuidanceForLabel(label) {
+    const text = String(label || '').trim();
+    if (!text) return '';
+    if (/^Every institution has a leader reference$/i.test(text)) {
+      return 'Needed: a cast member designated as each institution\'s leader. Recommendation: pick an existing cast member, add a new actor to the cast first, or defer this item if the role is intentionally vacant.';
+    }
+    if (/^Every institution has a seat reference$/i.test(text)) {
+      return 'Needed: a district or placed room designated as each institution\'s seat. Recommendation: pick an existing district or placed room, create a district/room first, or defer this item if the seat is intentionally undefined.';
+    }
+    if (/^Every institution has a cast member$/i.test(text)) {
+      return 'Needed: at least one cast member affiliated with every institution. Recommendation: add a cast member affiliation to the institution, or defer this item if the institution is background only.';
+    }
+    if (/^Every new cast member is tied to an institution$/i.test(text)) {
+      return 'Needed: an institution affiliation for every cast member. Recommendation: assign each cast member to an existing institution, create an institution first if needed, or defer this item if a cast member is intentionally unaffiliated.';
+    }
+    if (/^At least one district binding$/i.test(text)) {
+      return 'Needed: at least one district bound to this storyline. Recommendation: open the World Editor to select or create a district, or defer this item if districts are not needed yet.';
+    }
+    if (/^Every placed room has district and scene bindings$/i.test(text)) {
+      return 'Needed: a district and scene binding for each placed room. Recommendation: bind the room to an existing district and scene in the World Editor, or defer this item if the placement is intentionally unbound.';
+    }
+    return '';
+  }
+
   function creativeActionItemText(item) {
     const message = String(item?.message || '').trim();
     const type = String(item?.entity_type || '').trim();
@@ -927,7 +1005,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
   }
 
   function imageGenerationTargetForFinding(finding, fallbackMessage = '') {
-    const code = String(finding?.code || finding?.finding_code || '').trim();
+    const code = String(finding?.finding_code || finding?.code || '').trim();
     if (code !== 'generated_image_missing') {
       return parseImageGenerationTarget(finding?.message || fallbackMessage);
     }
@@ -3054,6 +3132,13 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 ? formatAssistantFinding({...finding, message, severity})
                 : plainTextFromEncoded(message);
               item.append(label, document.createTextNode(displayMessage));
+              const findingGuidance = validationGuidanceForFinding(finding, message);
+              if (findingGuidance) {
+                const guidanceNote = document.createElement('div');
+                guidanceNote.className = 'gm-storyline-wizard__validation-guidance';
+                guidanceNote.textContent = findingGuidance;
+                item.appendChild(guidanceNote);
+              }
               if (severity === 'warning') {
                 const imageTarget = imageGenerationTargetForFinding(finding, message);
                 if (imageTarget && resolveStorylineImageUrl(imageTarget)) {
@@ -6373,8 +6458,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           const plan = assistantWorklistPlan(state, validation, formatAssistantFinding, isImageGenerationFinding);
           const creative = plan.creative;
           const missing = plan.missing;
-          const errors = plan.systemErrors.map((entry) => entry.message);
-          const warnings = plan.systemWarnings.map((entry) => entry.message);
+          const errorEntries = plan.systemErrors;
+          const warningEntries = plan.systemWarnings;
+          const errors = errorEntries.map((entry) => entry.message);
+          const warnings = warningEntries.map((entry) => entry.message);
           const creativeTexts = creative.map((entry) => creativeActionItemText(entry));
           if (missing.length === 0 && creative.length === 0 && errors.length === 0 && warnings.length === 0 && !plan.current) {
             return;
@@ -6434,6 +6521,39 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               : (creativeLead ? Drupal.t('Needs your input') : Drupal.t('Current question'));
             question.append(label, document.createElement('br'), document.createTextNode(plainTextFromEncoded(current)));
             item.appendChild(question);
+            let currentGuidance = '';
+            const matchingEntry = (entries) => entries.find((entry) => {
+              const text = String(entry?.message || '').trim();
+              return text !== '' && (current === text || current.includes(text) || text.includes(current));
+            });
+            if (current.startsWith('Validation finding:')) {
+              const entry = matchingEntry(errorEntries) || errorEntries[0];
+              if (entry) {
+                currentGuidance = validationGuidanceForFinding(entry.finding, entry.message);
+              }
+            }
+            else if (current.startsWith('Validation warning:')) {
+              const entry = matchingEntry(warningEntries) || warningEntries[0];
+              if (entry) {
+                currentGuidance = validationGuidanceForFinding(entry.finding, entry.message);
+              }
+            }
+            else if (creativeLead && firstCreative) {
+              const creativeMatch = creative.find((entry) => {
+                const text = creativeActionItemText(entry);
+                return text !== '' && (current === text || current.includes(text) || text.includes(current));
+              }) || firstCreative;
+              currentGuidance = validationGuidanceForFinding(creativeMatch, creativeActionItemText(creativeMatch));
+            }
+            else {
+              currentGuidance = validationGuidanceForLabel(current);
+            }
+            if (currentGuidance) {
+              const guidance = document.createElement('p');
+              guidance.className = 'gm-storyline-wizard__assistant-guidance';
+              guidance.textContent = currentGuidance;
+              item.appendChild(guidance);
+            }
           }
           if (creativeTexts.length > 0) {
             const needsInput = document.createElement('div');
@@ -6449,6 +6569,13 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               line.textContent = value;
               if (entry?.route) {
                 line.dataset.route = entry.route;
+              }
+              const entryGuidance = validationGuidanceForFinding(entry, value);
+              if (entryGuidance) {
+                const guidanceNote = document.createElement('p');
+                guidanceNote.className = 'gm-storyline-wizard__assistant-guidance';
+                guidanceNote.textContent = entryGuidance;
+                line.appendChild(guidanceNote);
               }
               if (entry?.is_image) {
                 const target = imageGenerationTargetForEntry(entry);
@@ -6532,7 +6659,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           );
           remaining.appendChild(summary);
 
-          const addSection = (title, values) => {
+          const addSection = (title, values, guidanceFor) => {
             if (values.length === 0) {
               return;
             }
@@ -6540,19 +6667,26 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             const heading = document.createElement('strong');
             heading.textContent = Drupal.t(title);
             const list = document.createElement('ol');
-            values.forEach((value) => {
+            values.forEach((value, index) => {
               const line = document.createElement('li');
               line.textContent = value;
+              const guidanceText = typeof guidanceFor === 'function' ? guidanceFor(index, value) : '';
+              if (guidanceText) {
+                const guidanceNote = document.createElement('p');
+                guidanceNote.className = 'gm-storyline-wizard__assistant-guidance';
+                guidanceNote.textContent = guidanceText;
+                line.appendChild(guidanceNote);
+              }
               list.appendChild(line);
             });
             section.append(heading, list);
             remaining.appendChild(section);
           };
 
-          addSection(`Minimum content still needed (${missing.length})`, missing);
-          addSection(`Needs your input (${creativeTexts.length})`, creativeTexts);
-          addSection(`Automatic checks to resolve (${errors.length})`, errors);
-          addSection(`Warnings to review (${warnings.length})`, warnings);
+          addSection(`Minimum content still needed (${missing.length})`, missing, (index, value) => validationGuidanceForLabel(value));
+          addSection(`Needs your input (${creativeTexts.length})`, creativeTexts, (index, value) => validationGuidanceForFinding(creative[index], value));
+          addSection(`Automatic checks to resolve (${errors.length})`, errors, (index, value) => validationGuidanceForFinding(errorEntries[index]?.finding, value));
+          addSection(`Warnings to review (${warnings.length})`, warnings, (index, value) => validationGuidanceForFinding(warningEntries[index]?.finding, value));
           item.appendChild(remaining);
           assistantLog.appendChild(item);
           assistantLog.scrollTop = assistantLog.scrollHeight;
