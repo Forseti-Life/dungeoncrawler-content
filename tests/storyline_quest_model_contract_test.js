@@ -173,7 +173,7 @@ assert(
 );
 
 assert(
-  /gm-storyline-builder:\s*\n\s+version:\s+20261219-object-editor-cleanup-1\b/.test(libraries),
+  /gm-storyline-builder:\s*\n\s+version:\s+20261223-placement-validation-prompts-1\b/.test(libraries),
   'builder asset version reflects the unified quest model rewrite',
 );
 

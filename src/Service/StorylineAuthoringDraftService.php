@@ -2691,6 +2691,7 @@ class StorylineAuthoringDraftService {
       (int) $draft['revision'],
       $status,
       $validation,
+      $profile,
     );
   }
 
@@ -2723,25 +2724,29 @@ class StorylineAuthoringDraftService {
   /**
    * Returns the human-authoring completion state for one draft.
    */
-  public function summarizeDraftStatus(string $draft_id): array {
+  public function summarizeDraftStatus(string $draft_id, string $profile = 'editing'): array {
     $draft = $this->getDraft($draft_id);
-    $validation = $this->validateAndStoreDraft($draft_id);
-    $status = $this->summarizeDraftState($draft, $validation);
-    $this->storeLatestDraftStatus($draft_id, (int) $draft['revision'], $status, $validation);
-    return $status;
+    $validation = $this->validateDraft($draft_id, $profile);
+    $this->rememberDraftValidation($draft, $validation);
+    return $this->summarizeDraftState($draft, $validation);
   }
 
-  public function persistedDraftStatus(string $draft_id): array {
+  public function persistedDraftStatus(string $draft_id, ?string $profile = NULL): array {
     $draft = $this->loadDraftRow($draft_id);
     if ($draft === NULL) {
       throw new \OutOfBoundsException('storyline_draft_not_found');
     }
     $run = json_decode((string) ($draft['last_validation_run'] ?? ''), TRUE);
     $projected = $this->projectOwnership($draft);
+    $run_profile = is_array($run) && in_array(($run['profile'] ?? ''), ['editing', 'publication'], TRUE)
+      ? (string) $run['profile']
+      : 'editing';
+    $profile_matches = $profile === NULL || $profile === $run_profile;
     if (is_array($run)
       && (int) ($run['revision'] ?? -1) === (int) $draft['revision']
       && (string) ($run['payload_hash'] ?? '') === (string) $draft['payload_hash']
-      && is_array($run['validation'] ?? NULL)) {
+      && is_array($run['validation'] ?? NULL)
+      && $profile_matches) {
       $validation = $run['validation'];
       $live_hierarchy = $this->draftHierarchyStatus(
         $projected,
@@ -2758,9 +2763,9 @@ class StorylineAuthoringDraftService {
         || !$this->bindingsMatchStored($projected, $stored_bindings);
       if ($bindings_stale
         || !$this->hierarchySnapshotMatches($validation['hierarchy'] ?? NULL, $live_hierarchy)) {
-        $profile = in_array(($run['profile'] ?? ''), ['editing', 'publication'], TRUE) ? (string) $run['profile'] : 'editing';
+        $target_profile = $profile ?? $run_profile;
         try {
-          $validation = $this->validateDraft($draft_id, $profile);
+          $validation = $this->validateDraft($draft_id, $target_profile);
           $this->rememberDraftValidation($projected, $validation);
           return $this->summarizeDraftState($projected, $validation);
         }
@@ -2775,7 +2780,7 @@ class StorylineAuthoringDraftService {
           ];
           return $this->summarizeDraftState($projected, [
             'valid' => FALSE,
-            'profile' => $profile,
+            'profile' => $target_profile,
             'error_count' => 1,
             'warning_count' => 0,
             'errors' => [$message],
@@ -2799,8 +2804,9 @@ class StorylineAuthoringDraftService {
       $validation['hierarchy'] = $live_hierarchy;
       return $this->summarizeDraftState($projected, $validation);
     }
+    $target_profile = $profile ?? $run_profile;
     try {
-      $validation = $this->validateDraft($draft_id, 'editing');
+      $validation = $this->validateDraft($draft_id, $target_profile);
       $this->rememberDraftValidation($projected, $validation);
       return $this->summarizeDraftState($projected, $validation);
     }
@@ -2808,7 +2814,7 @@ class StorylineAuthoringDraftService {
       $message = 'Draft validation failed: ' . $exception->getMessage();
       return $this->summarizeDraftState($projected, [
         'valid' => FALSE,
-        'profile' => 'editing',
+        'profile' => $target_profile,
         'error_count' => 1,
         'warning_count' => 0,
         'errors' => [$message],
@@ -3073,7 +3079,7 @@ class StorylineAuthoringDraftService {
   /**
    * Reads the last explicit status run without revalidating child objects.
    */
-  public function latestDraftStatus(string $draft_id, ?int $revision = NULL): ?array {
+  public function latestDraftStatus(string $draft_id, ?int $revision = NULL, ?string $profile = NULL): ?array {
     if ($this->state === NULL) {
       return NULL;
     }
@@ -3084,13 +3090,16 @@ class StorylineAuthoringDraftService {
     if ($revision !== NULL && (int) ($snapshot['revision'] ?? -1) !== $revision) {
       return NULL;
     }
+    if ($profile !== NULL && (string) ($snapshot['profile'] ?? '') !== $profile) {
+      return NULL;
+    }
     $status = $snapshot['status'];
     $status['missing_content'] = self::orderedMissingContent((array) ($status['missing_content'] ?? []));
     $status['next_steps'] = self::recommendNextAuthoringAction($status);
     return $status;
   }
 
-  public function latestDraftValidation(string $draft_id, ?int $revision = NULL): ?array {
+  public function latestDraftValidation(string $draft_id, ?int $revision = NULL, ?string $profile = NULL): ?array {
     if ($this->state === NULL) {
       return NULL;
     }
@@ -3099,6 +3108,9 @@ class StorylineAuthoringDraftService {
       return NULL;
     }
     if ($revision !== NULL && (int) ($snapshot['revision'] ?? -1) !== $revision) {
+      return NULL;
+    }
+    if ($profile !== NULL && (string) ($snapshot['profile'] ?? '') !== $profile) {
       return NULL;
     }
     return $snapshot['validation'];
@@ -3134,12 +3146,14 @@ class StorylineAuthoringDraftService {
     ];
   }
 
-  private function storeLatestDraftStatus(string $draft_id, int $revision, array $status, array $validation): void {
+  private function storeLatestDraftStatus(string $draft_id, int $revision, array $status, array $validation, ?string $profile = NULL): void {
     if ($this->state === NULL) {
       return;
     }
+    $profile = $profile ?? trim((string) ($validation['profile'] ?? 'editing')) ?: 'editing';
     $this->state->set($this->statusStateKey($draft_id), [
       'revision' => $revision,
+      'profile' => $profile,
       'refreshed_at' => $this->time->getRequestTime(),
       'status' => $status,
       'validation' => $validation,
@@ -9383,7 +9397,7 @@ class StorylineAuthoringDraftService {
     }
     unset($transaction);
     $saved = $this->getDraft($draft_id);
-    $saved['current_state'] = $this->persistedDraftStatus($draft_id);
+    $saved['current_state'] = $this->persistedDraftStatus($draft_id, 'editing');
     return $saved;
   }
 

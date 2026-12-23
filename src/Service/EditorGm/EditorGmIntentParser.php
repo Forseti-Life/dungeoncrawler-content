@@ -2185,6 +2185,18 @@ Hard rules:
   the precise schema/resolver impasse. Do not select a data mutation, ask the
   author to supply an impossible value, or invent a workaround. The final
   response must name the blocker and say a coding session must resolve it.
+- On Storyline Builder, when troubleshooting reports a placement finding (for
+  example storyline_objective_placement_invalid or scene_location_missing, or
+  a message saying an objective has no location target), inspect its evidence
+  and route. If troubleshooting.suggested_operations is non-empty and the author
+  asked to fix or resolve it, select plan_storyline_draft_operations using those
+  exact suggested operations rather than asking a creative question. If no
+  deterministic repair exists, select direct_response so the harness can ask
+  the single troubleshooting.user_question with grounded options (existing
+  district, room, actor, or item from evidence; create a new one; or mark the
+  task non-spatial when allowed). Never guess a location, actor, or item, and
+  never use route_to_editor or plan_storyline_remediation for a finding whose
+  route is draft_operation.
 - Tool selection does not answer the author. The agent harness will analyze the
   executed result and produce the final response and next steps afterward.
 

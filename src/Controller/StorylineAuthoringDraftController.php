@@ -206,7 +206,7 @@ class StorylineAuthoringDraftController extends ControllerBase {
     }
     try {
       $this->decodeBody($request);
-      return new JsonResponse(['data' => $this->drafts->validateAndStoreDraft($draft_id)]);
+      return new JsonResponse(['data' => $this->drafts->validateAndStoreDraft($draft_id, 'editing')]);
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);

@@ -338,7 +338,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
         return ['draft_id' => $draft_id];
       }
 
-      public function persistedDraftStatus(string $draft_id): array {
+      public function persistedDraftStatus(string $draft_id, ?string $profile = NULL): array {
         return ['draft_id' => $draft_id];
       }
 

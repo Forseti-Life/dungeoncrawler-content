@@ -350,6 +350,31 @@ if (helpers) {
     'assistant worklist separates creative prompts from system errors and excludes N/A findings',
   );
 
+  const placementMessage = "Objective 'objective-enter-blackroot-camp' has no location target.";
+  const placementPlan = helpers.assistantWorklistPlan(
+    { hierarchy: { actors: [], institutions: [], objectives: [], creative_findings: [] }, missing_content: [], next_steps: [] },
+    {
+      errors: [
+        { code: 'storyline_objective_placement_invalid', message: placementMessage, route: 'draft_operation', resolution: 'automated' },
+        { code: 'na_placement', state: 'na', message: "Objective 'objective-skipped' has no location target." },
+        { code: 'storyline_objective_canonical_missing', message: 'Objective needs canonical link.', resolution: 'automated' },
+      ],
+      warnings: [],
+      stages: [],
+    },
+  );
+  assert(
+    placementPlan.creative.some((entry) => entry.message === placementMessage
+      && entry.code === 'storyline_objective_placement_invalid'
+      && entry.route === 'draft_operation'
+      && entry.resolution === 'creative'
+      && entry.blocks_publish === true)
+      && !placementPlan.creative.some((entry) => entry.message === "Objective 'objective-skipped' has no location target.")
+      && !placementPlan.systemErrors.some((entry) => entry.message === placementMessage)
+      && placementPlan.systemErrors.some((entry) => entry.message === 'Objective needs canonical link.'),
+    'assistant worklist promotes placement errors into grounded prompts and leaves automated errors as system work',
+  );
+
   const severityEntries = helpers.collectValidationSeverityEntries(
     {
       warnings: [

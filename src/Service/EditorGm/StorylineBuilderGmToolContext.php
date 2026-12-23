@@ -40,6 +40,7 @@ class StorylineBuilderGmToolContext extends EditorGmToolContext {
       $snapshot = $this->drafts->latestDraftValidation(
         $this->draftId,
         (int) ($this->draft()['revision'] ?? -1),
+        $profile,
       );
       if ($snapshot === NULL) {
         $snapshot = $this->drafts->validateDraft($this->draftId, $profile);
@@ -52,7 +53,11 @@ class StorylineBuilderGmToolContext extends EditorGmToolContext {
 
   public function status(): array {
     if ($this->status === NULL) {
-      $this->status = $this->drafts->summarizeDraftState($this->draft(), $this->validation());
+      $this->status = $this->drafts->latestDraftStatus(
+        $this->draftId,
+        (int) ($this->draft()['revision'] ?? -1),
+        $this->validationProfile,
+      ) ?? $this->drafts->summarizeDraftState($this->draft(), $this->validation());
     }
     return $this->status;
   }

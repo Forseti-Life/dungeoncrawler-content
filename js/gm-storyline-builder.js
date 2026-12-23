@@ -999,6 +999,31 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
     const creative = creativeActionItemsFromState(state, validation);
     const errors = collectValidationSeverityEntries(validation, 'error', formatFinding, isImageEntry);
     const warnings = collectValidationSeverityEntries(validation, 'warning', formatFinding, isImageEntry);
+    const placementCodes = new Set(['storyline_objective_placement_invalid', 'storyline_task_placement_invalid', 'scene_location_missing']);
+    const isPlacementInput = (entry) => {
+      const finding = entry?.finding && typeof entry.finding === 'object' ? entry.finding : null;
+      const code = String(finding?.code || finding?.finding_code || '');
+      const message = String(entry?.message || '');
+      const placementMessage = /has no (location|goal|actor|item) target|not linked to a district|has no resolvable (spatial )?placement/i.test(message);
+      if (!placementCodes.has(code) && !(finding && placementMessage) && !placementMessage) return false;
+      if (finding && (String(finding.state || '').toLowerCase() === 'na' || finding.applicable === false)) return false;
+      return true;
+    };
+    errors.forEach((entry) => {
+      if (!isPlacementInput(entry)) return;
+      if (creative.some((item) => item.message === entry.message)) return;
+      creative.push({
+        entity_type: '',
+        entity_id: '',
+        message: String(entry.message || '').trim(),
+        code: String(entry.finding?.code || entry.finding?.finding_code || ''),
+        route: String(entry.finding?.route || 'draft_operation'),
+        state: 'fail',
+        is_image: false,
+        resolution: 'creative',
+        blocks_publish: true,
+      });
+    });
     const creativeMessages = new Set(creative.map((item) => item.message));
     const isCreativeEntry = (entry) => {
       if (creativeMessages.has(entry.message)) return true;
@@ -2957,7 +2982,14 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               item.className = `gm-storyline-wizard__section-validation-item gm-storyline-wizard__section-validation-item--${severity}`;
               const label = document.createElement('strong');
               label.textContent = severity === 'error' ? 'Error: ' : 'Warning: ';
-              item.append(label, document.createTextNode(plainTextFromEncoded(message)));
+              const placementFinding = String(finding?.code || '') === 'storyline_objective_placement_invalid'
+                || String(finding?.code || '') === 'storyline_task_placement_invalid'
+                || String(finding?.code || '') === 'scene_location_missing'
+                || /has no (location|actor|item|goal) target|not linked to a district/i.test(String(message || ''));
+              const displayMessage = placementFinding
+                ? formatAssistantFinding({...finding, message, severity})
+                : plainTextFromEncoded(message);
+              item.append(label, document.createTextNode(displayMessage));
               if (severity === 'warning') {
                 const imageTarget = imageGenerationTargetForFinding(finding, message);
                 if (imageTarget && resolveStorylineImageUrl(imageTarget)) {
@@ -3032,7 +3064,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 action.type = 'button';
                 action.className = 'btn btn-secondary btn-sm';
                 action.textContent = 'Report to GM';
-                action.addEventListener('click', () => askAssistant(`Fix this storyline validation error: ${message}`));
+                const reportMessage = placementFinding
+                  ? formatAssistantFinding({...finding, message, severity})
+                  : message;
+                action.addEventListener('click', () => askAssistant(`Fix this storyline validation error: ${reportMessage}`));
                 item.append(document.createTextNode(' '), action);
               }
               list.appendChild(item);
@@ -3287,6 +3322,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           refreshStorylineImagePanel();
           hydrateFromPayload(draft.payload || {});
           renderCurrentState(draft.current_state, storylineStatusElements);
+          renderDraftValidationSnapshot(draft.current_state);
           refreshPreview();
           await refreshDraftPicker();
           await refreshRevisionPicker();
@@ -4830,6 +4866,17 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           };
         }
 
+        function renderDraftValidationSnapshot(status, validationOverride) {
+          const validation = validationOverride && typeof validationOverride === 'object'
+            ? validationOverride
+            : statusValidationSummary(status);
+          renderValidationResult(validation);
+          renderAssistantQuestionWorklist({
+            current_state: status && typeof status === 'object' ? status : {},
+            validation_summary: validation,
+          });
+        }
+
         function renderStatusRefreshFailure(message) {
           statusRefreshFailed = true;
           const failure = {
@@ -4898,10 +4945,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               return;
             }
             renderCurrentState(draft.current_state, storylineStatusElements);
-            if (statusRefreshFailed) {
-              statusRefreshFailed = false;
-              renderValidationResult(statusValidationSummary(draft.current_state));
-            }
+            renderDraftValidationSnapshot(draft.current_state);
+            statusRefreshFailed = false;
             nextDraftStatusRetryAt = 0;
           } catch (error) {
             if (draftId === requestedDraftId && viewedRevision === null && !draftDirty) {
@@ -5690,6 +5735,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             setStorylineLoadState('Rendering storyline data...');
             hydrateFromPayload(draft.payload || {});
             renderCurrentState(draft.current_state, storylineStatusElements);
+            renderDraftValidationSnapshot(draft.current_state);
             refreshPreview();
             const redirected = String(draft.redirected_from_draft_id || '');
             setDraftStatus(redirected
@@ -5813,6 +5859,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             draftDirty = false;
             // The saved payload carries the institution IDs the server derived.
             hydrateFromPayload(draft.payload);
+            if (draft.current_state && typeof draft.current_state === 'object') {
+              renderCurrentState(draft.current_state, storylineStatusElements);
+              renderDraftValidationSnapshot(draft.current_state);
+            }
             applyDraftOwnershipState();
             updateDraftUrl();
             setDraftStatus(`Saved draft ${draftId.slice(0, 8)} (rev ${draftRevision})`);
@@ -6174,7 +6224,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               detail = `Objective "${objectiveName}" has no resolvable placement target.`;
             }
             let options = 'pick an existing room or district, create a new district or room, or skip this finding';
-            if (/already names/i.test(rawMessage)) {
+            if (/has no location target/i.test(rawMessage)) {
+              options = 'pick an existing room or district, create a new district or room, or mark the task non-spatial with "spatial": false';
+            }
+            else if (/already names/i.test(rawMessage)) {
               options = 'apply the deterministic placement fix to copy that target into the missing location field, choose a different location, or skip this finding';
             }
             else if (/no actor target|targets actor '|\bActor '/i.test(rawMessage)) {
@@ -6787,6 +6840,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               pendingWarningIds.delete(next.id);
               warningGeneration += 1;
               renderCurrentState(result.current_state, storylineStatusElements);
+              renderDraftValidationSnapshot(result.current_state, result.validation_summary);
               message = result.assistant_response;
             }
           } catch (error) {
@@ -6988,6 +7042,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 setDraftStatus(`GM saved batch ${progress.step}/${progress.total_steps} (rev ${draftRevision})`);
               }
               renderCurrentState(payload.data.context_snapshot?.current_state, storylineStatusElements);
+              renderDraftValidationSnapshot(
+                payload.data.context_snapshot?.current_state,
+                payload.data.context_snapshot?.validation_summary,
+              );
               setAssistantStatus(`Game Master Agent saved ${progress.step}/${progress.total_steps} batches. Continuing the next batch…`);
               payload = await sendAssistantIntent({
                 type: 'tool_call',
@@ -7033,6 +7091,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 setDraftStatus(`Published storyline ${draftTemplateId}; final signoff recorded.`);
               }
               renderCurrentState(payload?.data?.context_snapshot?.current_state, storylineStatusElements);
+              renderDraftValidationSnapshot(
+                payload?.data?.context_snapshot?.current_state,
+                payload?.data?.context_snapshot?.validation_summary,
+              );
               if (result?.work_progress?.status === 'paused') {
                 setAssistantStatus(summarizeWorkFailure(result.work_progress));
               } else {

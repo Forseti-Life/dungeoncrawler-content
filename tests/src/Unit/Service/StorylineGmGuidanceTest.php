@@ -154,6 +154,67 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $this->assertStringContainsString('cannot claim or transfer ownership', $plan['message']);
   }
 
+  public function testGmToolContextUsesRequestedValidationProfile(): void {
+    $editing = ['profile' => 'editing', 'valid' => FALSE, 'errors' => ['editing error'], 'warnings' => []];
+    $publication = ['profile' => 'publication', 'valid' => TRUE, 'errors' => [], 'warnings' => []];
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn(['revision' => 5]);
+    $drafts->expects($this->exactly(2))->method('latestDraftValidation')
+      ->willReturnCallback(function (string $draft_id, int $revision, string $profile) use ($editing, $publication): ?array {
+        $this->assertSame('draft', $draft_id);
+        $this->assertSame(5, $revision);
+        return $profile === 'editing' ? $editing : ($profile === 'publication' ? $publication : NULL);
+      });
+    $drafts->expects($this->once())->method('latestDraftStatus')
+      ->with('draft', 5, 'editing')
+      ->willReturn(['validation_stages' => [['stage' => 'schema', 'findings' => []]]]);
+    $drafts->expects($this->never())->method('validateDraft');
+    $drafts->expects($this->never())->method('rememberDraftValidation');
+    $context = new StorylineBuilderGmToolContext('draft', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));
+
+    $this->assertSame($editing, $context->validation());
+    $this->assertSame($editing, $context->validation());
+    $this->assertSame($publication, $context->validation('publication'));
+    $this->assertSame(
+      ['validation_stages' => [['stage' => 'schema', 'findings' => []]]],
+      $context->status(),
+    );
+  }
+
+  public function testPlacementGuidanceRequiresAnalysisAndGroundedPrompts(): void {
+    $payload = ['storyline_id' => 'placement-test', 'process_flow' => ['tasks' => []]];
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn(['revision' => 1, 'payload' => $payload]);
+    $drafts->method('latestDraftValidation')->willReturn([
+      'valid' => FALSE,
+      'errors' => ["Objective 'objective-enter-blackroot-camp' has no location target."],
+      'warnings' => [],
+    ]);
+    $drafts->method('latestDraftStatus')->willReturn([]);
+    $quests = $this->createMock(CanonicalQuestTemplateService::class);
+    $quests->method('assessStorylineReferenceRepairs')->willReturn(['repairs' => [], 'blocked' => []]);
+    $context = new StorylineBuilderGmToolContext('draft', 'default', $drafts, $this->createMock(CanonicalDefinitionService::class));
+    $planner = new PlanStorylineRemediationTool($quests);
+    $assembler = new StorylineBuilderGmContextAssembler(
+      new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL),
+      $this->createMock(EditorGmIntentParser::class),
+      $planner,
+      $this->createMock(StorylineGmWorkService::class),
+    );
+    $result = $assembler->assemble($context);
+    $warning_instructions = $result['authoring_workflow']['warning_resolution']['instructions'];
+    $this->assertStringContainsString('analyze what is missing', $warning_instructions);
+    $this->assertStringContainsString('available_districts, available_rooms, available_actors, available_items', $warning_instructions);
+    $this->assertStringContainsString('deterministic repair in troubleshooting.suggested_operations', $warning_instructions);
+    $this->assertStringContainsString('creating a new district, room, actor or item', $warning_instructions);
+    $this->assertStringContainsString('marking the task non-spatial', $warning_instructions);
+    $this->assertStringContainsString('Never guess an ID', $warning_instructions);
+    $bounded_instructions = $result['authoring_workflow']['bounded_work']['instructions'];
+    $this->assertStringContainsString('placement findings such as storyline_objective_placement_invalid and scene_location_missing have route draft_operation', $bounded_instructions);
+    $this->assertStringContainsString('preferring a deterministic suggested_operations repair', $bounded_instructions);
+    $this->assertStringContainsString('When the missing location, district, room, actor or item must be created or chosen, ask the author one question', $bounded_instructions);
+  }
+
   public function testQuestRepairShortcutDoesNotIgnoreOwnershipBlockers(): void {
     $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
     $shortcut = new \ReflectionMethod(EditorGmIntentParser::class, 'groundedQuestReferenceRepairIntent');

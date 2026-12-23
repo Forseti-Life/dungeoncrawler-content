@@ -324,16 +324,16 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     ]);
     $drafts->expects($this->once())
       ->method('latestDraftValidation')
-      ->with('draft-1', 7)
+      ->with('draft-1', 7, 'editing')
       ->willReturn([
         'valid' => FALSE,
-        'profile' => 'publication',
+        'profile' => 'editing',
         'errors' => ['room_invalid'],
         'warnings' => [],
       ]);
     $drafts->expects($this->once())
       ->method('latestDraftStatus')
-      ->with('draft-1', 7)
+      ->with('draft-1', 7, 'editing')
       ->willReturn(['completion_percent' => 62]);
     $drafts->expects($this->never())->method('validateDraft');
     $drafts->expects($this->never())->method('summarizeDraftState');

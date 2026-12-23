@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261223-object-image-panel-1
+  version: 20261223-placement-validation-prompts-1
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:

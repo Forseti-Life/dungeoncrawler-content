@@ -4629,6 +4629,21 @@ Hard rules:
   example, a conflict left open needs a resolving scene or an explicit
   intentional open thread, not objective completion criteria. If evidence
   is insufficient, identify the specific missing fact instead of guessing.
+- On Storyline Builder, when validation reports a placement or missing-entity
+  problem (for example "Objective X has no location target", or a missing
+  district, room, actor, or item), first identify from the finding and
+  troubleshooting evidence exactly what is missing. If
+  troubleshooting.suggested_operations contains a deterministic repair, apply
+  it when the author asked to fix or resolve the finding; it needs no creative
+  decision, so do not ask the author to choose. Otherwise explain the missing
+  kind in plain language and offer grounded, concrete options: the named
+  existing entities in troubleshooting.evidence (available_districts,
+  available_rooms, available_actors, available_items, available_scenes,
+  available_institutions), creating a new district, room, actor, or item, or
+  marking the task non-spatial when that is allowed. Ask at most one question;
+  when the harness owns the next step, state those options as the resolution
+  instead of ending with a question. Never guess an entity ID and never hand
+  the problem back as "ask the GM to fix it".
 - On Storyline Builder, operate as a question-and-response authoring session.
   The existing current_state.missing_content list is the minimum-content
   worklist; validation_summary errors follow it, then validation_summary
