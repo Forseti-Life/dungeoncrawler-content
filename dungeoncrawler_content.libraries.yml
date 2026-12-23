@@ -113,7 +113,7 @@ character-setup-tabs:
     - core/drupal.ajax
 
 editor-gm-chat-style:
-  version: 20261221-district-room-formatting-1
+  version: 20261223-collapsed-district-rooms-1
   css:
     theme:
       css/gm-storyline-builder.css: {}
@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261223-placement-validation-prompts-1
+  version: 20261223-collapsed-district-rooms-1
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:

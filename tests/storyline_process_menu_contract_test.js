@@ -126,6 +126,20 @@ assert(
 );
 
 assert(
+  script.includes('const expandedDistrictRoomLists = new Set()')
+    && script.includes("const roomsDetails = document.createElement('details')")
+    && script.includes("roomsDetails.className = 'gm-storyline-step__district-rooms-details'")
+    && script.includes('roomsDetails.open = expandedDistrictRoomLists.has(object.id)')
+    && script.includes("const districtHeading = document.createElement('summary')")
+    && script.includes('roomsDetails.append(districtHeading, rooms)')
+    && script.includes('expandedDistrictRoomLists.add(object.id)')
+    && script.includes('expandedDistrictRoomLists.delete(object.id)')
+    && stylesheet.includes('.gm-storyline-step__district-rooms-details')
+    && stylesheet.includes('cursor: pointer'),
+  'district room lists start collapsed and preserve open state across sidebar refreshes',
+);
+
+assert(
   !controller.includes('data-add-row="dungeon_entries"')
     && script.includes("addDistrictLink.textContent = 'Add district'"),
   'step 5 relies on the existing Add district link instead of a duplicate button',

@@ -1690,6 +1690,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
         let conversationRestored = false;
         const linkedDungeonStatuses = new Map();
         let storylineRoomsByDistrict = new Map();
+        const expandedDistrictRoomLists = new Set();
 
         const stepLabels = {
           1: 'Title, Description, Premise',
@@ -5387,12 +5388,23 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             item.appendChild(link);
             if (object.kind === 'dungeon') {
               item.className = 'editor-page__linked-entity gm-storyline-step__district';
-              const districtHeading = document.createElement('strong');
-              districtHeading.className = 'gm-storyline-step__district-heading';
-              districtHeading.textContent = `Rooms in ${object.label}`;
               const progress = document.createElement('small');
               progress.className = 'editor-page__linked-status';
               progress.dataset.storylineSiteProgress = object.id;
+              const roomsDetails = document.createElement('details');
+              roomsDetails.className = 'gm-storyline-step__district-rooms-details';
+              roomsDetails.dataset.storylineDistrictRoomsDetails = object.id;
+              roomsDetails.open = expandedDistrictRoomLists.has(object.id);
+              roomsDetails.addEventListener('toggle', () => {
+                if (roomsDetails.open) {
+                  expandedDistrictRoomLists.add(object.id);
+                } else {
+                  expandedDistrictRoomLists.delete(object.id);
+                }
+              });
+              const districtHeading = document.createElement('summary');
+              districtHeading.className = 'gm-storyline-step__district-heading';
+              districtHeading.textContent = `Rooms in ${object.label}`;
               const rooms = document.createElement('ul');
               rooms.className = 'gm-storyline-step__district-rooms';
               rooms.dataset.storylineDistrictRooms = object.id;
@@ -5424,7 +5436,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 });
               }
               link.className = 'gm-storyline-step__district-link';
-              item.replaceChildren(districtHeading, link, progress, rooms);
+              roomsDetails.append(districtHeading, rooms);
+              item.replaceChildren(link, progress, roomsDetails);
             } else if (object.kind === 'item') {
               item.className = 'editor-page__linked-entity';
               item.append(itemValidationBadge(object.id), itemImageBadge(object.id, object.label));

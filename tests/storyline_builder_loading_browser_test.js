@@ -223,6 +223,13 @@ async function main() {
       assert.equal(await success.page.locator('[data-storyline-site-progress="lantern-watch"]').textContent(), '72% · Draft');
       assert.equal(await success.page.locator('[data-storyline-site-progress="river-vault"]').textContent(), '100% · Published');
       assert.equal(await success.page.locator('[data-storyline-site-progress="unreviewed-site"]').textContent(), 'Progress failed: fixture_site_unavailable');
+      const lanternRooms = success.page.locator('[data-storyline-district-rooms-details="lantern-watch"]');
+      assert.equal(await lanternRooms.evaluate(el => el.open), false);
+      assert.equal(await lanternRooms.locator('summary').textContent(), 'Rooms in Lantern Watch');
+      assert.equal(await lanternRooms.locator('[data-storyline-district-rooms="lantern-watch"]').isVisible(), false);
+      await lanternRooms.locator('summary').click();
+      assert.equal(await lanternRooms.evaluate(el => el.open), true);
+      assert.equal(await lanternRooms.locator('[data-storyline-district-rooms="lantern-watch"]').isVisible(), true);
       assert.equal(await success.page.locator('[data-storyline-stage-links="6"]').getByRole('link').count(), 0);
       assert.equal(await success.page.locator('[data-storyline-stage-links="7"]').getByRole('link').count(), 2);
       assert.equal(await success.page.locator('[data-storyline-stage-links="7"]').getByRole('button').count(), 0);
@@ -232,6 +239,9 @@ async function main() {
       success.setSiteStatus({ completion_percent: 100, source: 'published' });
       await success.page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await success.page.waitForFunction(() => document.querySelector('[data-storyline-site-progress="lantern-watch"]').textContent === '100% · Published');
+      const refreshedLanternRooms = success.page.locator('[data-storyline-district-rooms-details="lantern-watch"]');
+      assert.equal(await refreshedLanternRooms.evaluate(el => el.open), true);
+      assert.equal(await refreshedLanternRooms.locator('[data-storyline-district-rooms="lantern-watch"]').isVisible(), true);
     } finally { await success.close(); }
 
     const failure = await open({ failure: true });
