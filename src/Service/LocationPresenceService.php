@@ -222,7 +222,13 @@ class LocationPresenceService {
       if (!is_array($objective)) {
         continue;
       }
-      $location = strtolower(trim((string) ($objective['location'] ?? $objective['location_id'] ?? $objective['target'] ?? '')));
+      $location = '';
+      foreach (['location', 'location_id', 'target'] as $location_field) {
+        $location = strtolower(trim((string) ($objective[$location_field] ?? '')));
+        if ($location !== '') {
+          break;
+        }
+      }
       $revealed = !array_key_exists('revealed', $objective) || !empty($objective['revealed']);
       if (in_array((string) ($objective['type'] ?? ''), ['explore', 'investigate'], TRUE)
         && empty($objective['search_narration'])

@@ -20,6 +20,7 @@ final class StorylineValidationTroubleshootingGuide {
     'storyline_chapter_reference',
     'storyline_actor_sheet',
     'storyline_entry_broker',
+    'storyline_objective_placement',
     'editor_route',
   ];
 
@@ -317,6 +318,9 @@ final class StorylineValidationTroubleshootingGuide {
         'code_change_required' => FALSE,
         'coding_handoff' => [],
       ];
+    }
+    if (($entry['resolver'] ?? 'generic') === 'storyline_objective_placement') {
+      $packet += self::objectivePlacementPacket($payload, $finding, $entry);
     }
     if (($entry['resolver'] ?? 'generic') === 'storyline_entry_broker') {
       $primary_actor_id = trim((string) ($payload['entry_actor_id'] ?? $finding['primary_quest_giver_id'] ?? ''));
@@ -721,6 +725,289 @@ final class StorylineValidationTroubleshootingGuide {
         ),
       ))),
     ];
+  }
+
+  /**
+   * Builds the scoped packet for an objective spatial placement finding.
+   */
+  private static function objectivePlacementPacket(array $payload, array $finding, array $entry): array {
+    $message = trim((string) ($finding['message'] ?? ''));
+    $objective_id = trim((string) ($finding['entity_id'] ?? ''));
+    $task_id = trim((string) ($finding['task_id'] ?? ''));
+    if ($objective_id === '') {
+      foreach (["/Objective '([^']+)'/", "/targeted by objective '([^']+)'/"] as $pattern) {
+        if (preg_match($pattern, $message, $matches) === 1) {
+          $objective_id = trim((string) $matches[1]);
+          break;
+        }
+      }
+    }
+    $matches = [];
+    if ($objective_id !== '') {
+      foreach ((array) ($payload['process_flow']['objectives'] ?? []) as $index => $row) {
+        if (!is_array($row) || (string) ($row['objective_id'] ?? '') !== $objective_id) {
+          continue;
+        }
+        $row_task = trim((string) ($row['task_id'] ?? ''));
+        if ($task_id !== '' && $row_task !== '' && $row_task !== $task_id) {
+          continue;
+        }
+        $matches[] = [(int) $index, $row];
+      }
+    }
+    $ambiguous = count($matches) > 1;
+    [$index, $objective] = count($matches) === 1 ? $matches[0] : [-1, []];
+    if ($objective !== []) {
+      $task_id = trim((string) ($objective['task_id'] ?? $task_id));
+    }
+    $objective_type = strtolower(trim((string) ($objective['type'] ?? '')));
+    $family = self::objectivePlacementFamily($message);
+    $fields = match ($family) {
+      'actor_missing', 'actor_unknown', 'actor_unreachable' => ['target'],
+      'item_missing', 'item_unknown', 'item_placement' => ['item'],
+      'location_missing', 'location_unreachable' => $objective_type === 'escort'
+        ? ['destination', 'location_id', 'location']
+        : ['location', 'location_id', 'destination'],
+      default => ['location', 'location_id', 'destination', 'target', 'item'],
+    };
+    $configured_fields = array_values(array_filter(array_map('strval', (array) ($entry['fields'] ?? []))));
+    if ($configured_fields !== []) {
+      $fields = array_values(array_intersect($fields, $configured_fields));
+    }
+    $suggested = [];
+    $operations = [];
+    if ($objective !== [] && !$ambiguous && in_array($family, ['location_missing', 'location_unreachable'], TRUE)) {
+      foreach (self::deterministicObjectivePlacementValues($objective) as $field => $value) {
+        if (!in_array($field, $fields, TRUE)) {
+          continue;
+        }
+        $suggested[$field] = $value;
+        $operations[] = [
+          'type' => 'set',
+          'path' => '/process_flow/objectives/' . $index . '/' . $field,
+          'value' => $value,
+        ];
+      }
+    }
+    $task_context = $task_id === '' ? [] : self::taskContext($payload, $task_id);
+    foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $task) {
+      if (is_array($task) && (string) ($task['task_id'] ?? '') === $task_id) {
+        if (array_key_exists('spatial', $task)) {
+          $task_context['spatial'] = $task['spatial'];
+        }
+        if (array_key_exists('non_spatial', $task)) {
+          $task_context['non_spatial'] = $task['non_spatial'];
+        }
+        break;
+      }
+    }
+    $evidence = [
+      'task' => $task_context,
+      'available_rooms' => self::placementEvidenceRows((array) ($payload['objects']['rooms']['generation_specs'] ?? []), ['room_id', 'dungeon_id', 'scene_id', 'name', 'title', 'display_name', 'label']),
+      'available_districts' => self::placementEvidenceRows((array) ($payload['objects']['dungeons']['generation_specs'] ?? []), ['dungeon_id', 'name', 'title', 'display_name', 'label']),
+      'available_scenes' => self::placementEvidenceRows((array) ($payload['process_flow']['scenes'] ?? []), ['scene_id', 'title', 'chapter_id']),
+      'available_actors' => self::placementEvidenceRows((array) ($payload['objects']['actors']['generation_specs'] ?? []), ['actor_id', 'contact_id', 'display_name', 'role', 'location_id', 'scene_id']),
+      'available_items' => self::placementEvidenceRows((array) ($payload['objects']['items']['generation_specs'] ?? []), ['item_id', 'name', 'title', 'display_name', 'purpose', 'storyline_location_h3', 'inventory_actor_id', 'storage_object_id']),
+      'available_institutions' => self::placementEvidenceRows((array) ($payload['objects']['institutions'] ?? []), ['institution_id', 'name', 'domain']),
+    ];
+    $user_question = NULL;
+    if ($ambiguous) {
+      $user_question = sprintf('More than one objective uses the ID "%s". Which task owns the objective this finding refers to?', $objective_id);
+      $user_action = 'Do not change an ambiguous objective identity. Ask the author which task owns this objective.';
+    }
+    elseif ($objective === []) {
+      $user_question = sprintf('The finding references objective "%s", but it was not found in the saved draft. Should this finding be skipped, or should the objective reference be corrected?', $objective_id);
+      $user_action = 'Inspect the message reference before editing. Ask the author whether to skip this finding or correct the reference.';
+    }
+    elseif ($operations !== []) {
+      $field_list = implode(', ', array_keys($suggested));
+      $source_value = reset($suggested);
+      $user_action = sprintf(
+        'Deterministic repair: objective "%s" already stores placement ID "%s" in another placement field. Use plan_storyline_draft_operations to set %s to "%s", then revalidate. No creative decision is needed.',
+        $objective_id,
+        (string) $source_value,
+        $field_list,
+        (string) $source_value,
+      );
+    }
+    else {
+      [$user_question, $user_action] = self::objectivePlacementQuestion($family, $objective_id, $objective_type, $message);
+    }
+    return [
+      'object' => [
+        'type' => 'storyline_objective',
+        'id' => $objective_id,
+        'task_id' => $task_id,
+        'objective_index' => $index,
+        'current' => $objective,
+      ],
+      'evidence' => $evidence,
+      'editable' => [
+        'path' => '/process_flow/objectives',
+        'match' => ['field' => 'objective_id', 'value' => $objective_id],
+        'fields' => $fields,
+        'tool' => 'plan_storyline_draft_operations',
+      ],
+      'suggested_values' => $suggested,
+      'suggested_operations' => $operations,
+      'user_question' => $user_question,
+      'user_action' => $user_action,
+      'verification_codes' => ['storyline_objective_placement_invalid'],
+      'code_change_required' => FALSE,
+      'coding_handoff' => [],
+    ];
+  }
+
+  /**
+   * Classifies an objective placement finding message into a plain-language case.
+   */
+  private static function objectivePlacementFamily(string $message): string {
+    if (preg_match('/Mark its task non-spatial|non-spatial/i', $message) === 1) {
+      return 'non_spatial';
+    }
+    if (preg_match('/^Composite child |authors no evaluable composite children/', $message) === 1) {
+      return 'composite';
+    }
+    if (str_starts_with($message, 'Institution ')) {
+      return 'institution';
+    }
+    if (str_contains($message, 'has no actor target')) {
+      return 'actor_missing';
+    }
+    if (preg_match('/targets actor .*which is not instantiated/i', $message) === 1) {
+      return 'actor_unknown';
+    }
+    if (str_starts_with($message, 'Actor ')) {
+      return 'actor_unreachable';
+    }
+    if (str_contains($message, 'has no item target')) {
+      return 'item_missing';
+    }
+    if (preg_match('/targets item .*which is not instantiated/i', $message) === 1) {
+      return 'item_unknown';
+    }
+    if (str_starts_with($message, 'Item ') || preg_match('/requires \d+ of item/', $message) === 1) {
+      return 'item_placement';
+    }
+    if (str_contains($message, 'has no location target')) {
+      return 'location_missing';
+    }
+    if (str_starts_with($message, 'Location ') || str_contains($message, 'is not placed where the task can reach it')) {
+      return 'location_unreachable';
+    }
+    return 'placement_generic';
+  }
+
+  /**
+   * Mirrors an already stored placement ID into the canonical objective fields.
+   */
+  private static function deterministicObjectivePlacementValues(array $objective): array {
+    $type = strtolower(trim((string) ($objective['type'] ?? '')));
+    $location = trim((string) ($objective['location'] ?? ''));
+    $location_id = trim((string) ($objective['location_id'] ?? ''));
+    $destination = trim((string) ($objective['destination'] ?? ''));
+    $destination_id = trim((string) ($objective['destination_id'] ?? ''));
+    $values = [];
+    if ($type === 'escort') {
+      if ($destination === '') {
+        $source = self::firstPlacementValue([$location_id, $destination_id, $location]);
+        if ($source !== '') {
+          $values['destination'] = $source;
+        }
+      }
+      if ($location_id === '') {
+        $source = self::firstPlacementValue([$destination, $destination_id, $location]);
+        if ($source !== '') {
+          $values['location_id'] = $source;
+        }
+      }
+      if ($location === '') {
+        $source = self::firstPlacementValue([$location_id, $destination]);
+        if ($source !== '') {
+          $values['location'] = $source;
+        }
+      }
+      return $values;
+    }
+    if ($location === '') {
+      $source = self::firstPlacementValue([$location_id, $destination, $destination_id]);
+      if ($source !== '') {
+        $values['location'] = $source;
+      }
+    }
+    if ($type === 'explore' && $location_id === '') {
+      $source = self::firstPlacementValue([$location, $destination, $destination_id]);
+      if ($source !== '') {
+        $values['location_id'] = $source;
+      }
+    }
+    return $values;
+  }
+
+  private static function firstPlacementValue(array $values): string {
+    foreach ($values as $value) {
+      $value = trim((string) $value);
+      if ($value !== '') {
+        return $value;
+      }
+    }
+    return '';
+  }
+
+  /**
+   * Produces the one author question and action for a placement issue without a deterministic repair.
+   */
+  private static function objectivePlacementQuestion(string $family, string $objective_id, string $objective_type, string $message): array {
+    $label = sprintf('objective "%s"%s', $objective_id, $objective_type === '' ? '' : ' (' . $objective_type . ')');
+    $question = match ($family) {
+      'location_missing' => sprintf('Which existing room or district should %s target? Pick one from evidence.available_rooms or evidence.available_districts, or create a new district or room and place it.', $label),
+      'location_unreachable' => sprintf('The location targeted by %s is not reachable where the task runs. Which reachable room or district should it use? Pick one from evidence.available_rooms or evidence.available_districts, or create a new district or room, or move the referenced place into a reachable district.', $label),
+      'actor_missing', 'actor_unknown' => sprintf('Which actor should %s target? Pick one from evidence.available_actors, or create a new actor and place it in a reachable room or district.', $label),
+      'actor_unreachable' => sprintf('The actor targeted by %s is not reachable where the task runs. Which reachable actor should it target, or where should that actor be placed? Pick an existing actor and room/district, or create a new actor or district/room.', $label),
+      'item_missing', 'item_unknown' => sprintf('Which item should %s use? Pick one from evidence.available_items, or create a new item and give it a placement in a reachable scene, room, or district.', $label),
+      'item_placement' => sprintf('The item targeted by %s is not placed in a reachable room or location, or not enough copies are placed. Should the item placement be fixed in its existing room/scene, or should the objective target a different existing item? Pick from evidence.available_items or create a new item.', $label),
+      'institution' => sprintf('The institution referenced by %s has no reachable placed seat. Which existing institution seat (room or district) should be made reachable, or which other existing institution should %s target? Pick from evidence.available_institutions, rooms, or districts, or create a new institution/seat.', $label, $label),
+      'non_spatial' => sprintf('%s has no authored spatial placement. Should it target an existing room or district, should a new district or room be created, or should its task be explicitly marked non-spatial with "spatial": false?', $label),
+      'composite' => sprintf('A child objective of %s has a placement problem: %s. Should the child target an existing room/actor/item, or should a new district, room, actor, or item be created?', $label, $message),
+      default => sprintf('How should %s be placed? Pick an existing room, district, actor, or item from evidence, create a new district, room, actor, or item, or mark its task non-spatial when the objective is intentionally global.', $label),
+    };
+    $actions = [
+      'location_missing' => 'Ask the author which existing room or district this objective should target, or whether to create a new district or room. Do not guess a location.',
+      'location_unreachable' => 'Explain that the referenced place is not reachable where the task runs. Ask the author to pick a reachable room or district, create a new one, or adjust placement of the referenced place.',
+      'actor_missing' => 'Ask which existing actor this objective should target, or whether to create a new actor and place it.',
+      'actor_unknown' => 'Explain that the target actor ID is not present in the storyline objects. Ask which existing actor to use, or whether to create a new actor.',
+      'actor_unreachable' => 'Explain that the targeted actor cannot be reached where the task runs. Ask which reachable actor or placement the author wants.',
+      'item_missing' => 'Ask which existing item this objective should use, or whether to create a new item and place it.',
+      'item_unknown' => 'Explain that the target item ID is not present in the storyline objects. Ask which existing item to use, or whether to create a new item.',
+      'item_placement' => 'Explain the item placement problem. Ask whether to fix the item placement or switch to another existing item, or create a new item.',
+      'institution' => 'Explain that the institution has no reachable placed seat, or is not authored. Ask which institution/seat to use or whether to create one.',
+      'non_spatial' => 'Ask whether this objective should use an existing room/district, a new district or room, or whether its task is intentionally non-spatial (spatial: false).',
+      'composite' => 'Ask how the failing child objective should be placed, offering existing targets or creating a new district, room, actor, or item.',
+      'default' => 'Ask one placement question offering existing targets, creating a new district, room, actor, or item, or marking the task non-spatial.',
+    ];
+    return [$question, $actions[$family] ?? $actions['default']];
+  }
+
+  /**
+   * Trims evidence rows to identifying fields for placement candidates.
+   */
+  private static function placementEvidenceRows(array $rows, array $keys): array {
+    $evidence = [];
+    foreach ($rows as $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      $trimmed = [];
+      foreach ($keys as $key) {
+        if (array_key_exists($key, $row) && $row[$key] !== '' && $row[$key] !== NULL) {
+          $trimmed[$key] = $row[$key];
+        }
+      }
+      if ($trimmed !== []) {
+        $evidence[] = $trimmed;
+      }
+    }
+    return $evidence;
   }
 
   private static function taskContext(array $payload, string $task_id): array {

@@ -6143,22 +6143,59 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             return `Task "${taskName}" needs quest metadata. Set quest type module_story, a level range, duration, rewards, prerequisites, and story impact as applicable. Use quest_defaults for shared values or task.quest_metadata for this task only.`;
           }
           if (code === 'storyline_objective_placement_invalid' || code === 'scene_location_missing') {
-            const sceneId = String(finding.scene_id || '').trim();
-            const sceneName = sceneId
-              ? (() => {
-                  const scene = (Array.isArray(drupalSettings?.gmStoryline?.scenes)
-                    ? drupalSettings.gmStoryline.scenes
-                    : []).find((row) => String(row?.scene_id || '') === sceneId);
-                  return scene?.title || scene?.name || humanizeOutlineLabel(sceneId, 'Unbound Scene');
-                })()
-              : 'Unbound scene';
+            const rawMessage = String(finding.message || '').trim();
+            const unboundScene = code === 'scene_location_missing'
+              || /unbound scene|not linked to a district/i.test(rawMessage);
             const districtNames = [...new Set(Object.values(objectLabels.dungeon || {})
               .map((name) => String(name || '').trim())
               .filter(Boolean))];
             const districtText = districtNames.length
               ? ` Existing districts: ${districtNames.join(', ')}.`
               : ' No districts are attached yet.';
-            return `Scene "${sceneName}" is not linked to a district.${districtText} Select an existing district and link it to this scene, or create and link a new district.`;
+            if (unboundScene) {
+              const sceneId = String(finding.scene_id || '').trim();
+              const sceneName = sceneId
+                ? (() => {
+                    const scene = (Array.isArray(drupalSettings?.gmStoryline?.scenes)
+                      ? drupalSettings.gmStoryline.scenes
+                      : []).find((row) => String(row?.scene_id || '') === sceneId);
+                    return scene?.title || scene?.name || humanizeOutlineLabel(sceneId, 'Unbound Scene');
+                  })()
+                : 'Unbound scene';
+              return `Scene "${sceneName}" is not linked to a district.${districtText} Select an existing district and link it to this scene, or create and link a new district.`;
+            }
+            const objectiveId = String(finding.entity_id || (rawMessage.match(/Objective '([^']+)'/u) || [])[1] || '').trim();
+            const objectiveName = objectiveId ? humanizeOutlineLabel(objectiveId, 'Objective') : 'This objective';
+            let detail = simplify(rawMessage);
+            if (objectiveId) {
+              detail = detail.split(objectiveId).join(objectiveName);
+            }
+            if (!detail) {
+              detail = `Objective "${objectiveName}" has no resolvable placement target.`;
+            }
+            let options = 'pick an existing room or district, create a new district or room, or skip this finding';
+            if (/already names/i.test(rawMessage)) {
+              options = 'apply the deterministic placement fix to copy that target into the missing location field, choose a different location, or skip this finding';
+            }
+            else if (/no actor target|targets actor '|\bActor '/i.test(rawMessage)) {
+              options = 'pick an existing actor, create a new actor, or skip this finding';
+            }
+            else if (/no item target|targets item '|\bItem '/i.test(rawMessage)) {
+              options = 'pick an existing item, create a new item, or skip this finding';
+            }
+            else if (/no location, actor, or item placement|non-spatial/i.test(rawMessage)) {
+              options = 'mark the task non-spatial with "spatial": false, add a room or actor placement, or skip this finding';
+            }
+            else if (/has no placed seat/i.test(rawMessage)) {
+              options = 'place the institution seat in a reachable room, choose a different institution, or skip this finding';
+            }
+            else if (/Composite child|evaluable composite children/i.test(rawMessage)) {
+              options = 'fix the child objective placement first, or skip this finding';
+            }
+            const existing = /no actor target|targets actor '|\bActor '/i.test(rawMessage) || /no item target|targets item '|\bItem '/i.test(rawMessage)
+              ? ''
+              : districtText;
+            return `${detail}${existing} Options: ${options}.`;
           }
           return simplify(finding.message || finding.code || finding.path || '');
         }

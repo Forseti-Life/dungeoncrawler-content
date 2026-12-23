@@ -1300,21 +1300,25 @@ class AgentHarnessManagementService {
         if ($surface_label === self::SURFACE_STORYLINE
           && in_array($code, ['storyline_objective_placement_invalid', 'scene_location_missing'], TRUE)) {
           $finding = $found['finding'];
-          $scene_id = trim((string) ($finding['scene_id'] ?? ''));
-          $scene_label = $scene_id !== ''
-            ? $this->sceneLabel($scene_id, $context_snapshot)
-            : 'the unbound scene';
-          $district_names = $this->availableDistrictNames($context_snapshot);
-          $district_text = $district_names !== []
-            ? ' Existing districts: ' . implode(', ', $district_names) . '.'
-            : ' No districts are attached yet.';
-          return [
-            sprintf(
-              'Validation finding: Scene "%s" is not linked to a district.%s Select an existing district and link it to this scene, or create and link a new district. Options: choose an existing district, create a district, or skip this finding.',
-              $scene_label,
-              $district_text,
-            ),
-          ];
+          if ($code === 'scene_location_missing'
+            || preg_match('/unbound scene|not linked to a district/i', $found['message']) === 1) {
+            $scene_id = trim((string) ($finding['scene_id'] ?? ''));
+            $scene_label = $scene_id !== ''
+              ? $this->sceneLabel($scene_id, $context_snapshot)
+              : 'the unbound scene';
+            $district_names = $this->availableDistrictNames($context_snapshot);
+            $district_text = $district_names !== []
+              ? ' Existing districts: ' . implode(', ', $district_names) . '.'
+              : ' No districts are attached yet.';
+            return [
+              sprintf(
+                'Validation finding: Scene "%s" is not linked to a district.%s Select an existing district and link it to this scene, or create and link a new district. Options: choose an existing district, create a district, or skip this finding.',
+                $scene_label,
+                $district_text,
+              ),
+            ];
+          }
+          return [$this->storylineObjectivePlacementStep($found, $context_snapshot)];
         }
         return [sprintf(
           $step,
@@ -1515,6 +1519,7 @@ class AgentHarnessManagementService {
         'Primary district "%s" is the required storyline site, but it is not validation-clean. Open it in the District Editor and resolve its validation errors.',
         $this->districtName($finding, $context_snapshot),
       ),
+      'storyline_objective_placement_invalid' => $this->objectivePlacementFindingMessage($finding, $context_snapshot),
       'quest_objective_missing' => sprintf(
         'The task "%s" has no objective, so the game cannot tell when it is done.',
         $this->questLabel((string) ($finding['quest_id'] ?? ''), $process_flow),
@@ -1879,6 +1884,307 @@ class AgentHarnessManagementService {
       }
     }
     return array_keys($names);
+  }
+
+  /**
+   * The next step for an objective placement finding.
+   */
+  private function storylineObjectivePlacementStep(array $found, array $context_snapshot): string {
+    $finding = is_array($found['finding'] ?? NULL) ? $found['finding'] : [];
+    $record = $this->objectivePlacementRecord($finding, $context_snapshot);
+    $message = $this->describeFinding($found, $context_snapshot);
+    if ($record['family'] === 'location_missing'
+      && $this->objectivePlacementExistingTarget($record['objective']) !== '') {
+      return sprintf(
+        'Validation finding: %s Options: apply this deterministic placement fix, choose a different location, or skip this finding.',
+        $message,
+      );
+    }
+    $availability = $this->objectivePlacementAvailability($record['family'], $context_snapshot);
+    $options = match ($record['family']) {
+      'actor_missing', 'actor_unknown', 'actor_unreachable' => 'pick an existing actor, create a new actor, or skip this finding',
+      'item_missing', 'item_unknown', 'item_placement' => 'pick an existing item, create a new item, or skip this finding',
+      'non_spatial' => 'pick an existing room or district, create a new room or district, mark the task non-spatial, or skip this finding',
+      'composite' => 'ask the GM to inspect the composite children, fix the child step, or skip this finding',
+      'placement_generic' => 'pick an existing room, actor, or item, create a new one, or skip this finding',
+      default => 'pick an existing room or district, create a new room or district, or skip this finding',
+    };
+    return sprintf('Validation finding: %s%s Options: %s.', $message, $availability, $options);
+  }
+
+  /**
+   * States an objective placement finding in the author's terms.
+   */
+  private function objectivePlacementFindingMessage(array $finding, array $context_snapshot): string {
+    $record = $this->objectivePlacementRecord($finding, $context_snapshot);
+    $process_flow = (array) ($context_snapshot['storyline']['process_flow'] ?? []);
+    $label = $this->objectiveLabel($record['objective_id'], $process_flow);
+    $reason = $record['reason'] !== '' ? ' (' . $record['reason'] . ')' : '';
+    return match ($record['family']) {
+      'non_spatial' => sprintf(
+        'Objective "%s" has no location, actor, or item placement. Pick an existing room or district, create a new one, or mark its task non-spatial with "spatial": false if it is intentionally global.',
+        $label,
+      ),
+      'institution' => sprintf(
+        'Objective "%s" points at institution "%s", which has no reachable seat (an authored place where its members meet)%s. Pick an existing seat, create a seat in a reachable room or district, or choose a different target.',
+        $label,
+        $this->readableName($record['detail']),
+        $reason,
+      ),
+      'composite' => sprintf(
+        'Objective "%s" is a composite objective, and one of its child steps has a placement problem: %s',
+        $label,
+        $this->objectivePlacementStrippedDetail($record['message']),
+      ),
+      'actor_missing' => sprintf(
+        'Objective "%s" has no actor target. Pick an existing actor, or create a new actor.',
+        $label,
+      ),
+      'actor_unknown' => sprintf(
+        'Objective "%s" targets actor "%s", but that actor is not in the storyline yet. Pick an existing actor, or create a new actor.',
+        $label,
+        $this->readableName($record['detail']),
+      ),
+      'actor_unreachable' => sprintf(
+        'Objective "%s" targets actor "%s", but that actor cannot be reached where the task runs%s. Place the actor in a reachable room or district, pick a reachable actor, or create a new actor.',
+        $label,
+        $this->readableName($record['detail']),
+        $reason,
+      ),
+      'item_missing' => sprintf(
+        'Objective "%s" has no item target. Pick an existing item, or create a new item.',
+        $label,
+      ),
+      'item_unknown' => sprintf(
+        'Objective "%s" targets item "%s", but that item is not in the storyline yet. Pick an existing item, or create a new item.',
+        $label,
+        $this->readableName($record['detail']),
+      ),
+      'item_placement' => sprintf(
+        'Objective "%s" targets item "%s", but that item is not placed in a reachable scene, room, or location%s. Place the item somewhere reachable, pick another item, or create a new item.',
+        $label,
+        $this->readableName($record['detail']),
+        $reason,
+      ),
+      'location_missing' => $this->objectivePlacementExistingTarget($record['objective']) !== ''
+        ? sprintf(
+          'Objective "%s" has no location target, but it already names "%s" in another placement field. Copy "%s" into the missing location field and revalidate.',
+          $label,
+          $this->readableName($this->objectivePlacementExistingTarget($record['objective'])),
+          $this->readableName($this->objectivePlacementExistingTarget($record['objective'])),
+        )
+        : sprintf(
+          'Objective "%s" has no location target. Pick an existing room or district, or create a new room or district.',
+          $label,
+        ),
+      'location_unreachable' => sprintf(
+        'Objective "%s" targets location "%s", but that place cannot be reached where the task runs%s. Pick a reachable room or district, create a new room or district, or move the place into a reachable district.',
+        $label,
+        $this->readableName($record['detail']),
+        $reason,
+      ),
+      default => ($plain = $this->objectivePlacementStrippedDetail($record['message'])) !== ''
+        ? $plain
+        : sprintf(
+          'Objective "%s" has no resolvable place, actor, or item where the task runs. Pick an existing target, create a new one, or skip this finding.',
+          $label,
+        ),
+    };
+  }
+
+  /**
+   * Resolves the objective row and failure family a placement finding names.
+   */
+  private function objectivePlacementRecord(array $finding, array $context_snapshot): array {
+    $process_flow = (array) ($context_snapshot['storyline']['process_flow'] ?? []);
+    $message = trim((string) ($finding['message'] ?? ''));
+    $objective_id = trim((string) ($finding['entity_id'] ?? ''));
+    if ($objective_id === '' && preg_match("/Objective '([^']+)'/", $message, $match)) {
+      $objective_id = $match[1];
+    }
+    if ($objective_id === '' && preg_match("/targeted by objective '([^']+)'/", $message, $match)) {
+      $objective_id = $match[1];
+    }
+    $task_id = trim((string) ($finding['task_id'] ?? ''));
+    $objective = [];
+    if ($objective_id !== '') {
+      foreach ((array) ($process_flow['objectives'] ?? []) as $row) {
+        if (!is_array($row) || trim((string) ($row['objective_id'] ?? '')) !== $objective_id) {
+          continue;
+        }
+        $row_task = trim((string) ($row['task_id'] ?? ''));
+        if ($task_id !== '' && $row_task !== '' && $row_task !== $task_id) {
+          continue;
+        }
+        $objective = $row;
+        break;
+      }
+    }
+    if ($objective !== [] && $task_id === '') {
+      $task_id = trim((string) ($objective['task_id'] ?? ''));
+    }
+    $family = 'placement_generic';
+    $detail = '';
+    $reason = '';
+    if (preg_match('/\(([^()]*)\)\.?\s*$/u', $message, $reason_match)) {
+      $reason = trim($reason_match[1]);
+    }
+    if (stripos($message, 'non-spatial') !== FALSE) {
+      $family = 'non_spatial';
+    }
+    elseif (str_starts_with($message, 'Composite child')
+      || str_contains($message, 'evaluable composite children')) {
+      $family = 'composite';
+    }
+    elseif (str_starts_with($message, 'Institution ')) {
+      $family = 'institution';
+      if (preg_match("/^Institution '([^']+)'/", $message, $match)) {
+        $detail = $match[1];
+      }
+    }
+    elseif (str_contains($message, 'has no actor target')) {
+      $family = 'actor_missing';
+    }
+    elseif (preg_match("/targets actor '([^']+)'/", $message, $match)) {
+      $family = 'actor_unknown';
+      $detail = $match[1];
+    }
+    elseif (preg_match("/^Actor '([^']+)'/", $message, $match)) {
+      $family = 'actor_unreachable';
+      $detail = $match[1];
+    }
+    elseif (str_contains($message, 'has no item target')) {
+      $family = 'item_missing';
+    }
+    elseif (preg_match("/targets item '([^']+)'/", $message, $match)) {
+      $family = 'item_unknown';
+      $detail = $match[1];
+    }
+    elseif (str_starts_with($message, 'Item ') || str_contains($message, ' requires ')) {
+      $family = 'item_placement';
+      if (preg_match("/^Item '([^']+)'/", $message, $match)) {
+        $detail = $match[1];
+      }
+      elseif (preg_match("/of item '([^']+)'/", $message, $match)) {
+        $detail = $match[1];
+      }
+    }
+    elseif (str_contains($message, 'has no location target')) {
+      $family = 'location_missing';
+    }
+    elseif (preg_match("/^Location '([^']+)'/", $message, $match)) {
+      $family = 'location_unreachable';
+      $detail = $match[1];
+    }
+    elseif (in_array(strtolower(trim((string) ($objective['type'] ?? ''))), ['explore', 'escort'], TRUE)) {
+      $family = 'location_missing';
+    }
+    if ($reason !== '') {
+      $reason = str_replace("'", '"', $this->objectivePlacementStrippedDetail($reason));
+    }
+    return [
+      'objective_id' => $objective_id,
+      'objective' => $objective,
+      'task_id' => $task_id,
+      'family' => $family,
+      'detail' => $detail,
+      'reason' => $reason,
+      'message' => $message,
+    ];
+  }
+
+  /**
+   * The placement value an objective already carries in another field.
+   */
+  private function objectivePlacementExistingTarget(array $objective): string {
+    $type = strtolower(trim((string) ($objective['type'] ?? '')));
+    $keys = match ($type) {
+      'escort' => ['destination', 'location_id', 'location'],
+      'explore' => ['location_id', 'location', 'destination', 'destination_id'],
+      default => ['location_id', 'destination', 'destination_id'],
+    };
+    foreach ($keys as $key) {
+      $value = trim((string) ($objective[$key] ?? ''));
+      if ($value !== '') {
+        return $value;
+      }
+    }
+    return '';
+  }
+
+  /**
+   * Existing authored candidates a placement finding can point at.
+   */
+  private function objectivePlacementAvailability(string $family, array $context_snapshot): string {
+    $parts = [];
+    if (in_array($family, ['actor_missing', 'actor_unknown', 'actor_unreachable'], TRUE)) {
+      $names = $this->storylineObjectNames($context_snapshot, 'actors', 'actor_id', ['display_name', 'name', 'title']);
+      $parts[] = $names !== []
+        ? ' Existing actors: ' . $this->summarizeNames($names) . '.'
+        : ' No actors are authored yet.';
+    }
+    elseif (in_array($family, ['item_missing', 'item_unknown', 'item_placement'], TRUE)) {
+      $names = $this->storylineObjectNames($context_snapshot, 'items', 'item_id', ['name', 'title', 'purpose']);
+      $parts[] = $names !== []
+        ? ' Existing items: ' . $this->summarizeNames($names) . '.'
+        : ' No items are authored yet.';
+    }
+    elseif ($family !== 'composite') {
+      $districts = $this->availableDistrictNames($context_snapshot);
+      $rooms = $this->storylineObjectNames($context_snapshot, 'rooms', 'room_id', ['name', 'title']);
+      $parts[] = $districts !== []
+        ? ' Existing districts: ' . $this->summarizeNames($districts) . '.'
+        : ' No districts are authored yet.';
+      $parts[] = $rooms !== []
+        ? ' Existing rooms: ' . $this->summarizeNames($rooms) . '.'
+        : ' No rooms are authored yet.';
+    }
+    return implode('', $parts);
+  }
+
+  /**
+   * Readable names for one kind of storyline object in the snapshot.
+   *
+   * @return string[]
+   */
+  private function storylineObjectNames(array $context_snapshot, string $kind, string $id_key, array $label_keys): array {
+    $storyline = is_array($context_snapshot['storyline'] ?? NULL) ? $context_snapshot['storyline'] : [];
+    $rows = $storyline['objects'][$kind]['generation_specs'] ?? $storyline['objects'][$kind] ?? [];
+    $names = [];
+    foreach ((array) $rows as $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      $id = trim((string) ($row[$id_key] ?? ''));
+      if ($id === '') {
+        continue;
+      }
+      $label = '';
+      foreach ($label_keys as $key) {
+        $candidate = trim((string) ($row[$key] ?? ''));
+        if ($candidate !== '') {
+          $label = $candidate;
+          break;
+        }
+      }
+      $names[] = $label !== '' ? $label : $this->readableName($id);
+    }
+    return array_values(array_unique($names));
+  }
+
+  private function summarizeNames(array $names): string {
+    $shown = array_slice($names, 0, 12);
+    $extra = count($names) - count($shown);
+    return implode(', ', $shown) . ($extra > 0 ? ' and ' . $extra . ' more' : '');
+  }
+
+  private function objectivePlacementStrippedDetail(string $message): string {
+    $plain = preg_replace(
+      '/draft-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-(?:task|scene|choice|objective|decision|conflict)-/',
+      '',
+      $message,
+    ) ?? $message;
+    return trim(str_replace("'", '"', $plain));
   }
 
   /**

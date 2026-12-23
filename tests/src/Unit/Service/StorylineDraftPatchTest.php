@@ -7393,6 +7393,27 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertCount(0, $placement_findings);
   }
 
+  public function testObjectivePlacementUsesLocationIdWhenLocationFieldIsBlank(): void {
+    $service = $this->placementFixture();
+    $flow = $this->placementFlow([], [
+      'type' => 'explore',
+      'item' => '',
+      'required' => 1,
+      'location' => '',
+      'location_id' => 'room-one',
+    ]);
+    $world = $this->placementWorld();
+    $objective = $flow['objectives'][0];
+    $facts = $this->objectivePlacementFactsFor($service, $objective, $flow, $world);
+    $this->assertSame('pass', $facts['state']);
+    $this->assertSame([['family' => 'location', 'id' => 'room-one', 'placed' => TRUE]], $facts['targets']);
+
+    $objective['location_id'] = '';
+    $empty = $this->objectivePlacementFactsFor($service, $objective, $flow, $world);
+    $this->assertSame('fail', $empty['state']);
+    $this->assertSame("Objective 'objective-rock' has no location target.", $empty['detail']);
+  }
+
   private function objectivePlacementFactsFor(
     StorylineAuthoringDraftService $service,
     array $objective,

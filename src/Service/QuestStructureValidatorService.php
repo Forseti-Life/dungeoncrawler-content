@@ -1691,7 +1691,13 @@ class QuestStructureValidatorService {
     }
 
     if (in_array($canonical, ['explore', 'escort'], TRUE)) {
-      $location = trim((string) ($objective['location'] ?? $objective['destination'] ?? $objective['location_id'] ?? ''));
+      $location = '';
+      foreach (['location', 'destination', 'location_id', 'destination_id'] as $location_field) {
+        $location = trim((string) ($objective[$location_field] ?? ''));
+        if ($location !== '') {
+          break;
+        }
+      }
       if ($location !== '') {
         $known = isset($ctx['location_ids'][$location]) || isset($ctx['room_ids'][$location]) || isset($ctx['known_ids'][$location]);
         if (!$known) {

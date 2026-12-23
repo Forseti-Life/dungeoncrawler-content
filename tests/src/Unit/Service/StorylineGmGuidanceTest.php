@@ -928,6 +928,133 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     );
   }
 
+  public function testObjectivePlacementFindingOffersDeterministicCopyWhenLocationIdExists(): void {
+    $management = new AgentHarnessManagementService();
+    $step = $management->storylineNextStepFromSavedState([
+      'current_state' => ['error_count' => 1, 'warning_count' => 0],
+      'validation_summary' => [
+        'error_count' => 1,
+        'stages' => [[
+          'stage' => 'district_room_validation',
+          'route' => 'draft_operation',
+          'errors' => ["Objective 'objective-rock' has no location target."],
+          'findings' => [[
+            'severity' => 'error',
+            'code' => 'storyline_objective_placement_invalid',
+            'route' => 'draft_operation',
+            'entity_id' => 'objective-rock',
+            'task_id' => 'task-rock',
+            'message' => "Objective 'objective-rock' has no location target.",
+          ]],
+        ]],
+      ],
+      'storyline' => [
+        'process_flow' => [
+          'objectives' => [[
+            'objective_id' => 'objective-rock',
+            'task_id' => 'task-rock',
+            'type' => 'escort',
+            'location_id' => 'room-one',
+          ]],
+        ],
+      ],
+    ]);
+    $this->assertSame(
+      'Validation finding: Objective "rock" has no location target, but it already names "room one" in another placement field. Copy "room one" into the missing location field and revalidate. Options: apply this deterministic placement fix, choose a different location, or skip this finding.',
+      $step[0],
+    );
+  }
+
+  public function testObjectivePlacementFindingPromptsForMissingLocationCandidates(): void {
+    $management = new AgentHarnessManagementService();
+    $snapshot = [
+      'current_state' => ['error_count' => 1, 'warning_count' => 0],
+      'validation_summary' => [
+        'error_count' => 1,
+        'stages' => [[
+          'stage' => 'district_room_validation',
+          'route' => 'draft_operation',
+          'errors' => ["Objective 'objective-rock' has no location target."],
+          'findings' => [[
+            'severity' => 'error',
+            'code' => 'storyline_objective_placement_invalid',
+            'route' => 'draft_operation',
+            'entity_id' => 'objective-rock',
+            'task_id' => 'task-rock',
+            'message' => "Objective 'objective-rock' has no location target.",
+          ]],
+        ]],
+      ],
+      'storyline' => [
+        'process_flow' => [
+          'objectives' => [[
+            'objective_id' => 'objective-rock',
+            'task_id' => 'task-rock',
+            'type' => 'explore',
+            'location' => '',
+            'location_id' => '',
+          ]],
+        ],
+        'objects' => [
+          'rooms' => ['generation_specs' => [['room_id' => 'room-one', 'name' => 'Room One']]],
+        ],
+      ],
+    ];
+    $snapshot['current_state']['hierarchy'] = [
+      'dungeons' => [['dungeon_id' => 'district-one', 'name' => 'District One']],
+    ];
+    $step = $management->storylineNextStepFromSavedState($snapshot);
+    $this->assertStringContainsString('Objective "rock" has no location target.', $step[0]);
+    $this->assertStringContainsString('Existing districts: District One.', $step[0]);
+    $this->assertStringContainsString('Existing rooms: Room One.', $step[0]);
+    $this->assertStringContainsString('Options: pick an existing room or district, create a new room or district, or skip this finding.', $step[0]);
+  }
+
+  public function testObjectivePlacementFindingPromptsForMissingActorAndItemTargets(): void {
+    $management = new AgentHarnessManagementService();
+    $snapshot = [
+      'current_state' => ['error_count' => 1, 'warning_count' => 0],
+      'validation_summary' => [
+        'error_count' => 1,
+        'stages' => [[
+          'stage' => 'district_room_validation',
+          'route' => 'draft_operation',
+          'errors' => ["Objective 'objective-rock' has no actor target."],
+          'findings' => [[
+            'severity' => 'error',
+            'code' => 'storyline_objective_placement_invalid',
+            'route' => 'draft_operation',
+            'entity_id' => 'objective-rock',
+            'task_id' => 'task-rock',
+            'message' => "Objective 'objective-rock' has no actor target.",
+          ]],
+        ]],
+      ],
+      'storyline' => [
+        'process_flow' => ['objectives' => [[
+          'objective_id' => 'objective-rock',
+          'task_id' => 'task-rock',
+          'type' => 'interact',
+        ]]],
+        'objects' => [
+          'actors' => ['generation_specs' => [['actor_id' => 'actor-scout', 'display_name' => 'Blackroot Scout']]],
+          'items' => ['generation_specs' => [['item_id' => 'item-rock', 'name' => 'Moon Rock']]],
+        ],
+      ],
+    ];
+    $actor = $management->storylineNextStepFromSavedState($snapshot)[0];
+    $this->assertStringContainsString('Objective "rock" has no actor target.', $actor);
+    $this->assertStringContainsString('Existing actors: Blackroot Scout.', $actor);
+    $this->assertStringContainsString('Options: pick an existing actor, create a new actor, or skip this finding.', $actor);
+
+    $snapshot['validation_summary']['stages'][0]['errors'] = ["Objective 'objective-rock' has no item target."];
+    $snapshot['validation_summary']['stages'][0]['findings'][0]['message'] = "Objective 'objective-rock' has no item target.";
+    $item = $management->storylineNextStepFromSavedState($snapshot)[0];
+    $this->assertStringContainsString('Objective "rock" has no item target.', $item);
+    $this->assertStringContainsString('Existing items: Moon Rock.', $item);
+    $this->assertStringContainsString('Options: pick an existing item, create a new item, or skip this finding.', $item);
+  }
+
   public function testFindingRouteOverridesStageRoute(): void {
     $management = new AgentHarnessManagementService();
     $publish = ['severity' => 'error', 'code' => 'needs_publication', 'route' => 'dungeon_editor', 'message' => 'A site is not published.'];

@@ -2308,7 +2308,10 @@ class QuestGeneratorService {
     $description = trim((string) ($objective['description'] ?? 'this objective'));
     $target = trim((string) ($objective['target'] ?? ''));
     $item = trim((string) ($objective['item'] ?? ''));
-    $location = trim((string) ($objective['location'] ?? $objective['location_id'] ?? ''));
+    $location = trim((string) ($objective['location'] ?? ''));
+    if ($location === '') {
+      $location = trim((string) ($objective['location_id'] ?? ''));
+    }
     $destination = trim((string) ($objective['destination'] ?? $objective['destination_id'] ?? ''));
     $count = max(1, (int) ($objective['target_count'] ?? $objective['completion_criteria']['target_count'] ?? 1));
 

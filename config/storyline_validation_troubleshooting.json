@@ -79,6 +79,10 @@
       "route": "dungeon_editor",
       "resolver": "generic"
     },
+    "district_room_validation": {
+      "route": "dungeon_editor",
+      "resolver": "generic"
+    },
     "actor_character_sheets": {
       "route": "actor_sheet_build",
       "resolver": "generic"
@@ -89,6 +93,26 @@
     }
   },
   "findings": {
+    "storyline_objective_placement_invalid": {
+      "resolver": "storyline_objective_placement",
+      "route": "draft_operation",
+      "fields": [
+        "location",
+        "location_id",
+        "destination",
+        "target",
+        "item"
+      ],
+      "verification": "selected_code"
+    },
+    "district_surface_not_published": {
+      "route": "dungeon_editor",
+      "resolver": "generic"
+    },
+    "storyline_district_invalid": {
+      "route": "dungeon_editor",
+      "resolver": "generic"
+    },
     "storyline_entry_quest_giver_missing": {
       "resolver": "storyline_entry_quest_giver",
       "route": "draft_operation",

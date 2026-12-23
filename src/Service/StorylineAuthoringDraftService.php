@@ -5232,6 +5232,19 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * First populated objective location field, ignoring blank placeholders.
+   */
+  private function firstObjectiveLocationTarget(array $objective): string {
+    foreach (['location', 'destination', 'location_id', 'destination_id'] as $field) {
+      $value = trim((string) ($objective[$field] ?? ''));
+      if ($value !== '') {
+        return $value;
+      }
+    }
+    return '';
+  }
+
+  /**
    * Placement facts for one objective, including its spatial targets.
    */
   private function objectivePlacementFacts(array $objective, array $context, array $objective_by_id, array $tasks_by_id, bool $canonical_unavailable, int $depth = 0, array $visited = []): array {
@@ -5505,7 +5518,7 @@ class StorylineAuthoringDraftService {
         ];
       }
     }
-    $location_target = trim((string) ($objective['location'] ?? $objective['destination'] ?? $objective['location_id'] ?? ''));
+    $location_target = $this->firstObjectiveLocationTarget($objective);
     $location_family = in_array($canonical, ['explore', 'escort'], TRUE)
       || in_array($objective_type, ['explore', 'escort'], TRUE)
       || $location_target !== '';

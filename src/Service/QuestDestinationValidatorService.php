@@ -26,13 +26,13 @@ class QuestDestinationValidatorService {
     array $dungeon_data,
     array $canonical_destinations = []
   ): void {
-    $destination = trim((string) (
-      $objective['destination'] ??
-      $objective['destination_id'] ??
-      $objective['location'] ??
-      $objective['location_id'] ??
-      ''
-    ));
+    $destination = '';
+    foreach (['destination', 'destination_id', 'location', 'location_id'] as $field) {
+      $destination = trim((string) ($objective[$field] ?? ''));
+      if ($destination !== '') {
+        break;
+      }
+    }
     
     if ($destination === '') {
       return; // No destination required

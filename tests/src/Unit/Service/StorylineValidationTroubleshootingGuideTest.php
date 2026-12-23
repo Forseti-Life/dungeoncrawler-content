@@ -482,4 +482,233 @@ class StorylineValidationTroubleshootingGuideTest extends UnitTestCase {
     $this->assertStringNotContainsString('Create and save', $dungeon['answer']);
   }
 
+
+  public function testObjectivePlacementMirrorsStoredEscortLocationDeterministically(): void {
+    $message = "Objective 'objective-escort-middle-leg' has no location target.";
+    $packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => [
+        'tasks' => [[
+          'task_id' => 'escort-task',
+          'chapter_id' => 'chapter-one',
+          'scene_id' => 'the-road-north',
+          'goal_text' => 'Escort the clan north.',
+        ]],
+        'objectives' => [[
+          'objective_id' => 'objective-escort-middle-leg',
+          'task_id' => 'escort-task',
+          'type' => 'escort',
+          'location' => '',
+          'location_id' => 'escort-staging-northern-road',
+          'destination' => '',
+        ]],
+      ],
+      'objects' => [
+        'rooms' => ['generation_specs' => [[
+          'room_id' => 'escort-staging-northern-road',
+          'dungeon_id' => 'blackroot-clan-town',
+          'scene_id' => 'the-road-north',
+          'name' => 'Northern Road Staging',
+        ]]],
+        'dungeons' => ['generation_specs' => [[
+          'dungeon_id' => 'blackroot-clan-town',
+          'name' => 'Blackroot Clan Town',
+        ]]],
+      ],
+    ], [
+      'stages' => [[
+        'stage' => 'district_room_validation',
+        'errors' => [$message],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'storyline_objective_placement_invalid',
+          'entity_type' => 'objective',
+          'entity_id' => 'objective-escort-middle-leg',
+          'task_id' => 'escort-task',
+          'message' => $message,
+        ]],
+      ]],
+    ], ['first_open_error' => $message]);
+
+    $this->assertSame('storyline_objective_placement', $packet['resolver']);
+    $this->assertSame('objective-escort-middle-leg', $packet['object']['id']);
+    $this->assertSame(0, $packet['object']['objective_index']);
+    $this->assertSame([
+      'destination' => 'escort-staging-northern-road',
+      'location' => 'escort-staging-northern-road',
+    ], $packet['suggested_values']);
+    $this->assertSame([
+      ['type' => 'set', 'path' => '/process_flow/objectives/0/destination', 'value' => 'escort-staging-northern-road'],
+      ['type' => 'set', 'path' => '/process_flow/objectives/0/location', 'value' => 'escort-staging-northern-road'],
+    ], $packet['suggested_operations']);
+    $this->assertArrayNotHasKey('destination_id', $packet['suggested_values']);
+    $this->assertNull($packet['user_question']);
+    $this->assertStringContainsString('Deterministic repair', $packet['user_action']);
+    $this->assertSame('escort-staging-northern-road', $packet['evidence']['available_rooms'][0]['room_id']);
+    $this->assertFalse($packet['code_change_required']);
+  }
+
+  public function testObjectivePlacementPromptsWhenNoLocationCandidatesAreStored(): void {
+    $message = "Objective 'objective-enter-blackroot-camp' has no location target.";
+    $packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => [
+        'tasks' => [[
+          'task_id' => 'camp-task',
+          'chapter_id' => 'chapter-two',
+          'scene_id' => 'the-camp',
+        ]],
+        'objectives' => [[
+          'objective_id' => 'objective-enter-blackroot-camp',
+          'task_id' => 'camp-task',
+          'type' => 'explore',
+          'location' => '',
+        ]],
+      ],
+      'objects' => [
+        'rooms' => ['generation_specs' => [[
+          'room_id' => 'blackroot-gathering-ground',
+          'dungeon_id' => 'blackroot-clan-town',
+          'name' => 'Gathering Ground',
+        ]]],
+        'dungeons' => ['generation_specs' => [[
+          'dungeon_id' => 'blackroot-clan-town',
+          'name' => 'Blackroot Clan Town',
+        ]]],
+      ],
+    ], [
+      'stages' => [[
+        'stage' => 'district_room_validation',
+        'errors' => [$message],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'storyline_objective_placement_invalid',
+          'entity_type' => 'objective',
+          'entity_id' => 'objective-enter-blackroot-camp',
+          'task_id' => 'camp-task',
+          'message' => $message,
+        ]],
+      ]],
+    ], []);
+
+    $this->assertSame('storyline_objective_placement', $packet['resolver']);
+    $this->assertSame([], $packet['suggested_values']);
+    $this->assertSame([], $packet['suggested_operations']);
+    $this->assertStringContainsString('Which existing room or district', $packet['user_question']);
+    $this->assertStringContainsString('create a new district or room', $packet['user_question']);
+    $this->assertSame('blackroot-gathering-ground', $packet['evidence']['available_rooms'][0]['room_id']);
+    $this->assertSame('blackroot-clan-town', $packet['evidence']['available_districts'][0]['dungeon_id']);
+    $this->assertFalse($packet['code_change_required']);
+  }
+
+  public function testObjectivePlacementPromptsForMissingActorAndItemTargets(): void {
+    $actor_message = "Objective 'objective-meet-party' has no actor target.";
+    $actor_packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => [
+        'tasks' => [['task_id' => 'party-task']],
+        'objectives' => [[
+          'objective_id' => 'objective-meet-party',
+          'task_id' => 'party-task',
+          'type' => 'interact',
+          'target' => '',
+        ]],
+      ],
+      'objects' => [
+        'actors' => ['generation_specs' => [[
+          'actor_id' => 'blackroot-scout',
+          'display_name' => 'Blackroot Scout',
+          'location_id' => 'blackroot-gathering-ground',
+        ]]],
+      ],
+    ], [
+      'stages' => [[
+        'stage' => 'district_room_validation',
+        'errors' => [$actor_message],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'storyline_objective_placement_invalid',
+          'entity_type' => 'objective',
+          'entity_id' => 'objective-meet-party',
+          'task_id' => 'party-task',
+          'message' => $actor_message,
+        ]],
+      ]],
+    ], []);
+    $this->assertSame(['target'], $actor_packet['editable']['fields']);
+    $this->assertStringContainsString('Which actor', $actor_packet['user_question']);
+    $this->assertStringContainsString('create a new actor', $actor_packet['user_action']);
+    $this->assertSame('blackroot-scout', $actor_packet['evidence']['available_actors'][0]['actor_id']);
+
+    $item_message = "Objective 'objective-gather-reeds' has no item target.";
+    $item_packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => [
+        'tasks' => [['task_id' => 'reeds-task']],
+        'objectives' => [[
+          'objective_id' => 'objective-gather-reeds',
+          'task_id' => 'reeds-task',
+          'type' => 'collect',
+          'item' => '',
+        ]],
+      ],
+      'objects' => [
+        'items' => ['generation_specs' => [[
+          'item_id' => 'river-reed',
+          'name' => 'River Reed',
+          'storyline_location_h3' => 'blackroot-clan-town',
+        ]]],
+      ],
+    ], [
+      'stages' => [[
+        'stage' => 'district_room_validation',
+        'errors' => [$item_message],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'storyline_objective_placement_invalid',
+          'entity_type' => 'objective',
+          'entity_id' => 'objective-gather-reeds',
+          'task_id' => 'reeds-task',
+          'message' => $item_message,
+        ]],
+      ]],
+    ], []);
+    $this->assertSame(['item'], $item_packet['editable']['fields']);
+    $this->assertStringContainsString('Which item', $item_packet['user_question']);
+    $this->assertStringContainsString('create a new item', $item_packet['user_action']);
+    $this->assertSame('river-reed', $item_packet['evidence']['available_items'][0]['item_id']);
+  }
+
+  public function testObjectivePlacementRejectsAmbiguousObjectiveIdentity(): void {
+    $message = "Objective 'objective-escort-middle-leg' has no location target.";
+    $packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => [
+        'tasks' => [['task_id' => 'task-one'], ['task_id' => 'task-two']],
+        'objectives' => [[
+          'objective_id' => 'objective-escort-middle-leg',
+          'task_id' => 'task-one',
+          'type' => 'escort',
+          'location_id' => 'escort-staging-northern-road',
+        ], [
+          'objective_id' => 'objective-escort-middle-leg',
+          'task_id' => 'task-two',
+          'type' => 'escort',
+          'location_id' => 'escort-staging-northern-road',
+        ]],
+      ],
+    ], [
+      'stages' => [[
+        'stage' => 'district_room_validation',
+        'errors' => [$message],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'storyline_objective_placement_invalid',
+          'entity_type' => 'objective',
+          'entity_id' => 'objective-escort-middle-leg',
+          'message' => $message,
+        ]],
+      ]],
+    ], []);
+    $this->assertSame(-1, $packet['object']['objective_index']);
+    $this->assertSame([], $packet['suggested_operations']);
+    $this->assertStringContainsString('More than one objective uses the ID', $packet['user_question']);
+    $this->assertStringContainsString('ambiguous objective identity', $packet['user_action']);
+  }
+
 }
