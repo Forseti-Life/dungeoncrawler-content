@@ -168,6 +168,7 @@ class DungeonEditorController extends ControllerBase {
                 'open' => str_replace('placeholder-dungeon', '{dungeon_id}', Url::fromRoute('dungeoncrawler_content.dungeon_editor_open', ['dungeon_id' => 'placeholder-dungeon'])->toString()),
                 'draft' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_get'),
                 'describe' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_describe'),
+                'districtContext' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_district_context'),
                 'loadProgress' => Url::fromRoute('dungeoncrawler_content.dungeon_editor_rooms')->toString(),
                 'rooms' => Url::fromRoute('dungeoncrawler_content.dungeon_editor_rooms')->toString(),
                 'command' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_command'),
@@ -572,6 +573,21 @@ class DungeonEditorController extends ControllerBase {
       $this->enableLoadProgress($request);
       $this->dungeonEditor->syncPublishedRoomPins($draft_id);
       return new JsonResponse(['data' => $this->dungeonEditor->describe($draft_id)]);
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  /**
+   * Returns read-only same-level H3 neighbor districts for a district draft.
+   */
+  public function districtContext(string $draft_id, Request $request): JsonResponse {
+    try {
+      $this->enableLoadProgress($request);
+      $response = new JsonResponse(['data' => $this->dungeonEditor->describeDistrictContext($draft_id)]);
+      $response->headers->set('Cache-Control', 'private, no-store');
+      return $response;
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);

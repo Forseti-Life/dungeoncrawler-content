@@ -2086,6 +2086,232 @@ class DungeonEditorService {
     ];
   }
 
+  /**
+   * Read-only same-level H3 neighbor districts aligned to the primary frame.
+   *
+   * Neighbor discovery uses the native H3 grid disk around the primary R10
+   * district cell. Neighbor tactical cells stay in their own H3 footprint and
+   * are projected into the primary district's local IJ frame for display. The
+   * response never mutates either district.
+   */
+  public function describeDistrictContext(string $draft_id): array {
+    $primary_row = $this->loadDraftRow($draft_id);
+    $primary_draft = $this->decodeDraft($primary_row);
+    $primary = $primary_draft['dungeon'];
+    $primary_origin = H3SpatialHelper::districtOrigin($primary);
+    $primary_anchor = NULL;
+    $primary_cell = NULL;
+    $world_id = $primary['metadata']['world_id'] ?? NULL;
+    $world_id = is_string($world_id) ? trim($world_id) : '';
+    $level_id = $primary['metadata']['level_id'] ?? NULL;
+    $level_id = is_int($level_id) ? $level_id : NULL;
+    if ($primary_origin !== NULL) {
+      $primary_anchor = H3SpatialHelper::latLngToH3Index(
+        (float) $primary_origin['latitude'],
+        (float) $primary_origin['longitude'],
+        H3SpatialHelper::TACTICAL_RESOLUTION,
+      );
+      $primary_cell = H3SpatialHelper::h3CellParent($primary_anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
+    }
+    $response = [
+      'schema_version' => 'dungeon-editor-district-context-v1',
+      'primary' => [
+        'draft_id' => (string) $primary_draft['draft_id'],
+        'dungeon_id' => (string) $primary_draft['dungeon_id'],
+        'name' => (string) ($primary['name'] ?? ''),
+        'kind' => (string) ($primary['kind'] ?? 'dungeon'),
+        'status' => (string) $primary_draft['status'],
+        'world_id' => $world_id !== '' ? $world_id : NULL,
+        'level_id' => $level_id,
+        'map_context_id' => trim((string) ($primary['metadata']['map_context_id'] ?? '')),
+        'h3_cell' => $primary_cell,
+        'h3_anchor' => $primary_anchor,
+        'origin' => $primary_origin,
+      ],
+      'contexts' => [],
+    ];
+    if (($primary['kind'] ?? 'dungeon') !== 'district'
+      || $primary_origin === NULL
+      || $primary_anchor === NULL
+      || $primary_cell === NULL
+      || $world_id === ''
+      || $level_id === NULL) {
+      return $response;
+    }
+
+    $neighbor_cells = array_slice(H3SpatialHelper::h3GridDisk($primary_cell, 1), 1);
+    $neighbor_lookup = array_fill_keys($neighbor_cells, TRUE);
+    $primary_dungeon_id = (string) $primary_draft['dungeon_id'];
+
+    $draft_by_dungeon = [];
+    foreach ($this->listDrafts(NULL) as $draft) {
+      $dungeon_id = (string) $draft['dungeon_id'];
+      if (!isset($draft_by_dungeon[$dungeon_id])) {
+        $draft_by_dungeon[$dungeon_id] = $draft;
+      }
+    }
+    $can_review_all = $this->currentUser->hasPermission('administer dungeoncrawler content')
+      || $this->currentUser->hasPermission('publish canonical dungeoncrawler dungeons');
+    $current_user_id = (int) $this->currentUser->id();
+
+    $candidates = [];
+    foreach ($this->districtLocationCatalog(TRUE) as $location) {
+      $dungeon_id = (string) $location['dungeon_id'];
+      if ($dungeon_id === $primary_dungeon_id) {
+        continue;
+      }
+      if (($location['world_id'] ?? NULL) !== $world_id
+        || ($location['level_id'] ?? NULL) !== $level_id
+        || !isset($neighbor_lookup[(string) $location['h3_cell']])) {
+        continue;
+      }
+      $has_draft = isset($draft_by_dungeon[$dungeon_id]);
+      if ($has_draft) {
+        if (($location['status'] ?? '') !== 'draft') {
+          continue;
+        }
+        $draft_row = $draft_by_dungeon[$dungeon_id];
+        if ((int) $draft_row['created_by'] !== $current_user_id && !$can_review_all) {
+          continue;
+        }
+      }
+      elseif (($location['status'] ?? '') !== 'published') {
+        continue;
+      }
+      $key = $dungeon_id . '|' . (string) $location['h3_cell'];
+      if (isset($candidates[$key])) {
+        continue;
+      }
+      $candidates[$key] = [
+        'location' => $location,
+        'draft_id' => $has_draft ? (string) $draft_by_dungeon[$dungeon_id]['draft_id'] : NULL,
+      ];
+    }
+
+    $cell_order = array_flip($neighbor_cells);
+    uasort($candidates, static function (array $a, array $b) use ($cell_order): int {
+      $order = ($cell_order[(string) $a['location']['h3_cell']] ?? PHP_INT_MAX)
+        <=> ($cell_order[(string) $b['location']['h3_cell']] ?? PHP_INT_MAX);
+      return $order !== 0
+        ? $order
+        : strcasecmp((string) $a['location']['name'], (string) $b['location']['name']);
+    });
+
+    $palette = ['#f59e0b', '#38bdf8', '#a78bfa', '#34d399', '#fb7185', '#facc15', '#22d3ee', '#c084fc'];
+    $contexts = [];
+    $color_index = 0;
+    foreach ($candidates as $candidate) {
+      $location = $candidate['location'];
+      $dungeon_id = (string) $location['dungeon_id'];
+      $context = [
+        'dungeon_id' => $dungeon_id,
+        'draft_id' => $candidate['draft_id'],
+        'name' => (string) $location['name'],
+        'status' => (string) $location['status'],
+        'world_id' => $world_id,
+        'level_id' => $level_id,
+        'map_context_id' => (string) ($location['map_context_id'] ?? ''),
+        'h3_cell' => (string) $location['h3_cell'],
+        'h3_anchor' => (string) $location['h3_anchor'],
+        'origin' => NULL,
+        'color' => $palette[$color_index % count($palette)],
+        'base_hexes' => [],
+        'alignment' => ['cells' => 0, 'skipped' => 0],
+        'alignment_error_count' => 0,
+        'alignment_errors' => [],
+      ];
+      $color_index++;
+      try {
+        if ($candidate['draft_id'] !== NULL) {
+          $row = $this->loadDraftRow($candidate['draft_id']);
+          $decoded = $this->decodeDraft($row);
+          $neighbor = $decoded['dungeon'];
+        }
+        else {
+          $version_id = (string) ($this->database->select('dungeoncrawler_content_dungeons', 'd')
+            ->fields('d', ['published_version_id'])
+            ->condition('dungeon_id', $dungeon_id)
+            ->execute()
+            ->fetchField() ?: '');
+          if ($version_id === '') {
+            throw new \OutOfBoundsException('dungeon_not_found');
+          }
+          [$neighbor] = $this->loadPublishedDungeonPayload($dungeon_id, $version_id);
+        }
+        $neighbor_origin = H3SpatialHelper::districtOrigin($neighbor);
+        if ($neighbor_origin === NULL) {
+          throw new \RuntimeException('district_origin_missing');
+        }
+        $context['origin'] = $neighbor_origin;
+        $neighbor_anchor = H3SpatialHelper::latLngToH3Index(
+          (float) $neighbor_origin['latitude'],
+          (float) $neighbor_origin['longitude'],
+          H3SpatialHelper::TACTICAL_RESOLUTION,
+        );
+        $neighbor_cell = H3SpatialHelper::h3CellParent($neighbor_anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
+        if ($neighbor_cell !== (string) $location['h3_cell']
+          || !isset($neighbor_lookup[$neighbor_cell])
+          || ($neighbor['metadata']['world_id'] ?? NULL) !== $world_id
+          || ($neighbor['metadata']['level_id'] ?? NULL) !== $level_id) {
+          throw new \RuntimeException('district_context_identity_mismatch');
+        }
+        $overrides = $neighbor['metadata']['district_hex_overrides'] ?? [];
+        $base_overrides = is_array($overrides) && is_array($overrides[''] ?? NULL)
+          ? $overrides['']
+          : [];
+        $hexes = [];
+        $errors = [];
+        $error_count = 0;
+        foreach (H3SpatialHelper::districtTacticalCells($neighbor_anchor) as $cell) {
+          try {
+            $offset = H3SpatialHelper::h3CellOffset($primary_anchor, $cell);
+            $q = (int) $offset['q'];
+            $r = (int) $offset['r'];
+          }
+          catch (\Throwable $exception) {
+            $error_count++;
+            if (count($errors) < 25) {
+              $errors[] = ['h3' => $cell, 'reason' => $exception->getMessage()];
+            }
+            continue;
+          }
+          $override = [];
+          if ($base_overrides !== []) {
+            try {
+              $local = H3SpatialHelper::h3CellOffset($neighbor_anchor, $cell);
+              $override = is_array($base_overrides[$local['q'] . ':' . $local['r']] ?? NULL)
+                ? $base_overrides[$local['q'] . ':' . $local['r']]
+                : [];
+            }
+            catch (\Throwable $exception) {
+              $error_count++;
+              if (count($errors) < 25) {
+                $errors[] = ['h3' => $cell, 'reason' => 'neighbor_override_alignment:' . $exception->getMessage()];
+              }
+            }
+          }
+          $hexes[] = [
+            'q' => $q,
+            'r' => $r,
+            'terrain_type' => (string) ($override['terrain_type'] ?? 'wall'),
+            'elevation_ft' => is_int($override['elevation_ft'] ?? NULL) ? $override['elevation_ft'] : 0,
+            'lighting' => (string) ($override['lighting'] ?? 'bright_light'),
+          ];
+        }
+        $context['base_hexes'] = $hexes;
+        $context['alignment'] = ['cells' => count($hexes), 'skipped' => $error_count];
+        $context['alignment_error_count'] = $error_count;
+        $context['alignment_errors'] = $errors;
+      }
+      catch (\Throwable $exception) {
+        $context['error'] = $exception->getMessage();
+      }
+      $contexts[] = $context;
+    }
+    $response['contexts'] = $contexts;
+    return $response;
+  }
+
   // ---------------------------------------------------------------------------
   // Command pipeline
   // ---------------------------------------------------------------------------

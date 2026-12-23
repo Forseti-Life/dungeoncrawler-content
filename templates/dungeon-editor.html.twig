@@ -127,6 +127,15 @@
           </div>
         </header>
 
+        <section class="dungeon-editor__district-context" data-dungeon-editor-district-context hidden aria-label="{{ 'Adjacent same-level districts'|t }}">
+          <div class="dungeon-editor__district-context-header">
+            <span class="dungeon-editor__district-context-summary" data-dungeon-editor-district-context-summary>{{ 'Adjacent same-level districts'|t }}</span>
+            <button type="button" class="room-editor__button dungeon-editor__district-context-retry" data-dungeon-editor-district-context-retry title="{{ 'Reload adjacent same-level district context'|t }}">{{ 'Refresh'|t }}</button>
+          </div>
+          <div class="dungeon-editor__district-context-list" data-dungeon-editor-district-context-list></div>
+          <p class="room-editor__hint dungeon-editor__district-context-hint">{{ 'Adjacent districts load read-only alongside this district for spatial context. Toggle a district to show or hide it.'|t }}</p>
+        </section>
+
         <section class="room-editor__metadata-panel dungeon-editor__metadata-panel" data-dungeon-editor-metadata aria-label="{{ 'District metadata'|t }}">
           <details class="room-editor__drawer-section">
             <summary class="room-editor__eyebrow dungeon-editor__metadata-summary">{{ 'District metadata'|t }}</summary>

@@ -262,3 +262,93 @@
 .dungeon-editor__sidebar-tools .room-editor__drawer-section {
   padding: 0;
 }
+
+.dungeon-editor__district-context {
+  margin: 0.75rem 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+.dungeon-editor__district-context[hidden] {
+  display: none;
+}
+
+.dungeon-editor__district-context-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.dungeon-editor__district-context-summary {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.dungeon-editor__district-context-retry {
+  padding: 0.2rem 0.55rem;
+  font-size: 0.75rem;
+}
+
+.dungeon-editor__district-context-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.dungeon-editor__district-context-list:empty {
+  display: none;
+}
+
+.dungeon-editor__district-context-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  font-size: 0.8125rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.dungeon-editor__district-context-item:has(input:disabled) {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dungeon-editor__district-context-item input[type="checkbox"] {
+  margin: 0;
+  accent-color: #334155;
+}
+
+.dungeon-editor__district-context-swatch {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.35);
+  flex: none;
+}
+
+.dungeon-editor__district-context-name {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.dungeon-editor__district-context-meta {
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.dungeon-editor__district-context-hint {
+  margin: 0.5rem 0 0;
+  font-size: 0.75rem;
+  color: #475569;
+}

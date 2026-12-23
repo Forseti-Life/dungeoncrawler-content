@@ -1336,8 +1336,12 @@ export class HexCanvas {
     this.hexContainer.sortableChildren = true;
     const occupancy = map.occupancy || {};
     const placementLabelAnchors = [];
+    const placementLayerPriority = (placement) => {
+      if (placement?.readOnly === true) return 0;
+      return placement?.baseLayer === true ? 1 : 2;
+    };
     const orderedPlacements = [...map.placements].sort((a, b) =>
-      Number(b?.baseLayer === true) - Number(a?.baseLayer === true));
+      placementLayerPriority(a) - placementLayerPriority(b));
     orderedPlacements.forEach((placement, index) => {
       const tint = _placementTint(placement, index);
       const hexes = Array.isArray(placement?.hexes) ? placement.hexes : [];
@@ -1375,7 +1379,7 @@ export class HexCanvas {
         const graphic = this._createHex(q, r, hexSize, _resolveHexStyleForCanvas(style, this.config), mapHex);
         graphic.mapHexData = mapHex;
       });
-      if (count > 0) {
+      if (count > 0 && placement?.readOnly !== true) {
         const rawLabel = String(
           placement?.displayLabel
           || placement?.roomName

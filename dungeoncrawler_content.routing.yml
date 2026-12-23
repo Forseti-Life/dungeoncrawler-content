@@ -656,6 +656,15 @@ dungeoncrawler_content.dungeon_editor_draft_describe:
     _user_is_logged_in: 'TRUE'
     draft_id: '[0-9a-f-]{36}'
 
+dungeoncrawler_content.dungeon_editor_draft_district_context:
+  path: '/api/dungeon-editor/drafts/{draft_id}/district-context'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::districtContext'
+  methods: [GET]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+    draft_id: '[0-9a-f-]{36}'
+
 dungeoncrawler_content.dungeon_editor_draft_command:
   path: '/api/dungeon-editor/drafts/{draft_id}/commands'
   defaults:

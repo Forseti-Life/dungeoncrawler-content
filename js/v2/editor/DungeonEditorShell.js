@@ -112,6 +112,14 @@ function hexColor(int) {
   return `#${int.toString(16).padStart(6, '0')}`;
 }
 
+function cssColorToInt(value, fallback = 0x94a3b8) {
+  const raw = String(value || '').trim().replace(/^#/, '');
+  if (!/^[0-9a-f]{6}$/i.test(raw)) {
+    return fallback;
+  }
+  return parseInt(raw, 16);
+}
+
 function sanitizeIdentifier(value) {
   const raw = String(value || '').trim().toLowerCase();
   if (!raw) {
@@ -195,6 +203,14 @@ export class DungeonEditorShell {
     this._hexSaveRunning = false;
     this._hexSaveTraceTargets = new Map();
     this._lastGmError = null;
+    /** @type {object|null} Read-only adjacent district context payload. */
+    this._districtContext = null;
+    this._districtContextKey = '';
+    this._districtContextRequest = 0;
+    this._districtContextLoading = false;
+    this._districtContextError = '';
+    /** @type {Set<string>|null} Enabled context dungeon ids. */
+    this._districtContextVisible = null;
 
     /**
      * Active drag, or null. kind is 'place' (from the library) or 'move'
@@ -587,6 +603,10 @@ export class DungeonEditorShell {
       selectionName: q('[data-dungeon-editor-selection-name]'),
       selectionRoomLink: q('[data-dungeon-editor-selection-room-link]'),
       metadataForm: q('[data-dungeon-editor-metadata-form]'),
+      districtContext: q('[data-dungeon-editor-district-context]'),
+      districtContextSummary: q('[data-dungeon-editor-district-context-summary]'),
+      districtContextList: q('[data-dungeon-editor-district-context-list]'),
+      districtContextRetry: q('[data-dungeon-editor-district-context-retry]'),
       workspace: q('[data-dungeon-editor-workspace]'),
       authorDrawer: q('[data-dungeon-editor-author-drawer]'),
       authorDrawerToggle: q('[data-dungeon-editor-action="toggle-author-drawer"]'),
@@ -822,6 +842,29 @@ export class DungeonEditorShell {
       }
       this._fitMapToView();
       this._setStatus('Map recentered.', 'info');
+    });
+    this._dom.districtContextList?.addEventListener('change', (event) => {
+      const input = event.target.closest('[data-district-context-toggle]');
+      if (!input || !this._districtContextVisible) return;
+      const dungeonId = String(input.getAttribute('data-district-context-toggle') || '');
+      if (!dungeonId) return;
+      if (input.checked) {
+        this._districtContextVisible.add(dungeonId);
+      } else {
+        this._districtContextVisible.delete(dungeonId);
+      }
+      this._emitMap();
+    });
+    this._dom.districtContextRetry?.addEventListener('click', () => {
+      if (!this.model || this.model.kind !== 'district' || !this.model.draft_id) return;
+      const worldId = String(this.model.metadata?.world_id ?? '');
+      const levelId = String(this.model.metadata?.level_id ?? '');
+      const key = `${this.model.draft_id}|${worldId}|${levelId}|${String(this.model.district_tuple || '')}`;
+      this._districtContextKey = key;
+      this._districtContextLoading = true;
+      this._districtContextError = '';
+      this._renderDistrictContext();
+      this._loadDistrictContext(key, String(this.model.draft_id));
     });
   }
 
@@ -1443,7 +1486,11 @@ export class DungeonEditorShell {
       this._hexEditTarget(hex),
     ])).values()).filter(Boolean);
     if (targets.length === 0) {
-      this._setStatus('No canonical room owns the selected hexes.', 'warning');
+      if (selection.length && selection.every((hex) => this._isDistrictContextHex(hex))) {
+        this._setStatus('Adjacent district context is read-only.', 'info');
+      } else {
+        this._setStatus('No canonical room owns the selected hexes.', 'warning');
+      }
       return;
     }
     this.hexCanvas.renderMovementBandOverlay({
@@ -2033,6 +2080,173 @@ export class DungeonEditorShell {
     });
   }
 
+  _prepareDistrictContext(model) {
+    if (!this._dom.districtContext) return;
+    if (!model || model.kind !== 'district' || !model.draft_id) {
+      this._districtContextRequest += 1;
+      this._districtContext = null;
+      this._districtContextKey = '';
+      this._districtContextLoading = false;
+      this._districtContextError = '';
+      this._districtContextVisible = null;
+      this._renderDistrictContext();
+      return;
+    }
+    const worldId = String(model.metadata?.world_id ?? '');
+    const levelId = String(model.metadata?.level_id ?? '');
+    const key = `${model.draft_id}|${worldId}|${levelId}|${String(model.district_tuple || '')}`;
+    if (key === this._districtContextKey) {
+      this._renderDistrictContext();
+      return;
+    }
+    this._districtContextKey = key;
+    this._districtContext = null;
+    this._districtContextVisible = null;
+    this._districtContextError = '';
+    this._districtContextLoading = true;
+    this._renderDistrictContext();
+    this._loadDistrictContext(key, String(model.draft_id));
+  }
+
+  async _loadDistrictContext(key, draftId) {
+    const template = String(this.urls.districtContext || '');
+    if (!template) {
+      this._districtContextLoading = false;
+      this._districtContextError = 'Adjacent district context URL is unavailable.';
+      this._renderDistrictContext();
+      return;
+    }
+    const request = ++this._districtContextRequest;
+    try {
+      const response = await this._getJson(
+        template.replace('{draft_id}', encodeURIComponent(draftId)),
+      );
+      if (request !== this._districtContextRequest || key !== this._districtContextKey) {
+        return;
+      }
+      const data = response?.data && Array.isArray(response.data.contexts)
+        ? response.data
+        : { contexts: [] };
+      this._districtContext = data;
+      this._districtContextVisible = new Set(
+        data.contexts
+          .filter((context) => !context?.error && Array.isArray(context?.base_hexes) && context.base_hexes.length)
+          .map((context) => String(context.dungeon_id)),
+      );
+      this._districtContextLoading = false;
+      this._districtContextError = '';
+    } catch (error) {
+      if (request !== this._districtContextRequest || key !== this._districtContextKey) {
+        return;
+      }
+      this._districtContextLoading = false;
+      this._districtContextError = error?.message
+        ? String(error.message)
+        : 'Unable to load adjacent same-level districts.';
+    }
+    this._renderDistrictContext();
+    this._emitMap();
+  }
+
+  _visibleDistrictContexts() {
+    if (this.model?.kind !== 'district' || !this._districtContext) {
+      return [];
+    }
+    const visible = this._districtContextVisible;
+    return (this._districtContext.contexts || []).filter((context) => {
+      if (!context || context.error || !Array.isArray(context.base_hexes) || !context.base_hexes.length) {
+        return false;
+      }
+      return visible ? visible.has(String(context.dungeon_id)) : true;
+    });
+  }
+
+  _isDistrictContextHex(axial) {
+    if (this.model?.kind !== 'district') {
+      return false;
+    }
+    const key = transform.hexKey(axial);
+    const claimants = this.model?.occupancy?.[key];
+    if (Array.isArray(claimants) && claimants.length) {
+      return false;
+    }
+    if (Array.isArray(this.model.base_hexes) && this.model.base_hexes.some((hex) => (
+      Number(hex?.q) === Number(axial.q) && Number(hex?.r) === Number(axial.r)
+    ))) {
+      return false;
+    }
+    return this._visibleDistrictContexts().some((context) => context.base_hexes.some((hex) => (
+      Number(hex?.q) === Number(axial.q) && Number(hex?.r) === Number(axial.r)
+    )));
+  }
+
+  _renderDistrictContext() {
+    const section = this._dom.districtContext;
+    if (!section) return;
+    const isDistrict = this.model?.kind === 'district' && !!this.model?.draft_id;
+    section.hidden = !isDistrict;
+    const summary = this._dom.districtContextSummary;
+    const list = this._dom.districtContextList;
+    clearElement(list);
+    if (!isDistrict) {
+      if (summary) summary.textContent = '';
+      return;
+    }
+    const levelId = Number(this.model?.metadata?.level_id ?? 0);
+    const worldId = String(this.model?.metadata?.world_id ?? '').trim() || 'unknown world';
+    const header = `Adjacent same-level districts · ${worldId} · level ${levelId}`;
+    if (this._districtContextLoading) {
+      if (summary) summary.textContent = `${header} · loading…`;
+      return;
+    }
+    if (this._districtContextError) {
+      if (summary) summary.textContent = `${header} · ${this._districtContextError}`;
+      return;
+    }
+    const contexts = Array.isArray(this._districtContext?.contexts) ? this._districtContext.contexts : [];
+    if (contexts.length === 0) {
+      if (summary) summary.textContent = `${header} · none found`;
+      return;
+    }
+    const available = contexts.filter((context) => (
+      !context?.error && Array.isArray(context?.base_hexes) && context.base_hexes.length
+    )).length;
+    if (summary) {
+      summary.textContent = `${header} · ${available} found${available === contexts.length ? '' : ` (${contexts.length - available} unavailable)`}`;
+    }
+    contexts.forEach((context) => {
+      const dungeonId = String(context?.dungeon_id || '');
+      const unavailable = !!context?.error || !Array.isArray(context?.base_hexes) || !context.base_hexes.length;
+      const item = makeEl('label', 'dungeon-editor__district-context-item');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.setAttribute('data-district-context-toggle', dungeonId);
+      checkbox.checked = unavailable
+        ? false
+        : (this._districtContextVisible ? this._districtContextVisible.has(dungeonId) : true);
+      checkbox.disabled = unavailable;
+      const swatch = makeEl('span', 'dungeon-editor__district-context-swatch');
+      swatch.style.background = String(context?.color || '#94a3b8');
+      const name = makeEl('span', 'dungeon-editor__district-context-name', String(context?.name || dungeonId));
+      const details = [];
+      if (context?.status) {
+        details.push(String(context.status));
+      }
+      if (unavailable) {
+        details.push(context?.error ? `unavailable: ${context.error}` : 'unavailable');
+      } else if (Number(context?.alignment?.skipped || context?.alignment_error_count || 0) > 0) {
+        details.push(`${Number(context.alignment?.skipped || context.alignment_error_count)} cells skipped`);
+      }
+      const meta = makeEl(
+        'span',
+        'dungeon-editor__district-context-meta',
+        details.join(' · '),
+      );
+      item.append(checkbox, swatch, name, meta);
+      list.appendChild(item);
+    });
+  }
+
   /**
    * Projects the read model into the `map:changed` contract.
    *
@@ -2064,6 +2278,19 @@ export class DungeonEditorShell {
         tint: 0x475569,
         hexes: this.model.base_hexes,
       });
+    }
+    const contextLayers = this._visibleDistrictContexts().map((context) => ({
+      placementId: `district-context:${context.dungeon_id}`,
+      baseLayer: false,
+      readOnly: true,
+      label: String(context.name || context.dungeon_id),
+      roomName: String(context.name || context.dungeon_id),
+      displayLabel: String(context.name || context.dungeon_id),
+      tint: cssColorToInt(context.color, 0x94a3b8),
+      hexes: context.base_hexes,
+    }));
+    if (contextLayers.length) {
+      projection.placements = [...contextLayers, ...projection.placements];
     }
     this._hexSaveTrace('map-projected', {
       revision: this.model.revision ?? null,
@@ -2470,6 +2697,7 @@ export class DungeonEditorShell {
     if (this._dom.recenterBtn) {
       this._dom.recenterBtn.disabled = false;
     }
+    this._prepareDistrictContext(model);
     this._emitMap();
     if (!preserveViewport) {
       this._fitMapToView();
