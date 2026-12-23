@@ -307,6 +307,63 @@ class DungeonEditorShellContractTest extends TestCase {
     $service->publish(self::uuid(90), 3, 1, ['version' => '1.0.1']);
   }
 
+  public function testPublishingStaleAlreadyPublishedDraftReachesNotActiveWithoutBaseConflict(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options), $options,
+    );
+    $db->query('CREATE TABLE {dungeoncrawler_content_dungeons} (dungeon_id TEXT PRIMARY KEY, published_version_id TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_dungeon_versions} (version_id TEXT PRIMARY KEY, dungeon_id TEXT, version TEXT, payload_hash TEXT, published_at INTEGER, published_by INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_dungeon_editor_drafts} (draft_id TEXT PRIMARY KEY, dungeon_id TEXT, base_version_id TEXT, revision INTEGER, status TEXT, dungeon_payload TEXT, payload_hash TEXT, published_version_id TEXT, created_by INTEGER, updated_by INTEGER, created_at INTEGER, updated_at INTEGER)');
+    $payload = json_encode($this->aggregate([]), JSON_THROW_ON_ERROR);
+    $db->insert('dungeoncrawler_content_dungeons')->fields([
+      'dungeon_id' => 'contract-fixture', 'published_version_id' => 'version-published',
+    ])->execute();
+    $db->insert('dungeoncrawler_content_dungeon_editor_drafts')->fields([
+      'draft_id' => self::uuid(91),
+      'dungeon_id' => 'contract-fixture',
+      'base_version_id' => 'version-stale-base',
+      'revision' => 12,
+      'status' => 'published',
+      'dungeon_payload' => $payload,
+      'payload_hash' => hash('sha256', $payload),
+      'published_version_id' => 'version-published',
+      'created_by' => 1,
+      'updated_by' => 1,
+      'created_at' => 1,
+      'updated_at' => 1,
+    ])->execute();
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $uuid = $this->createMock(UuidInterface::class);
+    $uuid->method('generate')->willReturn(self::uuid(92));
+    $service = new DungeonEditorService(
+      $db, $account, $uuid, new DefinitionSchemaValidator(), $this->createMock(CanonicalDefinitionService::class),
+    );
+
+    try {
+      $service->publish(self::uuid(91), 12, 1, [
+        'version' => '1.0.3',
+        'expected_base_version_id' => 'version-old-tab-base',
+      ]);
+      $this->fail('A stale already-published draft must not publish again.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('dungeon_draft_not_active', $exception->getMessage());
+    }
+
+    $db->update('dungeoncrawler_content_dungeons')
+      ->fields(['published_version_id' => 'version-different'])
+      ->condition('dungeon_id', 'contract-fixture')
+      ->execute();
+    $this->expectException(\RuntimeException::class);
+    $this->expectExceptionMessage('base_version_conflict');
+    $service->publish(self::uuid(91), 12, 1, [
+      'version' => '1.0.3',
+      'expected_base_version_id' => 'version-old-tab-base',
+    ]);
+  }
+
   /**
    * Every fixture vector, pushed through the service, lands where the
    * shared transform says it must.

@@ -2667,4 +2667,29 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame([], $status['stages'][0]['incomplete_checks']);
   }
 
+
+  public function testEditorConflictResponsesUsePlainEnglishAnd409(): void {
+    $cases = [
+      'dungeon_draft_not_active' => 'already been published',
+      'base_version_conflict' => 'changed since this draft was based on',
+      'revision_conflict' => 'changed in another session or tab',
+    ];
+    foreach ($cases as $code => $expected_message) {
+      $editor = $this->createMock(DungeonEditorService::class);
+      $editor->method('syncPublishedRoomPins')->willReturn([]);
+      $editor->method('describe')->willThrowException(new \RuntimeException($code));
+      $controller = new DungeonEditorController(
+        $editor,
+        $this->createMock(CsrfTokenGenerator::class),
+        $this->createMock(CacheBackendInterface::class),
+      );
+      $response = $controller->describe(self::VERSION, Request::create('/'));
+      $payload = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
+      $this->assertSame(409, $response->getStatusCode(), $code);
+      $this->assertSame($code, $payload['error']['code']);
+      $this->assertStringContainsString($expected_message, $payload['error']['message'], $code);
+      $this->assertSame($code, $response->headers->get('X-Dungeon-Editor-Error-Code'));
+    }
+  }
+
 }

@@ -849,7 +849,16 @@ class DungeonEditorController extends ControllerBase {
    */
   private function errorResponse(\Throwable $exception): JsonResponse {
     $code = $exception->getMessage();
-    $error = ['code' => $code, 'message' => str_replace('_', ' ', ucfirst(strtok($code, ':')))];
+    $messages = [
+      'revision_conflict' => 'The draft was changed in another session or tab. Reload the latest state before trying again.',
+      'base_version_conflict' => 'The published dungeon version changed since this draft was based on. Reload the latest state before trying again.',
+      'dungeon_draft_not_active' => 'This draft is no longer editable because it has already been published. Reload the editor or start a new draft to make more changes.',
+    ];
+    $base_code = strtok($code, ':');
+    $error = [
+      'code' => $code,
+      'message' => $messages[$base_code] ?? str_replace('_', ' ', ucfirst($base_code)),
+    ];
     if ($exception instanceof DungeonEditorFindingsInterface) {
       $error['findings'] = $exception->getFindings();
     }
@@ -858,10 +867,11 @@ class DungeonEditorController extends ControllerBase {
       $exception instanceof \InvalidArgumentException => 400,
       $exception instanceof \OutOfBoundsException => 404,
       $exception instanceof \UnexpectedValueException => 403,
-      in_array($code, [
+      in_array($base_code, [
         'revision_conflict', 'idempotency_conflict', 'base_version_conflict',
         'connector_identity_conflict',
         'dungeon_draft_creation_in_progress', 'published_dungeon_version_changed',
+        'dungeon_draft_not_active',
       ], TRUE) => 409,
       $exception instanceof \DomainException => 422,
       default => 500,

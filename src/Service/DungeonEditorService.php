@@ -2061,6 +2061,8 @@ class DungeonEditorService {
       'dungeon_id' => $draft['dungeon_id'],
       'revision' => $draft['revision'],
       'status' => $draft['status'],
+      'base_version_id' => $draft['base_version_id'] ?? NULL,
+      'published_version_id' => $draft['published_version_id'] ?? NULL,
       'name' => $dungeon['name'],
       'description' => $dungeon['description'],
       'depth' => $dungeon['depth'],
@@ -4121,7 +4123,9 @@ class DungeonEditorService {
       if ((int) $row['revision'] !== $expected_revision) {
         throw new \RuntimeException('revision_conflict');
       }
-      if (($row['base_version_id'] ?: NULL) !== $expected_base) {
+      $draft_already_published = (string) ($row['status'] ?? '') === 'published'
+        && (string) ($row['published_version_id'] ?? '') !== '';
+      if (!$draft_already_published && ($row['base_version_id'] ?: NULL) !== $expected_base) {
         throw new \RuntimeException('base_version_conflict');
       }
 
@@ -4162,7 +4166,11 @@ class DungeonEditorService {
           ->execute();
         $identity = ['published_version_id' => NULL];
       }
-      if ((string) ($identity['published_version_id'] ?? '') !== (string) ($row['base_version_id'] ?? '')) {
+      $published_current_draft = (string) ($row['status'] ?? '') === 'published'
+        && (string) ($row['published_version_id'] ?? '') !== ''
+        && (string) ($row['published_version_id'] ?? '') === (string) ($identity['published_version_id'] ?? '');
+      if (!$published_current_draft
+        && (string) ($identity['published_version_id'] ?? '') !== (string) ($row['base_version_id'] ?? '')) {
         throw new \RuntimeException('base_version_conflict');
       }
 

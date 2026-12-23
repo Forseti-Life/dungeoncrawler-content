@@ -391,6 +391,7 @@ export class DungeonEditorShell {
       });
       return;
     }
+    this._syncDraftStateFromModel(response.data);
     this._logHexReadModel(response.data);
     this._overlayPendingHexEdits(response.data);
     this._setModel(response.data, { preserveViewport });
@@ -440,10 +441,12 @@ export class DungeonEditorShell {
       this._setStatus(`${type.replace(/_/g, ' ')} applied - revision ${result.result_revision}.`, 'info');
       return result;
     } catch (err) {
-      this._showError(err, `${type.replace(/_/g, ' ')} rejected`);
-      if (err?.status === 409) {
+      const prefix = `${type.replace(/_/g, ' ')} rejected`;
+      if (this._isDraftStateConflictError(err)) {
         await this.refresh().catch(() => {});
+        this._setStatus(this._draftStateErrorMessage(err, prefix), 'error');
       } else {
+        this._showError(err, prefix);
         this._emitMap();
       }
       return null;
@@ -506,6 +509,14 @@ export class DungeonEditorShell {
     if (!this.model || this._busy) {
       return null;
     }
+    if (this.draft?.status && this.draft.status !== 'active') {
+      const message = this.draft.status === 'published'
+        ? 'This draft has already been published and is no longer editable. Reload the editor or start a new draft to make more changes.'
+        : `Only active dungeon drafts can be published (current status: ${this.draft.status}).`;
+      this._setPublishFeedback(message, 'error');
+      this._setStatus(message, 'error');
+      return null;
+    }
     if (this._hexSaveRunning || this._hexSaveQueue.length > 0) {
       this._setStatus('Saving local hex edits before publishing…', 'info');
       try {
@@ -548,6 +559,7 @@ export class DungeonEditorShell {
       this.draft = result.model ? {
         ...this.draft,
         status: result.model.status,
+        base_version_id: result.model.base_version_id ?? this.draft?.base_version_id ?? null,
         published_version_id: result.published_version_id,
         validation: result.model.validation ?? null,
       } : this.draft;
@@ -574,11 +586,18 @@ export class DungeonEditorShell {
       await this._loadDungeonHistory(result.dungeon_id);
       return result;
     } catch (err) {
-      this._setPublishFeedback(
-        `Publish failed: ${err?.message || 'Unknown error'}${err?.code ? ` (${err.code})` : ''}`,
-        'error',
-      );
-      this._showError(err, 'Publish rejected');
+      if (this._isDraftStateConflictError(err)) {
+        await this.refresh().catch(() => {});
+        const message = this._draftStateErrorMessage(err, 'Publish failed');
+        this._setPublishFeedback(message, 'error');
+        this._setStatus(message, 'error');
+      } else {
+        this._setPublishFeedback(
+          this._draftStateErrorMessage(err, 'Publish failed'),
+          'error',
+        );
+        this._showError(err, 'Publish rejected');
+      }
       await this.refreshPublicationReadiness();
       return null;
     } finally {
@@ -2016,7 +2035,19 @@ export class DungeonEditorShell {
       if (targetDraftId && String(this.draft?.draft_id || '') !== targetDraftId) {
         return;
       }
-      const message = `Hex batch save failed: ${error?.message || 'unknown error'}`;
+      let droppedCount = 0;
+      if (this._isDraftStateConflictError(error)) {
+        const dropped = this._hexSaveQueue.splice(0);
+        droppedCount = dropped.length;
+        if (droppedCount > 0) {
+          this._clearTraceTargetsForBatch(dropped);
+        }
+        await this.refresh().catch(() => {});
+      }
+      const droppedNote = droppedCount > 0
+        ? ` ${droppedCount} queued hex edit${droppedCount === 1 ? '' : 's'} discarded to prevent a retry loop.`
+        : '';
+      const message = `Hex batch save failed: ${this._draftStateErrorMessage(error, 'unknown error')}${droppedNote}`;
       this._setStatus(message, 'error');
       this._appendGmMessage('error', message);
     } finally {
@@ -2758,7 +2789,42 @@ export class DungeonEditorShell {
     }
   }
 
+  _syncDraftStateFromModel(model) {
+    if (!model || !this.draft) return;
+    const has = (key) => Object.prototype.hasOwnProperty.call(model, key);
+    this.draft = {
+      ...this.draft,
+      ...(has('status') && model.status ? { status: model.status } : {}),
+      ...(has('revision') ? { revision: model.revision } : {}),
+      ...(has('base_version_id') ? { base_version_id: model.base_version_id } : {}),
+      ...(has('published_version_id') ? { published_version_id: model.published_version_id } : {}),
+    };
+  }
+
+  _isDraftStateConflictError(err) {
+    const code = String(err?.code || '').split(':')[0];
+    return err?.status === 409
+      || code === 'revision_conflict'
+      || code === 'base_version_conflict'
+      || code === 'dungeon_draft_not_active';
+  }
+
+  _draftStateErrorMessage(err, fallback = 'Request failed') {
+    const code = String(err?.code || '').split(':')[0];
+    if (code === 'dungeon_draft_not_active') {
+      return `${fallback}: this draft has already been published and is no longer editable. Reloaded the latest state; start a new draft to make more changes.`;
+    }
+    if (code === 'revision_conflict') {
+      return `${fallback}: this draft changed in another tab or session. Reloaded the latest state; review and try again.`;
+    }
+    if (code === 'base_version_conflict') {
+      return `${fallback}: the published dungeon changed since this draft was opened. Reloaded the latest state; review and try again.`;
+    }
+    return `${fallback}: ${err?.message || 'Unknown error'}`;
+  }
+
   _setModel(model, { preserveViewport = false } = {}) {
+    this._syncDraftStateFromModel(model);
     this.model = model;
     if (this.selectedPlacementId && !model.placements.some((p) => p.placement_id === this.selectedPlacementId)) {
       this.selectedPlacementId = null;
