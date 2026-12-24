@@ -24,7 +24,7 @@ spellcatalogue:
     - core/drupal
 
 character-sheet:
-  version: 20261208-campaign-ownership-1
+  version: 20261224-storyline-title-filter-1
   css:
     theme:
       css/character-sheet.css: {}
@@ -36,7 +36,7 @@ character-sheet:
     - core/once
 
 storyline-management:
-  version: 20261206-draft-action-1
+  version: 20261224-storyline-title-filter-1
   css:
     theme:
       css/storyline-management.css: {}

@@ -259,7 +259,7 @@
   };
 
   /**
-   * Filter the campaign start storyline list by storyline name.
+   * Filter storyline lists by title (campaign start and storyline library).
    */
   Drupal.behaviors.dcStorylineNameFilter = {
     attach: function (context) {

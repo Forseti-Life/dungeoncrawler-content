@@ -30,13 +30,33 @@
     </div>
   </section>
 
-  <div class="dc-sheet__section dc-character-list__campaign-setup">
+  <div class="dc-sheet__section dc-character-list__campaign-setup" data-dc-storyline-filter-form>
     <h2 class="dc-sheet__section-title">Storyline Library</h2>
     <p>One shared library. Storyline editors work on the same drafts and revision history. Saving records the updater; publishing remains a separate action. Concurrent edits are checked before saving.</p>
     {% if storylines|length > 0 %}
+      <div class="dc-character-list__filter-bar">
+        <label class="dc-character-list__filter-label" for="dc-storyline-list-filter">Filter storylines by title</label>
+        <input
+          id="dc-storyline-list-filter"
+          type="search"
+          class="dc-character-list__filter-input"
+          placeholder="Type a storyline title"
+          autocomplete="off"
+          spellcheck="false"
+          data-dc-storyline-filter-input
+        />
+      </div>
+      <div class="dc-character-list__filter-empty" hidden data-dc-storyline-filter-empty>
+        No storylines match that title filter.
+      </div>
       <div class="dc-character-grid">
         {% for storyline in storylines %}
-          <div class="dc-character-card dc-character-card--{{ storyline.status }}{% if storyline.cover_url %} dc-character-card--has-cover{% endif %}"{% if storyline.cover_url %} style="--storyline-cover-image: url('{{ storyline.cover_url|e('html_attr') }}');"{% endif %}>
+          <div
+            class="dc-character-card dc-character-card--{{ storyline.status }}{% if storyline.cover_url %} dc-character-card--has-cover{% endif %}"
+            data-dc-storyline-option
+            data-dc-storyline-name="{{ storyline.name|lower }}"
+            {% if storyline.cover_url %} style="--storyline-cover-image: url('{{ storyline.cover_url|e('html_attr') }}');"{% endif %}
+          >
             {% if storyline.archive_url %}
               <a href="{{ storyline.archive_url }}" class="dc-character-card__archive-btn" title="Archive {{ storyline.name }}">Archive</a>
             {% endif %}

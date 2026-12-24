@@ -129,6 +129,10 @@
   transition: all 0.2s ease;
 }
 
+.dc-character-card[hidden] {
+  display: none;
+}
+
 .dc-character-card:hover {
   border-color: var(--dc-torch-gold);
   transform: translateY(-2px);

@@ -104,12 +104,12 @@ class CampaignCreateForm extends FormBase {
 
     $form['storyline_filter'] = [
       '#type' => 'search',
-      '#title' => $this->t('Filter storylines by name'),
+      '#title' => $this->t('Filter storylines by title'),
       '#wrapper_attributes' => ['class' => ['dc-character-list__filter-bar']],
       '#attributes' => [
         'id' => 'dc-storyline-filter',
         'class' => ['dc-character-list__filter-input'],
-        'placeholder' => $this->t('Type a storyline name'),
+        'placeholder' => $this->t('Type a storyline title'),
         'autocomplete' => 'off',
         'spellcheck' => 'false',
         'data-dc-storyline-filter-input' => '',
@@ -118,7 +118,7 @@ class CampaignCreateForm extends FormBase {
     $form['storyline_filter_empty'] = [
       '#type' => 'html_tag',
       '#tag' => 'div',
-      '#value' => $this->t('No storylines match that name filter.'),
+      '#value' => $this->t('No storylines match that title filter.'),
       '#attributes' => [
         'class' => ['dc-character-list__filter-empty'],
         'data-dc-storyline-filter-empty' => '',
