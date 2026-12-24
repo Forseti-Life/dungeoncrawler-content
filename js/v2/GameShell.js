@@ -105,6 +105,9 @@ import {
   _buildLogicalActorIdentityKey,
   _buildRuntimeBundleQueryForRoom,
 } from './shell/GameShellProjectionHelpers.js?v=20261214-district-visibility-1';
+import { MapAssetClient } from './map/MapAssetClient.js?v=20261225-gameplay-map-v2-1';
+import { MapController } from './map/MapController.js?v=20261225-gameplay-map-v2-1';
+import { GameplaySurfaceAdapter, GAMEPLAY_DEFAULT_HEX_SIZE } from './map/GameplaySurfaceAdapter.js?v=20261225-gameplay-map-v2-1';
 /** Canvas config defaults — matches old hexmap behavior.config */
 const DEFAULT_CANVAS_CONFIG = {
   hexSize: 30,
@@ -165,6 +168,13 @@ export class GameShell {
 
     /** @type {{ app: import('./canvas/HexCanvas').HexCanvas, tokens: HexTokenRenderer, fog: HexFogOfWar, input: HexInputHandler }} */
     this.canvas = null;
+
+    /** @type {MapController|null} */
+    this.mapController = null;
+    /** @type {MapAssetClient|null} */
+    this._mapAssetClient = null;
+    this._gameplayMapSyncSerial = 0;
+    this._lastGameplayMapSyncKey = '';
 
     /** @type {{ encounter: EncounterSystem, navigation: NavigationSystem, automation: PlayerAutomation, quest: QuestSystem }} */
     this.systems = {};
@@ -352,6 +362,7 @@ export class GameShell {
     });
     this._emitInitialRoomState();
     this._syncActiveRoomEntities();
+    void this._syncGameplayMapScene?.();
     this._initApiHandlers();
     this._syncInitialActiveTabState();
     this._initGameCoordinator();
@@ -637,6 +648,7 @@ export class GameShell {
     });
 
     this._syncActiveRoomEntities(normalizedRoomId);
+    void this._syncGameplayMapScene?.();
     if (!loadData) {
       return;
     }
@@ -1518,6 +1530,247 @@ export class GameShell {
     this.canvas = { app: hexCanvas, tokens, fog, input };
   }
 
+  /**
+   * Build a stable dedupe key for the gameplay map scene sync.
+   * @private
+   */
+  _buildGameplayMapSyncKey(visualState, hexSize, campaignId) {
+    const mapMeta = _isPlainObject(visualState?.map_meta) ? visualState.map_meta : {};
+    const topology = _isPlainObject(visualState?.topology) ? visualState.topology : {};
+    const districtId = String(mapMeta.district_id ?? '').trim();
+    const objectRefs = new Set();
+    const objectCategories = ['item', 'obstacle', 'trap', 'hazard', 'actor'];
+    const appendHexObjects = (hexes) => {
+      if (!Array.isArray(hexes)) return;
+      hexes.forEach((hex) => {
+        const objects = Array.isArray(hex?.objects) ? hex.objects : [];
+        objects.forEach((object) => {
+          if (!_isPlainObject(object)) return;
+          const objectId = String(object.object_id ?? object.object_instance_id ?? '').trim();
+          if (objectId === '') return;
+          const category = String(object.category ?? 'item').trim().toLowerCase();
+          const targetType = objectCategories.includes(category) ? category : 'item';
+          let reference = String(object.object_ref ?? '').trim();
+          if (reference === '') {
+            reference = `${targetType}:${objectId}`;
+          }
+          else if (!reference.includes(':')) {
+            reference = `${targetType}:${reference}`;
+          }
+          objectRefs.add(reference);
+        });
+      });
+    };
+
+    let topologyKey;
+    if (districtId !== '') {
+      const rawHexes = topology.hexes ?? (topology.district?.hexes) ?? [];
+      const hexes = Array.isArray(rawHexes) ? rawHexes : [];
+      appendHexObjects(hexes);
+      topologyKey = {
+        district_hexes: hexes.map((hex) => [
+          String(hex?.h3_index_res14 ?? hex?.h3_index ?? hex?.hex_id ?? '').trim().toLowerCase(),
+          String(hex?.terrain_type ?? '').trim().toLowerCase(),
+        ]),
+      };
+    }
+    else {
+      const rawRooms = topology.rooms;
+      const roomEntries = [];
+      if (Array.isArray(rawRooms)) {
+        rawRooms.forEach((room, index) => {
+          if (!_isPlainObject(room)) return;
+          roomEntries.push([String(room.room_id ?? index), room]);
+        });
+      }
+      else if (_isPlainObject(rawRooms)) {
+        Object.entries(rawRooms).forEach(([roomKey, room]) => {
+          if (!_isPlainObject(room)) return;
+          roomEntries.push([String(room.room_id ?? roomKey), room]);
+        });
+      }
+      topologyKey = {
+        rooms: roomEntries.map(([roomKey, room]) => {
+          const hexes = Array.isArray(room.hexes) ? room.hexes : [];
+          appendHexObjects(hexes);
+          return {
+            room_id: roomKey,
+            source_map: room.source_map ?? null,
+            hexes: hexes.map((hex) => [
+              hex?.q ?? null,
+              hex?.r ?? null,
+              String(hex?.terrain_type ?? '').trim().toLowerCase(),
+            ]),
+          };
+        }),
+      };
+    }
+
+    return JSON.stringify({
+      campaignId,
+      hexSize,
+      mapMeta: {
+        campaign_id: mapMeta.campaign_id ?? null,
+        dungeon_level_id: mapMeta.dungeon_level_id ?? null,
+        map_id: mapMeta.map_id ?? null,
+        active_room_id: mapMeta.active_room_id ?? null,
+        district_id: districtId,
+      },
+      topology: topologyKey,
+      object_refs: Array.from(objectRefs).sort(),
+    });
+  }
+
+  /**
+   * Synchronize the gameplay map scene and terrain textures through shared
+   * map services. Never throws; failed syncs leave the existing canvas intact.
+   * @private
+   */
+  async _syncGameplayMapScene() {
+    try {
+      const hexCanvas = this.canvas?.app;
+      if (!hexCanvas || typeof hexCanvas.setTerrainTextures !== 'function') {
+        return;
+      }
+      const visualState = this.mapVisualState;
+      if (!_isPlainObject(visualState)) {
+        return;
+      }
+      const mapMeta = _isPlainObject(visualState.map_meta) ? visualState.map_meta : {};
+      const topology = _isPlainObject(visualState.topology) ? visualState.topology : {};
+      const districtId = String(mapMeta.district_id ?? '').trim();
+      const rawRooms = topology.rooms;
+      const hasRooms = Array.isArray(rawRooms)
+        ? rawRooms.length > 0
+        : (_isPlainObject(rawRooms) && Object.keys(rawRooms).length > 0);
+      if (districtId === '' && !hasRooms) {
+        return;
+      }
+
+      const configHexSize = Number(hexCanvas?.config?.hexSize);
+      const hexSize = Number.isFinite(configHexSize) && configHexSize >= 0.01
+        ? configHexSize
+        : GAMEPLAY_DEFAULT_HEX_SIZE;
+      const rawCampaign = Number(
+        this.resolveCampaignId?.()
+        ?? this.launchContext?.campaign_id
+        ?? visualState?.map_meta?.campaign_id
+        ?? 0
+      );
+      const campaignId = Number.isFinite(rawCampaign) && rawCampaign >= 0
+        ? Math.trunc(rawCampaign)
+        : 0;
+      const syncKey = this._buildGameplayMapSyncKey(visualState, hexSize, campaignId);
+      if (syncKey === this._lastGameplayMapSyncKey) {
+        return;
+      }
+
+      const serial = (this._gameplayMapSyncSerial || 0) + 1;
+      this._gameplayMapSyncSerial = serial;
+      this._lastGameplayMapSyncKey = syncKey;
+
+      const previous = this.mapController;
+      this.mapController = null;
+      if (previous) {
+        try {
+          await previous.dispose();
+        }
+        catch (error) {
+          console.warn('[GameShell] map controller dispose failed', error);
+        }
+      }
+      if (serial !== this._gameplayMapSyncSerial) {
+        return;
+      }
+
+      const host = this.container?.querySelector?.('[data-hexmap-canvas]')
+        ?? this.container
+        ?? hexCanvas.container
+        ?? null;
+      if (!host) {
+        console.warn('[GameShell] map scene initialization failed: canvas host unavailable');
+        if (serial === this._gameplayMapSyncSerial && this._lastGameplayMapSyncKey === syncKey) {
+          this._lastGameplayMapSyncKey = '';
+        }
+        return;
+      }
+
+      let controller = null;
+      try {
+        if (!this._mapAssetClient) {
+          this._mapAssetClient = new MapAssetClient();
+        }
+        const mountSettings = {
+          visualState,
+          hexSize,
+          revision: 1,
+          campaignId,
+        };
+        const viewportWidth = Number(host?.clientWidth);
+        const viewportHeight = Number(host?.clientHeight);
+        if (Number.isFinite(viewportWidth) && viewportWidth > 0) {
+          mountSettings.viewportWidth = viewportWidth;
+        }
+        if (Number.isFinite(viewportHeight) && viewportHeight > 0) {
+          mountSettings.viewportHeight = viewportHeight;
+        }
+        const adapter = new GameplaySurfaceAdapter();
+        controller = new MapController(adapter, {
+          assetClient: this._mapAssetClient,
+          resolveAssetContext: (scene) => (
+            scene?.coordinateSystem?.domain === 'h3' ? 'district' : 'room'
+          ),
+          resolveSourceMap: (scene) => {
+            const layer = typeof scene?.getLayer === 'function'
+              ? scene.getLayer('source_art')
+              : (Array.isArray(scene?.layers)
+                ? scene.layers.find((candidate) => candidate?.id === 'source_art')
+                : null);
+            const assetKey = layer?.asset_key;
+            return typeof assetKey === 'string' && assetKey.length > 0 ? assetKey : null;
+          },
+        });
+        await controller.init(host, mountSettings);
+      }
+      catch (error) {
+        console.warn('[GameShell] map scene initialization failed', error);
+        if (serial === this._gameplayMapSyncSerial && this._lastGameplayMapSyncKey === syncKey) {
+          this._lastGameplayMapSyncKey = '';
+        }
+        return;
+      }
+      if (serial !== this._gameplayMapSyncSerial) {
+        try {
+          await controller.dispose();
+        }
+        catch (error) {
+          console.warn('[GameShell] stale map controller dispose failed', error);
+        }
+        return;
+      }
+      this.mapController = controller;
+
+      try {
+        await controller.refreshAssets();
+      }
+      catch (error) {
+        console.warn('[GameShell] map asset refresh failed', error);
+      }
+      if (serial !== this._gameplayMapSyncSerial || this.mapController !== controller) {
+        return;
+      }
+      try {
+        await controller.applyTerrainTextures(hexCanvas);
+      }
+      catch (error) {
+        console.warn('[GameShell] terrain texture update failed', error);
+      }
+    }
+    catch (error) {
+      console.warn('[GameShell] map scene sync failed', error);
+    }
+  }
+
   _focusPlayer() {
     const canvas = this.canvas?.app;
     if (!canvas?.app?.screen || this._nativeScopeRefreshPending) return false;
@@ -2338,6 +2591,16 @@ export class GameShell {
     this._domUnsubs = [];
     this._busUnsubs.forEach((fn) => fn());
     this._busUnsubs = [];
+    this._gameplayMapSyncSerial = (this._gameplayMapSyncSerial || 0) + 1;
+    const mapController = this.mapController;
+    this.mapController = null;
+    this._mapAssetClient = null;
+    this._lastGameplayMapSyncKey = '';
+    if (mapController?.state === 'initialized') {
+      mapController.dispose().catch((error) => {
+        console.warn('[GameShell] map controller dispose failed', error);
+      });
+    }
     this.canvas?.input?.destroy?.();
     this.canvas?.fog?.destroy?.();
     this.canvas?.tokens?.destroy?.();
@@ -2888,6 +3151,7 @@ export class GameShell {
     }
     this._emitInitialRoomState();
     this._syncActiveRoomEntities(this.activeRoomId);
+    void this._syncGameplayMapScene?.();
     if (mapContextChanged) {
       this._chatHistoryLoaded = false;
       this._loadChatHistory();
