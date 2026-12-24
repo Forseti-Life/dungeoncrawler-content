@@ -44,6 +44,7 @@ class EncounterActionExecutor {
   protected ?DismantledItemService $dismantledItems = NULL;
   protected ?GmSpellAdjudicationService $gmSpellAdjudication = NULL;
   protected ?ForestCaveDistrictQueue $forestCaveDistrictQueue = NULL;
+  protected ?NativeHexMovementService $nativeMovement = NULL;
   protected $strikeWeaponResolver = NULL;
 
   public function __construct(
@@ -79,7 +80,8 @@ class EncounterActionExecutor {
     ?CachedActorPlacementService $cached_actors = NULL,
     ?DismantledItemService $dismantled_items = NULL,
     ?GmSpellAdjudicationService $gm_spell_adjudication = NULL,
-    ?ForestCaveDistrictQueue $forest_cave_district_queue = NULL
+    ?ForestCaveDistrictQueue $forest_cave_district_queue = NULL,
+    ?NativeHexMovementService $native_hex_movement = NULL
   ) {
     $this->encounterStore = $encounter_store;
     $this->combatEngine = $combat_engine;
@@ -111,6 +113,7 @@ class EncounterActionExecutor {
     $this->dismantledItems = $dismantled_items;
     $this->gmSpellAdjudication = $gm_spell_adjudication;
     $this->forestCaveDistrictQueue = $forest_cave_district_queue;
+    $this->nativeMovement = $native_hex_movement;
     $this->actionTargetingService = $action_targeting_service ?? new ActionTargetingService();
     $this->unifiedDamageEngine = $unified_damage_engine ?? new UnifiedDamageEngine(
       $encounter_store,
@@ -1527,24 +1530,131 @@ class EncounterActionExecutor {
     if ($map_id === '') {
       throw new \RuntimeException('Combat movement requires an authoritative encounter map.');
     }
-    $native_position = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver(
+    $position_resolver = new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver(
       \Drupal::database()
-    ))->findH3(
-      $campaign_id,
-      $target_h3,
-      [$map_id],
     );
-    if (!is_array($native_position)) {
-      throw new \RuntimeException(sprintf('Combat movement H3 %s is not available in campaign %d.', $target_h3, $campaign_id));
-    }
-    $to_hex = ['q' => (int) $native_position['q'], 'r' => (int) $native_position['r']];
-
     $is_forced = !empty($params['is_forced']);
     $movement_type = $params['movement_type'] ?? 'land';
     $encounter_for_actor = NULL;
     $actor_participant = NULL;
+    $destination = NULL;
+    $native_planned = FALSE;
+    $cross_map = FALSE;
 
-    if ($this->movementResolver && !$is_forced) {
+    if (!$is_forced && $this->nativeMovement !== NULL) {
+      $encounter_for_actor = $this->encounterStore->loadEncounter($encounter_id);
+      $actor_participant = $encounter_for_actor ? $this->findEncounterParticipantByEntityId($encounter_for_actor, $actor_id) : NULL;
+      if (!$actor_participant) {
+        return [
+          'error' => 'Combat movement requires an encounter participant.',
+          'mutations' => [],
+        ];
+      }
+      $speed = $this->movementResolver
+        ? $this->movementResolver->getCreatureSpeed($actor_participant, $movement_type)
+        : (is_numeric($params['max_distance_ft_override'] ?? NULL) ? (int) $params['max_distance_ft_override'] : 0);
+      if ($speed <= 0) {
+        return ['error' => "No {$movement_type} speed.", 'mutations' => []];
+      }
+      $action_cost = max(1, min(3, (int) ($params['action_cost'] ?? 1)));
+      $max_distance = is_numeric($params['max_distance_ft_override'] ?? NULL)
+        ? max(0, (int) $params['max_distance_ft_override'])
+        : (!empty($params['speed_multiplier'])
+          ? (int) ($speed * (int) $params['speed_multiplier'])
+          : $speed * $action_cost);
+      $authoritative_position = $this->loadAuthoritativeActorPosition(
+        (int) $campaign_id,
+        $actor_id,
+        strtolower(trim((string) ($actor_participant['position_h3'] ?? ''))),
+        $position_resolver
+      );
+      $diagonal_count = (int) ($game_state['turn']['diagonal_count'] ?? 0);
+      $planned = $this->nativeMovement->planMove(
+        (int) $campaign_id,
+        $actor_id,
+        $target_h3,
+        $max_distance,
+        $authoritative_position,
+        $movement_type,
+        $diagonal_count,
+        $actor_participant
+      );
+      if (isset($planned['error'])) {
+        return [
+          'error' => (string) $planned['error'],
+          'mutations' => [],
+        ];
+      }
+      $destination = is_array($planned['destination'] ?? NULL) ? $planned['destination'] : NULL;
+      if (!is_array($destination)
+        || trim((string) ($destination['h3_index_res14'] ?? '')) === '') {
+        throw new \RuntimeException('Native movement did not resolve an authoritative destination.');
+      }
+      $target_h3 = strtolower(trim((string) $destination['h3_index_res14']));
+      $to_hex = [
+        'q' => (int) ($destination['local_hex']['q'] ?? 0),
+        'r' => (int) ($destination['local_hex']['r'] ?? 0),
+      ];
+      $route = is_array($planned['route'] ?? NULL) ? $planned['route'] : [];
+      $cost_info = [
+        'cost' => (int) ($route['cost'] ?? $planned['cost'] ?? 0),
+        'new_diagonal_count' => (int) ($route['new_diagonal_count'] ?? $diagonal_count),
+      ];
+      $params['distance_ft'] = $cost_info['cost'];
+      $native_planned = TRUE;
+    }
+
+    if (!$native_planned) {
+      $native_position = $position_resolver->findH3(
+        $campaign_id,
+        $target_h3,
+        [$map_id],
+      );
+      if (!is_array($native_position)) {
+        $dungeon_ids = \Drupal::database()->select('dc_campaign_maps', 'm')
+          ->fields('m', ['dungeon_id'])
+          ->condition('campaign_id', $campaign_id)
+          ->execute()
+          ->fetchCol();
+        $dungeon_ids = array_values(array_unique(array_filter(array_map(
+          static fn ($value): string => trim((string) $value),
+          $dungeon_ids
+        ))));
+        if ($dungeon_ids !== []) {
+          try {
+            $native_position = $position_resolver->findH3(
+              $campaign_id,
+              $target_h3,
+              $dungeon_ids
+            );
+          }
+          catch (\RuntimeException $e) {
+            throw new \RuntimeException(
+              sprintf('Combat movement H3 %s is ambiguous across campaign layers.', $target_h3),
+              0,
+              $e
+            );
+          }
+        }
+      }
+      if (!is_array($native_position)) {
+        throw new \RuntimeException(sprintf('Combat movement H3 %s is not available in campaign %d.', $target_h3, $campaign_id));
+      }
+      $to_hex = ['q' => (int) $native_position['q'], 'r' => (int) $native_position['r']];
+      $cross_map = trim((string) ($native_position['dungeon_id'] ?? '')) !== $map_id;
+      $destination = [
+        'h3_index_res14' => $target_h3,
+        'dungeon_id' => (string) ($native_position['dungeon_id'] ?? ''),
+        'room_id' => (string) ($native_position['room_id'] ?? ''),
+        'local_hex' => $to_hex,
+      ];
+
+      if (!$is_forced && $cross_map) {
+        throw new \RuntimeException('Combat movement across layers requires native hex movement authority.');
+      }
+    }
+
+    if (!$native_planned && !$is_forced && !$cross_map && $this->movementResolver) {
       $movement_scope = $this->movementResolver->buildMovementScope($dungeon_data);
       $movement_scope['game_state'] = $game_state;
       $movement_scope['all_squares_difficult_terrain'] = !empty(
@@ -1643,7 +1753,7 @@ class EncounterActionExecutor {
       return $eidolon_distance_result;
     }
 
-    if ($encounter_for_actor && !$is_forced) {
+    if ($encounter_for_actor && !$is_forced && !$native_planned) {
       // Defeated combatants still physically occupy their hex.
       foreach ((array) ($encounter_for_actor['participants'] ?? []) as $candidate_participant) {
         if (!is_array($candidate_participant)) {
@@ -1668,13 +1778,21 @@ class EncounterActionExecutor {
       }
     }
 
+    $destination_placement = $this->resolveDestinationPlacement(
+      (int) $campaign_id,
+      $target_h3,
+      is_array($destination) ? $destination : NULL
+    );
     $transaction = \Drupal::database()->startTransaction();
     try {
       $participant_id = (int) ($actor_participant['id'] ?? 0);
       if ($participant_id > 0) {
-        $updated = $this->encounterStore->updateParticipant($participant_id, [
-          'position_h3' => $target_h3,
-        ]);
+        $participant_fields = ['position_h3' => $target_h3];
+        if ($destination_placement['world_id'] !== '' && $destination_placement['level_id'] !== NULL) {
+          $participant_fields['position_world_id'] = $destination_placement['world_id'];
+          $participant_fields['position_level_id'] = $destination_placement['level_id'];
+        }
+        $updated = $this->encounterStore->updateParticipant($participant_id, $participant_fields);
         if (!$updated) {
           throw new \RuntimeException(sprintf('Combat participant %d position update failed.', $participant_id));
         }
@@ -1682,7 +1800,8 @@ class EncounterActionExecutor {
       $native_h3 = $this->syncCampaignCharacterPlacement(
         $campaign_id ?? 0,
         $actor_id,
-        $target_h3
+        $target_h3,
+        is_array($destination) ? $destination : NULL
       );
     }
     catch (\Throwable $e) {
@@ -1697,7 +1816,9 @@ class EncounterActionExecutor {
     }
 
     $snare_trigger = NULL;
-    $location_id_stride = $game_state['active_room_id'] ?? ($dungeon_data['current_room_id'] ?? NULL);
+    $location_id_stride = $native_planned && trim((string) ($destination['room_id'] ?? '')) !== ''
+      ? (string) $destination['room_id']
+      : ($game_state['active_room_id'] ?? ($dungeon_data['current_room_id'] ?? NULL));
     if ($location_id_stride !== NULL && !$is_forced) {
       $snare_trigger = $this->magicItemService->checkSnareAtHex($actor_id, $location_id_stride, $to_hex, $game_state);
     }
@@ -1719,6 +1840,9 @@ class EncounterActionExecutor {
     $resolved_to_hex = ['q' => (int) ($to_hex['q'] ?? 0), 'r' => (int) ($to_hex['r'] ?? 0)];
     if ($entity) {
       $entity['placement']['hex'] = $resolved_to_hex;
+      if ($native_planned && trim((string) ($destination['room_id'] ?? '')) !== '') {
+        $entity['placement']['room_id'] = (string) $destination['room_id'];
+      }
       if ($native_h3 !== NULL) {
         $entity['placement']['hex']['h3_index_res14'] = $native_h3;
         $entity['placement']['h3_index_res14'] = $native_h3;
@@ -1782,6 +1906,7 @@ class EncounterActionExecutor {
         ]
       ),
       'snare_triggered' => $snare_trigger,
+      'placement' => $destination_placement,
       'mutations' => $mutations,
     ];
   }
@@ -1912,12 +2037,79 @@ class EncounterActionExecutor {
   }
 
   /**
+   * Resolve destination H3 placement metadata for cross-layer combat movement.
+   *
+   * @return array{h3_index_res14:string,dungeon_id:string,room_id:string,world_id:string,level_id:?int}
+   */
+  protected function resolveDestinationPlacement(
+    int $campaign_id,
+    string $target_h3,
+    ?array $destination = NULL
+  ): array {
+    $h3 = strtolower(trim($target_h3));
+    $world_id = trim((string) ($destination['world_id'] ?? ''));
+    $level_raw = $destination['level_id'] ?? NULL;
+    $level_id = is_numeric($level_raw) ? (int) $level_raw : NULL;
+    $dungeon_id = trim((string) ($destination['dungeon_id'] ?? ''));
+    $database = \Drupal::database();
+    if ($campaign_id > 0 && ($world_id === '' || $level_id === NULL || $dungeon_id === '')) {
+      if ($dungeon_id === '' && $h3 !== '') {
+        $dungeon_ids = $database->select('dc_campaign_maps', 'm')
+          ->fields('m', ['dungeon_id'])
+          ->condition('campaign_id', $campaign_id)
+          ->execute()
+          ->fetchCol();
+        $dungeon_ids = array_values(array_unique(array_filter(array_map(
+          static fn ($value): string => trim((string) $value),
+          $dungeon_ids
+        ))));
+        if ($dungeon_ids !== []) {
+          try {
+            $native = (new NativeRoomPositionResolver($database))
+              ->findH3($campaign_id, $h3, $dungeon_ids);
+            if (is_array($native)) {
+              $dungeon_id = trim((string) ($native['dungeon_id'] ?? ''));
+            }
+          }
+          catch (\RuntimeException $e) {
+            $dungeon_id = '';
+          }
+        }
+      }
+      if ($dungeon_id !== '') {
+        $map = $database->select('dc_campaign_maps', 'm')
+          ->fields('m', ['world_id', 'level_id'])
+          ->condition('campaign_id', $campaign_id)
+          ->condition('dungeon_id', $dungeon_id)
+          ->range(0, 1)
+          ->execute()->fetchAssoc();
+        if (is_array($map)) {
+          if ($world_id === '') {
+            $world_id = trim((string) ($map['world_id'] ?? ''));
+          }
+          if ($level_id === NULL) {
+            $level_id = (int) $map['level_id'];
+          }
+        }
+      }
+    }
+    return [
+      'h3_index_res14' => $h3,
+      'dungeon_id' => $dungeon_id,
+      'room_id' => trim((string) ($destination['room_id'] ?? '')),
+      'world_id' => $world_id,
+      'level_id' => $level_id,
+    ];
+  }
+
+  /**
    * Keep dc_campaign_characters placement hot columns aligned with live runtime movement.
    */
   protected function syncCampaignCharacterPlacement(
     int $campaign_id,
     string $actor_id,
-    string $h3
+    string $h3,
+    ?array $destination = NULL
   ): ?string {
     if ($campaign_id <= 0 || $actor_id === '') {
       return NULL;
@@ -1956,26 +2148,76 @@ class EncounterActionExecutor {
     if (!is_array($state_data)) {
       $state_data = [];
     }
-    $native = (new NativeRoomPositionResolver($database))->findTuple(
-      $campaign_id,
-      (string) ($existing_state['position_world_id'] ?? ''),
-      (int) ($existing_state['position_level_id'] ?? 0),
-      $h3,
-    );
-    if (!is_array($native)) {
-      throw new \RuntimeException(sprintf('Campaign %d H3 %s is not available.', $campaign_id, $h3));
+    $resolver = new NativeRoomPositionResolver($database);
+    $world_id = trim((string) ($destination['world_id'] ?? ''));
+    $level_id = isset($destination['level_id']) && $destination['level_id'] !== NULL && $destination['level_id'] !== ''
+      ? (int) $destination['level_id']
+      : NULL;
+    $native = NULL;
+    if ($world_id === '' || $level_id === NULL) {
+      $destination_dungeon_id = trim((string) ($destination['dungeon_id'] ?? ''));
+      if ($destination_dungeon_id !== '') {
+        $map = $database->select('dc_campaign_maps', 'm')
+          ->fields('m', ['world_id', 'level_id'])
+          ->condition('campaign_id', $campaign_id)
+          ->condition('dungeon_id', $destination_dungeon_id)
+          ->range(0, 1)
+          ->execute()->fetchAssoc();
+        if (!is_array($map) || trim((string) ($map['world_id'] ?? '')) === '') {
+          throw new \RuntimeException(sprintf('Campaign %d H3 %s has no world/level.', $campaign_id, $h3));
+        }
+        $world_id = (string) $map['world_id'];
+        $level_id = (int) $map['level_id'];
+      }
+      else {
+        $native = $resolver->findTuple(
+          $campaign_id,
+          (string) ($existing_state['position_world_id'] ?? ''),
+          (int) ($existing_state['position_level_id'] ?? 0),
+          $h3,
+        );
+        if (!is_array($native)) {
+          $dungeon_ids = $database->select('dc_campaign_maps', 'm')
+            ->fields('m', ['dungeon_id'])
+            ->condition('campaign_id', $campaign_id)
+            ->execute()
+            ->fetchCol();
+          $dungeon_ids = array_values(array_unique(array_filter(array_map(
+            static fn ($value): string => trim((string) $value),
+            $dungeon_ids
+          ))));
+          if ($dungeon_ids !== []) {
+            try {
+              $native = $resolver->findH3($campaign_id, $h3, $dungeon_ids);
+            }
+            catch (\RuntimeException $e) {
+              throw new \RuntimeException(
+                sprintf('Campaign %d H3 %s is ambiguous across campaign layers.', $campaign_id, $h3),
+                0,
+                $e
+              );
+            }
+          }
+        }
+        if (!is_array($native)) {
+          throw new \RuntimeException(sprintf('Campaign %d H3 %s is not available.', $campaign_id, $h3));
+        }
+        $map = $database->select('dc_campaign_maps', 'm')
+          ->fields('m', ['world_id', 'level_id'])
+          ->condition('campaign_id', $campaign_id)
+          ->condition('dungeon_id', (string) $native['dungeon_id'])
+          ->range(0, 1)
+          ->execute()->fetchAssoc();
+        if (!is_array($map) || trim((string) ($map['world_id'] ?? '')) === '') {
+          throw new \RuntimeException(sprintf('Campaign %d H3 %s has no world/level.', $campaign_id, $h3));
+        }
+        $world_id = (string) $map['world_id'];
+        $level_id = (int) $map['level_id'];
+      }
     }
-    $map = $database->select('dc_campaign_maps', 'm')
-      ->fields('m', ['world_id', 'level_id'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('dungeon_id', (string) $native['dungeon_id'])
-      ->range(0, 1)
-      ->execute()->fetchAssoc();
-    if (!is_array($map) || trim((string) ($map['world_id'] ?? '')) === '') {
+    if ($world_id === '' || $level_id === NULL) {
       throw new \RuntimeException(sprintf('Campaign %d H3 %s has no world/level.', $campaign_id, $h3));
     }
-    $world_id = (string) $map['world_id'];
-    $level_id = (int) $map['level_id'];
 
     unset($state_data['position'], $state_data['placement']);
     $state_data['placement'] = [
@@ -2002,6 +2244,55 @@ class EncounterActionExecutor {
       $this->forestCaveDistrictQueue->confirmedPlayerMovement($campaign_id, $world_id, $level_id, [$h3]);
     }
     return $h3;
+  }
+
+  /**
+   * Load the authoritative actor position required by native hex movement.
+   *
+   * @return array<string, mixed>
+   */
+  protected function loadAuthoritativeActorPosition(
+    int $campaign_id,
+    string $actor_id,
+    string $from_h3,
+    NativeRoomPositionResolver $resolver
+  ): array {
+    $row = \Drupal::database()->select('dc_campaign_characters', 'cc')
+      ->fields('cc', ['id', 'instance_id', 'position_h3', 'position_world_id', 'position_level_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('instance_id', $actor_id)
+      ->range(0, 2)
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($row) !== 1) {
+      throw new \RuntimeException(sprintf('Campaign %d actor %s has no unique placement.', $campaign_id, $actor_id));
+    }
+    $authoritative_h3 = strtolower(trim((string) ($row[0]['position_h3'] ?? '')));
+    $authoritative_h3 = $authoritative_h3 !== '' ? $authoritative_h3 : strtolower(trim($from_h3));
+    if ($authoritative_h3 === '') {
+      throw new \RuntimeException('The actor has no canonical H3 placement.');
+    }
+    $native = $resolver->findTuple(
+      $campaign_id,
+      (string) ($row[0]['position_world_id'] ?? ''),
+      (int) ($row[0]['position_level_id'] ?? 0),
+      $authoritative_h3
+    );
+    if (!is_array($native)) {
+      throw new \RuntimeException('The actor has no valid hex position.');
+    }
+    return [
+      'id' => (int) $row[0]['id'],
+      'instance_id' => $actor_id,
+      'h3_index' => strtolower((string) $native['h3_index']),
+      'dungeon_id' => (string) $native['dungeon_id'],
+      'room_id' => (string) ($native['room_id'] ?? ''),
+      'q' => (int) ($native['q'] ?? 0),
+      'r' => (int) ($native['r'] ?? 0),
+      'world_id' => (string) ($row[0]['position_world_id'] ?? ''),
+      'level_id' => (int) ($row[0]['position_level_id'] ?? 0),
+      'level_q' => (int) ($native['level_q'] ?? $native['q'] ?? 0),
+      'level_r' => (int) ($native['level_r'] ?? $native['r'] ?? 0),
+    ];
   }
 
   public function processInteract(

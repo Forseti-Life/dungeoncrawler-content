@@ -141,6 +141,10 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
         'active_room_id' => 'room',
         'h3_scope' => [
           'h3_index_res14' => 'fine',
+          'dungeon_id' => 'dungeon-a',
+          'room_id' => 'room',
+          'world_id' => 'world-a',
+          'level_id' => -1,
           'h3_chunk_res11' => 'chunk',
           'chunks' => ['chunk'],
           'display_resolution' => 9,
@@ -151,6 +155,10 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     ]);
     $this->assertSame([
       'h3_index_res14' => 'fine',
+      'dungeon_id' => 'dungeon-a',
+      'room_id' => 'room',
+      'world_id' => 'world-a',
+      'level_id' => -1,
       'h3_chunk_res11' => 'chunk',
       'chunks' => ['chunk'],
       'display_resolution' => 9,

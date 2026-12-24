@@ -1713,6 +1713,7 @@ services:
       - '@dungeoncrawler_content.dismantled_item'
       - '@dungeoncrawler_content.gm_spell_adjudication'
       - '@?dungeoncrawler_content.forest_cave_district_queue'
+      - '@?dungeoncrawler_content.native_hex_movement'
 
   dungeoncrawler_content.encounter_intent_router:
     class: Drupal\dungeoncrawler_content\Service\EncounterIntentRouter

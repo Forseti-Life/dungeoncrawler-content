@@ -2476,6 +2476,11 @@ export class GameShell {
       button.dataset.targetQ = String(q);
       button.dataset.targetR = String(r);
       button.dataset.actionLabel = actionType === 'step' ? 'Step' : 'Stride';
+      const targetHex = this.getActiveRoomHex(Number(q), Number(r));
+      const targetH3 = String(targetHex?.hex_id || targetHex?.h3_index_res14 || '').trim().toLowerCase();
+      if (targetH3) {
+        button.dataset.targetH3 = targetH3;
+      }
       this._hideHexContextMenu();
       await encounterSystem.executeDirectMovementAction(actionType, button);
       return;
@@ -2900,6 +2905,9 @@ export class GameShell {
       this.panels.actionRail.queueActionRailRefresh();
     } else {
       this.panels?.actionRail?.refreshActionRail?.();
+    }
+    if (visualState?.map_meta?.h3_scope) {
+      this._h3PendingDestinationScope = null;
     }
     if (this._nativeScopeRefreshPending && visualState?.map_meta?.h3_scope) {
       this._setNativeScopeRefreshPending(false);
@@ -3861,6 +3869,165 @@ export class GameShell {
     void this._refreshNativeScopeAfterMovement();
   }
 
+  _prepareCombatMovementDestinationRefresh({
+    actionType = '',
+    targetQ = null,
+    targetR = null,
+    targetH3 = '',
+    response = null,
+    actorEntity = null,
+  } = {}) {
+    const normalizedAction = String(actionType || '').trim();
+    if (!['step', 'stride'].includes(normalizedAction)) {
+      return null;
+    }
+    const scope = this.mapVisualState?.map_meta?.h3_scope || null;
+    if (!scope || this._nativeScopeDestroyed) {
+      return null;
+    }
+
+    const payload = response && typeof response === 'object' ? response : null;
+    const placement = payload?.result?.placement && typeof payload.result.placement === 'object'
+      ? payload.result.placement
+      : null;
+    const mutationH3 = Array.isArray(payload?.mutations)
+      ? payload.mutations.map((mutation) => mutation?.placement?.h3_index_res14).find(Boolean)
+      : '';
+    const h3 = String(
+      targetH3
+      || placement?.h3_index_res14
+      || mutationH3
+      || ''
+    ).trim().toLowerCase();
+
+    const parsedQ = Number(targetQ ?? placement?.local_hex?.q);
+    const parsedR = Number(targetR ?? placement?.local_hex?.r);
+    const hasCoords = Number.isFinite(parsedQ) && Number.isFinite(parsedR);
+    const activeRoomId = String(this.resolveActiveRoomId() || '').trim();
+    const activeHex = hasCoords ? this.getActiveRoomHex(parsedQ, parsedR) : null;
+    const normalizedH3 = h3 || String(activeHex?.hex_id || activeHex?.h3_index_res14 || '').trim().toLowerCase();
+    const capabilities = this.resolveNavigationCapabilities(activeRoomId);
+    const capability = (hasCoords ? this.resolveNavigationCapabilityAtHex(parsedQ, parsedR) : null)
+      || capabilities.find((candidate) => {
+        const candidateTargetH3 = String(
+          candidate?.target_h3_index_res14 || candidate?.target_h3 || ''
+        ).trim().toLowerCase();
+        return candidateTargetH3 !== '' && normalizedH3 !== '' && candidateTargetH3 === normalizedH3;
+      })
+      || null;
+
+    const placementLevelRaw = placement?.level_id;
+    const placementLevelId = (placementLevelRaw !== undefined
+      && placementLevelRaw !== null
+      && String(placementLevelRaw).trim() !== ''
+      && Number.isFinite(Number(placementLevelRaw)))
+      ? Number(placementLevelRaw)
+      : null;
+    const capabilityLevelRaw = capability?.target_level_id;
+    const capabilityLevelId = (capabilityLevelRaw !== undefined
+      && capabilityLevelRaw !== null
+      && String(capabilityLevelRaw).trim() !== ''
+      && Number.isFinite(Number(capabilityLevelRaw)))
+      ? Number(capabilityLevelRaw)
+      : null;
+    const destinationLevelId = placementLevelId !== null ? placementLevelId : capabilityLevelId;
+    const destinationWorldId = String(placement?.world_id || capability?.world_id || '').trim();
+    const destinationMapId = String(
+      capability?.dungeon_switch?.map_id
+      || capability?.destination_dungeon_id
+      || capability?.destination_id
+      || placement?.dungeon_id
+      || ''
+    ).trim();
+
+    const currentLevelId = (scope.level_id !== undefined
+      && scope.level_id !== null
+      && String(scope.level_id).trim() !== ''
+      && Number.isFinite(Number(scope.level_id)))
+      ? Number(scope.level_id)
+      : null;
+    const currentWorldId = String(scope.world_id || '').trim();
+    const currentMapId = String(
+      scope.dungeon_id || this.dungeonData?.map_id || this.launchContext?.map_id || ''
+    ).trim();
+
+    const levelChanged = destinationLevelId !== null
+      && currentLevelId !== null
+      && destinationLevelId !== currentLevelId;
+    const worldChanged = destinationWorldId !== ''
+      && currentWorldId !== ''
+      && destinationWorldId !== currentWorldId;
+    const mapChanged = destinationMapId !== ''
+      && currentMapId !== ''
+      && destinationMapId !== currentMapId;
+    if (!levelChanged && !worldChanged && !mapChanged) {
+      return null;
+    }
+
+    const targetRoomId = String(
+      placement?.room_id
+      || capability?.target_room_id
+      || capability?.targetRoomId
+      || activeHex?.room_id
+      || activeRoomId
+    ).trim();
+    const labelEntity = actorEntity || this._getStateValue('selectedEntity') || this.findLaunchPlayerEntity?.() || null;
+    const actorLabel = String(_getEntityDisplayName(labelEntity) || '').trim() || 'Character';
+
+    return {
+      q: hasCoords ? parsedQ : null,
+      r: hasCoords ? parsedR : null,
+      h3: normalizedH3,
+      targetRoomId: targetRoomId || activeRoomId,
+      destinationMapId: destinationMapId || currentMapId,
+      destinationLevelId,
+      levelChanged: levelChanged || worldChanged,
+      actorLabel,
+    };
+  }
+
+  _prepareCombatMovementRefresh(context = {}) {
+    const prepared = this._prepareCombatMovementDestinationRefresh(context);
+    if (!prepared) {
+      return null;
+    }
+    this._h3PendingDestinationScope = {
+      map_id: prepared.destinationMapId,
+      dungeon_level_id: prepared.destinationLevelId,
+    };
+    this._h3ForceRefresh = true;
+    if (prepared.levelChanged) {
+      const levelSuffix = Number.isFinite(Number(prepared.destinationLevelId))
+        ? ` ${Number(prepared.destinationLevelId)}`
+        : '';
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'info',
+        text: `${prepared.actorLabel} changed elevation. Refreshing level${levelSuffix}.`,
+      });
+    }
+    console.info('[GameShell] combat movement destination scope prepared', {
+      actionType: String(context?.actionType || ''),
+      destinationMapId: prepared.destinationMapId || null,
+      destinationLevelId: prepared.destinationLevelId,
+      targetH3: prepared.h3 || null,
+    });
+    return prepared;
+  }
+
+  _scheduleCombatMovementRefresh(prepared, { q = null, r = null, roomId = '' } = {}) {
+    if (!prepared) {
+      return;
+    }
+    this._h3MovementSequence = (this._h3MovementSequence || 0) + 1;
+    this._h3LatestActorPosition = {
+      roomId: String(roomId || prepared.targetRoomId || this.resolveActiveRoomId() || '').trim(),
+      q: Number.isFinite(Number(q ?? prepared.q)) ? Number(q ?? prepared.q) : 0,
+      r: Number.isFinite(Number(r ?? prepared.r)) ? Number(r ?? prepared.r) : 0,
+    };
+    void this._refreshNativeScopeAfterMovement();
+  }
+
   _setNativeScopeRefreshPending(pending, message = '') {
     const nextPending = Boolean(pending);
     const changed = nextPending !== this._nativeScopeRefreshPending;
@@ -3889,9 +4056,13 @@ export class GameShell {
 
   async _refreshNativeScopeAfterMovement() {
     if (this._h3ScopeRefreshRunning || this._nativeScopeDestroyed) {
+      if (!this._nativeScopeDestroyed) {
+        this._h3ScopeRefreshRerun = true;
+      }
       return;
     }
     this._h3ScopeRefreshRunning = true;
+    this._h3ScopeRefreshRerun = false;
     try {
       while (!this._nativeScopeDestroyed) {
         const position = this._h3LatestActorPosition;
@@ -3899,10 +4070,14 @@ export class GameShell {
         if (!position || !scope) {
           return;
         }
+        const destinationScope = this._h3PendingDestinationScope || null;
         const target = String(position.roomId) === String(this.resolveActiveRoomId() || '')
           ? this.getActiveRoomHex(position.q, position.r)
           : null;
-        if (!this._h3ForceRefresh && target?.h3_chunk_res11 && target.h3_chunk_res11 === scope.h3_chunk_res11) {
+        if (!destinationScope
+          && !this._h3ForceRefresh
+          && target?.h3_chunk_res11
+          && target.h3_chunk_res11 === scope.h3_chunk_res11) {
           return;
         }
         const movementSequence = this._h3MovementSequence;
@@ -3912,15 +4087,22 @@ export class GameShell {
         this._h3ForceRefresh = false;
         this._setNativeScopeRefreshPending(true);
         try {
+          const refreshQuery = {
+            map_id: destinationScope?.map_id || this.dungeonData?.map_id || this.launchContext?.map_id,
+          };
+          if (destinationScope && Number.isFinite(Number(destinationScope.dungeon_level_id))) {
+            refreshQuery.dungeon_level_id = destinationScope.dungeon_level_id;
+          }
           console.info('[GameShell] movement scope refresh start', {
             movementSequence,
             roomId: position.roomId,
             q: position.q,
             r: position.r,
+            destinationMapId: refreshQuery.map_id || null,
+            destinationLevelId: refreshQuery.dungeon_level_id ?? null,
           });
-          await this.loadRuntimeStateBundle({
-            map_id: this.dungeonData?.map_id || this.launchContext?.map_id,
-          });
+          await this.loadRuntimeStateBundle(refreshQuery);
+          this._h3PendingDestinationScope = null;
           this._setNativeScopeRefreshPending(false);
           console.info('[GameShell] movement scope refresh complete', { movementSequence });
         } catch (error) {
@@ -3935,6 +4117,8 @@ export class GameShell {
             return;
           }
           console.error('[GameShell] H3 scope refresh failed:', error);
+          this._h3PendingDestinationScope = null;
+          this._h3ForceRefresh = true;
           this._setNativeScopeRefreshPending(
             true,
             'Map refresh failed; map actions are paused. Change resolution to retry.',
@@ -3952,6 +4136,10 @@ export class GameShell {
       }
     } finally {
       this._h3ScopeRefreshRunning = false;
+      if (this._h3ScopeRefreshRerun && !this._nativeScopeDestroyed) {
+        this._h3ScopeRefreshRerun = false;
+        void this._refreshNativeScopeAfterMovement();
+      }
     }
   }
 
@@ -4393,7 +4581,11 @@ export class GameShell {
       const responseTargetH3 = String(payload?.data?.targetH3 || '').trim().toLowerCase();
       const responseWorldId = String(payload?.data?.worldId || '').trim();
       const responseLevelId = Number(payload?.data?.levelId);
-      const currentLevelId = Number(this.mapVisualState?.map_meta?.h3_scope?.level_id || 0);
+      const scopeLevelRaw = this.mapVisualState?.map_meta?.h3_scope?.level_id;
+      const parsedScopeLevelId = (scopeLevelRaw !== undefined && scopeLevelRaw !== null && String(scopeLevelRaw).trim() !== '')
+        ? Number(scopeLevelRaw)
+        : Number(this.launchContext?.position_level_id ?? 0);
+      const currentLevelId = Number.isFinite(parsedScopeLevelId) ? parsedScopeLevelId : 0;
       const expectedTargetH3 = String(requestBody.targetH3 || '').trim().toLowerCase();
       if (responseMoveId !== moveId
         || responseActorId !== instanceId
@@ -4404,6 +4596,20 @@ export class GameShell {
       const path = Array.isArray(payload?.data?.path) ? payload.data.path : [];
       const finalH3 = responseTargetH3;
       const levelChanged = Number.isInteger(responseLevelId) && responseLevelId !== currentLevelId;
+      const destinationCapability = levelChanged
+        ? (this.resolveNavigationCapabilityAtHex(q, r)
+          || this.resolveNavigationCapabilities(this.resolveActiveRoomId()).find((capability) => {
+            const targetH3 = String(capability?.target_h3_index_res14 || capability?.target_h3 || '').trim().toLowerCase();
+            return targetH3 !== '' && targetH3 === responseTargetH3;
+          })
+          || null)
+        : null;
+      const destinationMapId = String(
+        destinationCapability?.dungeon_switch?.map_id
+        || destinationCapability?.destination_dungeon_id
+        || destinationCapability?.destination_id
+        || ''
+      ).trim();
       const animationStepCount = Math.max(path.length, 1);
       let finalClientPlacement = null;
       let requiresAuthoritativeRefresh = false;
@@ -4493,6 +4699,12 @@ export class GameShell {
           q: finalClientPlacement?.q ?? 0,
           r: finalClientPlacement?.r ?? 0,
         };
+        this._h3PendingDestinationScope = levelChanged
+          ? {
+            map_id: destinationMapId || String(this.dungeonData?.map_id || this.launchContext?.map_id || '').trim(),
+            dungeon_level_id: responseLevelId,
+          }
+          : null;
         this._h3ForceRefresh = true;
         void this._refreshNativeScopeAfterMovement();
         moveLog('authoritative-refresh-required', {
@@ -5295,6 +5507,16 @@ export class GameShell {
       return isDoorAction ? data : null;
     }
 
+    const combatDestinationRefresh = ['step', 'stride'].includes(actionType)
+      ? this._prepareCombatMovementRefresh({
+        actionType,
+        targetQ: options?.targetHex?.q,
+        targetR: options?.targetHex?.r,
+        targetH3: options?.targetHex?.h3_index_res14 || options?.targetHex?.h3_index || '',
+        response: data,
+        actorEntity,
+      })
+      : null;
     coordinator.applyAuthoritativeUpdate?.(data);
     if (
       actorEntity
@@ -5308,7 +5530,15 @@ export class GameShell {
         Number(options.targetHex.q),
         Number(options.targetHex.r),
         String(options.targetHex.h3_index_res14 || options.targetHex.h3_index || '').trim().toLowerCase(),
+        combatDestinationRefresh ? { suppressNativeMovementRefresh: true } : {},
       );
+    }
+    if (combatDestinationRefresh) {
+      this._scheduleCombatMovementRefresh(combatDestinationRefresh, {
+        q: options?.targetHex?.q,
+        r: options?.targetHex?.r,
+        roomId: combatDestinationRefresh.targetRoomId,
+      });
     }
     const questUpdates = Array.isArray(data?.quest_updates) ? data.quest_updates : [];
     if (questUpdates.length > 0) {

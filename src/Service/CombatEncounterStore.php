@@ -342,7 +342,7 @@ class CombatEncounterStore {
         ->execute()->fetchAssoc();
       if (is_array($participant)) {
         $merged = array_merge($participant, $fields);
-        $placement = $this->resolveParticipantPlacement((int) $participant['encounter_id'], $merged);
+        $placement = $this->resolveParticipantPlacement((int) $participant['encounter_id'], $merged, $fields);
         foreach ($placement as $field => $value) {
           $fields[$field] = $value;
         }
@@ -374,7 +374,7 @@ class CombatEncounterStore {
    *
    * @return array{position_h3:string,position_world_id:string,position_level_id:int}
    */
-  protected function resolveParticipantPlacement(int $encounter_id, array $participant): array {
+  protected function resolveParticipantPlacement(int $encounter_id, array $participant, array $explicit = []): array {
     $h3 = strtolower(trim((string) ($participant['position_h3'] ?? '')));
     if ($h3 === '') {
       return [];
@@ -395,6 +395,46 @@ class CombatEncounterStore {
     }
 
     $resolver = new NativeRoomPositionResolver($this->database);
+    $explicit_world = trim((string) ($explicit['position_world_id'] ?? ''));
+    $explicit_level = isset($explicit['position_level_id']) && is_numeric($explicit['position_level_id'])
+      ? (int) $explicit['position_level_id']
+      : NULL;
+    if ($explicit_world !== '' && $explicit_level !== NULL) {
+      $layer_dungeons = $this->database->select('dc_campaign_maps', 'm')
+        ->fields('m', ['dungeon_id'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('world_id', $explicit_world)
+        ->condition('level_id', $explicit_level)
+        ->execute()
+        ->fetchCol();
+      $layer_dungeons = array_values(array_unique(array_filter(array_map(
+        static fn ($value): string => trim((string) $value),
+        $layer_dungeons
+      ))));
+      if ($layer_dungeons === []) {
+        throw new \RuntimeException(sprintf(
+          'Combat participant %s layer %s/%d has no campaign map.',
+          (string) ($participant['entity_id'] ?? ''),
+          $explicit_world,
+          $explicit_level
+        ));
+      }
+      $layer_native = $resolver->findH3($campaign_id, $h3, $layer_dungeons);
+      if (!is_array($layer_native)) {
+        throw new \RuntimeException(sprintf(
+          'Combat participant %s has no canonical H3 placement on layer %s/%d.',
+          (string) ($participant['entity_id'] ?? ''),
+          $explicit_world,
+          $explicit_level
+        ));
+      }
+      return [
+        'position_h3' => strtolower(trim((string) ($layer_native['h3_index'] ?? $h3))),
+        'position_world_id' => $explicit_world,
+        'position_level_id' => $explicit_level,
+      ];
+    }
+
     $native = $resolver->findH3($campaign_id, $h3, [$map_id]);
     if (!is_array($native)) {
       throw new \RuntimeException(sprintf('Combat participant %s has no canonical H3 placement.', (string) ($participant['entity_id'] ?? '')));

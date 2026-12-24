@@ -745,6 +745,10 @@ class HexMapController extends ControllerBase {
     if (isset($visual_map_state['map_meta']['h3_scope']) && is_array($visual_map_state['map_meta']['h3_scope'])) {
       $result['map_meta']['h3_scope'] = array_intersect_key($visual_map_state['map_meta']['h3_scope'], [
         'h3_index_res14' => TRUE,
+        'dungeon_id' => TRUE,
+        'room_id' => TRUE,
+        'world_id' => TRUE,
+        'level_id' => TRUE,
         'h3_chunk_res11' => TRUE,
         'chunks' => TRUE,
         'display_resolution' => TRUE,

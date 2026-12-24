@@ -402,9 +402,27 @@ export class EncounterSystem {
         return;
       }
 
+      const targetQ = Number(button?.dataset?.targetQ ?? selectedHex?.q ?? selectedHex?.col);
+      const targetR = Number(button?.dataset?.targetR ?? selectedHex?.r ?? selectedHex?.row);
+      const destinationRefresh = this.shell?._prepareCombatMovementRefresh?.({
+        actionType,
+        targetQ: Number.isFinite(targetQ) ? targetQ : null,
+        targetR: Number.isFinite(targetR) ? targetR : null,
+        targetH3,
+        response: result,
+        actorEntity: selectedEntity,
+      }) || null;
       coordinator.applyAuthoritativeUpdate?.(result);
       this.announceGameState(result?.game_state);
       this._refreshActionRail();
+      if (destinationRefresh) {
+        this.shell?._scheduleCombatMovementRefresh?.(destinationRefresh, {
+          q: Number.isFinite(targetQ) ? targetQ : null,
+          r: Number.isFinite(targetR) ? targetR : null,
+          roomId: destinationRefresh.targetRoomId,
+        });
+      }
+      return result;
     } finally {
       this._endActionRailRequest(button);
     }
