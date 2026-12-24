@@ -258,6 +258,44 @@
     }
   };
 
+  /**
+   * Filter the campaign start storyline list by storyline name.
+   */
+  Drupal.behaviors.dcStorylineNameFilter = {
+    attach: function (context) {
+      once('dc-storyline-name-filter', '[data-dc-storyline-filter-form]', context).forEach(function (form) {
+        var input = form.querySelector('[data-dc-storyline-filter-input]');
+        var options = Array.prototype.slice.call(form.querySelectorAll('[data-dc-storyline-option]'));
+        if (!input || !options.length) {
+          return;
+        }
+
+        var emptyState = form.querySelector('[data-dc-storyline-filter-empty]');
+
+        function applyFilter() {
+          var query = input.value.trim().toLowerCase();
+          var visibleCount = 0;
+
+          options.forEach(function (option) {
+            var name = (option.getAttribute('data-dc-storyline-name') || '').toLowerCase();
+            var matches = query === '' || name.indexOf(query) !== -1;
+            option.hidden = !matches;
+            if (matches) {
+              visibleCount += 1;
+            }
+          });
+
+          if (emptyState) {
+            emptyState.hidden = visibleCount > 0;
+          }
+        }
+
+        input.addEventListener('input', applyFilter);
+        applyFilter();
+      });
+    }
+  };
+
   Drupal.behaviors.dcCharacterProgression = {
     attach: function (context) {
       once('dc-character-progression', '[data-dc-character-progression]', context).forEach(function (root) {

@@ -416,10 +416,20 @@ class StorylineRealizationService {
   public static function primaryEntryDungeonId(array $storyline_data): string {
     $outline = $storyline_data['metadata']['generated_outline'] ?? [];
     $entry = $outline['entry_point'] ?? [];
-    return trim((string) ($entry['primary_district_id']
-      ?? $entry['district_id']
-      ?? $outline['entry_dungeon']['district_id']
-      ?? ''));
+    foreach ([
+      $entry['primary_district_id'] ?? NULL,
+      $entry['district_id'] ?? NULL,
+      $outline['entry_dungeon']['district_id'] ?? NULL,
+      $entry['primary_dungeon_id'] ?? NULL,
+      $outline['entry_dungeon']['dungeon_id'] ?? NULL,
+      $outline['primary_dungeon_id'] ?? NULL,
+    ] as $candidate) {
+      $candidate = trim((string) $candidate);
+      if ($candidate !== '') {
+        return $candidate;
+      }
+    }
+    return '';
   }
 
   /**

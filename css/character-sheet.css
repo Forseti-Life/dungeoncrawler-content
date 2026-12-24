@@ -2049,6 +2049,28 @@ body.dc-sheet__portrait-viewer-open {
   margin-top: 1.5rem;
 }
 
+.dc-storyline-form .form-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.dc-storyline-form .dc-storyline-option {
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--dc-border);
+  border-radius: var(--dc-radius-md);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.dc-storyline-form .dc-storyline-option.form-disabled {
+  opacity: 0.65;
+}
+
+.dc-storyline-form .dc-storyline-option[hidden] {
+  display: none;
+}
+
 /* ===== MANAGEMENT FORM PAGE ===== */
 
 .dc-management-page__description {

@@ -3,6 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Form;
 
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Statement\FetchAs;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Url;
@@ -86,9 +87,11 @@ class CampaignCreateForm extends FormBase {
    */
   public function buildForm(array $form, FormStateInterface $form_state) {
     $form['#attributes']['class'][] = 'dc-character-form';
-    $pickup_rocks = $this->storylineManager->getTemplate(self::PICKUP_ROCKS_STORYLINE_TEMPLATE_ID);
-    $has_pickup_rocks = $pickup_rocks !== NULL && !$this->storylineManager->isTemplateArchived($pickup_rocks);
-    $selected_theme = (string) ($form_state->getValue('theme') ?: 'classic_dungeon');
+    $form['#attributes']['class'][] = 'dc-storyline-form';
+    $form['#attributes']['data-dc-storyline-filter-form'] = '';
+    $start_locations = $this->availableStartLocations();
+    $requested_theme = (string) ($form_state->getValue('theme') ?: 'classic_dungeon');
+    $selected_theme = array_key_exists($requested_theme, $start_locations) ? $requested_theme : 'classic_dungeon';
     $suggested_name = (string) ($form_state->getValue('name') ?: $this->campaignNameGenerator->generate($selected_theme));
     $form['name'] = [
       '#type' => 'textfield',
@@ -99,22 +102,59 @@ class CampaignCreateForm extends FormBase {
       '#attributes' => ['placeholder' => $this->t('Leave blank to auto-generate a campaign name.')],
     ];
 
-    $options = [
-      'classic_dungeon' => $this->t('Introduction to Game Mechanics (The Gilded Tavern)'),
+    $form['storyline_filter'] = [
+      '#type' => 'search',
+      '#title' => $this->t('Filter storylines by name'),
+      '#wrapper_attributes' => ['class' => ['dc-character-list__filter-bar']],
+      '#attributes' => [
+        'id' => 'dc-storyline-filter',
+        'class' => ['dc-character-list__filter-input'],
+        'placeholder' => $this->t('Type a storyline name'),
+        'autocomplete' => 'off',
+        'spellcheck' => 'false',
+        'data-dc-storyline-filter-input' => '',
+      ],
     ];
-    if ($has_pickup_rocks) {
-      $options['pickup_rocks'] = $this->t('Pickup Rocks');
+    $form['storyline_filter_empty'] = [
+      '#type' => 'html_tag',
+      '#tag' => 'div',
+      '#value' => $this->t('No storylines match that name filter.'),
+      '#attributes' => [
+        'class' => ['dc-character-list__filter-empty'],
+        'data-dc-storyline-filter-empty' => '',
+        'hidden' => 'hidden',
+      ],
+    ];
+
+    $options = [];
+    foreach ($start_locations as $key => $location) {
+      $options[$key] = $location['label'];
     }
     $form['theme'] = [
-      '#type' => 'select',
-      '#title' => $this->t('Start Location'),
+      '#type' => 'radios',
+      '#title' => $this->t('Start Storyline'),
       '#required' => TRUE,
       '#options' => $options,
-      '#default_value' => 'classic_dungeon',
+      '#default_value' => $selected_theme,
     ];
+    foreach ($start_locations as $key => $location) {
+      $form['theme'][$key] = [
+        '#title' => $location['label'],
+        '#disabled' => !$location['enabled'],
+        '#attributes' => [
+          'class' => ['dc-storyline-option-input'],
+          'data-dc-storyline-option-input' => '',
+        ],
+        '#wrapper_attributes' => [
+          'class' => ['dc-storyline-option'],
+          'data-dc-storyline-option' => '',
+          'data-dc-storyline-name' => strtolower($location['search_name']),
+        ],
+      ];
+    }
     $form['storyline_template_id'] = [
       '#type' => 'hidden',
-      '#value' => $this->storylineTemplateIdForTheme($selected_theme),
+      '#value' => $start_locations[$selected_theme]['template_id'] ?? self::DEFAULT_STORYLINE_TEMPLATE_ID,
     ];
     $form['actions'] = ['#type' => 'actions'];
     $form['actions']['submit'] = [
@@ -139,12 +179,18 @@ class CampaignCreateForm extends FormBase {
    */
   public function validateForm(array &$form, FormStateInterface $form_state) {
     $theme = (string) $form_state->getValue('theme');
-    if (!in_array($theme, ['pickup_rocks', 'classic_dungeon'], TRUE)) {
+    $start_locations = $this->availableStartLocations();
+    if (!array_key_exists($theme, $start_locations)) {
       $form_state->setErrorByName('theme', $this->t('Select a valid start location.'));
     }
+    elseif (!$start_locations[$theme]['enabled']) {
+      $form_state->setErrorByName('theme', $this->t('The selected storyline cannot be started yet because its entry location is not published.'));
+    }
     if ($form_state->getErrors() === []) {
-      $storyline_template_id = $this->storylineTemplateIdForTheme($theme);
-      if ($this->storylineManager->getTemplate($storyline_template_id) === NULL) {
+      $storyline_template_id = $start_locations[$theme]['template_id'];
+      $template = $this->storylineManager->getTemplate($storyline_template_id);
+      $is_legacy_classic = $theme === 'classic_dungeon';
+      if ((!is_array($template) || $this->storylineManager->isTemplateArchived($template)) && !$is_legacy_classic) {
         $form_state->setErrorByName('', $this->t('The selected storyline is unavailable.'));
       }
       else {
@@ -204,23 +250,128 @@ class CampaignCreateForm extends FormBase {
     ]);
   }
 
-  private function storylineTemplateIdForTheme(string $theme): string {
-    return match ($theme) {
-      'pickup_rocks' => self::PICKUP_ROCKS_STORYLINE_TEMPLATE_ID,
-      default => self::DEFAULT_STORYLINE_TEMPLATE_ID,
-    };
+  /**
+   * Builds the selectable start locations from all published, non-archived storylines.
+   *
+   * @return array<string, array{label:string,search_name:string,display_name:string,template_id:string,enabled:bool}>
+   *   Options keyed by submitted theme value.
+   */
+  private function availableStartLocations(): array {
+    $locations = [
+      'classic_dungeon' => [
+        'label' => $this->t('Introduction to Game Mechanics (The Gilded Tavern)'),
+        'search_name' => 'Introduction to Game Mechanics (The Gilded Tavern)',
+        'display_name' => (string) $this->t('The Gilded Tavern'),
+        'template_id' => self::DEFAULT_STORYLINE_TEMPLATE_ID,
+        'enabled' => TRUE,
+      ],
+    ];
+
+    foreach ($this->loadStorylineTemplates() as $template_id => $template) {
+      if ($template_id === self::DEFAULT_STORYLINE_TEMPLATE_ID) {
+        continue;
+      }
+      $name = trim((string) ($template['name'] ?? ''));
+      if ($name === '') {
+        $name = $template_id;
+      }
+      $data = $template['template_data'] ?? NULL;
+      $dungeon_id = is_array($data) ? StorylineRealizationService::primaryEntryDungeonId($data) : '';
+      $launchable = $dungeon_id === '' || $this->isPublishedDungeon($dungeon_id);
+      $key = $template_id === self::PICKUP_ROCKS_STORYLINE_TEMPLATE_ID ? 'pickup_rocks' : $template_id;
+      $locations[$key] = [
+        'label' => $launchable
+          ? $name
+          : $this->t('@name (entry location not published yet)', ['@name' => $name]),
+        'search_name' => $name,
+        'display_name' => $name,
+        'template_id' => $template_id,
+        'enabled' => $launchable,
+      ];
+    }
+
+    return $locations;
   }
 
-  private function campaignSourceForTheme(string $theme): array {
-    $template_id = $this->storylineTemplateIdForTheme($theme);
+  /**
+   * Loads published, non-archived storyline templates keyed by template ID.
+   *
+   * @return array<string, array<string, mixed>>
+   *   Storyline template rows.
+   */
+  private function loadStorylineTemplates(): array {
+    $templates = [];
+    $listed = $this->storylineManager->listTemplates();
+    if (is_array($listed)) {
+      foreach ($listed as $template) {
+        if (!is_array($template)) {
+          continue;
+        }
+        $template_id = trim((string) ($template['template_id'] ?? ''));
+        if ($template_id === '' || $this->storylineManager->isTemplateArchived($template)) {
+          continue;
+        }
+        $templates[$template_id] = $template;
+      }
+    }
+
+    if ($templates === []) {
+      foreach ([self::PICKUP_ROCKS_STORYLINE_TEMPLATE_ID, self::DEFAULT_STORYLINE_TEMPLATE_ID] as $template_id) {
+        $template = $this->storylineManager->getTemplate($template_id);
+        if (is_array($template) && !$this->storylineManager->isTemplateArchived($template)) {
+          $template['template_id'] = $template_id;
+          $templates[$template_id] = $template;
+        }
+      }
+    }
+
+    return $templates;
+  }
+
+  private function isPublishedDungeon(string $dungeon_id): bool {
+    if ($dungeon_id === '') {
+      return FALSE;
+    }
+    $rows = $this->database->select('dungeoncrawler_content_dungeons', 'd')
+      ->fields('d', ['dungeon_id', 'published_version_id'])
+      ->condition('dungeon_id', $dungeon_id)
+      ->range(0, 2)
+      ->execute()
+      ->fetchAll(FetchAs::Associative);
+    return is_array($rows)
+      && count($rows) === 1
+      && ($rows[0]['dungeon_id'] ?? NULL) === $dungeon_id
+      && trim((string) ($rows[0]['published_version_id'] ?? '')) !== '';
+  }
+
+  /**
+   * Resolves the campaign source for the selected start location.
+   *
+   * @return array<string, string>|null
+   *   Published dungeon source, or NULL for the legacy classic starter path.
+   */
+  private function campaignSourceForTheme(string $theme): ?array {
+    $start_locations = $this->availableStartLocations();
+    if (!array_key_exists($theme, $start_locations)) {
+      throw new \RuntimeException(sprintf('Unknown start location %s.', $theme));
+    }
+    $location = $start_locations[$theme];
+    $template_id = $location['template_id'];
+    $is_legacy_classic = $theme === 'classic_dungeon';
     $template = $this->storylineManager->getTemplate($template_id);
     if (!is_array($template) || $this->storylineManager->isTemplateArchived($template)) {
+      if ($is_legacy_classic) {
+        return NULL;
+      }
       throw new \RuntimeException(sprintf('Storyline %s is unavailable.', $template_id));
     }
     $data = $template['template_data'] ?? NULL;
     $dungeon_id = is_array($data) ? StorylineRealizationService::primaryEntryDungeonId($data) : '';
-    if ($dungeon_id === '') {
-      throw new \RuntimeException(sprintf('Storyline %s has no authored entry district.', $template_id));
+    if ($dungeon_id === '' || !$this->isPublishedDungeon($dungeon_id)) {
+      if ($is_legacy_classic) {
+        return NULL;
+      }
+      throw new \RuntimeException(sprintf('Storyline %s has no published entry location.', $template_id));
     }
     return [
       'kind' => 'published_dungeon',
@@ -233,10 +384,11 @@ class CampaignCreateForm extends FormBase {
    * Resolve launch copy for the campaign starter location.
    */
   private function resolveStarterLaunchLocationLabel(string $theme): string {
-    return match (strtolower(trim($theme))) {
-      'pickup_rocks' => (string) $this->t('Pickup Rocks'),
-      default => (string) $this->t('The Gilded Tavern'),
-    };
+    $start_locations = $this->availableStartLocations();
+    if (isset($start_locations[$theme]['display_name'])) {
+      return $start_locations[$theme]['display_name'];
+    }
+    return (string) $this->t('The Gilded Tavern');
   }
 
   /**

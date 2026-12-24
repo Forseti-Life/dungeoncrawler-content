@@ -1818,6 +1818,24 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $this->assertSame(['chapter-district', 'primary', 'scene-district'], $manager->extractReferencedDistrictIds($definition));
   }
 
+  public function testPrimaryEntryDungeonIdSupportsDistrictAndDungeonFallbacks(): void {
+    $this->assertSame('district-1', StorylineRealizationService::primaryEntryDungeonId([
+      'metadata' => ['generated_outline' => ['entry_point' => ['district_id' => 'district-1']]],
+    ]));
+    $this->assertSame('dungeon-1', StorylineRealizationService::primaryEntryDungeonId([
+      'metadata' => ['generated_outline' => ['entry_point' => ['primary_dungeon_id' => 'dungeon-1']]],
+    ]));
+    $this->assertSame('dungeon-2', StorylineRealizationService::primaryEntryDungeonId([
+      'metadata' => ['generated_outline' => ['entry_dungeon' => ['dungeon_id' => 'dungeon-2']]],
+    ]));
+    $this->assertSame('dungeon-3', StorylineRealizationService::primaryEntryDungeonId([
+      'metadata' => ['generated_outline' => ['primary_dungeon_id' => 'dungeon-3']],
+    ]));
+    $this->assertSame('', StorylineRealizationService::primaryEntryDungeonId([
+      'metadata' => ['generated_outline' => ['entry_point' => ['primary_district_id' => '  ']]],
+    ]));
+  }
+
   public function testAuthoredAssetManifestRejectsConflictingRoomBindings(): void {
     $service = new StorylineRealizationService($this->createMock(Connection::class));
     $this->expectExceptionMessage('room room is assigned to multiple districts (first and second)');

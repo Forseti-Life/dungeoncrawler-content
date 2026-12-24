@@ -5,6 +5,8 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Form;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\SelectInterface;
+use Drupal\Core\Database\StatementInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Form\CampaignCreateForm;
@@ -131,6 +133,103 @@ class CampaignCreateFormTest extends UnitTestCase {
     $form->setStringTranslation($this->getStringTranslationStub());
     $built = $form->buildForm([], new FormState());
     $this->assertArrayNotHasKey('pickup_rocks', $built['theme']['#options']);
+  }
+
+  /**
+   * All published storylines are listed with filter markup and unpublished entries disabled.
+   */
+  public function testAllStorylinesAreListedFilterableAndGuardUnpublishedEntries(): void {
+    $stories = $this->createMock(StorylineManagerService::class);
+    $stories->method('listTemplates')->willReturn([
+      [
+        'template_id' => 'storyline',
+        'name' => 'Pickup Rocks',
+        'template_data' => ['metadata' => ['generated_outline' => ['entry_point' => ['primary_district_id' => 'district-published']]]],
+      ],
+      [
+        'template_id' => 'the-clans-blight',
+        'name' => "The Clan's Blight",
+        'template_data' => ['metadata' => ['generated_outline' => ['entry_point' => ['primary_district_id' => 'district-unpublished']]]],
+      ],
+      [
+        'template_id' => 'archived-story',
+        'name' => 'Archived Story',
+        'template_data' => ['_archive_meta' => ['archived' => TRUE]],
+      ],
+    ]);
+    $stories->method('isTemplateArchived')->willReturnCallback(
+      static fn(array $template): bool => (bool) ($template['template_data']['_archive_meta']['archived'] ?? FALSE)
+    );
+
+    $connection = $this->createMock(Connection::class);
+    $connection->method('select')->willReturnCallback(function (): SelectInterface {
+      $dungeon_id = '';
+      $select = $this->createMock(SelectInterface::class);
+      $select->method('fields')->willReturnSelf();
+      $select->method('range')->willReturnSelf();
+      $select->method('condition')->willReturnCallback(
+        static function ($field, $value) use (&$dungeon_id, $select): SelectInterface {
+          $dungeon_id = (string) $value;
+          return $select;
+        }
+      );
+      $select->method('execute')->willReturnCallback(function () use (&$dungeon_id): StatementInterface {
+        $statement = $this->createMock(StatementInterface::class);
+        $published_version_id = $dungeon_id === 'district-published' ? 'version-1' : NULL;
+        $statement->method('fetchAll')->willReturn([
+          ['dungeon_id' => $dungeon_id, 'published_version_id' => $published_version_id],
+        ]);
+        return $statement;
+      });
+      return $select;
+    });
+
+    $names = $this->createMock(CampaignNameGeneratorService::class);
+    $names->method('generate')->willReturn('New Campaign');
+    $schemas = $this->createMock(SchemaLoader::class);
+    $schemas->method('validateCampaignData')->willReturn(['valid' => TRUE, 'errors' => []]);
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(1700000000);
+    $form = new CampaignCreateForm(
+      $connection,
+      $this->createMock(UuidInterface::class),
+      $time,
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(CampaignClockService::class),
+      $schemas,
+      $this->createMock(CampaignInitializationService::class),
+      $names,
+      $stories,
+    );
+    $form->setStringTranslation($this->getStringTranslationStub());
+
+    $built = $form->buildForm([], new FormState());
+
+    $this->assertContains('dc-storyline-form', $built['#attributes']['class']);
+    $this->assertArrayHasKey('data-dc-storyline-filter-form', $built['#attributes']);
+    $this->assertSame('search', $built['storyline_filter']['#type']);
+    $this->assertArrayHasKey('data-dc-storyline-filter-input', $built['storyline_filter']['#attributes']);
+    $this->assertArrayHasKey('data-dc-storyline-filter-empty', $built['storyline_filter_empty']['#attributes']);
+
+    $this->assertArrayHasKey('classic_dungeon', $built['theme']['#options']);
+    $this->assertArrayHasKey('pickup_rocks', $built['theme']['#options']);
+    $this->assertArrayHasKey('the-clans-blight', $built['theme']['#options']);
+    $this->assertArrayNotHasKey('archived-story', $built['theme']['#options']);
+
+    $this->assertFalse($built['theme']['pickup_rocks']['#disabled']);
+    $this->assertSame('pickup rocks', $built['theme']['pickup_rocks']['#wrapper_attributes']['data-dc-storyline-name']);
+    $this->assertSame('', $built['theme']['pickup_rocks']['#wrapper_attributes']['data-dc-storyline-option']);
+    $this->assertTrue($built['theme']['the-clans-blight']['#disabled']);
+    $this->assertStringContainsString(
+      'entry location not published yet',
+      (string) $built['theme']['#options']['the-clans-blight']
+    );
+    $this->assertSame('the clan\'s blight', $built['theme']['the-clans-blight']['#wrapper_attributes']['data-dc-storyline-name']);
+
+    $state = new FormState();
+    $state->setValue('theme', 'the-clans-blight');
+    $form->validateForm($built, $state);
+    $this->assertArrayHasKey('theme', $state->getErrors());
   }
 
   public function testGeneratedForestCampaignIsNotSelectable(): void {
