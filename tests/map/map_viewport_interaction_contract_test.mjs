@@ -6,6 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MapViewportController,
+  applyCameraToHexCanvas,
+  computeHexCanvasTransform,
   screenToWorld,
   worldToScreen,
 } from '../../js/v2/map/MapViewportController.js';
@@ -603,4 +605,83 @@ test('drag pan without a viewport controller fails loudly', () => {
     /MapInteractionRouter: panBy requires options\.viewportController/,
   );
   assert.equal(EPS > 0, true);
+});
+
+test('applyCameraToHexCanvas matches worldToScreen for arbitrary cameras', () => {
+  const viewport = { width: 800, height: 600 };
+  const cameras = [
+    { center: { x: 0, y: 0 }, zoom: 1, rotation_degrees: 0 },
+    { center: { x: 12, y: -8 }, zoom: 1.5, rotation_degrees: 37 },
+    { center: { x: -140, y: 260 }, zoom: 0.4, rotation_degrees: -125 },
+    { center: { x: 5, y: 5 }, zoom: 3.25, rotation_degrees: 180 },
+  ];
+  for (const camera of cameras) {
+    const state = { x: 0, y: 0, scale: 1, rotation: 0, calls: [] };
+    const fakeCanvas = {
+      app: { screen: viewport },
+      setWorldPosition(x, y) {
+        state.x = x;
+        state.y = y;
+        state.calls.push('position');
+      },
+      setWorldScale(scale) {
+        state.scale = scale;
+        state.calls.push('scale');
+      },
+      setWorldRotation(rotation) {
+        state.rotation = rotation;
+        state.calls.push('rotation');
+      },
+    };
+    const transform = applyCameraToHexCanvas(fakeCanvas, camera);
+    assert.deepEqual(state.calls, ['rotation', 'scale', 'position']);
+    assert.equal(transform.scale, camera.zoom);
+    for (const local of [{ x: 0, y: 0 }, { x: 100, y: -40 }, { x: -75, y: 120 }]) {
+      const expected = worldToScreen(local, camera, viewport);
+      const cos = Math.cos(state.rotation);
+      const sin = Math.sin(state.rotation);
+      const rendered = {
+        x: state.x + state.scale * (local.x * cos - local.y * sin),
+        y: state.y + state.scale * (local.x * sin + local.y * cos),
+      };
+      approx(rendered.x, expected.x);
+      approx(rendered.y, expected.y);
+    }
+  }
+});
+
+test('applyCameraToHexCanvas resolves viewport and validates inputs', () => {
+  const camera = {
+    center: { x: 12, y: -8 },
+    zoom: 1.5,
+    rotation_degrees: 37,
+    viewport_size: { width: 640, height: 480 },
+  };
+  assert.equal(
+    computeHexCanvasTransform(camera).viewport_size.width,
+    640,
+  );
+  const fakeCanvas = {
+    app: { screen: { width: 1024, height: 768 } },
+    setWorldPosition() {},
+    setWorldScale() {},
+    setWorldRotation() {},
+  };
+  assert.equal(applyCameraToHexCanvas(fakeCanvas, camera).viewport_size.width, 1024);
+  assert.equal(
+    applyCameraToHexCanvas(fakeCanvas, camera, { width: 200, height: 100 }).viewport_size.height,
+    100,
+  );
+  assert.throws(
+    () => applyCameraToHexCanvas(null, camera),
+    /MapViewportController: applyCameraToHexCanvas requires a canvas with setWorldPosition\(\), setWorldScale\(\), and setWorldRotation\(\)/,
+  );
+  assert.throws(
+    () => computeHexCanvasTransform({ ...camera, zoom: 0 }),
+    /MapViewportController: camera\.zoom must be > 0/,
+  );
+  assert.throws(
+    () => computeHexCanvasTransform({ zoom: 1, rotation_degrees: 0 }),
+    /MapViewportController: computeHexCanvasTransform requires camera\.center to be set/,
+  );
 });

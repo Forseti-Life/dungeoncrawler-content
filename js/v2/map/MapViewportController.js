@@ -145,6 +145,77 @@ export function screenToWorld(point, camera, viewportSize = null) {
 }
 
 /**
+ * Compute the world-layer transform that makes a HexCanvas render a MapScene
+ * camera. HexCanvas world layers are anchored at the viewport center, so:
+ *   screen = layer.position + zoom * rotate(local, layer.rotation)
+ * must equal worldToScreen(local, camera).
+ *
+ * @param {object} camera MapScene camera.
+ * @param {{width: number, height: number}} viewportSize Positive renderer size.
+ * @returns {{scale: number, rotation_radians: number, position: {x: number, y: number}, viewport_size: {width: number, height: number}}}
+ */
+export function computeHexCanvasTransform(camera, viewportSize) {
+  if (!isPlainObject(camera) || !isPlainObject(camera.center)) {
+    fail('computeHexCanvasTransform requires camera.center to be set');
+  }
+  assertFiniteNumber(camera.center.x, 'camera.center.x');
+  assertFiniteNumber(camera.center.y, 'camera.center.y');
+  assertFiniteNumber(camera.zoom, 'camera.zoom');
+  if (camera.zoom <= 0) {
+    fail(`camera.zoom must be > 0, got ${String(camera.zoom)}`);
+  }
+  assertFiniteNumber(camera.rotation_degrees, 'camera.rotation_degrees');
+  const size = assertPositiveViewportSize(
+    viewportSize || camera.viewport_size,
+    'viewportSize',
+  );
+  const rad = (camera.rotation_degrees * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const { x: cx, y: cy } = camera.center;
+  return {
+    scale: camera.zoom,
+    rotation_radians: -rad,
+    position: {
+      x: size.width / 2 - camera.zoom * (cx * cos + cy * sin),
+      y: size.height / 2 - camera.zoom * (-cx * sin + cy * cos),
+    },
+    viewport_size: size,
+  };
+}
+
+/**
+ * Apply a MapScene camera to a HexCanvas-like renderer.
+ *
+ * @param {{setWorldPosition: Function, setWorldScale: Function, setWorldRotation: Function, app?: {screen?: {width: number, height: number}}}} hexCanvas
+ * @param {object} camera MapScene camera.
+ * @param {{width: number, height: number}} [viewportSize] Defaults to hexCanvas.app.screen, then camera.viewport_size.
+ * @returns {{scale: number, rotation_radians: number, position: {x: number, y: number}, viewport_size: {width: number, height: number}}}
+ */
+export function applyCameraToHexCanvas(hexCanvas, camera, viewportSize = null) {
+  if (
+    !hexCanvas
+    || typeof hexCanvas.setWorldPosition !== 'function'
+    || typeof hexCanvas.setWorldScale !== 'function'
+    || typeof hexCanvas.setWorldRotation !== 'function'
+  ) {
+    fail('applyCameraToHexCanvas requires a canvas with setWorldPosition(), setWorldScale(), and setWorldRotation()');
+  }
+  let resolvedSize = viewportSize;
+  if (resolvedSize === null && isPlainObject(hexCanvas.app) && isPlainObject(hexCanvas.app.screen)) {
+    const screen = hexCanvas.app.screen;
+    if (screen.width > 0 && screen.height > 0) {
+      resolvedSize = { width: screen.width, height: screen.height };
+    }
+  }
+  const transform = computeHexCanvasTransform(camera, resolvedSize);
+  hexCanvas.setWorldRotation(transform.rotation_radians);
+  hexCanvas.setWorldScale(transform.scale);
+  hexCanvas.setWorldPosition(transform.position.x, transform.position.y);
+  return transform;
+}
+
+/**
  * Pan, zoom, and fit controller bound to a MapSceneStore.
  */
 export class MapViewportController {
