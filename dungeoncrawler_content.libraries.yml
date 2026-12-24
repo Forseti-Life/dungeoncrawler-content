@@ -400,7 +400,7 @@ module-explorer:
     - core/once
 
 dungeon-editor:
-  version: 20261224-analysis-v2-1
+  version: 20261225-dungeon-map-v2-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/dungeon-editor.js: { attributes: { type: module } }

@@ -54,6 +54,9 @@ import {
   LIGHTING_LEVELS,
   formatTerrainLabel,
 } from './terrainTypes.js?v=20261224-analysis-v2-1';
+import { MapAssetClient } from '../map/MapAssetClient.js?v=20261225-dungeon-map-v2-1';
+import { MapController } from '../map/MapController.js?v=20261225-dungeon-map-v2-1';
+import { DungeonEditorSurfaceAdapter } from '../map/DungeonEditorSurfaceAdapter.js?v=20261225-dungeon-map-v2-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -162,6 +165,9 @@ export class DungeonEditorShell {
 
     this.bus = new GameEventBus();
     this.hexCanvas = null;
+    this.mapController = null;
+    this._mapAssetClient = null;
+    this._mapSyncSerial = 0;
 
     /** @type {object|null} dungeon-editor-draft-v1 */
     this.draft = null;
@@ -290,6 +296,15 @@ export class DungeonEditorShell {
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
+    }
+    this._mapSyncSerial = (this._mapSyncSerial || 0) + 1;
+    const controller = this.mapController;
+    this.mapController = null;
+    this._mapAssetClient = null;
+    if (controller) {
+      controller.dispose().catch((error) => {
+        console.warn('[DungeonEditor] map scene dispose failed', error);
+      });
     }
     this.hexCanvas?.destroy();
     this.hexCanvas = null;
@@ -1376,6 +1391,111 @@ export class DungeonEditorShell {
   // Canvas
   // ---------------------------------------------------------------------------
 
+  async _loadTerrainTextures() {
+    await this._syncMapTerrainScene();
+  }
+
+  /**
+   * Build the shared dungeon map scene from the current model and push its
+   * terrain textures onto HexCanvas through MapController.
+   *
+   * Never throws: scene/asset refresh failures are logged and leave the
+   * canvas untouched. Stale runs are discarded whenever the model or draft
+   * changes or another sync starts.
+   */
+  async _syncMapTerrainScene() {
+    const draft = this.draft;
+    const model = this.model;
+    const hexCanvas = this.hexCanvas;
+    if (!model || !hexCanvas) {
+      return;
+    }
+    if (typeof hexCanvas.setTerrainTextures !== 'function') {
+      return;
+    }
+    const contextId = String(model.draft_id || model.dungeon_id || '').trim();
+    if (!contextId) {
+      return;
+    }
+    const serial = (this._mapSyncSerial || 0) + 1;
+    this._mapSyncSerial = serial;
+
+    const previous = this.mapController;
+    this.mapController = null;
+    if (previous) {
+      try {
+        await previous.dispose();
+      }
+      catch (error) {
+        console.warn('[DungeonEditor] map scene dispose failed', error);
+      }
+    }
+    if (serial !== this._mapSyncSerial || this.model !== model || this.draft !== draft) {
+      return;
+    }
+
+    let controller = null;
+    try {
+      if (!this._mapAssetClient) {
+        this._mapAssetClient = new MapAssetClient();
+      }
+      const host = this._dom?.canvasContainer || this.container;
+      const configHexSize = Number(hexCanvas?.config?.hexSize);
+      const hexSize = Number.isFinite(configHexSize) && configHexSize >= 0.01 ? configHexSize : 32;
+      const rawRevision = Number(model?.revision ?? draft?.revision);
+      const revision = Number.isInteger(rawRevision) && rawRevision >= 0 ? rawRevision : 0;
+      const rawCampaign = Number(model?.campaign_id ?? draft?.campaign_id ?? 0);
+      const campaignId = Number.isInteger(rawCampaign) && rawCampaign >= 0 ? rawCampaign : 0;
+      const viewportWidth = Number(host?.clientWidth);
+      const viewportHeight = Number(host?.clientHeight);
+      const mountSettings = {
+        canvasDungeon: model,
+        hexSize,
+        revision,
+        campaignId,
+      };
+      if (Number.isFinite(viewportWidth) && viewportWidth > 0) {
+        mountSettings.viewportWidth = viewportWidth;
+      }
+      if (Number.isFinite(viewportHeight) && viewportHeight > 0) {
+        mountSettings.viewportHeight = viewportHeight;
+      }
+      const adapter = new DungeonEditorSurfaceAdapter();
+      controller = new MapController(adapter, { assetClient: this._mapAssetClient });
+      await controller.init(host, mountSettings);
+    }
+    catch (error) {
+      console.warn('[DungeonEditor] map scene initialization failed', error);
+      return;
+    }
+    if (serial !== this._mapSyncSerial || this.model !== model || this.draft !== draft) {
+      try {
+        await controller.dispose();
+      }
+      catch (error) {
+        console.warn('[DungeonEditor] stale map controller dispose failed', error);
+      }
+      return;
+    }
+    this.mapController = controller;
+
+    try {
+      await controller.refreshAssets();
+    }
+    catch (error) {
+      console.warn('[DungeonEditor] map asset refresh failed', error);
+    }
+    if (serial !== this._mapSyncSerial || this.model !== model || this.draft !== draft || this.mapController !== controller) {
+      return;
+    }
+    try {
+      await controller.applyTerrainTextures(hexCanvas);
+    }
+    catch (error) {
+      console.warn('[DungeonEditor] terrain texture sync failed', error);
+    }
+  }
+
   _initCanvas() {
     if (!this._dom.canvasContainer) {
       return;
@@ -2390,6 +2510,9 @@ export class DungeonEditorShell {
       objects: projection.objects,
       links: projection.links,
       occupancy: projection.occupancy,
+    });
+    this._loadTerrainTextures().catch((error) => {
+      console.warn('[DungeonEditor] terrain texture sync failed', error);
     });
   }
 
