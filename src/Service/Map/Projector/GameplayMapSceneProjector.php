@@ -43,7 +43,7 @@ final class GameplayMapSceneProjector {
           continue;
         }
         $cell_key = 'h3:' . $h3;
-        $terrain_type = isset($hex['terrain_type']) && is_string($hex['terrain_type']) && $hex['terrain_type'] !== '' ? $hex['terrain_type'] : NULL;
+        $terrain_type = isset($hex['terrain_type']) && is_string($hex['terrain_type']) && trim($hex['terrain_type']) !== '' ? MapAssetCatalog::normalizeTerrainType($hex['terrain_type']) : NULL;
         $terrain_asset_key = NULL;
         if ($terrain_type !== NULL) {
           $asset = $this->catalog->terrain($terrain_type, $allowed);
@@ -77,7 +77,7 @@ final class GameplayMapSceneProjector {
             continue;
           }
           $cell_key = 'axial:' . (int) $hex['q'] . ',' . (int) $hex['r'];
-          $terrain_type = isset($hex['terrain_type']) && is_string($hex['terrain_type']) && $hex['terrain_type'] !== '' ? $hex['terrain_type'] : NULL;
+          $terrain_type = isset($hex['terrain_type']) && is_string($hex['terrain_type']) && trim($hex['terrain_type']) !== '' ? MapAssetCatalog::normalizeTerrainType($hex['terrain_type']) : NULL;
           $terrain_asset_key = NULL;
           if ($terrain_type !== NULL) {
             $asset = $this->catalog->terrain($terrain_type, $allowed);

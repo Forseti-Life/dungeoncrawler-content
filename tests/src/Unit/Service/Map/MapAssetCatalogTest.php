@@ -53,6 +53,7 @@ class MapAssetCatalogTest extends UnitTestCase {
     $this->assertNull($record['url']);
     $this->assertSame('generated_image', $record['source']);
     $this->assertSame('terrain:snow', $record['asset_key']);
+    $this->assertSame('original', $record['variant']);
   }
 
   public function testPermissionDeniedSkipsImageLookup(): void {
@@ -64,6 +65,7 @@ class MapAssetCatalogTest extends UnitTestCase {
     $this->assertSame('missing', $record['status']);
     $this->assertSame('permission_denied', $record['missing_reason']);
     $this->assertSame('map_asset_catalog', $record['source']);
+    $this->assertSame('original', $record['variant']);
   }
 
   public function testMissingDefinitionMapsToUnsetMissingRecord(): void {
@@ -74,6 +76,7 @@ class MapAssetCatalogTest extends UnitTestCase {
     $this->assertSame('object', $record['kind']);
     $this->assertSame('missing', $record['status']);
     $this->assertSame('unset', $record['missing_reason']);
+    $this->assertSame('original', $record['variant']);
   }
 
   public function testActorRefProducesTokenAsset(): void {
@@ -92,6 +95,7 @@ class MapAssetCatalogTest extends UnitTestCase {
     $this->assertSame('source_map:room:room-1', $record['asset_key']);
     $this->assertSame('source_map', $record['kind']);
     $this->assertSame('available', $record['status']);
+    $this->assertSame('establishing', $record['variant']);
   }
 
   public function testResolveQueryDeduplicatesAndSortsByAssetKey(): void {

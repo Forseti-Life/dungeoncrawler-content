@@ -1339,7 +1339,7 @@ class DungeonAnalysisController extends ControllerBase {
             'entries' => 0,
           ];
         }
-        $terrain_type = trim((string) ($hex['terrain_type'] ?? ''));
+        $terrain_type = strtolower(trim((string) ($hex['terrain_type'] ?? '')));
         $lighting = trim((string) ($hex['lighting'] ?? ''));
         $elevation_ft = isset($hex['elevation_ft']) && is_numeric($hex['elevation_ft'])
           ? (float) $hex['elevation_ft']

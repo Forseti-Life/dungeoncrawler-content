@@ -2,19 +2,13 @@
   let mermaidInitialized = false;
   let renderCounter = 0;
   let panZoomInstance = null;
-  let safetyMapPanZoomInstance = null;
-  let roomExplorerPanZoomInstance = null;
   let safetyMapV2Renderer = null;
   let roomExplorerV2Renderer = null;
   let manualGranularityLevel = null;
-  const SAFETY_MAP_READABLE_ZOOM_FLOOR = 0.35;
-  const ROOM_EXPLORER_READABLE_ZOOM_FLOOR = 0.6;
 
   const MIN_GRANULARITY = 5;
   const MAX_GRANULARITY = 15;
   const DEFAULT_GRANULARITY = 12;
-  const MAX_SAFETYMAP_RENDER_CELLS_NON_V2 = 6000;
-  const MAX_ROOM_EXPLORER_RENDER_CELLS_NON_V2 = 2500;
   const GRANULARITY_LABELS = {
     5: '~251km² districts',
     6: '~36km² city areas',
@@ -41,16 +35,6 @@
     14: 3.3,
     15: 4.0,
   };
-  const ANALYSIS_DEFAULT_HEX_STYLE = {
-    fillColor: 0x2d3748,
-    fillAlpha: 1,
-    lineColor: 0x4a5568,
-    lineAlpha: 1,
-    lineWidth: 1,
-    showCoordinates: false,
-  };
-  // Simplification switch: keep one deterministic renderer path for analysis.
-  const USE_ANALYSIS_V2_RENDERER = false;
   // Simplification switch: use topology placement for map display readability.
   const USE_SPARSE_GLOBAL_PLACEMENT_FOR_DISPLAY = false;
 
@@ -267,29 +251,6 @@
     root.style.setProperty('--analysis-semantic-exit', palette.exit.fillColor);
   }
 
-  function resolveRoomHexStyleForAnalysis(roomHex) {
-    const sharedContract = getSharedRenderContract();
-    if (typeof sharedContract.resolveRoomHexStyle !== 'function') {
-      throw new Error('Dungeon analysis contract violation: resolveRoomHexStyle is unavailable in shared render contract.');
-    }
-    return sharedContract.resolveRoomHexStyle(roomHex, ANALYSIS_DEFAULT_HEX_STYLE);
-  }
-
-  function buildSvgHexStyleAttribute(style) {
-    const fillColor = hexIntToCssColor(toHexColorInt(style && style.fillColor, ANALYSIS_DEFAULT_HEX_STYLE.fillColor), '#2d3748');
-    const lineColor = hexIntToCssColor(toHexColorInt(style && style.lineColor, ANALYSIS_DEFAULT_HEX_STYLE.lineColor), '#4a5568');
-    const fillAlpha = Number.isFinite(Number(style && style.fillAlpha)) ? Number(style.fillAlpha) : ANALYSIS_DEFAULT_HEX_STYLE.fillAlpha;
-    const lineAlpha = Number.isFinite(Number(style && style.lineAlpha)) ? Number(style.lineAlpha) : ANALYSIS_DEFAULT_HEX_STYLE.lineAlpha;
-    const lineWidth = Number.isFinite(Number(style && style.lineWidth)) ? Number(style.lineWidth) : ANALYSIS_DEFAULT_HEX_STYLE.lineWidth;
-    return [
-      `fill:${fillColor}`,
-      `fill-opacity:${Math.max(0, Math.min(1, fillAlpha)).toFixed(3)}`,
-      `stroke:${lineColor}`,
-      `stroke-opacity:${Math.max(0, Math.min(1, lineAlpha)).toFixed(3)}`,
-      `stroke-width:${Math.max(0, lineWidth).toFixed(3)}`,
-    ].join(';');
-  }
-
   function summarizeNodeRoomContract(node) {
     const contract = node && typeof node.room_contract === 'object' && !Array.isArray(node.room_contract)
       ? node.room_contract
@@ -375,55 +336,6 @@
     };
   }
 
-  function buildHexSemanticBadgeOverlays(cx, cy, mapHexSize, semantics) {
-    const semanticPalette = getSemanticPalette();
-    const badges = [
-      { count: semantics.hazards, glyph: 'H', cls: 'dc-dungeon-analysis__safetymap-badge--hazard', x: cx + (mapHexSize * 0.48), y: cy + (mapHexSize * 0.04), fillColor: semanticPalette.hazard.fillColor, textColor: semanticPalette.hazard.textColor },
-      { count: semantics.items, glyph: 'I', cls: 'dc-dungeon-analysis__safetymap-badge--item', x: cx + (mapHexSize * 0.22), y: cy + (mapHexSize * 0.42), fillColor: semanticPalette.item.fillColor, textColor: semanticPalette.item.textColor },
-      { count: semantics.actors, glyph: 'A', cls: 'dc-dungeon-analysis__safetymap-badge--actor', x: cx - (mapHexSize * 0.08), y: cy + (mapHexSize * 0.54), fillColor: semanticPalette.actor.fillColor, textColor: semanticPalette.actor.textColor },
-      { count: semantics.exits, glyph: 'X', cls: 'dc-dungeon-analysis__safetymap-badge--exit', x: cx - (mapHexSize * 0.36), y: cy + (mapHexSize * 0.38), fillColor: semanticPalette.exit.fillColor, textColor: semanticPalette.exit.textColor },
-    ];
-    return badges
-      .filter((badge) => Number(badge.count) > 0)
-      .map((badge) => {
-        const label = `${badge.glyph}${Number(badge.count) > 1 ? badge.count : ''}`;
-        return `<g class="dc-dungeon-analysis__safetymap-badge ${badge.cls}"><circle cx="${badge.x.toFixed(2)}" cy="${badge.y.toFixed(2)}" r="${Math.max(5, mapHexSize * 0.11).toFixed(2)}" fill="${escapeHtml(badge.fillColor)}"></circle><text x="${badge.x.toFixed(2)}" y="${(badge.y + Math.max(2.5, mapHexSize * 0.03)).toFixed(2)}" text-anchor="middle" fill="${escapeHtml(badge.textColor)}">${escapeHtml(label)}</text></g>`;
-      })
-      .join('');
-  }
-
-  function buildRoomContractBarOverlay(cx, cy, roomSummary) {
-    const exits = toNonNegativeInteger(roomSummary && roomSummary.exits);
-    const actors = toNonNegativeInteger(roomSummary && roomSummary.actors);
-    const items = toNonNegativeInteger(roomSummary && roomSummary.items);
-    const hazards = toNonNegativeInteger(roomSummary && roomSummary.hazards);
-    const total = exits + actors + items + hazards;
-    if (total <= 0) {
-      return '';
-    }
-    const width = 40;
-    const height = 3.4;
-    const startX = cx - (width / 2);
-    const y = cy + 24;
-    const semanticPalette = getSemanticPalette();
-    const segments = [
-      { label: 'exits', value: exits, color: semanticPalette.exit.fillColor },
-      { label: 'actors', value: actors, color: semanticPalette.actor.fillColor },
-      { label: 'items', value: items, color: semanticPalette.item.fillColor },
-      { label: 'hazards', value: hazards, color: semanticPalette.hazard.fillColor },
-    ].filter((segment) => segment.value > 0);
-    let cursor = startX;
-    const rects = segments.map((segment, index) => {
-      const segmentWidth = index === segments.length - 1
-        ? ((startX + width) - cursor)
-        : Math.max(1, Math.round((segment.value / total) * width));
-      const rect = `<rect class="dc-dungeon-analysis__roombar-seg" x="${cursor.toFixed(2)}" y="${y.toFixed(2)}" width="${segmentWidth.toFixed(2)}" height="${height.toFixed(2)}" fill="${escapeHtml(segment.color)}"></rect>`;
-      cursor += segmentWidth;
-      return rect;
-    }).join('');
-    return `<g class="dc-dungeon-analysis__roombar" aria-hidden="true"><rect class="dc-dungeon-analysis__roombar-track" x="${startX.toFixed(2)}" y="${y.toFixed(2)}" width="${width.toFixed(2)}" height="${height.toFixed(2)}"></rect>${rects}</g>`;
-  }
-
   function buildHoverMetricBar(metricType, label, value) {
     const semanticPalette = getSemanticPalette();
     const fillColor = ({
@@ -498,60 +410,6 @@
     hoverEl.textContent = message;
   }
 
-  function normalizeMapHexDetailFromDataset(dataset) {
-    const d = dataset || {};
-    const objectList = String(d.objects || '').trim();
-    const entityList = String(d.entities || '').trim();
-    return {
-      terrain: String(d.terrain || 'unknown').trim() || 'unknown',
-      lighting: String(d.lighting || 'unknown').trim() || 'unknown',
-      elevationFt: String(d.elevationFt || 'NA').trim() || 'NA',
-      passability: String(d.passability || 'unknown').trim() || 'unknown',
-      connection: String(d.connection || 'none').trim() || 'none',
-      objects: objectList !== '' ? objectList : 'None',
-      entities: entityList !== '' ? entityList : 'None',
-    };
-  }
-
-  function buildMapHoverHtmlFromHexPolygon(hexPolygon) {
-    if (!hexPolygon || !hexPolygon.dataset) {
-      return '';
-    }
-    const d = hexPolygon.dataset;
-    const roomLabel = String(d.roomLabel || '').trim();
-    const roomId = String(d.roomId || '').trim();
-    const hexDesignation = String(d.hexDesignation || '').trim();
-    const q = String(d.globalQ || '').trim();
-    const r = String(d.globalR || '').trim();
-    const lat = String(d.latitude || '').trim();
-    const lng = String(d.longitude || '').trim();
-    const exits = toNonNegativeInteger(d.exits);
-    const actors = toNonNegativeInteger(d.actors);
-    const items = toNonNegativeInteger(d.items);
-    const hazards = toNonNegativeInteger(d.hazards);
-    const role = String(d.role || '').trim() || 'NA';
-    const roomContract = String(d.roomContract || '').trim() || 'E:0 A:0 I:0 H:0';
-    const hexContract = String(d.hexContract || '').trim() || 'E:0 A:0 I:0 H:0';
-    const detail = normalizeMapHexDetailFromDataset(d);
-    const elevationDisplay = detail.elevationFt === 'NA' ? 'NA' : `${detail.elevationFt} ft`;
-    const metrics = [
-      buildHoverMetricBar('exit', 'Exits', exits),
-      buildHoverMetricBar('actor', 'Actors', actors),
-      buildHoverMetricBar('item', 'Items', items),
-      buildHoverMetricBar('hazard', 'Hazards', hazards),
-    ].join('');
-    return `<div class="dc-dungeon-analysis__map-hover-title">${escapeHtml(roomLabel)} <span class="text-muted">(${escapeHtml(roomId)})</span></div>
-      <div class="dc-dungeon-analysis__map-hover-line"><strong>Hex:</strong> ${escapeHtml(hexDesignation)}</div>
-      <div class="dc-dungeon-analysis__map-hover-line"><strong>Coords:</strong> q=${escapeHtml(q)} r=${escapeHtml(r)} | lat=${escapeHtml(lat)} lng=${escapeHtml(lng)}</div>
-      <div class="dc-dungeon-analysis__map-hover-line"><strong>Role:</strong> ${escapeHtml(role)} | <strong>Terrain:</strong> ${escapeHtml(detail.terrain)} | <strong>Lighting:</strong> ${escapeHtml(detail.lighting)}</div>
-      <div class="dc-dungeon-analysis__map-hover-line"><strong>Elevation:</strong> ${escapeHtml(elevationDisplay)} | <strong>Passability:</strong> ${escapeHtml(detail.passability)} | <strong>Connection:</strong> ${escapeHtml(detail.connection)}</div>
-      <div class="dc-dungeon-analysis__map-hover-line"><strong>Objects:</strong> ${escapeHtml(detail.objects)}</div>
-      <div class="dc-dungeon-analysis__map-hover-line"><strong>Entities:</strong> ${escapeHtml(detail.entities)}</div>
-      <div class="dc-dungeon-analysis__map-metrics">${metrics}</div>
-      <div class="dc-dungeon-analysis__map-hover-line"><strong>Hex contract:</strong> E:${exits} A:${actors} I:${items} H:${hazards} <span class="text-muted">(${escapeHtml(hexContract)})</span></div>
-      <div class="dc-dungeon-analysis__map-hover-line"><strong>Room contract:</strong> ${escapeHtml(roomContract)}</div>`;
-  }
-
   function buildMapHoverHtmlFromV2Detail(detail) {
     if (!detail || typeof detail !== 'object') {
       return '';
@@ -578,14 +436,56 @@
       <div class="dc-dungeon-analysis__map-hover-line"><strong>Room contract:</strong> ${escapeHtml(String(detail.roomContract || 'E:0 A:0 I:0 H:0'))}</div>`;
   }
 
-  function hasV2AnalysisRenderer() {
-    if (!USE_ANALYSIS_V2_RENDERER) {
-      return false;
+  function requireAnalysisV2Bridge() {
+    const bridge = window.DCAnalysisV2Bridge;
+    if (!bridge || typeof bridge.createRenderer !== 'function') {
+      throw new Error('Dungeon analysis renderer unavailable: DCAnalysisV2Bridge has not loaded.');
     }
-    return Boolean(
-      window.DCAnalysisV2Bridge
-      && typeof window.DCAnalysisV2Bridge.createRenderer === 'function'
-    );
+    return bridge;
+  }
+
+  async function waitForAnalysisV2BridgeReady() {
+    try {
+      requireAnalysisV2Bridge();
+      return;
+    } catch (error) {
+      if (!window.DCAnalysisV2BridgeReady || typeof window.DCAnalysisV2BridgeReady.then !== 'function') {
+        throw error;
+      }
+    }
+    await window.DCAnalysisV2BridgeReady;
+    requireAnalysisV2Bridge();
+  }
+
+  function bindV2RendererZoomReadout(renderer, readoutEl) {
+    if (!renderer || !readoutEl || !renderer.bus || typeof renderer.bus.on !== 'function') {
+      return;
+    }
+    renderer.bus.on('canvas:zoom-changed', (event) => {
+      const zoom = Number(event?.scale);
+      const resolved = Number.isFinite(zoom) ? zoom : 1;
+      readoutEl.textContent = (Math.round(resolved * 100) / 100).toFixed(2);
+    });
+  }
+
+  function reportV2RenderError(error, options) {
+    const message = String(error?.message || error);
+    if (options.mapEl) {
+      options.mapEl.innerHTML = `<div class="alert alert-warning mb-0">Dungeon analysis map failed to load for this dungeon. ${escapeHtml(message)}</div>`;
+    }
+    if (options.anchorEl) {
+      options.anchorEl.textContent = '-';
+    }
+    if (options.granularityEl) {
+      options.granularityEl.textContent = '-';
+    }
+    if (options.zoomEl) {
+      options.zoomEl.textContent = '1.00';
+    }
+    if (options.hoverEl) {
+      setMapHoverDefault(options.hoverEl, options.defaultHoverMessage);
+    }
+    appendDebug(options.debugEl, `${options.mapTag}-render-error: ${message}`);
   }
 
   function bindV2RendererHover(renderer, hoverEl, defaultMessage, debugEl, mapTag) {
@@ -601,79 +501,6 @@
       hoverEl.innerHTML = buildMapHoverHtmlFromV2Detail(detail);
     });
     appendDebug(debugEl, `${mapTag}: v2 hover bridge bound`);
-  }
-
-  function bindMapHoverInteractions(mapEl, hoverEl, defaultMessage, debugEl, mapTag) {
-    if (!mapEl || !hoverEl) {
-      return;
-    }
-    const svg = mapEl.querySelector('svg');
-    if (!svg) {
-      setMapHoverDefault(hoverEl, defaultMessage);
-      return;
-    }
-    setMapHoverDefault(hoverEl, defaultMessage);
-    const polygons = svg.querySelectorAll('polygon[data-hex-designation]');
-    let pinnedPolygon = null;
-    const clearPinned = () => {
-      if (!pinnedPolygon) {
-        return;
-      }
-      pinnedPolygon.classList.remove('dc-dungeon-analysis__safetymap-cell--selected');
-      pinnedPolygon.setAttribute('aria-pressed', 'false');
-      pinnedPolygon = null;
-    };
-    const renderPolygonDetails = (polygon) => {
-      hoverEl.innerHTML = buildMapHoverHtmlFromHexPolygon(polygon);
-    };
-    polygons.forEach((polygon) => {
-      polygon.classList.remove('dc-dungeon-analysis__safetymap-cell--hovered');
-      polygon.classList.remove('dc-dungeon-analysis__safetymap-cell--selected');
-      polygon.setAttribute('tabindex', '0');
-      polygon.setAttribute('role', 'button');
-      polygon.setAttribute('aria-pressed', 'false');
-      const onEnter = () => {
-        polygon.classList.add('dc-dungeon-analysis__safetymap-cell--hovered');
-        renderPolygonDetails(polygon);
-      };
-      const onLeave = () => {
-        polygon.classList.remove('dc-dungeon-analysis__safetymap-cell--hovered');
-        if (pinnedPolygon === polygon) {
-          return;
-        }
-        setMapHoverDefault(hoverEl, defaultMessage);
-      };
-      const onTogglePin = () => {
-        if (pinnedPolygon === polygon) {
-          clearPinned();
-          setMapHoverDefault(hoverEl, defaultMessage);
-          return;
-        }
-        clearPinned();
-        pinnedPolygon = polygon;
-        pinnedPolygon.classList.add('dc-dungeon-analysis__safetymap-cell--selected');
-        pinnedPolygon.setAttribute('aria-pressed', 'true');
-        renderPolygonDetails(polygon);
-      };
-      const onKeyDown = (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          onTogglePin();
-        }
-      };
-      polygon.addEventListener('mouseenter', onEnter);
-      polygon.addEventListener('mouseleave', onLeave);
-      polygon.addEventListener('focus', onEnter);
-      polygon.addEventListener('blur', onLeave);
-      polygon.addEventListener('click', onTogglePin);
-      polygon.addEventListener('keydown', onKeyDown);
-    });
-    svg.addEventListener('mouseleave', () => {
-      if (!pinnedPolygon) {
-        setMapHoverDefault(hoverEl, defaultMessage);
-      }
-    });
-    appendDebug(debugEl, `${mapTag}: hover overlays bound hexes=${polygons.length}`);
   }
 
   function findSafetyMapAnchor(nodes) {
@@ -943,32 +770,6 @@
     return placements;
   }
 
-  function axialToPixel(q, r, size) {
-    return {
-      x: size * 1.5 * q,
-      y: size * Math.sqrt(3) * (r + q / 2),
-    };
-  }
-
-  function hexPolygonPoints(cx, cy, size) {
-    const points = [];
-    for (let i = 0; i < 6; i++) {
-      const angle = (Math.PI / 180) * (60 * i);
-      const x = cx + (size * Math.cos(angle));
-      const y = cy + (size * Math.sin(angle));
-      points.push(`${x.toFixed(2)},${y.toFixed(2)}`);
-    }
-    return points.join(' ');
-  }
-
-  function truncateLabel(label, maxLength = 22) {
-    const text = String(label || '').trim();
-    if (text.length <= maxLength) {
-      return text;
-    }
-    return `${text.slice(0, maxLength - 1)}…`;
-  }
-
   function extractSparseAxialCentroid(node) {
     const centroid = node
       && node.h3
@@ -993,41 +794,6 @@
       return clampGranularity(fallback);
     }
     return clampGranularity(Math.round(numeric));
-  }
-
-  function countRenderableCellsAtGranularity(graph, granularityLevel) {
-    const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : [];
-    const normalizedGranularity = normalizeGranularity(granularityLevel, DEFAULT_GRANULARITY);
-    return nodes.reduce((total, node) => {
-      const sourceResolution = Number(
-        (node && node.h3 && node.h3.cells && node.h3.cells.source_resolution)
-        || (node && node.h3 && node.h3.anchor && node.h3.anchor.h3_resolution)
-        || 13
-      );
-      const sparseCells = aggregateSparseCellsForGranularity(
-        extractSparseCellCoordinates(node),
-        sourceResolution,
-        normalizedGranularity
-      );
-      return total + (sparseCells.length > 0 ? sparseCells.length : 1);
-    }, 0);
-  }
-
-  function resolveSafeGranularityForRender(graph, requestedGranularityLevel, maxCells, debugEl, renderTag) {
-    const requested = normalizeGranularity(requestedGranularityLevel, DEFAULT_GRANULARITY);
-    let resolved = requested;
-    let cellCount = countRenderableCellsAtGranularity(graph, resolved);
-    while (resolved > MIN_GRANULARITY && cellCount > maxCells) {
-      resolved -= 1;
-      cellCount = countRenderableCellsAtGranularity(graph, resolved);
-    }
-    if (resolved !== requested) {
-      appendDebug(
-        debugEl,
-        `${renderTag}: auto-coarsened H3 granularity ${requested} -> ${resolved} (cells=${cellCount}, limit=${maxCells})`
-      );
-    }
-    return resolved;
   }
 
   function toFiniteNumber(value) {
@@ -1220,14 +986,12 @@
     return normalized;
   }
 
-  function buildSafetyMapSvg(graph, selectedGranularityLevel, dungeonId) {
+  function buildAnalysisCanvasRoom(graph, selectedGranularityLevel, dungeonId) {
     const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : [];
-    const edges = graph && Array.isArray(graph.edges) ? graph.edges : [];
     const normalizedDungeonId = String(dungeonId || '').trim() || 'unknown_dungeon';
     const selectedGranularity = normalizeGranularity(selectedGranularityLevel, DEFAULT_GRANULARITY);
     if (!nodes.length) {
       return {
-        svg: '',
         anchorRoomId: '',
         anchorLabel: '',
         granularity: selectedGranularity,
@@ -1342,76 +1106,17 @@
         roomAssignedCells.set(roomId, assigned);
       });
 
-    const mapHexSize = Math.max(7, 18 - ((selectedGranularity - MIN_GRANULARITY) * 0.9));
-    const pxByRoom = new Map();
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-
-    roomCenters.forEach((coord, roomId) => {
-      const pos = axialToPixel(coord.q, coord.r, mapHexSize);
-      pxByRoom.set(roomId, pos);
-      minX = Math.min(minX, pos.x);
-      maxX = Math.max(maxX, pos.x);
-      minY = Math.min(minY, pos.y);
-      maxY = Math.max(maxY, pos.y);
-    });
-    roomAssignedCells.forEach((cells) => {
-      cells.forEach((cell) => {
-        const pos = axialToPixel(cell.q, cell.r, mapHexSize);
-        minX = Math.min(minX, pos.x);
-        maxX = Math.max(maxX, pos.x);
-        minY = Math.min(minY, pos.y);
-        maxY = Math.max(maxY, pos.y);
-      });
-    });
-
-    const pad = mapHexSize * 4.5;
-    const width = Math.max(960, (maxX - minX) + (pad * 2));
-    const height = Math.max(520, (maxY - minY) + (pad * 2));
-    const offsetX = pad - minX;
-    const offsetY = pad - minY;
-
-    const uniqueEdges = new Set();
-    const edgeLines = [];
-    edges.forEach((edge) => {
-      const fromRoomId = String((edge && edge.from_room_id) || '').trim();
-      const toRoomId = String((edge && edge.to_room_id) || '').trim();
-      if (!fromRoomId || !toRoomId) {
-        return;
-      }
-      const from = pxByRoom.get(fromRoomId);
-      const to = pxByRoom.get(toRoomId);
-      if (!from || !to) {
-        return;
-      }
-      const key = [fromRoomId, toRoomId].sort().join('|');
-      if (uniqueEdges.has(key)) {
-        return;
-      }
-      uniqueEdges.add(key);
-      edgeLines.push(
-        `<line class="dc-dungeon-analysis__safetymap-edge${edge && edge.is_dungeon_exit ? ' dc-dungeon-analysis__safetymap-edge--exit' : ''}" x1="${(from.x + offsetX).toFixed(2)}" y1="${(from.y + offsetY).toFixed(2)}" x2="${(to.x + offsetX).toFixed(2)}" y2="${(to.y + offsetY).toFixed(2)}"></line>`
-      );
-    });
-
     const canvasHexes = [];
 
-    const nodeLayers = [...nodeById.entries()]
+    [...nodeById.entries()]
       .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([roomId, node]) => {
-        const centerPos = pxByRoom.get(roomId);
+      .forEach(([roomId, node]) => {
         const assignedCells = roomAssignedCells.get(roomId) || [];
-        if (!centerPos || !assignedCells.length) {
-          return '';
+        if (!assignedCells.length) {
+          return;
         }
         const roomContractSummary = summarizeNodeRoomContract(node);
-        const cellPolygons = assignedCells.map((cell) => {
-          const pos = axialToPixel(cell.q, cell.r, mapHexSize);
-          const cx = pos.x + offsetX;
-          const cy = pos.y + offsetY;
-          const classes = ['dc-dungeon-analysis__safetymap-cell'];
+        assignedCells.forEach((cell) => {
           const cellContractSummary = summarizeCellContractMetadata(cell.metadata);
           if (!cellContractSummary) {
             throw new Error(`Dungeon analysis contract violation: missing hex_object_counts for room ${roomId} at ${Number(cell.source_q)}:${Number(cell.source_r)}.`);
@@ -1423,39 +1128,6 @@
             `room ${roomId} at ${Number(cell.source_q)}:${Number(cell.source_r)}`
           );
           const syntheticObjects = buildSyntheticHexObjectsForCanvas(semantics, hexDetailSummary);
-          const resolvedHexStyle = resolveRoomHexStyleForAnalysis({
-            terrain_type: hexDetailSummary.terrain,
-            lighting: hexDetailSummary.lighting,
-            elevation_ft: Number.isFinite(Number(hexDetailSummary.elevationFt)) ? Number(hexDetailSummary.elevationFt) : 0,
-            is_entry: Boolean(hexDetailSummary.isEntry),
-            is_visible: Boolean(hexDetailSummary.isVisible),
-            is_discovered: Boolean(hexDetailSummary.isDiscovered),
-            objects: syntheticObjects,
-          });
-          const polygonStyle = buildSvgHexStyleAttribute(resolvedHexStyle);
-          const points = hexPolygonPoints(cx, cy, mapHexSize);
-          const anchorOutline = roomId === anchorRoomId || String(cell.role || '').trim() === 'room_anchor'
-            ? `<polygon class="dc-dungeon-analysis__safetymap-cell-outline dc-dungeon-analysis__safetymap-cell-outline--anchor" points="${points}"></polygon>`
-            : '';
-          const exitGatewayOutline = node && node.is_exit_gateway
-            ? `<polygon class="dc-dungeon-analysis__safetymap-cell-outline dc-dungeon-analysis__safetymap-cell-outline--exit-gateway" points="${points}"></polygon>`
-            : '';
-          const externalOutline = node && node.is_external
-            ? `<polygon class="dc-dungeon-analysis__safetymap-cell-outline dc-dungeon-analysis__safetymap-cell-outline--external" points="${points}"></polygon>`
-            : '';
-          if (semantics.hazards > 0) {
-            classes.push('dc-dungeon-analysis__safetymap-cell--has-hazards');
-          }
-          if (semantics.items > 0) {
-            classes.push('dc-dungeon-analysis__safetymap-cell--has-items');
-          }
-          if (semantics.actors > 0) {
-            classes.push('dc-dungeon-analysis__safetymap-cell--has-actors');
-          }
-          if (semantics.exits > 0) {
-            classes.push('dc-dungeon-analysis__safetymap-cell--has-exits');
-          }
-          const semanticBadges = buildHexSemanticBadgeOverlays(cx, cy, mapHexSize, semantics);
           const cellDungeonId = String(cell.dungeon_id || normalizedDungeonId).trim() || normalizedDungeonId;
           const cellRoomId = String(cell.room_id || roomId).trim() || roomId;
           const hexDesignation = `${cellDungeonId}:${cellRoomId}:${selectedGranularity}:${cell.q}:${cell.r}`;
@@ -1480,51 +1152,12 @@
             analysis_room_contract: roomContractSummary.compactLabel,
             analysis_hex_contract: hexContractLabel,
           });
-          const titleText = [
-            `${toRoomLabel(node)} (${roomId})`,
-            `hex_designation=${hexDesignation}`,
-            `dungeon_id=${cellDungeonId}`,
-            `room_id=${cellRoomId}`,
-            `role=${String(cell.role || '').trim() || 'NA'}`,
-            `h3_resolution=${cell.h3_resolution == null ? 'NA' : String(cell.h3_resolution)}`,
-            `h3_index=${String(cell.h3_index || '').trim() || 'NA'}`,
-            `global_q=${String(cell.q)}`,
-            `global_r=${String(cell.r)}`,
-            `source_q=${String(cell.source_q)}`,
-            `source_r=${String(cell.source_r)}`,
-            `terrain=${hexDetailSummary.terrain}`,
-            `lighting=${hexDetailSummary.lighting}`,
-            `passability=${hexDetailSummary.passability}`,
-            `connection=${hexDetailSummary.connection}`,
-          ].join('\n');
-          return `<g class="dc-dungeon-analysis__safetymap-cell-group"><polygon class="${classes.join(' ')}" style="${escapeHtml(polygonStyle)}" data-dungeon-id="${escapeHtml(cellDungeonId)}" data-room-id="${escapeHtml(cellRoomId)}" data-room-label="${escapeHtml(toRoomLabel(node))}" data-hex-designation="${escapeHtml(hexDesignation)}" data-global-q="${escapeHtml(String(cell.q))}" data-global-r="${escapeHtml(String(cell.r))}" data-latitude="${escapeHtml(formatLatLng(cell.center_latitude))}" data-longitude="${escapeHtml(formatLatLng(cell.center_longitude))}" data-role="${escapeHtml(String(cell.role || '').trim() || 'NA')}" data-room-contract="${escapeHtml(roomContractSummary.compactLabel)}" data-hex-contract="${escapeHtml(hexContractLabel)}" data-exits="${escapeHtml(String(semantics.exits))}" data-actors="${escapeHtml(String(semantics.actors))}" data-items="${escapeHtml(String(semantics.items))}" data-hazards="${escapeHtml(String(semantics.hazards))}" data-terrain="${escapeHtml(hexDetailSummary.terrain)}" data-lighting="${escapeHtml(hexDetailSummary.lighting)}" data-elevation-ft="${escapeHtml(hexDetailSummary.elevationFt)}" data-passability="${escapeHtml(hexDetailSummary.passability)}" data-connection="${escapeHtml(hexDetailSummary.connection)}" data-objects="${escapeHtml(hexDetailSummary.objectsLabel)}" data-entities="${escapeHtml(hexDetailSummary.entitiesLabel)}" points="${points}"><title>${escapeHtml(titleText)}</title></polygon>${anchorOutline}${exitGatewayOutline}${externalOutline}${semanticBadges}</g>`;
-        }).join('');
-        const label = toRoomLabel(node);
-        const displayLabel = truncateLabel(label);
-        const labelCx = centerPos.x + offsetX;
-        const labelCy = centerPos.y + offsetY;
-        const featureLabel = roomContractSummary.compactLabel;
-        const roomContractBar = buildRoomContractBarOverlay(labelCx, labelCy, roomContractSummary);
-        return `<g class="dc-dungeon-analysis__safetymap-room">
-          ${cellPolygons}
-          <text class="dc-dungeon-analysis__safetymap-label" x="${labelCx.toFixed(2)}" y="${(labelCy + 4).toFixed(2)}" text-anchor="middle">${escapeHtml(displayLabel)}</text>
-          <text class="dc-dungeon-analysis__safetymap-feature-label" x="${labelCx.toFixed(2)}" y="${(labelCy + 18).toFixed(2)}" text-anchor="middle">${escapeHtml(featureLabel)}</text>
-          ${roomContractBar}
-        </g>`;
-      })
-      .join('');
-
-    const svg = `<svg class="dc-dungeon-analysis__safetymap-svg" viewBox="0 0 ${width.toFixed(2)} ${height.toFixed(2)}" role="img" aria-label="Dungeon analysis map">
-      <rect class="dc-dungeon-analysis__safetymap-bg" x="0" y="0" width="${width.toFixed(2)}" height="${height.toFixed(2)}"></rect>
-      <text class="dc-dungeon-analysis__safetymap-meta" x="14" y="20">H3 review resolution: ${selectedGranularity} • overlap resolutions applied: ${overlapResolvedCount} • unique hexes: ${occupiedGlobalCells.size}</text>
-      <g class="dc-dungeon-analysis__safetymap-edges">${edgeLines.join('')}</g>
-      <g class="dc-dungeon-analysis__safetymap-nodes">${nodeLayers}</g>
-    </svg>`;
+        });
+      });
 
     const anchorLabel = toRoomLabel(nodeById.get(anchorRoomId) || { room_id: anchorRoomId, label: anchorRoomId });
     const isWholeDungeonView = nodeById.size > 1;
     return {
-      svg,
       anchorRoomId,
       anchorLabel,
       granularity: selectedGranularity,
@@ -1547,13 +1180,6 @@
       safetyMapV2Renderer.destroy();
     }
     safetyMapV2Renderer = null;
-    if (!safetyMapPanZoomInstance) {
-      return;
-    }
-    if (typeof safetyMapPanZoomInstance.destroy === 'function') {
-      safetyMapPanZoomInstance.destroy();
-    }
-    safetyMapPanZoomInstance = null;
   }
 
   function updateSafetyMapZoomReadout(safetyMapZoomLevelEl) {
@@ -1562,98 +1188,29 @@
     }
     const zoom = safetyMapV2Renderer && typeof safetyMapV2Renderer.getZoom === 'function'
       ? Number(safetyMapV2Renderer.getZoom())
-      : (safetyMapPanZoomInstance && typeof safetyMapPanZoomInstance.getZoom === 'function'
-      ? Number(safetyMapPanZoomInstance.getZoom())
-      : 1);
+      : 1;
     safetyMapZoomLevelEl.textContent = (Math.round(zoom * 100) / 100).toFixed(2);
   }
 
-  function initializeSafetyMapPanZoom(safetyMapEl, debugEl, safetyMapZoomLevelEl) {
-    destroySafetyMapPanZoom();
-    const svg = safetyMapEl ? safetyMapEl.querySelector('svg') : null;
-    if (!svg) {
-      appendDebug(debugEl, 'safetymap: no svg found');
-      return;
-    }
-
-    if (!window.svgPanZoom) {
-      appendDebug(debugEl, 'safetymap: svg-pan-zoom library unavailable');
-      return;
-    }
-
-    safetyMapPanZoomInstance = window.svgPanZoom(svg, {
-      zoomEnabled: true,
-      controlIconsEnabled: false,
-      fit: true,
-      center: true,
-      minZoom: 0.2,
-      maxZoom: 20,
-      zoomScaleSensitivity: 0.2,
-      mouseWheelZoomEnabled: true,
-      dblClickZoomEnabled: true,
-      panEnabled: true,
-      onZoom: () => {
-        updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
-      },
-    });
-    // Keep full-extent fit available while preventing microscopic startup scale.
-    const initialZoom = Number(safetyMapPanZoomInstance.getZoom());
-    if (Number.isFinite(initialZoom) && initialZoom < SAFETY_MAP_READABLE_ZOOM_FLOOR) {
-      safetyMapPanZoomInstance.zoom(SAFETY_MAP_READABLE_ZOOM_FLOOR);
-    }
-    safetyMapPanZoomInstance.center();
-    updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
-    appendDebug(debugEl, 'safetymap: initialized');
-  }
-
   function runSafetyMapZoomAction(action, safetyMapZoomLevelEl) {
-    if (safetyMapV2Renderer) {
-      switch (action) {
-        case 'in':
-          safetyMapV2Renderer.zoomIn();
-          updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
-          return true;
-        case 'out':
-          safetyMapV2Renderer.zoomOut();
-          updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
-          return true;
-        case 'fit':
-          safetyMapV2Renderer.fit();
-          updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
-          return true;
-        case 'reset':
-          safetyMapV2Renderer.reset();
-          updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
-          return true;
-        default:
-          return false;
-      }
-    }
-
-    if (!safetyMapPanZoomInstance) {
+    if (!safetyMapV2Renderer) {
       return false;
     }
-
     switch (action) {
       case 'in':
-        safetyMapPanZoomInstance.zoomIn();
+        safetyMapV2Renderer.zoomIn();
         updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
         return true;
       case 'out':
-        safetyMapPanZoomInstance.zoomOut();
+        safetyMapV2Renderer.zoomOut();
         updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
         return true;
       case 'fit':
-        safetyMapPanZoomInstance.fit();
-        safetyMapPanZoomInstance.center();
+        safetyMapV2Renderer.fit();
         updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
         return true;
       case 'reset':
-        safetyMapPanZoomInstance.resetZoom();
-        if (Number(safetyMapPanZoomInstance.getZoom()) < SAFETY_MAP_READABLE_ZOOM_FLOOR) {
-          safetyMapPanZoomInstance.zoom(SAFETY_MAP_READABLE_ZOOM_FLOOR);
-        }
-        safetyMapPanZoomInstance.center();
+        safetyMapV2Renderer.reset();
         updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
         return true;
       default:
@@ -1675,23 +1232,14 @@
     if (!safetyMapEl) {
       return;
     }
-    const useV2Renderer = hasV2AnalysisRenderer();
-    const requestedGranularity = normalizeGranularity(selectedGranularityLevel, DEFAULT_GRANULARITY);
-    const effectiveGranularity = useV2Renderer
-      ? requestedGranularity
-      : resolveSafeGranularityForRender(
-        graph,
-        requestedGranularity,
-        MAX_SAFETYMAP_RENDER_CELLS_NON_V2,
-        debugEl,
-        'safetymap'
-      );
+    const bridge = requireAnalysisV2Bridge();
+    const effectiveGranularity = normalizeGranularity(selectedGranularityLevel, DEFAULT_GRANULARITY);
     appendDebug(
       debugEl,
-      `safetymap: render-start requested_h3=${requestedGranularity} effective_h3=${effectiveGranularity} renderer=${useV2Renderer ? 'v2' : 'svg'}`
+      `safetymap: render-start effective_h3=${effectiveGranularity} renderer=v2`
     );
-    const rendered = buildSafetyMapSvg(graph, effectiveGranularity, dungeonId);
-    if (!rendered.svg || !rendered.canvasRoom) {
+    const rendered = buildAnalysisCanvasRoom(graph, effectiveGranularity, dungeonId);
+    if (!rendered.canvasRoom) {
       safetyMapEl.innerHTML = '<div class="alert alert-warning mb-0">No room graph available for dungeon analysis map rendering.</div>';
       if (safetyMapAnchorEl) {
         safetyMapAnchorEl.textContent = '-';
@@ -1708,34 +1256,40 @@
       return;
     }
 
-    if (useV2Renderer) {
-      if (!safetyMapV2Renderer) {
-        safetyMapEl.innerHTML = '';
-        safetyMapV2Renderer = window.DCAnalysisV2Bridge.createRenderer(safetyMapEl, {
-          // Avoid microscopic initial fit for whole-dungeon sparse extents.
-          initialFitZoomFloor: 0.08,
-        });
-      }
-      safetyMapV2Renderer.renderRoom(rendered.canvasRoom);
-      bindV2RendererHover(
-        safetyMapV2Renderer,
-        safetyMapHoverEl,
-        'Hover a hex for details; click to pin (room, terrain, lighting, elevation, passability, objects, entities, connection).',
-        debugEl,
-        'safetymap'
-      );
-      updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
-    } else {
-      safetyMapEl.innerHTML = rendered.svg;
-      initializeSafetyMapPanZoom(safetyMapEl, debugEl, safetyMapZoomLevelEl);
-      bindMapHoverInteractions(
-        safetyMapEl,
-        safetyMapHoverEl,
-        'Hover a hex for details; click to pin (room, terrain, lighting, elevation, passability, objects, entities, connection).',
-        debugEl,
-        'safetymap'
-      );
+    if (!safetyMapV2Renderer) {
+      safetyMapEl.innerHTML = '';
+      safetyMapV2Renderer = bridge.createRenderer(safetyMapEl, {
+        // Avoid microscopic initial fit for whole-dungeon sparse extents.
+        initialFitZoomFloor: 0.08,
+        onRenderError: (error) => {
+          const failedRenderer = safetyMapV2Renderer;
+          safetyMapV2Renderer = null;
+          if (failedRenderer && typeof failedRenderer.destroy === 'function') {
+            failedRenderer.destroy();
+          }
+          reportV2RenderError(error, {
+            mapEl: safetyMapEl,
+            anchorEl: safetyMapAnchorEl,
+            granularityEl: safetyMapGranularityEl,
+            zoomEl: safetyMapZoomLevelEl,
+            hoverEl: safetyMapHoverEl,
+            debugEl,
+            mapTag: 'safetymap',
+            defaultHoverMessage: 'Hover a hex for details; click to pin (room, terrain, lighting, elevation, passability, objects, entities, connection).',
+          });
+        },
+      });
+      bindV2RendererZoomReadout(safetyMapV2Renderer, safetyMapZoomLevelEl);
     }
+    safetyMapV2Renderer.renderRoom(rendered.canvasRoom);
+    bindV2RendererHover(
+      safetyMapV2Renderer,
+      safetyMapHoverEl,
+      'Hover a hex for details; click to pin (room, terrain, lighting, elevation, passability, objects, entities, connection).',
+      debugEl,
+      'safetymap'
+    );
+    updateSafetyMapZoomReadout(safetyMapZoomLevelEl);
     if (safetyMapAnchorEl) {
       safetyMapAnchorEl.textContent = rendered.anchorLabel
         ? `${rendered.anchorLabel} (${rendered.anchorRoomId})`
@@ -1755,13 +1309,6 @@
       roomExplorerV2Renderer.destroy();
     }
     roomExplorerV2Renderer = null;
-    if (!roomExplorerPanZoomInstance) {
-      return;
-    }
-    if (typeof roomExplorerPanZoomInstance.destroy === 'function') {
-      roomExplorerPanZoomInstance.destroy();
-    }
-    roomExplorerPanZoomInstance = null;
   }
 
   function updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl) {
@@ -1770,98 +1317,29 @@
     }
     const zoom = roomExplorerV2Renderer && typeof roomExplorerV2Renderer.getZoom === 'function'
       ? Number(roomExplorerV2Renderer.getZoom())
-      : (roomExplorerPanZoomInstance && typeof roomExplorerPanZoomInstance.getZoom === 'function'
-      ? Number(roomExplorerPanZoomInstance.getZoom())
-      : 1);
+      : 1;
     roomExplorerZoomLevelEl.textContent = (Math.round(zoom * 100) / 100).toFixed(2);
   }
 
-  function initializeRoomExplorerPanZoom(roomExplorerEl, debugEl, roomExplorerZoomLevelEl) {
-    destroyRoomExplorerPanZoom();
-    const svg = roomExplorerEl ? roomExplorerEl.querySelector('svg') : null;
-    if (!svg) {
-      appendDebug(debugEl, 'room-explorer: no svg found');
-      return;
-    }
-
-    if (!window.svgPanZoom) {
-      appendDebug(debugEl, 'room-explorer: svg-pan-zoom library unavailable');
-      return;
-    }
-
-    roomExplorerPanZoomInstance = window.svgPanZoom(svg, {
-      zoomEnabled: true,
-      controlIconsEnabled: false,
-      fit: true,
-      center: true,
-      minZoom: 0.2,
-      maxZoom: 20,
-      zoomScaleSensitivity: 0.2,
-      mouseWheelZoomEnabled: true,
-      dblClickZoomEnabled: true,
-      panEnabled: true,
-      onZoom: () => {
-        updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
-      },
-    });
-    // Keep fit behavior, but avoid unreadably tiny startup scale.
-    const initialZoom = Number(roomExplorerPanZoomInstance.getZoom());
-    if (Number.isFinite(initialZoom) && initialZoom < ROOM_EXPLORER_READABLE_ZOOM_FLOOR) {
-      roomExplorerPanZoomInstance.zoom(ROOM_EXPLORER_READABLE_ZOOM_FLOOR);
-    }
-    roomExplorerPanZoomInstance.center();
-    updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
-    appendDebug(debugEl, 'room-explorer: initialized');
-  }
-
   function runRoomExplorerZoomAction(action, roomExplorerZoomLevelEl) {
-    if (roomExplorerV2Renderer) {
-      switch (action) {
-        case 'in':
-          roomExplorerV2Renderer.zoomIn();
-          updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
-          return true;
-        case 'out':
-          roomExplorerV2Renderer.zoomOut();
-          updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
-          return true;
-        case 'fit':
-          roomExplorerV2Renderer.fit();
-          updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
-          return true;
-        case 'reset':
-          roomExplorerV2Renderer.reset();
-          updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
-          return true;
-        default:
-          return false;
-      }
-    }
-
-    if (!roomExplorerPanZoomInstance) {
+    if (!roomExplorerV2Renderer) {
       return false;
     }
-
     switch (action) {
       case 'in':
-        roomExplorerPanZoomInstance.zoomIn();
+        roomExplorerV2Renderer.zoomIn();
         updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
         return true;
       case 'out':
-        roomExplorerPanZoomInstance.zoomOut();
+        roomExplorerV2Renderer.zoomOut();
         updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
         return true;
       case 'fit':
-        roomExplorerPanZoomInstance.fit();
-        roomExplorerPanZoomInstance.center();
+        roomExplorerV2Renderer.fit();
         updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
         return true;
       case 'reset':
-        roomExplorerPanZoomInstance.resetZoom();
-        if (Number(roomExplorerPanZoomInstance.getZoom()) < ROOM_EXPLORER_READABLE_ZOOM_FLOOR) {
-          roomExplorerPanZoomInstance.zoom(ROOM_EXPLORER_READABLE_ZOOM_FLOOR);
-        }
-        roomExplorerPanZoomInstance.center();
+        roomExplorerV2Renderer.reset();
         updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
         return true;
       default:
@@ -1885,25 +1363,16 @@
       return '';
     }
 
+    const bridge = requireAnalysisV2Bridge();
     const resolvedRoomId = resolveRoomExplorerSelection(graph, requestedRoomId);
     const roomGraph = buildSingleRoomGraph(graph, resolvedRoomId);
-    const useV2Renderer = hasV2AnalysisRenderer();
-    const requestedGranularity = normalizeGranularity(selectedGranularityLevel, DEFAULT_GRANULARITY);
-    const effectiveGranularity = useV2Renderer
-      ? requestedGranularity
-      : resolveSafeGranularityForRender(
-        roomGraph,
-        requestedGranularity,
-        MAX_ROOM_EXPLORER_RENDER_CELLS_NON_V2,
-        debugEl,
-        'room-explorer'
-      );
+    const effectiveGranularity = normalizeGranularity(selectedGranularityLevel, DEFAULT_GRANULARITY);
     appendDebug(
       debugEl,
-      `room-explorer: render-start requested_h3=${requestedGranularity} effective_h3=${effectiveGranularity} renderer=${useV2Renderer ? 'v2' : 'svg'}`
+      `room-explorer: render-start effective_h3=${effectiveGranularity} renderer=v2`
     );
-    const rendered = buildSafetyMapSvg(roomGraph, effectiveGranularity, dungeonId);
-    if (!rendered.svg || !rendered.canvasRoom) {
+    const rendered = buildAnalysisCanvasRoom(roomGraph, effectiveGranularity, dungeonId);
+    if (!rendered.canvasRoom) {
       roomExplorerEl.innerHTML = '<div class="alert alert-warning mb-0">No room graph available for room explorer rendering.</div>';
       if (roomExplorerRoomReadoutEl) {
         roomExplorerRoomReadoutEl.textContent = '-';
@@ -1920,34 +1389,40 @@
       return '';
     }
 
-    if (useV2Renderer) {
-      if (!roomExplorerV2Renderer) {
-        roomExplorerEl.innerHTML = '';
-        roomExplorerV2Renderer = window.DCAnalysisV2Bridge.createRenderer(roomExplorerEl, {
-          // Single-room view can start closer while preserving fit controls.
-          initialFitZoomFloor: 0.18,
-        });
-      }
-      roomExplorerV2Renderer.renderRoom(rendered.canvasRoom);
-      bindV2RendererHover(
-        roomExplorerV2Renderer,
-        roomExplorerHoverEl,
-        'Hover a room hex for details; click to pin (room, terrain, lighting, elevation, passability, objects, entities, connection).',
-        debugEl,
-        'room-explorer'
-      );
-      updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
-    } else {
-      roomExplorerEl.innerHTML = rendered.svg;
-      initializeRoomExplorerPanZoom(roomExplorerEl, debugEl, roomExplorerZoomLevelEl);
-      bindMapHoverInteractions(
-        roomExplorerEl,
-        roomExplorerHoverEl,
-        'Hover a room hex for details; click to pin (room, terrain, lighting, elevation, passability, objects, entities, connection).',
-        debugEl,
-        'room-explorer'
-      );
+    if (!roomExplorerV2Renderer) {
+      roomExplorerEl.innerHTML = '';
+      roomExplorerV2Renderer = bridge.createRenderer(roomExplorerEl, {
+        // Single-room view can start closer while preserving fit controls.
+        initialFitZoomFloor: 0.18,
+        onRenderError: (error) => {
+          const failedRenderer = roomExplorerV2Renderer;
+          roomExplorerV2Renderer = null;
+          if (failedRenderer && typeof failedRenderer.destroy === 'function') {
+            failedRenderer.destroy();
+          }
+          reportV2RenderError(error, {
+            mapEl: roomExplorerEl,
+            anchorEl: roomExplorerRoomReadoutEl,
+            granularityEl: roomExplorerGranularityEl,
+            zoomEl: roomExplorerZoomLevelEl,
+            hoverEl: roomExplorerHoverEl,
+            debugEl,
+            mapTag: 'room-explorer',
+            defaultHoverMessage: 'Hover a room hex for details; click to pin (room, terrain, lighting, elevation, passability, objects, entities, connection).',
+          });
+        },
+      });
+      bindV2RendererZoomReadout(roomExplorerV2Renderer, roomExplorerZoomLevelEl);
     }
+    roomExplorerV2Renderer.renderRoom(rendered.canvasRoom);
+    bindV2RendererHover(
+      roomExplorerV2Renderer,
+      roomExplorerHoverEl,
+      'Hover a room hex for details; click to pin (room, terrain, lighting, elevation, passability, objects, entities, connection).',
+      debugEl,
+      'room-explorer'
+    );
+    updateRoomExplorerZoomReadout(roomExplorerZoomLevelEl);
     if (roomExplorerRoomReadoutEl) {
       roomExplorerRoomReadoutEl.textContent = rendered.anchorLabel
         ? `${rendered.anchorLabel} (${rendered.anchorRoomId})`
@@ -2667,6 +2142,7 @@
 
         let timeoutId = 0;
         try {
+          await waitForAnalysisV2BridgeReady();
           const url = apiUrlPattern.replace('__DUNGEON_ID__', encodeURIComponent(selected));
           const abortController = new AbortController();
           timeoutId = window.setTimeout(() => abortController.abort(), 20000);

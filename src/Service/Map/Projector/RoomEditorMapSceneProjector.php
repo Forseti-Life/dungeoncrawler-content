@@ -35,7 +35,7 @@ final class RoomEditorMapSceneProjector {
       $q = (int) $hex['q'];
       $r = (int) $hex['r'];
       $cell_key = 'axial:' . $q . ',' . $r;
-      $terrain_type = isset($hex['terrain_type']) && is_string($hex['terrain_type']) && trim($hex['terrain_type']) !== '' ? trim($hex['terrain_type']) : NULL;
+      $terrain_type = isset($hex['terrain_type']) && is_string($hex['terrain_type']) && trim($hex['terrain_type']) !== '' ? MapAssetCatalog::normalizeTerrainType($hex['terrain_type']) : NULL;
       $terrain_asset_key = NULL;
       if ($terrain_type !== NULL) {
         $asset = $this->catalog->terrain($terrain_type, $allowed);

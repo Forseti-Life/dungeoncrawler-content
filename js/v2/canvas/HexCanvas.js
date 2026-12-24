@@ -75,6 +75,7 @@ export class HexCanvas {
       showHexIndicators: config.showHexIndicators ?? true,
       interactivePassiveScope: config.interactivePassiveScope ?? false,
       stagePanEnabled: config.stagePanEnabled ?? true,
+      wheelZoomEnabled: config.wheelZoomEnabled ?? true,
     };
 
     /** @type {PIXI.Application|null} */
@@ -228,7 +229,10 @@ export class HexCanvas {
         this.config.showGrid = Boolean(enabled);
         this.generateHexGrid();
       }),
-      this.bus.on('canvas:reset-view', () => {
+      this.bus.on('canvas:reset-view', ({ externalViewport } = {}) => {
+        if (externalViewport === true) {
+          return;
+        }
         const centerX = this.app?.screen?.width ? this.app.screen.width / 2 : 0;
         const centerY = this.app?.screen?.height ? this.app.screen.height / 2 : 0;
         this.setWorldScale(1);
@@ -313,6 +317,16 @@ export class HexCanvas {
       layer.scale.set(scale);
     }
     this._scaleMapRoomLabels(scale);
+  }
+
+  setWorldRotation(radians) {
+    const rotation = Number(radians);
+    if (!Number.isFinite(rotation)) {
+      throw new Error(`[HexCanvas] setWorldRotation requires a finite number, got ${radians}`);
+    }
+    for (const layer of this._worldLayers()) {
+      layer.rotation = rotation;
+    }
   }
 
   getWorldScale() {
@@ -2052,16 +2066,18 @@ export class HexCanvas {
       dragStart = { x: e.data.global.x, y: e.data.global.y };
     });
 
-    this._wheelHandler = (e) => {
-      e.preventDefault();
-      const delta = e.deltaY < 0 ? 1.1 : 0.9;
-      const newScale = this.hexContainer.scale.x * delta;
-      if (newScale >= cfg.minZoom && newScale <= cfg.maxZoom) {
-        this.setWorldScale(newScale);
-        bus.emit('canvas:zoom-changed', { scale: newScale });
-      }
-    };
-    this.app.view.addEventListener('wheel', this._wheelHandler, { passive: false });
+    if (cfg.wheelZoomEnabled !== false) {
+      this._wheelHandler = (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 1.1 : 0.9;
+        const newScale = this.hexContainer.scale.x * delta;
+        if (newScale >= cfg.minZoom && newScale <= cfg.maxZoom) {
+          this.setWorldScale(newScale);
+          bus.emit('canvas:zoom-changed', { scale: newScale });
+        }
+      };
+      this.app.view.addEventListener('wheel', this._wheelHandler, { passive: false });
+    }
 
     this._leaveHandler = () => { isDragging = false; };
     this.app.view.addEventListener('mouseleave', this._leaveHandler);
@@ -2266,21 +2282,26 @@ export class HexCanvas {
   async setTerrainTextures(textures) {
     const next = new Map();
     const entries = Array.from((textures instanceof Map ? textures : new Map(Object.entries(textures))).entries());
+    const failures = [];
     await Promise.all(entries.map(async ([terrain, url]) => {
       if (!url) {
         return;
       }
+      const key = String(terrain).trim().toLowerCase();
       try {
         const texture = await PIXI.Assets.load(String(url));
         if (texture?.baseTexture) {
           texture.baseTexture.wrapMode = PIXI.WRAP_MODES.REPEAT;
         }
-        next.set(String(terrain), texture);
+        next.set(key, texture);
       }
-      catch {
-        next.delete(String(terrain));
+      catch (error) {
+        failures.push(`${key || '(empty)'}: ${error?.message || String(error)}`);
       }
     }));
+    if (failures.length > 0) {
+      throw new Error(`[HexCanvas] failed to load terrain texture(s): ${failures.join('; ')}`);
+    }
     this._terrainTextures = next;
     this.generateHexGrid();
   }
@@ -2290,7 +2311,8 @@ export class HexCanvas {
     if (roomHex?.building_footprint === true) {
       return style;
     }
-    const texture = this._terrainTextures.get(String(roomHex?.terrain_type || ''));
+    const terrainKey = String(roomHex?.terrain_type || '').trim().toLowerCase();
+    const texture = this._terrainTextures.get(terrainKey);
     return texture ? { ...style, texture } : style;
   }
 
@@ -2546,7 +2568,7 @@ export class HexCanvas {
 
     const fallbackHexId = this.currentRoomId ? `${this.currentRoomId}:${qNum}:${rNum}` : `${qNum}:${rNum}`;
     const hexId = String(roomHex?.h3_index_res9 || roomHex?.hex_id || fallbackHexId);
-    const terrainType = String(roomHex?.terrain_type || 'unknown');
+    const terrainType = String(roomHex?.terrain_type || 'unknown').trim().toLowerCase() || 'unknown';
     const isStairs = ['stairs', 'stairs_up', 'stairs_down'].includes(terrainType.toLowerCase());
     const slope = isStairs ? this._resolveStairSlope(roomHex) : null;
     const stairAccess = isStairs

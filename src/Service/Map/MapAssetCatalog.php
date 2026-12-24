@@ -29,8 +29,12 @@ final class MapAssetCatalog {
     private readonly MapSceneValidator $validator,
   ) {}
 
+  public static function normalizeTerrainType(string $terrain_type): string {
+    return strtolower(trim($terrain_type));
+  }
+
   public static function terrainKey(string $terrain_type): string {
-    return 'terrain:' . self::requireId($terrain_type, 'terrain_type');
+    return 'terrain:' . self::requireId(self::normalizeTerrainType($terrain_type), 'terrain_type');
   }
 
   public static function objectKey(string $target_type, string $object_id): string {
@@ -59,9 +63,9 @@ final class MapAssetCatalog {
    * @return array<string, mixed>
    */
   public function terrain(string $terrain_type, bool $allowed = TRUE): array {
-    $terrain_type = self::requireId($terrain_type, 'terrain_type');
+    $terrain_type = self::requireId(self::normalizeTerrainType($terrain_type), 'terrain_type');
     $key = self::terrainKey($terrain_type);
-    return $this->record($key, 'terrain', 'terrain', $terrain_type, NULL, $allowed);
+    return $this->record($key, 'terrain', 'terrain', $terrain_type, self::canonicalVariant('terrain'), $allowed);
   }
 
   /**
@@ -72,7 +76,7 @@ final class MapAssetCatalog {
   public function objectRef(string $object_ref, bool $allowed = TRUE): array {
     [$target_type, $object_id] = self::parseRef($object_ref);
     $kind = $target_type === 'actor' ? 'token' : 'object';
-    return $this->record(self::objectKey($target_type, $object_id), $kind, $target_type, $object_id, NULL, $allowed);
+    return $this->record(self::objectKey($target_type, $object_id), $kind, $target_type, $object_id, self::canonicalVariant($target_type), $allowed);
   }
 
   /**
@@ -95,7 +99,7 @@ final class MapAssetCatalog {
     $target_type = strtolower(trim($target_type));
     $object_id = self::requireId($object_id, 'source_map');
     $key = self::sourceMapKey($target_type, $object_id);
-    return $this->record($key, 'source_map', $target_type, $object_id, NULL, $allowed);
+    return $this->record($key, 'source_map', $target_type, $object_id, self::canonicalVariant($target_type), $allowed);
   }
 
   /**
@@ -123,6 +127,10 @@ final class MapAssetCatalog {
     }
     ksort($records);
     return $records;
+  }
+
+  private static function canonicalVariant(string $target_type): string {
+    return $target_type === 'room' ? 'establishing' : 'original';
   }
 
   /**

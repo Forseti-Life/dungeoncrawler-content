@@ -153,7 +153,7 @@ final class DungeonEditorMapSceneProjector {
     if (isset($cells[$cell_key])) {
       return;
     }
-    $terrain_type = is_string($terrain_value) && trim($terrain_value) !== '' ? trim($terrain_value) : NULL;
+    $terrain_type = is_string($terrain_value) && trim($terrain_value) !== '' ? MapAssetCatalog::normalizeTerrainType($terrain_value) : NULL;
     $terrain_asset_key = NULL;
     if ($terrain_type !== NULL) {
       $asset = $this->catalog->terrain($terrain_type, $allowed);

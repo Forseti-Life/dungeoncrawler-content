@@ -1,4 +1,4 @@
-import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261223-grass-terrain-1';
+import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261224-analysis-v2-1';
 import { GameEventBus } from './v2/GameEventBus.js';
 
 const maps = new WeakMap();
