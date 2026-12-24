@@ -19,9 +19,9 @@ passable, and the elevation change is allowed by the movement rules. Use
 A shared H3 cell on two levels is not itself a vertical connection: crossing
 levels requires authored stair/slope geometry or an existing navigation
 connector. The campaign connector uses separate source and destination map
-IDs, room IDs, local hexes, and R14 H3 endpoints; a bidirectional stair link
-can therefore land on the corresponding H3 cell despite different local
-coordinates.
+IDs, room IDs, local hexes, and R14 H3 endpoints; reciprocal one-way stair
+connectors can therefore land on the corresponding H3 cell despite different
+local coordinates.
 
 The native H3 scope loads the current layer and any published districts on the
 immediate `level_id - 1` and `level_id + 1` layers that intersect the same
@@ -63,8 +63,44 @@ district can expose an opening to an adjacent level above zero or below zero
 (and a vertical component can cross zero). For every generated opening, the
 upper layer carries a five-cell `stairs` run descending from `0` to `-20` ft and
 the lower layer carries the matching ascending run from `+20` to `0` ft. Both
-directions are projected as canonical paired stair connectors, so movement can
-climb or descend through the same opening once both layers are materialized.
+directions are projected as reciprocal canonical one-way stair connectors, so
+movement can climb or descend through the same opening once both layers are
+materialized.
+
+## District level transition validation and remediation
+
+District validation treats every vertical transition defect as an error, not
+a warning, so it blocks publication. For each pair of adjacent-level districts
+in the same world it checks that:
+
+- Both layers have exactly five contiguous `stairs` terrain cells (no ladder,
+  rope, port, or object placement may substitute for the canonical path).
+- The cells form a connected five-cell path with unique coordinates, ordered
+  uphill to downhill, at elevations `0, -5, -10, -15, -20` ft on the upper
+  layer and `+20, +15, +10, +5, 0` ft on the lower layer.
+- The path's anchor cell (index 2, the shared threshold) projects to the same
+  R14 H3 cell on both layers.
+- A layer with stair geometry has its adjacent-level district present and
+  published. A pair where only one layer has stair geometry reports a missing
+  path error on the other layer.
+- Each direction has exactly one canonical `one_way` connector between the
+  shared threshold cells, with matching connection id, world, districts,
+  levels, rooms, local hexes, endpoint H3 cells, `stairs` kind, and open state.
+  Legacy `bidirectional` connector rows, duplicate directed connectors, and
+  malformed endpoints are errors.
+
+Automatic remediation runs for active district drafts when validation is stored
+and again before publication. When a valid five-cell footprint and matching
+projected anchors exist, it applies canonical `stairs` terrain and elevation
+overrides to the current draft and, when available, the adjacent district's
+active draft, resets outlying stair terrain to wall, and replaces non-canonical
+connectors with the two reciprocal canonical `one_way` rows. If the footprint
+cannot be resolved or the projected anchors disagree, remediation makes no
+destructive edits; validation reports the remaining error for the author to
+resolve with `inspect_vertical_district_overlap` and the explicitly confirmed
+`sync_vertical_district_transitions`, or with
+`ensure_adjacent_district_transition` / `create_paired_district_stairs` when a
+new opening or adjacent district is needed.
 
 The District Editor GM can author a slope set with `create_district_slope_set`.
 It takes 3–100 ordered, adjacent ground hexes with explicitly supplied

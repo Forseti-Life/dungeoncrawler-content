@@ -4,6 +4,7 @@ namespace Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon;
 
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\dungeoncrawler_content\Geometry\DistrictLevelTransition;
+use Drupal\dungeoncrawler_content\Geometry\DistrictTransitionRules;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmToolContext;
@@ -108,8 +109,14 @@ final class VerticalDistrictOverlapService {
       throw new \DomainException('vertical_sync_preview_hash_mismatch');
     }
 
-    if (!$analysis['upper_changed'] && !$analysis['lower_changed']
-      && $this->hasAllConnectors($analysis['existing_connector_ids'], $preview['connector_ids'])) {
+    $existing_connectors = (array) ($analysis['existing_connectors_by_id'] ?? []);
+    $pair_rows = $this->transitionPairConnectors($analysis, $existing_connectors);
+    $stale_connector_ids = $this->staleTransitionConnectorIds($pair_rows, $preview['connector_payloads']);
+    $connectors_canonical = $stale_connector_ids === []
+      && count($pair_rows) === count($preview['connector_payloads'])
+      && $this->hasCanonicalTransitionConnectors($pair_rows, $preview['connector_payloads']);
+
+    if (!$analysis['upper_changed'] && !$analysis['lower_changed'] && $connectors_canonical) {
       return [
         'schema_version' => self::SCHEMA_VERSION,
         'state' => 'vertical_district_sync_unchanged',
@@ -151,6 +158,9 @@ final class VerticalDistrictOverlapService {
     $other_context = $analysis['other_context'];
     $other_context->invalidate();
 
+    foreach ($stale_connector_ids as $stale_connector_id) {
+      $this->connectors->deleteCanonicalConnector($stale_connector_id);
+    }
     $saved_connector_ids = $this->connectors->saveCanonicalConnectors($preview['connector_payloads']);
     $connector_ids = is_array($saved_connector_ids) && $saved_connector_ids !== []
       ? array_values($saved_connector_ids)
@@ -325,6 +335,7 @@ final class VerticalDistrictOverlapService {
       'blockers_truncated' => $blockers_truncated,
       'existing_transitions' => $existing_transitions,
       'existing_connectors' => array_values($existing_connectors),
+      'existing_connectors_by_id' => $existing_connectors,
       'existing_connector_ids' => $existing_connector_ids,
       'candidate_paths' => $candidate_paths,
       'recommended_path' => $recommended_path,
@@ -413,13 +424,13 @@ final class VerticalDistrictOverlapService {
     $workflow = [
       'steps' => [
         'Shape the primary district ground first; the target district ground must overlap the same clear hexes.',
-        'Review the overlapping clear hexes, selected five-cell path, and bidirectional stair preview with the author.',
+        'Review the overlapping clear hexes, selected five-cell path, and reciprocal one-way stair preview with the author.',
         'Only after explicit author confirmation, call sync_vertical_district_transitions with both revisions, the preview_hash, and confirmed=true.',
       ],
       'requires_confirmation' => TRUE,
     ];
     $next_step = $connector_publishable
-      ? 'Present the overlap, selected five-cell path, and bidirectional stair preview to the author; call sync_vertical_district_transitions only after explicit confirmation.'
+      ? 'Present the overlap, selected five-cell path, and reciprocal one-way stair preview to the author; call sync_vertical_district_transitions only after explicit confirmation.'
       : 'Resolve connector endpoint blockers before requesting confirmation: ' . implode('; ', $connector_errors);
 
     $analysis['upper_role'] = $upper_role;
@@ -770,6 +781,9 @@ final class VerticalDistrictOverlapService {
     catch (\Throwable) {
     }
 
+    if (($layer['ground_mode'] ?? '') === 'room') {
+      return $transitions;
+    }
     $overrides = $dungeon['metadata']['district_hex_overrides'][''] ?? [];
     if (is_array($overrides)) {
       foreach ($overrides as $key => $override) {
@@ -791,7 +805,7 @@ final class VerticalDistrictOverlapService {
         catch (\Throwable) {
           continue;
         }
-        $transitions[$h3] = [
+        $transitions[$h3] ??= [
           'h3_index_res14' => $h3,
           'q' => $q,
           'r' => $r,
@@ -1077,37 +1091,19 @@ final class VerticalDistrictOverlapService {
     array $to_layer,
     array $to_cell
   ): array {
-    $from_h3 = (string) $from_cell['h3_index_r14'];
-    $to_h3 = (string) $to_cell['h3_index_r14'];
-    $from_level = (int) $from_layer['level_id'];
-    $to_level = (int) $to_layer['level_id'];
-    $from_hex = $from_cell['level_hex'];
-    $to_hex = $to_cell['level_hex'];
-    return [
-      'connection_id' => 'stair-level-' . substr(hash('sha256', implode('|', [$world_id, (string) $from_level, $from_h3, (string) $to_level, $to_h3])), 0, 32),
-      'dungeon_id' => $from_layer['dungeon_id'],
-      'to_dungeon_id' => $to_layer['dungeon_id'],
-      'world_id' => $world_id,
-      'from_level_id' => $from_level,
-      'to_level_id' => $to_level,
-      'from_room_id' => $from_layer['room_id'],
-      'to_room_id' => $to_layer['room_id'],
-      'from_hex' => ['q' => (int) $from_hex['q'], 'r' => (int) $from_hex['r']],
-      'to_hex' => ['q' => (int) $to_hex['q'], 'r' => (int) $to_hex['r']],
-      'from_h3_index_res14' => $from_h3,
-      'to_h3_index_res14' => $to_h3,
-      'kind' => 'stairs',
-      'direction' => 'one_way',
-      'default_state' => 'open',
-      'is_discovered_default' => 1,
-      'description' => sprintf(
-        'Canonical level %d H3 %s to level %d H3 %s stair transition.',
-        $from_level,
-        $from_h3,
-        $to_level,
-        $to_h3
-      ),
-    ];
+    return DistrictTransitionRules::expectedConnector(
+      $world_id,
+      (string) $from_layer['dungeon_id'],
+      (string) $from_layer['room_id'],
+      (int) $from_layer['level_id'],
+      (string) $from_cell['h3_index_r14'],
+      (string) $to_layer['dungeon_id'],
+      (string) $to_layer['room_id'],
+      (int) $to_layer['level_id'],
+      (string) $to_cell['h3_index_r14'],
+      $from_cell['level_hex'],
+      $to_cell['level_hex'],
+    );
   }
 
   private function applyLayerProfile(array $layer, array $profile, bool $changed): array {
@@ -1246,13 +1242,81 @@ final class VerticalDistrictOverlapService {
     return $arguments[$key];
   }
 
-  private function hasAllConnectors(array $existing_ids, array $required_ids): bool {
-    foreach ($required_ids as $id) {
-      if (!isset($existing_ids[$id])) {
+  /**
+   * Filters loaded connectors down to rows connecting the current/other pair.
+   *
+   * @param array<string,mixed> $analysis
+   * @param array<string,array<string,mixed>> $connectors
+   *
+   * @return array<string,array<string,mixed>>
+   */
+  private function transitionPairConnectors(array $analysis, array $connectors): array {
+    $world_id = (string) ($analysis['world_id'] ?? '');
+    $current_layer = (array) ($analysis['upper_layer'] ?? []);
+    $other_layer = (array) ($analysis['lower_layer'] ?? []);
+    $current_dungeon_id = (string) ($current_layer['dungeon_id'] ?? '');
+    $other_dungeon_id = (string) ($other_layer['dungeon_id'] ?? '');
+    $current_level = (int) ($current_layer['level_id'] ?? 0);
+    $other_level = (int) ($other_layer['level_id'] ?? 0);
+    $dungeons = [$current_dungeon_id, $other_dungeon_id];
+    $pair = [];
+    foreach ($connectors as $connection_id => $row) {
+      if (!is_array($row)
+        || (string) ($row['connection_id'] ?? $connection_id) === ''
+        || (string) ($row['world_id'] ?? '') !== $world_id
+        || (string) ($row['kind'] ?? '') !== 'stairs') {
+        continue;
+      }
+      if (!in_array((string) ($row['dungeon_id'] ?? ''), $dungeons, TRUE)
+        || !in_array((string) ($row['to_dungeon_id'] ?? ''), $dungeons, TRUE)) {
+        continue;
+      }
+      $from_level = (int) ($row['from_level_id'] ?? 0);
+      $to_level = (int) ($row['to_level_id'] ?? 0);
+      if (!(($from_level === $current_level && $to_level === $other_level)
+        || ($from_level === $other_level && $to_level === $current_level))) {
+        continue;
+      }
+      $pair[(string) ($row['connection_id'] ?? $connection_id)] = $row;
+    }
+    return $pair;
+  }
+
+  /**
+   * Identifies pair connectors that are not exactly canonical expectations.
+   *
+   * @param array<string,array<string,mixed>> $pair_rows
+   * @param list<array<string,mixed>> $expected_payloads
+   *
+   * @return list<string>
+   */
+  private function staleTransitionConnectorIds(array $pair_rows, array $expected_payloads): array {
+    $expected_by_id = [];
+    foreach ($expected_payloads as $payload) {
+      if (is_array($payload) && isset($payload['connection_id'])) {
+        $expected_by_id[(string) $payload['connection_id']] = $payload;
+      }
+    }
+    $stale = [];
+    foreach ($pair_rows as $connection_id => $row) {
+      $expected = $expected_by_id[(string) $connection_id] ?? NULL;
+      if ($expected === NULL
+        || DistrictTransitionRules::connectorMismatches($row, $expected) !== []) {
+        $stale[] = (string) $connection_id;
+      }
+    }
+    return $stale;
+  }
+
+  private function hasCanonicalTransitionConnectors(array $pair_rows, array $expected_payloads): bool {
+    foreach ($expected_payloads as $expected) {
+      $connection_id = (string) ($expected['connection_id'] ?? '');
+      $row = $pair_rows[$connection_id] ?? NULL;
+      if (!is_array($row) || DistrictTransitionRules::connectorMismatches($row, $expected) !== []) {
         return FALSE;
       }
     }
-    return TRUE;
+    return $expected_payloads !== [];
   }
 
 }

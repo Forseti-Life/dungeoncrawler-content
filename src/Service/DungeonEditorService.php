@@ -2672,7 +2672,18 @@ class DungeonEditorService {
   }
 
   public function validateAndStoreDraft(string $draft_id, string $profile = 'editing'): array {
-    $draft = $this->decodeDraft($this->loadDraftRow($draft_id));
+    $row = $this->loadDraftRow($draft_id);
+    $draft = $this->decodeDraft($row);
+    if ((string) ($row['status'] ?? '') === 'active' && ($draft['dungeon']['kind'] ?? '') === 'district') {
+      try {
+        $this->remediateDistrictLevelTransitions($draft_id);
+        $row = $this->loadDraftRow($draft_id);
+        $draft = $this->decodeDraft($row);
+      }
+      catch (\Throwable) {
+        // Unremediated transition findings are reported by validation below.
+      }
+    }
     $validation = $this->validateAggregate($draft, $profile);
     $status = $this->summarizeDraftState($draft, $validation);
     $this->storeValidationRun($draft, $profile, $validation, $status);
@@ -4197,6 +4208,36 @@ class DungeonEditorService {
       if (!$published_current_draft
         && (string) ($identity['published_version_id'] ?? '') !== (string) ($row['base_version_id'] ?? '')) {
         throw new \RuntimeException('base_version_conflict');
+      }
+
+      if ((string) ($row['status'] ?? '') === 'active' && ($dungeon['kind'] ?? 'dungeon') === 'district') {
+        try {
+          $this->remediateDistrictLevelTransitions($draft_id, (int) $row['revision']);
+        }
+        catch (\Throwable) {
+          // Unremediated transition findings are reported by publication validation.
+        }
+        $refreshed = $this->database->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')
+          ->fields('d')
+          ->condition('draft_id', $draft_id)
+          ->forUpdate()
+          ->execute()
+          ->fetchAssoc();
+        if (!$refreshed) {
+          throw new \OutOfBoundsException('dungeon_draft_not_found');
+        }
+        $row = $refreshed;
+        $this->assertDraftAccess($row);
+        $draft = $this->decodeDraft($row);
+        $dungeon = $draft['dungeon'];
+        unset($dungeon['metadata']['compiled_surface']);
+        $draft['dungeon'] = $dungeon;
+        if ($dungeon_id === '' || (string) ($dungeon['dungeon_id'] ?? '') !== $dungeon_id) {
+          throw new DungeonCommandRejectedException('connector_projection_failed', [
+            $this->finding('error', 'dungeon_id_scope_mismatch', 'Draft dungeon_id must match the aggregate dungeon_id before publication.', [['dungeon_id' => (string) ($dungeon['dungeon_id'] ?? '')]]),
+          ]);
+        }
+        $now = time();
       }
 
       if (($dungeon['kind'] ?? 'dungeon') === 'district') {
@@ -7207,6 +7248,508 @@ class DungeonEditorService {
       }
     }
     return $rows;
+  }
+
+  /**
+   * Automatically repairs vertical level transitions with adjacent districts.
+   *
+   * @return array{schema_version: string, draft_id: string, changed: bool, actions: list<array<string,mixed>>, revision_after: int, remaining_findings: list<array<string,mixed>>}
+   *   Remediation summary and any remaining transition findings.
+   */
+  public function remediateDistrictLevelTransitions(string $draft_id, ?int $expected_revision = NULL): array {
+    $row = $this->loadDraftRow($draft_id);
+    if ((string) ($row['status'] ?? '') !== 'active') {
+      throw new \DomainException('dungeon_draft_not_active');
+    }
+    if ($expected_revision !== NULL && $expected_revision !== (int) $row['revision']) {
+      throw new \RuntimeException('revision_conflict');
+    }
+    $dungeon = $this->decodeDraft($row)['dungeon'];
+    $plan = $this->planDistrictLevelTransitionRemediation($draft_id, $dungeon);
+    $actions = [];
+    $changed = FALSE;
+    $terrain_failed = FALSE;
+    foreach ($plan['edits'] as $target_draft_id => $edits) {
+      if (!is_array($edits) || $edits === []) {
+        continue;
+      }
+      $target_draft_id = (string) $target_draft_id;
+      $commands = [];
+      $issued_at = gmdate(DATE_RFC3339);
+      foreach (array_values($edits) as $edit) {
+        $commands[] = [
+          'command_id' => $this->uuid->generate(),
+          'expected_revision' => (int) $row['revision'],
+          'type' => 'set_district_hex_properties',
+          'payload' => [
+            'placement_id' => (string) ($edit['placement_id'] ?? ''),
+            'q' => (int) ($edit['q'] ?? 0),
+            'r' => (int) ($edit['r'] ?? 0),
+            'changes' => $edit['changes'],
+          ],
+          'issued_at' => $issued_at,
+        ];
+      }
+      try {
+        $this->applyDistrictTransitionCommands($target_draft_id, $commands);
+      }
+      catch (\Throwable $exception) {
+        if ($target_draft_id === $draft_id) {
+          throw $exception;
+        }
+        $terrain_failed = TRUE;
+        $actions[] = [
+          'type' => 'terrain_overrides_failed',
+          'draft_id' => $target_draft_id,
+          'count' => count($commands),
+          'message' => $exception->getMessage(),
+        ];
+        continue;
+      }
+      $changed = TRUE;
+      $actions[] = [
+        'type' => 'terrain_overrides',
+        'draft_id' => $target_draft_id,
+        'count' => count($commands),
+        'edits' => array_map(static fn(array $edit): array => [
+          'placement_id' => (string) ($edit['placement_id'] ?? ''),
+          'q' => (int) ($edit['q'] ?? 0),
+          'r' => (int) ($edit['r'] ?? 0),
+          'terrain_type' => (string) ($edit['changes']['terrain_type'] ?? ''),
+          'elevation_ft' => (int) ($edit['changes']['elevation_ft'] ?? 0),
+        ], array_values($edits)),
+      ];
+    }
+    $deletes = array_values(array_unique(array_filter(array_map('strval', $plan['deletes']), static fn(string $id): bool => trim($id) !== '')));
+    if (!$terrain_failed && ($deletes !== [] || $plan['upserts'] !== [])) {
+      try {
+        $this->persistDistrictTransitionConnectors($deletes, $plan['upserts']);
+        $changed = TRUE;
+        $actions[] = [
+          'type' => 'connectors',
+          'deleted' => $deletes,
+          'saved' => array_map(static fn(array $upsert): string => (string) ($upsert['connection_id'] ?? ''), $plan['upserts']),
+        ];
+      }
+      catch (\Throwable $exception) {
+        $actions[] = [
+          'type' => 'connectors_failed',
+          'message' => $exception->getMessage(),
+        ];
+      }
+    }
+    $row_after = $this->loadDraftRow($draft_id);
+    $dungeon_after = $this->decodeDraft($row_after)['dungeon'];
+    return [
+      'schema_version' => 'district-level-transition-remediation-v1',
+      'draft_id' => $draft_id,
+      'changed' => $changed,
+      'actions' => $actions,
+      'revision_after' => (int) ($row_after['revision'] ?? $row['revision']),
+      'remaining_findings' => $this->districtLevelTransitionFindings($dungeon_after),
+    ];
+  }
+
+  /**
+   * Builds the deterministic terrain and connector remediation plan.
+   *
+   * @return array{edits: array<string, array<string, array<string,mixed>>>, deletes: list<string>, upserts: list<array<string,mixed>>}
+   *   Planned override edits keyed by draft id and placement/cell, plus connector changes.
+   */
+  protected function planDistrictLevelTransitionRemediation(string $draft_id, array $dungeon): array {
+    $plan = ['edits' => [], 'deletes' => [], 'upserts' => []];
+    $origin = H3SpatialHelper::districtOrigin($dungeon);
+    $world_id = trim((string) ($dungeon['metadata']['world_id'] ?? ''));
+    $current_id = (string) ($dungeon['dungeon_id'] ?? '');
+    $current_level = (int) ($dungeon['metadata']['level_id'] ?? 0);
+    if ($origin === NULL || $world_id === '' || $current_id === '') {
+      return $plan;
+    }
+    try {
+      $adjacents = $this->adjacentDistrictAggregates($dungeon);
+    }
+    catch (\Throwable) {
+      return $plan;
+    }
+    $room_version = fn(string $version_id): ?array => $this->roomVersion($version_id);
+    $current_markers = DistrictLevelTransition::hexes($dungeon, $room_version);
+    foreach ($adjacents as $adjacent) {
+      $other_dungeon = is_array($adjacent['dungeon'] ?? NULL) ? $adjacent['dungeon'] : NULL;
+      if ($other_dungeon === NULL) {
+        continue;
+      }
+      $other_id = (string) ($adjacent['dungeon_id'] ?? ($other_dungeon['dungeon_id'] ?? ''));
+      $other_level = (int) ($other_dungeon['metadata']['level_id'] ?? 0);
+      $other_origin = H3SpatialHelper::districtOrigin($other_dungeon);
+      if ($other_id === '' || $other_id === $current_id || $other_origin === NULL || abs($other_level - $current_level) !== 1) {
+        continue;
+      }
+      try {
+        $other_markers = DistrictLevelTransition::hexes($other_dungeon, $room_version);
+        $current_ordered = $this->districtTransitionCanonicalPath($current_markers);
+        $other_ordered = $this->districtTransitionCanonicalPath($other_markers);
+        $footprint = $current_ordered !== [] ? $current_ordered : $other_ordered;
+        if ($footprint === []) {
+          continue;
+        }
+        $ordered_h3s = [];
+        foreach ($footprint as $marker) {
+          $h3 = strtolower(trim((string) ($marker['h3_index_res14'] ?? '')));
+          if ($h3 === '') {
+            continue 2;
+          }
+          $ordered_h3s[] = $h3;
+        }
+        if (count($ordered_h3s) !== DistrictTransitionRules::PATH_LENGTH || count(array_unique($ordered_h3s)) !== DistrictTransitionRules::PATH_LENGTH) {
+          continue;
+        }
+        $adjacent_draft_id = is_string($adjacent['draft_id'] ?? NULL) && trim($adjacent['draft_id']) !== '' ? trim($adjacent['draft_id']) : NULL;
+        $current_upper = $current_level > $other_level;
+        $current_edits = $this->districtTransitionTerrainEdits($dungeon, $current_id, $current_upper, $ordered_h3s, $current_markers);
+        $other_edits = $adjacent_draft_id !== NULL
+          ? $this->districtTransitionTerrainEdits($other_dungeon, $other_id, !$current_upper, $ordered_h3s, $other_markers)
+          : [];
+        $projected_current = $current_edits !== [] ? $this->districtTransitionApplyOverrides($dungeon, $current_edits) : $dungeon;
+        $projected_other = $other_edits !== [] ? $this->districtTransitionApplyOverrides($other_dungeon, $other_edits) : $other_dungeon;
+        $projected_current_path = $current_edits !== [] ? $this->districtTransitionCanonicalPath(DistrictLevelTransition::hexes($projected_current, $room_version)) : $current_ordered;
+        $projected_other_path = $other_edits !== [] ? $this->districtTransitionCanonicalPath(DistrictLevelTransition::hexes($projected_other, $room_version)) : $other_ordered;
+        if ($projected_current_path === [] || $projected_other_path === []) {
+          continue;
+        }
+        $current_anchor = $projected_current_path[DistrictTransitionRules::ANCHOR_INDEX];
+        $other_anchor = $projected_other_path[DistrictTransitionRules::ANCHOR_INDEX];
+        $current_anchor_h3 = strtolower(trim((string) ($current_anchor['h3_index_res14'] ?? '')));
+        $other_anchor_h3 = strtolower(trim((string) ($other_anchor['h3_index_res14'] ?? '')));
+        if ($current_anchor_h3 === '' || $current_anchor_h3 !== $other_anchor_h3) {
+          continue;
+        }
+        if ($current_edits !== []) {
+          $plan['edits'][$draft_id] = array_replace($plan['edits'][$draft_id] ?? [], $current_edits);
+        }
+        if ($adjacent_draft_id !== NULL && $other_edits !== []) {
+          $plan['edits'][$adjacent_draft_id] = array_replace($plan['edits'][$adjacent_draft_id] ?? [], $other_edits);
+        }
+        $current_room = trim((string) ($current_anchor['room_id'] ?? ''));
+        $other_room = trim((string) ($other_anchor['room_id'] ?? ''));
+        $current_room = $current_room !== '' ? $current_room : $current_id;
+        $other_room = $other_room !== '' ? $other_room : $other_id;
+        $current_hex = $this->transitionMarkerHex($current_anchor) ?? ['q' => 0, 'r' => 0];
+        $other_hex = $this->transitionMarkerHex($other_anchor) ?? ['q' => 0, 'r' => 0];
+        $forward = DistrictTransitionRules::expectedConnector($world_id, $current_id, $current_room, $current_level, $current_anchor_h3, $other_id, $other_room, $other_level, $other_anchor_h3, $current_hex, $other_hex);
+        $backward = DistrictTransitionRules::expectedConnector($world_id, $other_id, $other_room, $other_level, $other_anchor_h3, $current_id, $current_room, $current_level, $current_anchor_h3, $other_hex, $current_hex);
+        $rows = [];
+        try {
+          $rows = $this->levelTransitionConnectorRows($world_id, $current_id, $other_id, $current_level, $other_level);
+        }
+        catch (\Throwable) {
+          $rows = [];
+        }
+        $rows_match = count($rows) === 2;
+        if ($rows_match) {
+          $by_id = [];
+          foreach ($rows as $row) {
+            $by_id[(string) ($row['connection_id'] ?? '')] = $row;
+          }
+          foreach ([$forward, $backward] as $expected) {
+            $connection_id = (string) $expected['connection_id'];
+            if (!isset($by_id[$connection_id]) || DistrictTransitionRules::connectorMismatches($by_id[$connection_id], $expected) !== []) {
+              $rows_match = FALSE;
+              break;
+            }
+          }
+        }
+        if (!$rows_match) {
+          foreach ($rows as $row) {
+            $connection_id = trim((string) ($row['connection_id'] ?? ''));
+            if ($connection_id !== '') {
+              $plan['deletes'][] = $connection_id;
+            }
+          }
+          $plan['upserts'][] = $forward;
+          $plan['upserts'][] = $backward;
+        }
+      }
+      catch (\UnexpectedValueException|\OutOfBoundsException|\InvalidArgumentException) {
+        continue;
+      }
+    }
+    $plan['deletes'] = array_values(array_unique($plan['deletes']));
+    return $plan;
+  }
+
+  /**
+   * Extracts a canonical five-cell stair path from transition markers.
+   *
+   * @param array<string, array<string,mixed>> $markers
+   *   Level transition markers keyed by H3 cell.
+   *
+   * @return list<array<string,mixed>>
+   *   Ordered stair markers, or empty when no canonical path exists.
+   */
+  private function districtTransitionCanonicalPath(array $markers): array {
+    $stairs = [];
+    foreach ($markers as $marker) {
+      if (!is_array($marker) || ($marker['source'] ?? '') !== 'terrain') {
+        continue;
+      }
+      if (strtolower((string) ($marker['terrain_type'] ?? '')) !== DistrictTransitionRules::TERRAIN) {
+        continue;
+      }
+      $stairs[] = $marker;
+    }
+    $ordered = DistrictTransitionRules::orderByElevation($stairs);
+    if (count($ordered) !== DistrictTransitionRules::PATH_LENGTH) {
+      return [];
+    }
+    $cells = array_map(static fn(array $marker): array => [
+      'q' => (int) ($marker['q'] ?? 0),
+      'r' => (int) ($marker['r'] ?? 0),
+    ], $ordered);
+    if (DistrictTransitionRules::pathProblem($cells) !== NULL) {
+      return [];
+    }
+    return $ordered;
+  }
+
+  /**
+   * Plans terrain override edits for one side of a vertical transition.
+   *
+   * @param array<string,mixed> $dungeon
+   *   District aggregate.
+   * @param list<string> $ordered_h3s
+   *   Canonical five-cell transition footprint.
+   * @param array<string, array<string,mixed>> $markers
+   *   Current effective transition markers.
+   *
+   * @return array<string, array<string,mixed>>
+   *   Edits keyed by placement and local cell.
+   */
+  private function districtTransitionTerrainEdits(array $dungeon, string $dungeon_id, bool $upper, array $ordered_h3s, array $markers): array {
+    $origin = H3SpatialHelper::districtOrigin($dungeon);
+    if ($dungeon_id === '' || $origin === NULL) {
+      return [];
+    }
+    $kind = (string) ($dungeon['kind'] ?? 'district');
+    $overrides = is_array($dungeon['metadata']['district_hex_overrides'] ?? NULL) ? $dungeon['metadata']['district_hex_overrides'] : [];
+    $layers = [];
+    $ground = NULL;
+    $placements = is_array($dungeon['room_placements'] ?? NULL) ? $dungeon['room_placements'] : [];
+    foreach ($placements as $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $version_id = (string) ($placement['version_id'] ?? '');
+      if (!$this->isUuid($version_id)) {
+        continue;
+      }
+      $room = $this->roomVersion($version_id);
+      if (!is_array($room)) {
+        continue;
+      }
+      $layer = [
+        'placement' => $placement,
+        'hexes' => is_array($room['hexes'] ?? NULL) ? $room['hexes'] : [],
+      ];
+      if (DistrictLevelTransition::isGroundPlacement($placement, $room)) {
+        if ($ground === NULL) {
+          $ground = $layer;
+        }
+        continue;
+      }
+      $layers[] = $layer;
+    }
+    $lookup = [];
+    $project = static function (array $layer, array $hex) use ($dungeon_id, $kind, $origin): string {
+      $level = RoomPlacementTransformer::toLevel($hex, $layer['placement']);
+      return strtolower((string) H3SpatialHelper::projectDungeonLevelCell($dungeon_id, (int) $level['q'], (int) $level['r'], $kind, $origin)['h3_index']);
+    };
+    $base_mode = FALSE;
+    $origin_index = NULL;
+    $district_cells = [];
+    if ($ground !== NULL) {
+      foreach ($ground['hexes'] as $hex) {
+        if (!is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+          continue;
+        }
+        $h3 = $project($ground, $hex);
+        if (!isset($lookup[$h3])) {
+          $lookup[$h3] = [
+            'placement_id' => (string) ($ground['placement']['placement_id'] ?? ''),
+            'q' => (int) $hex['q'],
+            'r' => (int) $hex['r'],
+            'hex' => $hex,
+          ];
+        }
+      }
+    }
+    else {
+      $base_mode = TRUE;
+      usort($layers, static fn(array $a, array $b): int => [count($a['hexes']), (string) ($a['placement']['placement_id'] ?? '')] <=> [count($b['hexes']), (string) ($b['placement']['placement_id'] ?? '')]);
+      foreach ($layers as $layer) {
+        foreach ($layer['hexes'] as $hex) {
+          if (!is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+            continue;
+          }
+          $h3 = $project($layer, $hex);
+          if (!isset($lookup[$h3])) {
+            $lookup[$h3] = [
+              'placement_id' => (string) ($layer['placement']['placement_id'] ?? ''),
+              'q' => (int) $hex['q'],
+              'r' => (int) $hex['r'],
+              'hex' => $hex,
+            ];
+          }
+        }
+      }
+      $origin_index = H3SpatialHelper::latLngToH3Index((float) $origin['latitude'], (float) $origin['longitude'], H3SpatialHelper::TACTICAL_RESOLUTION);
+      foreach (H3SpatialHelper::districtTacticalCells($origin_index) as $cell) {
+        $district_cells[strtolower((string) $cell)] = TRUE;
+      }
+    }
+    $edits = [];
+    $targets = [];
+    foreach ($ordered_h3s as $index => $h3) {
+      $h3 = strtolower((string) $h3);
+      if ($h3 === '') {
+        continue;
+      }
+      $targets[$h3] = TRUE;
+      $resolved = $lookup[$h3] ?? NULL;
+      if ($resolved === NULL) {
+        if (!$base_mode || $origin_index === NULL || !isset($district_cells[$h3])) {
+          continue;
+        }
+        try {
+          $offset = H3SpatialHelper::h3CellOffset($origin_index, $h3);
+        }
+        catch (\Throwable) {
+          continue;
+        }
+        $resolved = ['placement_id' => '', 'q' => (int) $offset['q'], 'r' => (int) $offset['r'], 'hex' => []];
+      }
+      $changes = [
+        'terrain_type' => DistrictTransitionRules::TERRAIN,
+        'elevation_ft' => DistrictTransitionRules::expectedElevation($upper, (int) $index),
+      ];
+      if (!$this->districtTransitionOverrideNeeded($overrides, $resolved, $changes, $base_mode)) {
+        continue;
+      }
+      $key = (string) $resolved['placement_id'] . '|' . (int) $resolved['q'] . ':' . (int) $resolved['r'];
+      $edits[$key] = [
+        'placement_id' => (string) $resolved['placement_id'],
+        'q' => (int) $resolved['q'],
+        'r' => (int) $resolved['r'],
+        'changes' => $changes,
+      ];
+    }
+    foreach ($markers as $marker) {
+      if (!is_array($marker) || ($marker['source'] ?? '') !== 'terrain') {
+        continue;
+      }
+      $h3 = strtolower((string) ($marker['h3_index_res14'] ?? ''));
+      if (isset($targets[$h3])) {
+        continue;
+      }
+      $placement_id = (string) ($marker['placement_id'] ?? '');
+      $q = (int) ($marker['local_q'] ?? 0);
+      $r = (int) ($marker['local_r'] ?? 0);
+      $key = $placement_id . '|' . $q . ':' . $r;
+      if (isset($edits[$key]) && ($edits[$key]['changes']['terrain_type'] ?? '') === DistrictTransitionRules::TERRAIN) {
+        continue;
+      }
+      $changes = ['terrain_type' => 'wall', 'elevation_ft' => 0];
+      $resolved = ['placement_id' => $placement_id, 'q' => $q, 'r' => $r, 'hex' => []];
+      if (!$this->districtTransitionOverrideNeeded($overrides, $resolved, $changes, $base_mode)) {
+        continue;
+      }
+      $edits[$key] = [
+        'placement_id' => $placement_id,
+        'q' => $q,
+        'r' => $r,
+        'changes' => $changes,
+      ];
+    }
+    return $edits;
+  }
+
+  /**
+   * Determines whether a planned override changes the effective cell values.
+   */
+  private function districtTransitionOverrideNeeded(array $overrides, array $resolved, array $changes, bool $base_mode): bool {
+    $placement_id = (string) ($resolved['placement_id'] ?? '');
+    $key = (int) ($resolved['q'] ?? 0) . ':' . (int) ($resolved['r'] ?? 0);
+    $override = is_array($overrides[$placement_id][$key] ?? NULL) ? $overrides[$placement_id][$key] : [];
+    $hex = is_array($resolved['hex'] ?? NULL) ? $resolved['hex'] : [];
+    $default_terrain = $base_mode && $placement_id === '' && $hex === [] ? 'wall' : '';
+    $current_terrain = (string) ($override['terrain_type'] ?? $hex['terrain_type'] ?? $default_terrain);
+    if ($current_terrain !== (string) ($changes['terrain_type'] ?? '')) {
+      return TRUE;
+    }
+    if (array_key_exists('elevation_ft', $changes)) {
+      $current_elevation = is_int($override['elevation_ft'] ?? NULL) ? $override['elevation_ft'] : (int) ($hex['elevation_ft'] ?? 0);
+      if ($current_elevation !== (int) $changes['elevation_ft']) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Applies planned terrain overrides to an in-memory dungeon copy.
+   */
+  private function districtTransitionApplyOverrides(array $dungeon, array $edits): array {
+    $overrides = is_array($dungeon['metadata']['district_hex_overrides'] ?? NULL) ? $dungeon['metadata']['district_hex_overrides'] : [];
+    foreach ($edits as $edit) {
+      $placement_id = (string) ($edit['placement_id'] ?? '');
+      $key = (int) ($edit['q'] ?? 0) . ':' . (int) ($edit['r'] ?? 0);
+      $existing = is_array($overrides[$placement_id][$key] ?? NULL) ? $overrides[$placement_id][$key] : [];
+      $overrides[$placement_id][$key] = array_replace($existing, is_array($edit['changes'] ?? NULL) ? $edit['changes'] : []);
+    }
+    $dungeon['metadata']['district_hex_overrides'] = $overrides;
+    return $dungeon;
+  }
+
+  /**
+   * Applies remediation commands in revision-safe batches.
+   */
+  protected function applyDistrictTransitionCommands(string $draft_id, array $commands): array {
+    $result = ['applied_count' => 0, 'result_revision' => NULL];
+    foreach (array_chunk($commands, 500) as $chunk) {
+      $row = $this->loadDraftRow($draft_id);
+      $revision = (int) $row['revision'];
+      foreach ($chunk as &$command) {
+        $command['expected_revision'] = $revision;
+      }
+      unset($command);
+      $outcome = $this->applyCommands($draft_id, $chunk);
+      $result['applied_count'] += (int) ($outcome['applied_count'] ?? count($chunk));
+      $result['result_revision'] = (int) ($outcome['result_revision'] ?? $revision + 1);
+    }
+    return $result;
+  }
+
+  /**
+   * Deletes stale connectors and saves canonical transition connectors.
+   */
+  protected function persistDistrictTransitionConnectors(array $delete_ids, array $upserts): array {
+    $connectors = new ConnectorDefinitionService($this->database);
+    $transaction = $this->database->startTransaction();
+    try {
+      foreach ($delete_ids as $connection_id) {
+        if (trim((string) $connection_id) !== '') {
+          $connectors->deleteCanonicalConnector((string) $connection_id);
+        }
+      }
+      foreach ($upserts as $upsert) {
+        $connectors->saveCanonicalConnector($upsert);
+      }
+      unset($transaction);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+    return ['deleted' => count($delete_ids), 'saved' => count($upserts)];
   }
 
   /**

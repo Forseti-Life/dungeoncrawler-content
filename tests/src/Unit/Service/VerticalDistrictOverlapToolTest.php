@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Component\Uuid\UuidInterface;
+use Drupal\dungeoncrawler_content\Geometry\DistrictTransitionRules;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
@@ -22,7 +23,7 @@ use PHPUnit\Framework\Attributes\Group;
 #[Group('dungeoncrawler_content')]
 final class VerticalDistrictOverlapToolTest extends UnitTestCase {
 
-  public function testInspectReportsOverlapPreviewProfilesAndBidirectionalConnectors(): void {
+  public function testInspectReportsOverlapPreviewProfilesAndReciprocalConnectors(): void {
     $fixture = $this->fixture();
     $result = $fixture['inspect_tool']->execute($fixture['inspect_arguments'], $fixture['context']);
 
@@ -90,13 +91,13 @@ final class VerticalDistrictOverlapToolTest extends UnitTestCase {
     $this->assertSame([
       'steps' => [
         'Shape the primary district ground first; the target district ground must overlap the same clear hexes.',
-        'Review the overlapping clear hexes, selected five-cell path, and bidirectional stair preview with the author.',
+        'Review the overlapping clear hexes, selected five-cell path, and reciprocal one-way stair preview with the author.',
         'Only after explicit author confirmation, call sync_vertical_district_transitions with both revisions, the preview_hash, and confirmed=true.',
       ],
       'requires_confirmation' => TRUE,
     ], $result['workflow']);
     $this->assertSame(
-      'Present the overlap, selected five-cell path, and bidirectional stair preview to the author; call sync_vertical_district_transitions only after explicit confirmation.',
+      'Present the overlap, selected five-cell path, and reciprocal one-way stair preview to the author; call sync_vertical_district_transitions only after explicit confirmation.',
       $result['next_step']
     );
 
@@ -450,9 +451,6 @@ final class VerticalDistrictOverlapToolTest extends UnitTestCase {
         'Paired five-foot stairs between adjacent world levels.'
       )
       ->willReturn(['version_id' => 'other-stairs-version']);
-    $fixture['connectors']->expects($this->once())
-      ->method('saveCanonicalConnectors')
-      ->willReturn(['down', 'up']);
 
     $result = $fixture['sync_tool']->execute($args, $fixture['context']);
 
@@ -513,9 +511,6 @@ final class VerticalDistrictOverlapToolTest extends UnitTestCase {
       'save_count' => 1,
     ]);
     $inspect = $fixture['inspect_tool']->execute($fixture['inspect_arguments'], $fixture['context']);
-    $fixture['connectors']->expects($this->once())
-      ->method('saveCanonicalConnectors')
-      ->willReturn(['down', 'up']);
 
     $args = [
       'confirmed' => TRUE,
@@ -529,6 +524,125 @@ final class VerticalDistrictOverlapToolTest extends UnitTestCase {
     $this->assertSame(0, $result['upper']['applied_command_plan']['applied_count']);
     $this->assertSame(0, $result['lower']['applied_command_plan']['applied_count']);
     $this->assertSame(['down', 'up'], $result['connector_ids']);
+    $this->assertCount(0, $fixture['commands']->getArrayCopy());
+  }
+
+  public function testSyncReplacesLegacyBidirectionalConnectorWithReciprocalCanonicalConnectors(): void {
+    $fixture = $this->fixture([
+      'already_authored' => TRUE,
+      'existing_connectors' => TRUE,
+      'delete_count' => 1,
+      'save_count' => 1,
+      'existing_connector_rows' => static function (array $rows): array {
+        $rows[0]['direction'] = 'bidirectional';
+        unset($rows[0]['from_hex_q'], $rows[0]['from_hex_r'], $rows[0]['to_hex_q'], $rows[0]['to_hex_r']);
+        $rows[0]['from_hex'] = ['q' => 0, 'r' => 0];
+        $rows[0]['to_hex'] = ['q' => 0, 'r' => 0];
+        return $rows;
+      },
+    ]);
+    $inspect = $fixture['inspect_tool']->execute($fixture['inspect_arguments'], $fixture['context']);
+
+    $args = [
+      'confirmed' => TRUE,
+      'current_revision' => $inspect['current_revision'],
+      'other_revision' => $inspect['other_revision'],
+      'preview_hash' => $inspect['preview_hash'],
+    ] + $fixture['inspect_arguments'];
+    $result = $fixture['sync_tool']->execute($args, $fixture['context']);
+
+    $this->assertSame('vertical_district_transitions_synced', $result['state']);
+    $this->assertSame(0, $result['upper']['applied_command_plan']['applied_count']);
+    $this->assertSame(0, $result['lower']['applied_command_plan']['applied_count']);
+    $this->assertCount(0, $fixture['commands']->getArrayCopy());
+    $this->assertSame([$fixture['expected_connector_ids'][0]], $fixture['deleted_connectors']->getArrayCopy());
+  }
+
+  public function testSyncReplacesMismatchedCanonicalRowAndDeletesExtraPairRows(): void {
+    $extra_id = 'stair-level-extra000000000000000000000000';
+    $fixture = $this->fixture([
+      'already_authored' => TRUE,
+      'existing_connectors' => TRUE,
+      'delete_count' => 2,
+      'save_count' => 1,
+      'existing_connector_rows' => static function (array $rows) use ($extra_id): array {
+        $rows[1]['from_room_id'] = 'wrong-room';
+        $extra = $rows[0];
+        $extra['connection_id'] = $extra_id;
+        $rows[] = $extra;
+        return $rows;
+      },
+    ]);
+    $inspect = $fixture['inspect_tool']->execute($fixture['inspect_arguments'], $fixture['context']);
+
+    $args = [
+      'confirmed' => TRUE,
+      'current_revision' => $inspect['current_revision'],
+      'other_revision' => $inspect['other_revision'],
+      'preview_hash' => $inspect['preview_hash'],
+    ] + $fixture['inspect_arguments'];
+    $result = $fixture['sync_tool']->execute($args, $fixture['context']);
+
+    $this->assertSame('vertical_district_transitions_synced', $result['state']);
+    $this->assertEqualsCanonicalizing(
+      [$fixture['expected_connector_ids'][1], $extra_id],
+      $fixture['deleted_connectors']->getArrayCopy()
+    );
+  }
+
+  public function testSyncDeletesExtraPairRowWhenCanonicalPairIsValid(): void {
+    $extra_id = 'stair-level-extra000000000000000000000000';
+    $fixture = $this->fixture([
+      'already_authored' => TRUE,
+      'existing_connectors' => TRUE,
+      'delete_count' => 1,
+      'save_count' => 1,
+      'existing_connector_rows' => static function (array $rows) use ($extra_id): array {
+        $extra = $rows[0];
+        $extra['connection_id'] = $extra_id;
+        $rows[] = $extra;
+        return $rows;
+      },
+    ]);
+    $inspect = $fixture['inspect_tool']->execute($fixture['inspect_arguments'], $fixture['context']);
+
+    $args = [
+      'confirmed' => TRUE,
+      'current_revision' => $inspect['current_revision'],
+      'other_revision' => $inspect['other_revision'],
+      'preview_hash' => $inspect['preview_hash'],
+    ] + $fixture['inspect_arguments'];
+    $result = $fixture['sync_tool']->execute($args, $fixture['context']);
+
+    $this->assertSame('vertical_district_transitions_synced', $result['state']);
+    $this->assertSame([$extra_id], $fixture['deleted_connectors']->getArrayCopy());
+  }
+
+  public function testSyncIgnoresUnrelatedDungeonConnectors(): void {
+    $fixture = $this->fixture([
+      'already_authored' => TRUE,
+      'existing_connectors' => TRUE,
+      'existing_connector_rows' => static function (array $rows): array {
+        $row = $rows[0];
+        $row['connection_id'] = 'hallway-1';
+        $row['kind'] = 'hallway';
+        $row['to_dungeon_id'] = 'unrelated-district';
+        $rows[] = $row;
+        return $rows;
+      },
+    ]);
+    $inspect = $fixture['inspect_tool']->execute($fixture['inspect_arguments'], $fixture['context']);
+    $this->assertCount(3, $inspect['existing_connectors']);
+
+    $args = [
+      'confirmed' => TRUE,
+      'current_revision' => $inspect['current_revision'],
+      'other_revision' => $inspect['other_revision'],
+      'preview_hash' => $inspect['preview_hash'],
+    ] + $fixture['inspect_arguments'];
+    $result = $fixture['sync_tool']->execute($args, $fixture['context']);
+
+    $this->assertSame('vertical_district_sync_unchanged', $result['state']);
     $this->assertCount(0, $fixture['commands']->getArrayCopy());
   }
 
@@ -629,6 +743,38 @@ final class VerticalDistrictOverlapToolTest extends UnitTestCase {
     $connector_ids = [
       $this->connectorId($current_world, $upper_level, $upper_h3_cells[2], $lower_level, $lower_h3_cells[2]),
       $this->connectorId($current_world, $lower_level, $lower_h3_cells[2], $upper_level, $upper_h3_cells[2]),
+    ];
+    $upper_side = $upper_is_current ? 'current' : 'other';
+    $lower_side = $upper_is_current ? 'other' : 'current';
+    $upper_room_id = $base_side === $upper_side ? $upper_dungeon : $upper_side . '-room';
+    $lower_room_id = $base_side === $lower_side ? $lower_dungeon : $lower_side . '-room';
+    $canonical_connector_rows = [
+      DistrictTransitionRules::expectedConnector(
+        $current_world,
+        $upper_dungeon,
+        $upper_room_id,
+        $upper_level,
+        $upper_h3_cells[2],
+        $lower_dungeon,
+        $lower_room_id,
+        $lower_level,
+        $lower_h3_cells[2],
+        $upper_local_hexes[2],
+        $lower_local_hexes[2],
+      ),
+      DistrictTransitionRules::expectedConnector(
+        $current_world,
+        $lower_dungeon,
+        $lower_room_id,
+        $lower_level,
+        $lower_h3_cells[2],
+        $upper_dungeon,
+        $upper_room_id,
+        $upper_level,
+        $upper_h3_cells[2],
+        $lower_local_hexes[2],
+        $upper_local_hexes[2],
+      ),
     ];
 
     $current_origin_cell = ($options['origin_current_cell'] ?? '') === 'second_parent' ? $second_parent : $parent;
@@ -756,12 +902,28 @@ final class VerticalDistrictOverlapToolTest extends UnitTestCase {
         return ['result_revision' => 4];
       });
 
+    $stored_connector_rows = $existing_connectors ? $canonical_connector_rows : [];
+    if (isset($options['existing_connector_rows']) && is_callable($options['existing_connector_rows'])) {
+      $stored_connector_rows = ($options['existing_connector_rows'])($canonical_connector_rows);
+    }
+    $delete_count = (int) ($options['delete_count'] ?? 0);
+    $deleted_connectors = new \ArrayObject();
+
     $rooms = $this->createMock(CanonicalRoomBuildService::class);
     $connectors = $this->createMock(ConnectorDefinitionService::class);
     $connectors->method('loadCanonicalConnectorsForDungeon')
-      ->willReturn($existing_connectors
-        ? array_map(static fn(string $id): array => ['connection_id' => $id], $connector_ids)
-        : []);
+      ->willReturnCallback(static function (string $dungeon_id) use ($stored_connector_rows): array {
+        return array_values(array_filter(
+          $stored_connector_rows,
+          static fn(array $row): bool => (string) ($row['dungeon_id'] ?? '') === $dungeon_id
+            || (string) ($row['to_dungeon_id'] ?? '') === $dungeon_id
+        ));
+      });
+    $connectors->expects($this->exactly($delete_count))
+      ->method('deleteCanonicalConnector')
+      ->willReturnCallback(static function (string $connection_id) use ($deleted_connectors): void {
+        $deleted_connectors[] = $connection_id;
+      });
     $connectors->expects($this->exactly($save_count))
       ->method('saveCanonicalConnectors')
       ->willReturn(['down', 'up']);
@@ -802,6 +964,8 @@ final class VerticalDistrictOverlapToolTest extends UnitTestCase {
       'rooms' => $rooms,
       'connectors' => $connectors,
       'commands' => $commands,
+      'deleted_connectors' => $deleted_connectors,
+      'canonical_connector_rows' => $canonical_connector_rows,
     ];
   }
 

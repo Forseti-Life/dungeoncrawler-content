@@ -23,7 +23,7 @@ final class SyncVerticalDistrictTransitionsTool implements EditorGmToolInterface
     return new EditorGmToolDefinition(
       'sync_vertical_district_transitions',
       EditorGmToolDefinition::FAMILY_EXECUTION,
-      'After explicit author confirmation, writes complementary stair profiles on both vertically stacked districts and publishes the two bidirectional canonical level connectors.',
+      'After explicit author confirmation, writes complementary stair profiles on both vertically stacked districts and publishes the two reciprocal one-way canonical level connectors.',
       TRUE,
       'CanonicalRoomBuildService + ConnectorDefinitionService::saveCanonicalConnectors()',
       [
