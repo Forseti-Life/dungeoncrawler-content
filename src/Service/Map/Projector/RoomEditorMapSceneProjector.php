@@ -55,17 +55,20 @@ final class RoomEditorMapSceneProjector {
       if (!is_array($placement)) {
         continue;
       }
+      $reference = is_array($placement['definition_ref'] ?? NULL) ? $placement['definition_ref'] : [];
+      $family = strtolower((string) ($reference['family'] ?? ''));
+      if ($family === 'actor') {
+        continue;
+      }
       $instance_id = trim((string) ($placement['instance_id'] ?? ''));
       if ($instance_id === '') {
         throw new \UnexpectedValueException('room_editor_projection_placement_id_missing:' . $room_id);
       }
-      $reference = is_array($placement['definition_ref'] ?? NULL) ? $placement['definition_ref'] : [];
-      $family = strtolower((string) ($reference['family'] ?? ''));
       $definition_id = trim((string) ($reference['definition_id'] ?? ''));
       if ($family === '' || $definition_id === '') {
         throw new \UnexpectedValueException('room_editor_projection_placement_definition_missing:' . $instance_id);
       }
-      if (!in_array($family, ['actor', 'item', 'obstacle', 'trap', 'hazard'], TRUE)) {
+      if (!in_array($family, ['item', 'obstacle', 'trap', 'hazard'], TRUE)) {
         throw new \UnexpectedValueException('room_editor_projection_placement_family_invalid:' . $family);
       }
       $anchor = is_array($placement['anchor_hex'] ?? NULL) ? $placement['anchor_hex'] : NULL;
@@ -102,6 +105,7 @@ final class RoomEditorMapSceneProjector {
       'context_id' => $room_id,
       'campaign_id' => 0,
       'domain' => 'axial',
+      'orientation' => 'flat_top',
       'cells' => $cells,
       'placements' => $placements,
       'assets' => array_values($assets),

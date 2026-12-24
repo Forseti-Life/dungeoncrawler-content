@@ -42,6 +42,7 @@ class RoomEditorMapSceneProjectorTest extends UnitTestCase {
     $this->assertSame('room_editor:room-1', $scene['scene_id']);
     $this->assertSame('room_editor', $scene['profile']);
     $this->assertSame('axial', $scene['coordinate_system']['domain']);
+    $this->assertSame('flat_top', $scene['coordinate_system']['orientation']);
     $this->assertCount(2, $scene['cells']);
     $this->assertSame('grass', $scene['cells'][0]['terrain_type']);
     $this->assertSame('terrain:grass', $scene['cells'][0]['terrain_asset_key']);
@@ -53,6 +54,33 @@ class RoomEditorMapSceneProjectorTest extends UnitTestCase {
     $this->assertSame('object:item:rope', $placement['asset_key']);
     $this->assertSame('axial:1,0', $placement['cell_key']);
     $this->assertSame(60.0, $placement['rotation_degrees']);
+    $this->assertSame(['object:item:rope', 'terrain:grass'], array_column($scene['assets'], 'asset_key'));
+  }
+
+  public function testActorPlacementsAreSkippedWhileItemsRemain(): void {
+    $scene = $this->projector()->project([
+      'room_id' => 'room-1',
+      'room' => [
+        'hexes' => [['q' => 0, 'r' => 0, 'terrain_type' => 'grass']],
+        'placements' => [
+          [
+            'instance_id' => 'actor-1',
+            'definition_ref' => ['family' => 'actor', 'definition_id' => 'goblin'],
+            'anchor_hex' => ['q' => 0, 'r' => 0],
+          ],
+          [
+            'instance_id' => 'inst-1',
+            'definition_ref' => ['family' => 'item', 'definition_id' => 'rope'],
+            'anchor_hex' => ['q' => 0, 'r' => 0],
+          ],
+        ],
+      ],
+    ]);
+
+    $this->assertSame([], $this->validator($this)->validateScene($scene)['errors']);
+    $this->assertCount(1, $scene['placements']);
+    $this->assertSame('object:inst-1', $scene['placements'][0]['placement_id']);
+    $this->assertSame('item:rope', $scene['placements'][0]['object_ref']);
     $this->assertSame(['object:item:rope', 'terrain:grass'], array_column($scene['assets'], 'asset_key'));
   }
 

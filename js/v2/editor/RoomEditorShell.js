@@ -54,6 +54,9 @@ import {
   rememberEditorGmMessage,
 } from './EditorGmChatClient.js?v=20261221-chat-history-1';
 import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261222-district-room-dedup-1';
+import { MapAssetClient } from '../map/MapAssetClient.js?v=20261225-room-map-v2-1';
+import { MapController } from '../map/MapController.js?v=20261225-room-map-v2-1';
+import { RoomSurfaceAdapter } from '../map/RoomSurfaceAdapter.js?v=20261225-room-map-v2-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
@@ -160,6 +163,9 @@ export class RoomEditorShell {
 
     this.bus = new GameEventBus();
     this.hexCanvas = null;
+    this.mapController = null;
+    this._mapAssetClient = null;
+    this._mapSyncSerial = 0;
 
     /** @type {object|null} Current room-editor draft (room-editor-draft-v1). */
     this.draft = null;
@@ -195,7 +201,6 @@ export class RoomEditorShell {
     // never trigger generation as a side effect of opening the editor.
     this._sprites = new SpriteService();
     this._spriteTextureCache = new Map(); // "family:definition_id" -> PIXI.Texture | 'missing' | 'pending'
-    this._terrainTextureUrls = new Map(); // "family:definition_id" -> PIXI.Texture | 'missing' | 'pending'
     this._catalogSpriteResolveInFlight = false;
 
     this._busy = false;
@@ -340,6 +345,15 @@ export class RoomEditorShell {
     this._dragState = null;
     this._districtLoadSerial += 1;
     this._districtContext = null;
+    this._mapSyncSerial = (this._mapSyncSerial || 0) + 1;
+    const controller = this.mapController;
+    this.mapController = null;
+    this._mapAssetClient = null;
+    if (controller) {
+      controller.dispose().catch((error) => {
+        console.warn('[RoomEditor] map controller teardown failed', error);
+      });
+    }
     if (this._catalogDragCleanup) {
       this._catalogDragCleanup();
       this._catalogDragCleanup = null;
@@ -470,33 +484,107 @@ export class RoomEditorShell {
   }
 
   async _loadTerrainTextures() {
-    const terrainTypes = Array.from(new Set(
-      (this.draft?.room?.hexes || [])
-        .map((hex) => String(hex?.terrain_type || ''))
-        .filter(Boolean),
-    ));
-    const template = String(this.urls.objectImage || '');
-    if (!terrainTypes.length || !template) {
+    await this._syncMapTerrainScene();
+  }
+
+  /**
+   * Build the shared room map scene from the current draft and push its
+   * terrain textures onto HexCanvas through MapController.
+   *
+   * Never throws: scene/asset refresh failures are logged and leave the
+   * canvas untouched. Stale runs are discarded whenever the draft changes or
+   * another sync starts.
+   */
+  async _syncMapTerrainScene() {
+    const draft = this.draft;
+    const room = draft?.room;
+    const hexCanvas = this.hexCanvas;
+    if (!room || !Array.isArray(room.hexes) || !hexCanvas) {
       return;
     }
-    const urls = new Map();
-    await Promise.all(terrainTypes.map(async (terrainType) => {
-      const endpoint = template
-        .replace('{kind}', 'terrain')
-        .replace('{object_id}', encodeURIComponent(terrainType));
+    if (typeof hexCanvas.setTerrainTextures !== 'function') {
+      return;
+    }
+    if (!String(room.room_id || '').trim()) {
+      return;
+    }
+    const serial = (this._mapSyncSerial || 0) + 1;
+    this._mapSyncSerial = serial;
+
+    const previous = this.mapController;
+    this.mapController = null;
+    if (previous) {
       try {
-        const result = await this._getJson(endpoint);
-        const url = String(result?.data?.preview_url || '');
-        if (url) {
-          urls.set(terrainType, url);
-        }
+        await previous.dispose();
       }
-      catch {
-        urls.delete(terrainType);
+      catch (error) {
+        console.warn('[RoomEditor] map controller dispose failed', error);
       }
-    }));
-    this._terrainTextureUrls = urls;
-    await this.hexCanvas?.setTerrainTextures(this._terrainTextureUrls);
+    }
+    if (serial !== this._mapSyncSerial || this.draft !== draft) {
+      return;
+    }
+
+    let controller = null;
+    try {
+      if (!this._mapAssetClient) {
+        this._mapAssetClient = new MapAssetClient();
+      }
+      const host = this._dom?.canvasContainer || this.container;
+      const configHexSize = Number(hexCanvas?.config?.hexSize);
+      const hexSize = Number.isFinite(configHexSize) && configHexSize >= 0.01 ? configHexSize : 32;
+      const rawRevision = Number(draft?.revision);
+      const revision = Number.isInteger(rawRevision) && rawRevision >= 0 ? rawRevision : 0;
+      const rawCampaign = Number(room.campaign_id ?? draft?.campaign_id ?? 0);
+      const campaignId = Number.isInteger(rawCampaign) && rawCampaign >= 0 ? rawCampaign : 0;
+      const viewportWidth = Number(host?.clientWidth);
+      const viewportHeight = Number(host?.clientHeight);
+      const mountSettings = {
+        canvasRoom: room,
+        hexSize,
+        revision,
+        campaignId,
+      };
+      if (Number.isFinite(viewportWidth) && viewportWidth > 0) {
+        mountSettings.viewportWidth = viewportWidth;
+      }
+      if (Number.isFinite(viewportHeight) && viewportHeight > 0) {
+        mountSettings.viewportHeight = viewportHeight;
+      }
+      const adapter = new RoomSurfaceAdapter();
+      controller = new MapController(adapter, { assetClient: this._mapAssetClient });
+      await controller.init(host, mountSettings);
+    }
+    catch (error) {
+      console.warn('[RoomEditor] map scene initialization failed', error);
+      return;
+    }
+    if (serial !== this._mapSyncSerial || this.draft !== draft) {
+      try {
+        await controller.dispose();
+      }
+      catch (error) {
+        console.warn('[RoomEditor] stale map controller dispose failed', error);
+      }
+      return;
+    }
+    this.mapController = controller;
+
+    try {
+      await controller.refreshAssets();
+    }
+    catch (error) {
+      console.warn('[RoomEditor] map asset refresh failed', error);
+    }
+    if (serial !== this._mapSyncSerial || this.draft !== draft || this.mapController !== controller) {
+      return;
+    }
+    try {
+      await controller.applyTerrainTextures(hexCanvas);
+    }
+    catch (error) {
+      console.warn('[RoomEditor] terrain texture update failed', error);
+    }
   }
 
   _bindViewportControls() {
@@ -585,10 +673,10 @@ export class RoomEditorShell {
     this._dom.terrainImagePanel?.addEventListener('dungeoncrawler:object-image-change', async (event) => {
       const terrainType = String(this._dom.terrainValue?.value || '');
       const url = String(event.detail?.preview_url || '');
-      if (terrainType && url) {
-        this._terrainTextureUrls.set(terrainType, url);
-        await this.hexCanvas?.setTerrainTextures(this._terrainTextureUrls);
+      if (!terrainType || !url) {
+        return;
       }
+      await this._loadTerrainTextures();
     });
     this._dom.toolbar?.querySelectorAll('[data-room-editor-tool]').forEach((btn) => {
       btn.addEventListener('click', () => this._setTool(btn.getAttribute('data-room-editor-tool')));
@@ -650,6 +738,7 @@ export class RoomEditorShell {
       batchRoomHexesAt: 800,
     });
     this.hexCanvas.init();
+    this._mapAssetClient = new MapAssetClient();
     this._dom.canvasContainer?.addEventListener('pointerdown', this._panStart, true);
     this.bus.on('room:changed', () => this._renderPlacements());
     this.bus.on('canvas:hex-contextmenu', ({ q, r, clientX, clientY }) => {
