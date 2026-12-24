@@ -114,6 +114,22 @@
               "chapter_id": {"type": "string"},
               "scene_id": {"type": "string"},
               "status": {"type": "string"},
+              "assignment": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "auto_at_attachment",
+                      "available",
+                      "offered",
+                      "lead",
+                      "locked",
+                      "prerequisite"
+                    ]
+                  }
+                }
+              },
               "unlocks_after": {"type": "array", "items": {"type": "string"}},
               "unlocks_to": {"type": "array", "items": {"type": "string"}},
               "unlock_condition": {"type": "string"},

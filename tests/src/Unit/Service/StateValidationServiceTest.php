@@ -2657,6 +2657,18 @@ class StateValidationServiceTest extends UnitTestCase {
         'level_range' => '1-4',
         'source' => 'storyline-generator',
         'tags' => ['generated', 'ruin'],
+        'generated_outline' => [
+          'entry_point' => [
+            'primary_quest_giver_id' => 'npc_tavern_keeper',
+            'primary_quest_giver_name' => 'Eldric',
+            'primary_district_id' => 'vault-of-ashes',
+            'primary_chapter_id' => 'vault-of-ashes',
+            'broker_id' => '',
+            'broker_name' => '',
+            'introduction_path' => 'direct',
+            'detail_summary' => 'An archivist asks for help breaking the seal.',
+          ],
+        ],
       ],
       'chapters' => [
         [
@@ -2697,6 +2709,7 @@ class StateValidationServiceTest extends UnitTestCase {
             'chapter_id' => 'vault-of-ashes',
             'scene_id' => 'vault-of-ashes-room-1',
             'status' => 'active',
+            'assignment' => ['mode' => 'auto_at_attachment'],
             'unlocks_after' => [],
             'unlocks_to' => [],
             'unlock_condition' => 'initially_available',
