@@ -1,4 +1,4 @@
-import { buildStorylinesByDistrict, destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261224-analysis-v2-1';
+import { buildStorylinesByDistrict, destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261225-world-map-v2-1';
 
 (function (Drupal, once, drupalSettings) {
   Drupal.behaviors.dungeoncrawlerWorldManagement = {
@@ -359,6 +359,7 @@ import { buildStorylinesByDistrict, destroyDistrictMap, renderDistrictMap } from
             resolution,
             storylineDistrictIds,
             storylinesByDistrict: buildStorylinesByDistrict(storylineOptions),
+            worldId: find('id').value.trim() || contextInput.value.trim(),
             fitSelection,
             onExplore: (point, select) => {
               if (resolution !== 10) {

@@ -1,5 +1,7 @@
 import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261224-analysis-v2-1';
 import { GameEventBus } from './v2/GameEventBus.js';
+import { MapController } from './v2/map/MapController.js?v=20261225-world-map-v2-1';
+import { WorldSurfaceAdapter } from './v2/map/WorldSurfaceAdapter.js?v=20261225-world-map-v2-1';
 
 const maps = new WeakMap();
 
@@ -163,6 +165,122 @@ export function districtHoverPosition(cursorX, cursorY, width, height, viewportW
   return { left, top };
 }
 
+/**
+ * Build the world surface mount settings consumed by WorldSurfaceAdapter.
+ */
+export function buildWorldSurfaceMountSettings({
+  geometry = [], exploreGeometry = [], districtGroups = [], storylinesByDistrict = new Map(),
+  worldId = '', campaignId = 0, viewportWidth = 0, viewportHeight = 0,
+}) {
+  const cells = [];
+  const seenCells = new Set();
+  const centers = new Map();
+  [...geometry, ...exploreGeometry].forEach((cell) => {
+    if (!cell?.h3_cell || seenCells.has(cell.h3_cell)) return;
+    seenCells.add(cell.h3_cell);
+    cells.push(cell);
+    const center = cell.center;
+    if (center && Number.isFinite(center.latitude) && Number.isFinite(center.longitude)) {
+      centers.set(cell.h3_cell, center);
+    }
+  });
+  const features = cells.map((cell) => {
+    const occupants = districtGroups.filter((district) => district.h3_cell === cell.h3_cell);
+    const titles = new Set();
+    districtHoverRows(occupants, storylinesByDistrict).forEach((row) => {
+      row.storylines.forEach((title) => titles.add(title));
+    });
+    const center = centers.get(cell.h3_cell);
+    const properties = {
+      h3_index: cell.h3_cell,
+      count: center ? titles.size : 0,
+    };
+    if (center) {
+      properties.center = { latitude: center.latitude, longitude: center.longitude };
+    }
+    return { type: 'Feature', properties };
+  });
+  const districts = [];
+  const seen = new Set();
+  districtGroups.forEach((group) => {
+    const center = centers.get(group.district_h3_cell) || centers.get(group.h3_cell);
+    if (!center || !Number.isFinite(center.latitude) || !Number.isFinite(center.longitude)) return;
+    const identity = String(group.dungeon_id || group.name || '').trim();
+    if (!identity) return;
+    const key = `${identity}:${center.latitude}:${center.longitude}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    districts.push({
+      dungeon_id: group.dungeon_id || identity,
+      name: group.name || group.dungeon_id || identity,
+      latitude: center.latitude,
+      longitude: center.longitude,
+    });
+  });
+  const contextId = String(worldId || '').trim() || 'world';
+  const normalizedCampaign = Number.isInteger(campaignId) && campaignId >= 0 ? campaignId : 0;
+  const settings = {
+    contextId,
+    campaignId: normalizedCampaign,
+    world: {
+      world_id: contextId,
+      campaign_id: normalizedCampaign,
+      resolutions: { 14: { type: 'FeatureCollection', features } },
+      districts,
+    },
+  };
+  if (Number.isFinite(viewportWidth) && viewportWidth > 0) settings.viewportWidth = viewportWidth;
+  if (Number.isFinite(viewportHeight) && viewportHeight > 0) settings.viewportHeight = viewportHeight;
+  return settings;
+}
+
+let worldSceneSequence = 0;
+
+function disposeWorldController(controller, message) {
+  if (!controller) return;
+  Promise.resolve()
+    .then(() => controller.dispose())
+    .catch((error) => console.warn(message, error));
+}
+
+function syncWorldScene(state, container, baseSettings) {
+  const sceneKey = JSON.stringify({
+    contextId: baseSettings.contextId,
+    campaignId: baseSettings.campaignId,
+    world: baseSettings.world,
+  });
+  const ready = state.mapController?.state === 'initialized' && state.sceneKey === sceneKey;
+  const pending = state.mapPendingKey === sceneKey;
+  if (ready || pending) return;
+  worldSceneSequence += 1;
+  const serial = ++state.mapSyncSerial;
+  const previous = state.mapController;
+  state.mapController = null;
+  state.sceneKey = sceneKey;
+  state.mapPendingKey = sceneKey;
+  state.mapPendingSerial = serial;
+  disposeWorldController(previous, '[district-world-map] map scene dispose failed');
+  const controller = new MapController(new WorldSurfaceAdapter());
+  controller.init(state.host, {
+    ...baseSettings,
+    revision: Math.max(serial, worldSceneSequence),
+  }).then(() => {
+    if (maps.get(container) !== state || state.mapSyncSerial !== serial || state.sceneKey !== sceneKey) {
+      disposeWorldController(controller, '[district-world-map] stale map controller dispose failed');
+      return;
+    }
+    state.mapController = controller;
+    state.mapPendingKey = '';
+    state.mapPendingSerial = 0;
+  }).catch((error) => {
+    if (maps.get(container) !== state || state.mapSyncSerial !== serial || state.sceneKey !== sceneKey) return;
+    state.mapPendingKey = '';
+    state.mapPendingSerial = 0;
+    state.sceneKey = '';
+    console.warn('[district-world-map] map scene initialization failed', error);
+  });
+}
+
 function buildHoverSections(rows) {
   return rows.map((row) => {
     const section = document.createElement('div');
@@ -214,7 +332,7 @@ function buildHoverSections(rows) {
 /**
  * Bind district data to the existing shared editor canvas.
  */
-export function renderDistrictMap(container, { geometry, exploreGeometry = [], districtGroups = [], selected, hovered = '', resolution = 10, storylineDistrictIds = [], fitSelection = false, onSelect, onExplore = () => {}, onExploreCancel = () => {}, showCellList = true, hostLabel = 'H3 map', cellListSummary = 'Select a cell by H3 index', cellListLabel = 'Select a district cell', cellLabel = null, cellFill = null, storylinesByDistrict = new Map() }) {
+export function renderDistrictMap(container, { geometry, exploreGeometry = [], districtGroups = [], selected, hovered = '', resolution = 10, storylineDistrictIds = [], fitSelection = false, onSelect, onExplore = () => {}, onExploreCancel = () => {}, showCellList = true, hostLabel = 'H3 map', cellListSummary = 'Select a cell by H3 index', cellListLabel = 'Select a district cell', cellLabel = null, cellFill = null, storylinesByDistrict = new Map(), worldId = '', campaignId = 0 }) {
   if (!geometry.length) return;
   let state = maps.get(container);
   if (!state) {
@@ -258,7 +376,7 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
     tooltip.hidden = true;
     host.append(scale);
     document.body.append(tooltip);
-    state = { bus, canvas, host, cells, scale, tooltip, geometryKey: '', bounds: null, pendingFit: false, onSelect, onExplore, onExploreCancel, polygons: [], hoverDetails: new Map(), hoveredCellId: null, onWindowScroll: null };
+    state = { bus, canvas, host, cells, scale, tooltip, geometryKey: '', bounds: null, pendingFit: false, onSelect, onExplore, onExploreCancel, polygons: [], hoverDetails: new Map(), hoveredCellId: null, onWindowScroll: null, mapController: null, mapSyncSerial: 0, mapPendingKey: '', mapPendingSerial: 0, sceneKey: '' };
     maps.set(container, state);
     bus.on('canvas:geographic-cell-selected', ({ h3_cell }) => state.onSelect(h3_cell));
     const pointForEvent = (event) => {
@@ -440,6 +558,17 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
   state.hoverDetails = hoverDetails;
   state.polygons = drawable.map((cell) => ({ id: cell.id, vertices: cell.vertices }));
   state.canvas.setGeographicCells(drawable);
+  const worldSettings = buildWorldSurfaceMountSettings({
+    geometry,
+    exploreGeometry,
+    districtGroups,
+    storylinesByDistrict,
+    worldId,
+    campaignId,
+    viewportWidth: host.clientWidth,
+    viewportHeight: host.clientHeight,
+  });
+  syncWorldScene(state, container, worldSettings);
   if (focused && state.cells) {
     Array.from(state.cells.children).find((cell) => cell.getAttribute('data-h3-cell') === focused)?.focus();
   }
@@ -452,6 +581,13 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
 export function destroyDistrictMap(container) {
   const state = maps.get(container);
   if (!state) return;
+  state.mapSyncSerial += 1;
+  state.mapPendingKey = '';
+  state.mapPendingSerial = 0;
+  state.sceneKey = '';
+  const controller = state.mapController;
+  state.mapController = null;
+  disposeWorldController(controller, '[district-world-map] map scene dispose failed');
   clearTimeout(state.exploreTimer);
   window.removeEventListener('scroll', state.onWindowScroll, true);
   state.tooltip.remove();

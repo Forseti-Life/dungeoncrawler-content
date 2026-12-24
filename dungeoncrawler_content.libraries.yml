@@ -173,7 +173,7 @@ institution-editor:
     - dungeoncrawler_content/object-image-panel
 
 district-world-map:
-  version: 20261224-analysis-v2-1
+  version: 20261225-world-map-v2-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
   css:
@@ -181,7 +181,7 @@ district-world-map:
       css/district-world-map.css: {}
 
 world-management:
-  version: 20261224-analysis-v2-1
+  version: 20261225-world-map-v2-1
   js:
     js/world-management.js: { attributes: { type: module } }
   css:
