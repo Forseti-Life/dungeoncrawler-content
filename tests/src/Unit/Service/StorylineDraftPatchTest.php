@@ -3775,6 +3775,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     [$service] = $this->fixture();
     foreach (['editing', 'published'] as $status) {
       $validation = [
+        'valid' => TRUE,
         'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
         'hierarchy' => ['dungeons' => [], 'unique_rooms' => [], 'rooms' => [], 'group_completion_percent' => ['actors' => 100, 'items' => 100]],
         'pending_publication' => [],
@@ -3782,17 +3783,24 @@ class StorylineDraftPatchTest extends UnitTestCase {
       $state = $service->summarizeDraftState(['status' => $status, 'payload' => []], $validation);
       $this->assertSame('authoring', $state['completion_scope']);
       $this->assertSame('draft_changes_pending', $state['object_publication_attestation']);
+      $stage_8 = array_column($state['stages'], NULL, 'stage')[8];
+      $this->assertSame(100, $stage_8['completion_percent']);
+      $this->assertFalse($stage_8['metrics']['storyline_published']);
     }
     $published = $service->summarizeDraftState([
       'status' => 'published',
       'published_template_id' => 'storyline-published',
       'payload' => [],
     ], [
+      'valid' => TRUE,
       'world' => ['valid' => TRUE, 'placed' => TRUE, 'canonical_mapping' => TRUE, 'districts' => []],
       'hierarchy' => ['dungeons' => [], 'unique_rooms' => [], 'rooms' => [], 'group_completion_percent' => ['actors' => 100, 'items' => 100]],
       'pending_publication' => [],
     ]);
     $this->assertSame('published', $published['object_publication_attestation']);
+    $stage_8 = array_column($published['stages'], NULL, 'stage')[8];
+    $this->assertSame(100, $stage_8['completion_percent']);
+    $this->assertTrue($stage_8['metrics']['storyline_published']);
   }
 
   public function testActorStageUsesValidatedChildCompletion(): void {

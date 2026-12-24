@@ -9417,9 +9417,9 @@ class StorylineAuthoringDraftService {
           ($validation['valid'] ?? FALSE) === TRUE,
           $completion_review_fraction === NULL ? [] : ['warning_review_fraction' => $completion_review_fraction],
         ),
+        // Publication is reported via object_publication_attestation and does not reduce authoring completion.
         8 => [
           ($validation['valid'] ?? FALSE) === TRUE,
-          $storyline_published,
         ],
       ];
       $stage_labels = [
@@ -13319,6 +13319,65 @@ class StorylineAuthoringDraftService {
     }
     if ($context['district_id'] !== '') {
       $known_districts[$context['district_id']] = TRUE;
+    }
+    if (isset($outline['dungeons']) && is_array($outline['dungeons'])) {
+      $entry_name = trim((string) ($entry_dungeon['name'] ?? ''));
+      $entry_style = trim((string) ($entry_dungeon['style'] ?? ''));
+      $chapter_fallback = $this->draftChapterName($payload, $context['chapter_id']);
+      $dungeons = [];
+      foreach ($outline['dungeons'] as $dungeon) {
+        if (!is_array($dungeon)) {
+          continue;
+        }
+        $district_id = trim((string) ($dungeon['district_id'] ?? ''));
+        $legacy_dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
+        if ($district_id === '') {
+          if ($legacy_dungeon_id !== '' && isset($known_districts[$legacy_dungeon_id])) {
+            $district_id = $legacy_dungeon_id;
+          }
+          elseif ($context['district_id'] !== '') {
+            $district_id = $context['district_id'];
+          }
+          else {
+            $district_id = $legacy_dungeon_id;
+          }
+        }
+        if ($district_id === '') {
+          continue;
+        }
+        $dungeon['district_id'] = $district_id;
+        if (trim((string) ($dungeon['name'] ?? '')) === '') {
+          $dungeon['name'] = $entry_name !== '' ? $entry_name : ($chapter_fallback !== '' ? $chapter_fallback : 'Generated Entry Dungeon');
+        }
+        if (trim((string) ($dungeon['style'] ?? '')) === '') {
+          $dungeon['style'] = $entry_style !== '' ? $entry_style : 'storyline-builder';
+        }
+        if (trim((string) ($dungeon['boss_id'] ?? '')) === '') {
+          $dungeon['boss_id'] = $context['actor_id'];
+        }
+        $location_targets = array_values(array_filter(
+          (array) ($dungeon['location_targets'] ?? []),
+          static fn(mixed $target): bool => is_scalar($target) || is_array($target)
+        ));
+        foreach ((array) ($dungeon['rooms'] ?? []) as $room) {
+          if (!is_array($room)) {
+            continue;
+          }
+          $target = [
+            'location_id' => trim((string) ($room['room_id'] ?? '')),
+            'npc_ids' => array_values(array_filter(array_map('strval', (array) ($room['npc_ids'] ?? [])), static fn(string $id): bool => trim($id) !== '')),
+            'item_ids' => array_values(array_filter(array_map('strval', (array) ($room['item_ids'] ?? [])), static fn(string $id): bool => trim($id) !== '')),
+          ];
+          if ($target['location_id'] === '' && $target['npc_ids'] === [] && $target['item_ids'] === []) {
+            continue;
+          }
+          $location_targets[] = $target;
+        }
+        $dungeon['location_targets'] = $location_targets;
+        unset($dungeon['dungeon_id'], $dungeon['entrance_room_id'], $dungeon['room_count'], $dungeon['rooms']);
+        $dungeons[] = $dungeon;
+      }
+      $outline['dungeons'] = $dungeons;
     }
     $connectors = [];
     foreach ((array) ($outline['progression_connectors'] ?? []) as $connector) {

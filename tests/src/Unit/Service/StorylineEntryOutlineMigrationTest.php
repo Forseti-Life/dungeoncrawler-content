@@ -104,6 +104,17 @@ class StorylineEntryOutlineMigrationTest extends UnitTestCase {
             'rooms' => [['room_id' => 'room-two']],
             'location_targets' => ['room-two'],
           ],
+          'dungeons' => [
+            [
+              'dungeon_id' => 'legacy-dungeon',
+              'boss_id' => 'boss-one',
+              'entrance_room_id' => 'room-two',
+              'room_count' => 1,
+              'rooms' => [
+                ['room_id' => 'room-two', 'npc_ids' => ['actor-guide'], 'item_ids' => ['ledger']],
+              ],
+            ],
+          ],
           'progression_connectors' => [
             [
               'target_district_id' => 'unknown-district',
@@ -135,6 +146,18 @@ class StorylineEntryOutlineMigrationTest extends UnitTestCase {
     $this->assertArrayNotHasKey('dungeon_id', $outline['entry_dungeon']);
     $this->assertArrayNotHasKey('entrance_room_id', $outline['entry_dungeon']);
     $this->assertArrayNotHasKey('rooms', $outline['entry_dungeon']);
+
+    $dungeon = $outline['dungeons'][0];
+    $this->assertSame('district-b', $dungeon['district_id']);
+    $this->assertSame('Chapter Two', $dungeon['name']);
+    $this->assertSame('storyline-builder', $dungeon['style']);
+    $this->assertSame('boss-one', $dungeon['boss_id']);
+    $this->assertSame([
+      ['location_id' => 'room-two', 'npc_ids' => ['actor-guide'], 'item_ids' => ['ledger']],
+    ], $dungeon['location_targets']);
+    foreach (['dungeon_id', 'entrance_room_id', 'room_count', 'rooms'] as $legacy_key) {
+      $this->assertArrayNotHasKey($legacy_key, $dungeon);
+    }
 
     $connector = $outline['progression_connectors'][0];
     $this->assertSame('district-a', $connector['target_district_id']);
