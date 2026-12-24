@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { MapController } from '../../js/v2/map/MapController.js';
 import { MapSurfaceAdapter } from '../../js/v2/map/MapSurfaceAdapter.js';
 import { MapAssetClient } from '../../js/v2/map/MapAssetClient.js';
+// Cache-busted URL yields a distinct class identity, mirroring shell imports.
+import { MapAssetClient as VersionedMapAssetClient } from '../../js/v2/map/MapAssetClient.js?v=identity-test';
 import { availableAsset, makeResponse, makeScene, missingAsset } from './fixtures.mjs';
 
 class FakeAdapter extends MapSurfaceAdapter {
@@ -175,6 +177,28 @@ test('MapController constructor validates dependencies and options', async () =>
     () => controller.dispose(),
     /MapController: dispose\(\) requires init\(\) first/,
   );
+});
+
+test('MapController accepts cache-busted MapAssetClient module instances', async () => {
+  const requests = [];
+  const client = new VersionedMapAssetClient({
+    fetchImpl: async (url) => {
+      requests.push(String(url));
+      return makeResponse({ body: { assets: [] } });
+    },
+  });
+  assert.equal(client instanceof MapAssetClient, false);
+
+  const controller = new MapController(new FakeAdapter(), {
+    assetClient: client,
+    assetContext: 'room',
+  });
+  await controller.init(hostElement(300, 200));
+  const result = await controller.refreshAssets();
+  assert.equal(requests.length, 1);
+  assert.equal(result.query.context, 'room');
+  assert.equal(controller.getAssetClient(), client);
+  await controller.dispose();
 });
 
 test('init mounts adapter, loads scene, wires modules, and rolls back failures', async () => {

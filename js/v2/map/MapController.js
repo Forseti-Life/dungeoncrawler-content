@@ -101,7 +101,13 @@ export class MapController {
     const assetClient = options.assetClient === undefined
       ? new MapAssetClient()
       : options.assetClient;
-    if (!(assetClient instanceof MapAssetClient)) {
+    // Accept structurally compatible clients: ES module query-string cache
+    // busting gives the same source a distinct class identity per URL.
+    if (
+      assetClient === null
+      || typeof assetClient !== 'object'
+      || typeof assetClient.fetchAssets !== 'function'
+    ) {
       fail('options.assetClient must be a MapAssetClient instance');
     }
     const textureStore = options.textureStore === undefined
