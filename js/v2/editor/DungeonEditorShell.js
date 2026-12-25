@@ -29,7 +29,7 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261224-analysis-v2-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261225-gate7-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261222-blank-district-publication-1';
 import {
@@ -53,10 +53,10 @@ import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
   formatTerrainLabel,
-} from './terrainTypes.js?v=20261224-analysis-v2-1';
-import { MapAssetClient } from '../map/MapAssetClient.js?v=20261225-dungeon-map-v2-1';
-import { MapController } from '../map/MapController.js?v=20261225-dungeon-map-v2-1';
-import { DungeonEditorSurfaceAdapter } from '../map/DungeonEditorSurfaceAdapter.js?v=20261225-dungeon-map-v2-1';
+} from './terrainTypes.js?v=20261225-gate7-1';
+import { MapAssetClient } from '../map/MapAssetClient.js?v=20261225-gate7-1';
+import { MapController } from '../map/MapController.js?v=20261225-gate7-1';
+import { DungeonEditorSurfaceAdapter } from '../map/DungeonEditorSurfaceAdapter.js?v=20261225-gate7-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -1461,7 +1461,11 @@ export class DungeonEditorShell {
         mountSettings.viewportHeight = viewportHeight;
       }
       const adapter = new DungeonEditorSurfaceAdapter();
-      controller = new MapController(adapter, { assetClient: this._mapAssetClient });
+      controller = new MapController(adapter, {
+        assetClient: this._mapAssetClient,
+        canvasBus: this.bus,
+        canvasFactory: () => hexCanvas,
+      });
       await controller.init(host, mountSettings);
     }
     catch (error) {

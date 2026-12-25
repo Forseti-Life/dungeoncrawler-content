@@ -1065,7 +1065,7 @@ final class PublishedDistrictCopyService {
   }
 
   /**
-   * Resolve the district start location tuple, defaulting to the entry hex.
+   * Resolve the authored district start location tuple.
    *
    * @return array{world_id:string,level_id:int,district_id:string,tactical_hex_id:string}
    *   World, level, R10 district H3, and R14 tactical hex tuple.
@@ -1075,38 +1075,33 @@ final class PublishedDistrictCopyService {
     $district_id = H3SpatialHelper::h3CellParent($entry_h3, 10);
     $world_id = is_string($aggregate['metadata']['world_id'] ?? NULL) ? trim($aggregate['metadata']['world_id']) : '';
     $level_id = is_int($aggregate['metadata']['level_id'] ?? NULL) ? $aggregate['metadata']['level_id'] : 0;
-    $configured = $aggregate['metadata']['district_start_location'] ?? NULL;
-    if ($configured !== NULL) {
-      if (!is_array($configured)) {
-        throw new \RuntimeException('published_district_copy_start_location_invalid');
-      }
-      $configured_world = is_string($configured['world_id'] ?? NULL) ? trim($configured['world_id']) : '';
-      $configured_level = $configured['level_id'] ?? NULL;
-      $configured_district = strtolower(trim((string) ($configured['district_id'] ?? '')));
-      $configured_h3 = strtolower(trim((string) ($configured['tactical_hex_id'] ?? '')));
-      $has_world = is_string($aggregate['metadata']['world_id'] ?? NULL) && $world_id !== '';
-      $has_level = is_int($aggregate['metadata']['level_id'] ?? NULL);
-      if (!preg_match('/^[0-9a-f]{15}$/D', $configured_h3)
-        || H3SpatialHelper::h3CellResolution($configured_h3) !== 14
-        || $configured_district !== $district_id
-        || H3SpatialHelper::h3CellParent($configured_h3, 10) !== $district_id
-        || !is_int($configured_level)
-        || ($has_world && $configured_world !== $world_id)
-        || ($has_level && $configured_level !== $level_id)) {
-        throw new \RuntimeException('published_district_copy_start_location_invalid');
-      }
-      return [
-        'world_id' => $configured_world,
-        'level_id' => $configured_level,
-        'district_id' => $configured_district,
-        'tactical_hex_id' => $configured_h3,
-      ];
+    if (!array_key_exists('district_start_location', (array) ($aggregate['metadata'] ?? []))) {
+      throw new \RuntimeException('published_district_copy_start_location_missing');
+    }
+    $configured = $aggregate['metadata']['district_start_location'];
+    if (!is_array($configured)) {
+      throw new \RuntimeException('published_district_copy_start_location_invalid');
+    }
+    $configured_world = is_string($configured['world_id'] ?? NULL) ? trim($configured['world_id']) : '';
+    $configured_level = $configured['level_id'] ?? NULL;
+    $configured_district = strtolower(trim((string) ($configured['district_id'] ?? '')));
+    $configured_h3 = strtolower(trim((string) ($configured['tactical_hex_id'] ?? '')));
+    $has_world = is_string($aggregate['metadata']['world_id'] ?? NULL) && $world_id !== '';
+    $has_level = is_int($aggregate['metadata']['level_id'] ?? NULL);
+    if (!preg_match('/^[0-9a-f]{15}$/D', $configured_h3)
+      || H3SpatialHelper::h3CellResolution($configured_h3) !== 14
+      || $configured_district !== $district_id
+      || H3SpatialHelper::h3CellParent($configured_h3, 10) !== $district_id
+      || !is_int($configured_level)
+      || ($has_world && $configured_world !== $world_id)
+      || ($has_level && $configured_level !== $level_id)) {
+      throw new \RuntimeException('published_district_copy_start_location_invalid');
     }
     return [
-      'world_id' => $world_id,
-      'level_id' => $level_id,
-      'district_id' => $district_id,
-      'tactical_hex_id' => $entry_h3,
+      'world_id' => $configured_world,
+      'level_id' => $configured_level,
+      'district_id' => $configured_district,
+      'tactical_hex_id' => $configured_h3,
     ];
   }
 

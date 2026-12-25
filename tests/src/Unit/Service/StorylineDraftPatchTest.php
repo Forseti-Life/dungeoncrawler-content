@@ -22,6 +22,7 @@ use Drupal\dungeoncrawler_content\Service\CampaignLifecycleService;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
+use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
@@ -2224,6 +2225,29 @@ class StorylineDraftPatchTest extends UnitTestCase {
   }
 
   /**
+   * Zero-based canonical chapter orders must hydrate to unique one-based draft orders.
+   */
+  public function testZeroBasedCanonicalChapterOrdersHydrateToUniqueOneBasedOrders(): void {
+    [$service, $draft] = $this->fixture();
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'actorMirror'))->setValue($service, $this->createMock(ActorDefinitionMirror::class));
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('resolveAuthoredRoomDungeonBindings')->willReturn(['rooms' => []]);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))->setValue($service, $manager);
+    $method = new \ReflectionMethod($service, 'hydrateDraftRowsFromCanonicalTemplate');
+    $payload = $method->invoke($service, $draft['payload'], [
+      'chapters' => [
+        ['chapter_id' => 'upstairs', 'order' => 0, 'name' => 'Upstairs', 'scenes' => []],
+        ['chapter_id' => 'the-tomb', 'order' => 1, 'name' => 'The Tomb', 'scenes' => []],
+        ['chapter_id' => 'homecoming', 'order' => 2, 'name' => 'Homecoming', 'scenes' => []],
+      ],
+      'metadata' => [],
+    ]);
+
+    $orders = array_column($payload['process_flow']['chapters'], 'order', 'chapter_id');
+    $this->assertSame(['upstairs' => 1, 'the-tomb' => 2, 'homecoming' => 3], $orders);
+  }
+
+  /**
    * Partial renaming must not overwrite existing links or narrative.
    */
   public function testRenamingPreservesEveryOtherFieldAndRelationship(): void {
@@ -3661,6 +3685,20 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'stages' => [],
     ]);
     $manager->method('validateAuthoredRoomDungeonBindings')->with([])->willReturn([]);
+    $dungeon_editor = $this->createMock(DungeonEditorService::class);
+    $dungeon_editor->method('listDungeons')->willReturn([]);
+    $dungeon_editor->method('listDrafts')->willReturn([]);
+    $dungeon_editor->method('districtStartLocation')->willReturn([
+      'dungeon_id' => 'district-central',
+      'found' => TRUE,
+      'source' => 'active_draft',
+      'start_location' => [
+        'world_id' => 'Forseti',
+        'level_id' => 0,
+        'district_id' => 'district-central',
+        'tactical_hex_id' => '8e2a134892cba6f',
+      ],
+    ]);
     $service = new class(
       $this->createMock(Connection::class),
       $manager,
@@ -3668,6 +3706,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
       $this->createMock(UuidInterface::class),
       $this->createMock(TimeInterface::class),
       $owner_status,
+      $dungeon_editor,
     ) extends StorylineAuthoringDraftService {
 
       public function __construct(
@@ -3677,8 +3716,13 @@ class StorylineDraftPatchTest extends UnitTestCase {
         UuidInterface $uuid,
         TimeInterface $time,
         private array $owner_status,
+        private DungeonEditorService $dungeon_editor,
       ) {
         parent::__construct($database, $storyline_manager, $current_user, $uuid, $time);
+      }
+
+      protected function dungeonEditorForValidation(): DungeonEditorService {
+        return $this->dungeon_editor;
       }
 
       public function previewTemplateDefinition(string $draft_id): array {
@@ -3693,9 +3737,12 @@ class StorylineDraftPatchTest extends UnitTestCase {
         return [
           'draft_id' => $draft_id,
           'status' => 'editing',
-          'payload' => ['objects' => ['dungeons' => ['generation_specs' => [
-            ['dungeon_id' => 'district-central'],
-          ]]]],
+          'payload' => [
+            'entry_location_id' => 'district-central',
+            'objects' => ['dungeons' => ['generation_specs' => [
+              ['dungeon_id' => 'district-central'],
+            ]]],
+          ],
         ];
       }
 
@@ -3766,6 +3813,170 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(100, $invalid['completion_percent']);
     $this->assertStringContainsString('100% complete but not validation-clean', $invalid['message']);
     $this->assertStringNotContainsString('only 100%', $invalid['message']);
+  }
+
+  public function testStorylineValidationRequiresAnEntryLocation(): void {
+    $service = $this->entryValidationService(
+      ['objects' => ['dungeons' => ['generation_specs' => [['dungeon_id' => 'district-central']]]]],
+      [],
+    );
+    foreach (['editing', 'publication'] as $profile) {
+      $validation = $service->validateDraft('storyline-draft', $profile);
+      $finding = $this->storylineValidationFinding($validation, 'storyline_entry_location_missing');
+      $this->assertSame('error', $finding['severity']);
+      $this->assertSame('draft_operation', $finding['route']);
+      $this->assertStringContainsString('Entry location', $finding['message']);
+      $this->assertStringContainsString('Campaign start location', $finding['message']);
+      $this->assertFalse($validation['valid']);
+    }
+  }
+
+  public function testStorylineValidationRejectsAnUnattachedEntryLocation(): void {
+    $service = $this->entryValidationService([
+      'entry_location_id' => 'missing-room',
+      'objects' => [
+        'dungeons' => ['generation_specs' => [['dungeon_id' => 'district-central']]],
+        'rooms' => ['generation_specs' => [['room_id' => 'tavern', 'dungeon_id' => 'district-central']]],
+      ],
+    ], []);
+    $validation = $service->validateDraft('storyline-draft', 'editing');
+    $finding = $this->storylineValidationFinding($validation, 'storyline_entry_location_invalid');
+    $this->assertSame('error', $finding['severity']);
+    $this->assertStringContainsString('missing-room', $finding['message']);
+    $this->assertFalse($validation['valid']);
+  }
+
+  public function testStorylineValidationRequiresDistrictCampaignStartLocation(): void {
+    $service = $this->entryValidationService([
+      'entry_location_id' => 'tavern',
+      'objects' => [
+        'dungeons' => ['generation_specs' => [['dungeon_id' => 'district-central']]],
+        'rooms' => ['generation_specs' => [['room_id' => 'tavern', 'dungeon_id' => 'district-central']]],
+      ],
+    ], []);
+    foreach (['editing', 'publication'] as $profile) {
+      $validation = $service->validateDraft('storyline-draft', $profile);
+      $finding = $this->storylineValidationFinding($validation, 'district_campaign_start_location_missing');
+      $this->assertSame('error', $finding['severity']);
+      $this->assertSame('dungeon_editor', $finding['route']);
+      $this->assertSame('district', $finding['entity_type']);
+      $this->assertSame('district-central', $finding['entity_id']);
+      $this->assertStringContainsString('District Editor', $finding['message']);
+      $this->assertStringContainsString('Campaign start location', $finding['message']);
+      $this->assertFalse($validation['valid']);
+    }
+  }
+
+  public function testStorylineValidationAcceptsAnEntryWithACampaignStartLocation(): void {
+    $service = $this->entryValidationService([
+      'entry_location_id' => 'tavern',
+      'objects' => [
+        'dungeons' => ['generation_specs' => [['dungeon_id' => 'district-central']]],
+        'rooms' => ['generation_specs' => [['room_id' => 'tavern', 'dungeon_id' => 'district-central']]],
+      ],
+    ], [
+      'dungeon_id' => 'district-central',
+      'found' => TRUE,
+      'source' => 'active_draft',
+      'start_location' => [
+        'world_id' => 'Forseti',
+        'level_id' => 0,
+        'district_id' => 'district-central',
+        'tactical_hex_id' => '8e2a134892cba6f',
+      ],
+    ]);
+    $validation = $service->validateDraft('storyline-draft', 'publication');
+    $codes = array_column($this->storylineValidationStage($validation)['findings'], 'code');
+    $this->assertNotContains('storyline_entry_location_missing', $codes);
+    $this->assertNotContains('storyline_entry_location_invalid', $codes);
+    $this->assertNotContains('district_campaign_start_location_missing', $codes);
+  }
+
+  private function entryValidationService(array $payload, array $start_location): StorylineAuthoringDraftService {
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('validateStorylineEndToEndContract')->willReturn([
+      'valid' => TRUE,
+      'errors' => [],
+      'warnings' => [],
+      'error_count' => 0,
+      'warning_count' => 0,
+      'analysis' => [],
+      'stages' => [],
+    ]);
+    $manager->method('validateAuthoredRoomDungeonBindings')->willReturn([]);
+    $dungeon_editor = $this->createMock(DungeonEditorService::class);
+    $dungeon_editor->method('listDungeons')->willReturn([]);
+    $dungeon_editor->method('listDrafts')->willReturn([]);
+    $dungeon_editor->method('districtStartLocation')->willReturn($start_location);
+    return new class(
+      $this->createMock(Connection::class),
+      $manager,
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $this->createMock(TimeInterface::class),
+      $payload,
+      $dungeon_editor,
+    ) extends StorylineAuthoringDraftService {
+
+      public function __construct(
+        Connection $database,
+        StorylineManagerService $storyline_manager,
+        AccountProxyInterface $current_user,
+        UuidInterface $uuid,
+        TimeInterface $time,
+        private array $payload,
+        private DungeonEditorService $dungeon_editor,
+      ) {
+        parent::__construct($database, $storyline_manager, $current_user, $uuid, $time);
+      }
+
+      protected function dungeonEditorForValidation(): DungeonEditorService {
+        return $this->dungeon_editor;
+      }
+
+      public function previewTemplateDefinition(string $draft_id): array {
+        return [
+          'template_id' => 'entry-story',
+          'metadata' => [],
+          'asset_references' => [],
+        ];
+      }
+
+      public function getDraft(string $draft_id): array {
+        return [
+          'draft_id' => $draft_id,
+          'status' => 'editing',
+          'payload' => $this->payload,
+        ];
+      }
+
+      protected function dungeonHierarchyStatus(string $dungeon_id): array {
+        return ['valid' => TRUE, 'completion_percent' => 100, 'findings' => [], 'rooms' => []];
+      }
+
+      protected function roomHierarchyStatus(string $room_id): array {
+        return ['valid' => TRUE, 'completion_percent' => 100, 'findings' => []];
+      }
+
+    };
+  }
+
+  private function storylineValidationFinding(array $validation, string $code): array {
+    $findings = array_values(array_filter(
+      $this->storylineValidationStage($validation)['findings'],
+      static fn(array $finding): bool => ($finding['code'] ?? '') === $code,
+    ));
+    $this->assertCount(1, $findings, 'Expected exactly one finding with code ' . $code);
+    return $findings[0];
+  }
+
+  private function storylineValidationStage(array $validation): array {
+    $stages = array_values(array_filter(
+      $validation['stages'],
+      static fn(array $stage): bool => ($stage['stage'] ?? '') === 'district_room_validation',
+    ));
+    $this->assertCount(1, $stages);
+    return $stages[0];
   }
 
   /**

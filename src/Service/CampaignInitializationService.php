@@ -588,6 +588,7 @@ class CampaignInitializationService {
           (string) $source['dungeon_id'],
           $runtime_dungeon_id,
           [$source['dungeon_id'] => $runtime_dungeon_id],
+          is_array($campaign_profile['launch_policy']['start_location'] ?? NULL) ? $campaign_profile['launch_policy']['start_location'] : [],
         );
       }
 
@@ -824,25 +825,7 @@ class CampaignInitializationService {
       throw new \RuntimeException('The starting storyline is incomplete.');
     }
     if (trim((string) ($start_location['tactical_hex_id'] ?? '')) === '') {
-      $anchors = [];
-      foreach ([$runtime_dungeon_id, $source_dungeon_id] as $candidate_dungeon_id) {
-        if ($candidate_dungeon_id === '') {
-          continue;
-        }
-        $anchors = $this->database->select('dungeoncrawler_content_h3_room_anchors', 'a')
-          ->fields('a', ['h3_index'])
-          ->condition('dungeon_id', $candidate_dungeon_id)
-          ->condition('h3_resolution', 14)
-          ->range(0, 2)
-          ->execute()
-          ->fetchCol();
-        if ($anchors !== []) {
-          break;
-        }
-      }
-      if (count($anchors) !== 1 || trim((string) $anchors[0]) === '') {
-        throw new \RuntimeException('The starting storyline district entry hex location is missing.');
-      }
+      throw new \RuntimeException('campaign_starting_storyline_start_location_missing: starting storyline requires a district campaign start location.');
     }
     $storyline = $this->storylineManager->instantiateStorylineTemplate($campaign_id, $template_id, [
       'status' => 'available',
@@ -1591,49 +1574,32 @@ class CampaignInitializationService {
    * Resolve the published district start location tuple for a launch profile.
    *
    * @return array{world_id:string,level_id:int,district_id:string,tactical_hex_id:string}|null
-   *   Start location tuple, or NULL when the source has no world/level/tactical hex.
+   *   Start location tuple, or NULL for non-district sources without a configured start.
    */
   private function resolvePublishedStartLocation(array $published, array $start_location = []): ?array {
     $aggregate = is_array($published['aggregate'] ?? NULL) ? $published['aggregate'] : [];
     $metadata = is_array($aggregate['metadata'] ?? NULL) ? $aggregate['metadata'] : [];
-    if ($start_location === [] && is_array($metadata['district_start_location'] ?? NULL)) {
-      $start_location = $metadata['district_start_location'];
+    $is_district = strtolower(trim((string) ($aggregate['kind'] ?? ''))) === 'district';
+    if ($start_location === []) {
+      $start_location = is_array($metadata['district_start_location'] ?? NULL) ? $metadata['district_start_location'] : [];
     }
-    $world_id = is_string($start_location['world_id'] ?? NULL)
-      ? trim($start_location['world_id'])
-      : (is_string($metadata['world_id'] ?? NULL) ? trim($metadata['world_id']) : '');
-    $level_id = is_int($start_location['level_id'] ?? NULL)
-      ? $start_location['level_id']
-      : (is_int($metadata['level_id'] ?? NULL) ? $metadata['level_id'] : NULL);
-    $tactical_hex_id = strtolower(trim((string) ($start_location['tactical_hex_id'] ?? '')));
-    if ($tactical_hex_id === '') {
-      $tactical_hex_id = strtolower(trim((string) ($published['entry_h3_index_res14'] ?? '')));
-    }
-    if ($tactical_hex_id === '') {
-      $surface = is_array($metadata['compiled_surface'] ?? NULL) ? $metadata['compiled_surface'] : [];
-      $entrance_group_id = trim((string) ($surface['entrance_group_id'] ?? ''));
-      foreach ((array) ($surface['groups'] ?? []) as $group) {
-        if (!is_array($group) || (string) ($group['group_id'] ?? '') !== $entrance_group_id) {
-          continue;
-        }
-        $entry = is_array($group['entry_hex'] ?? NULL) ? $group['entry_hex'] : [];
-        foreach ((array) ($surface['hexes'] ?? []) as $hex) {
-          if (is_array($hex)
-            && (int) ($hex['q'] ?? -999999) === (int) ($entry['q'] ?? -999998)
-            && (int) ($hex['r'] ?? -999999) === (int) ($entry['r'] ?? -999998)) {
-            $tactical_hex_id = strtolower(trim((string) ($hex['h3_index_res14'] ?? '')));
-            break 2;
-          }
-        }
-        break;
+    if ($start_location === []) {
+      if ($is_district) {
+        throw new \RuntimeException('campaign_published_start_location_missing: published district has no metadata.district_start_location.');
       }
-    }
-    if ($world_id === '' || !is_int($level_id) || $tactical_hex_id === '') {
       return NULL;
     }
+    $world_id = is_string($start_location['world_id'] ?? NULL) ? trim($start_location['world_id']) : '';
+    $level_id = $start_location['level_id'] ?? NULL;
+    $tactical_hex_id = strtolower(trim((string) ($start_location['tactical_hex_id'] ?? '')));
     $district_id = strtolower(trim((string) ($start_location['district_id'] ?? '')));
-    if ($district_id === '') {
-      $district_id = H3SpatialHelper::h3CellParent($tactical_hex_id, 10);
+    if ($world_id === ''
+      || !is_int($level_id)
+      || !preg_match('/^[0-9a-f]{15}$/D', $tactical_hex_id)
+      || H3SpatialHelper::h3CellResolution($tactical_hex_id) !== 14
+      || $district_id === ''
+      || H3SpatialHelper::h3CellParent($tactical_hex_id, 10) !== $district_id) {
+      throw new \RuntimeException('campaign_published_start_location_invalid: published district start location is incomplete or inconsistent.');
     }
     return [
       'world_id' => $world_id,

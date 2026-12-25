@@ -115,6 +115,9 @@ class StorylineAuthoringDraftService {
     'DCV_STORYLINE_ENTRY_CHAPTER_UNKNOWN' => 'draft_operation',
     'DCV_STORYLINE_ENTRY_SCENE_CHAPTER_MISMATCH' => 'draft_operation',
     'DCV_STORYLINE_ENTRY_LOCATION_CHAPTER_MISMATCH' => 'draft_operation',
+    'storyline_entry_location_missing' => 'draft_operation',
+    'storyline_entry_location_invalid' => 'draft_operation',
+    'district_campaign_start_location_missing' => 'dungeon_editor',
     'draft_id_malformed' => 'draft_operation',
     'draft_id_reserved_word' => 'draft_operation',
     'draft_id_tombstoned' => 'draft_operation',
@@ -2428,7 +2431,16 @@ class StorylineAuthoringDraftService {
     }
     $hierarchy = $this->draftHierarchyStatus($draft);
     $world = $this->worldPlacementStatus($draft);
-    $hierarchy_findings = (array) ($hierarchy['findings'] ?? []);
+    $entry = $this->entryLocationStatus($draft);
+    $hierarchy_findings = array_values(array_filter(
+      (array) ($hierarchy['findings'] ?? []),
+      static fn(array $finding): bool => ($finding['code'] ?? '') !== 'district_campaign_start_location_missing',
+    ));
+    $hierarchy_findings = array_merge(
+      $hierarchy_findings,
+      $entry['findings'],
+      $this->districtStartLocationStatus($entry['district_id']),
+    );
     $hierarchy_errors = array_values(array_filter($hierarchy_findings, static fn(array $finding): bool => ($finding['severity'] ?? '') === 'error'));
     $hierarchy_warnings = array_values(array_filter($hierarchy_findings, static fn(array $finding): bool => ($finding['severity'] ?? '') === 'warning'));
     $stages['district_room_validation'] = [
@@ -8526,11 +8538,11 @@ class StorylineAuthoringDraftService {
     return $dungeon_editor->lastValidationStatus($dungeon_id, 'publication');
   }
 
-  private function worldPlacementStatus(array $draft): array {
+  protected function dungeonEditorForValidation(): DungeonEditorService {
     if ($this->draftValidator === NULL || $this->definitions === NULL) {
       throw new \LogicException('storyline_world_validation_dependencies_unavailable');
     }
-    $dungeon_editor = new DungeonEditorService(
+    return new DungeonEditorService(
       $this->database,
       $this->currentUser,
       $this->uuid,
@@ -8542,6 +8554,99 @@ class StorylineAuthoringDraftService {
       isset($this->warningReview) ? $this->warningReview : NULL,
       $this->imageValidation,
     );
+  }
+
+  /**
+   * Requires an explicit entry location attached to this storyline's districts.
+   *
+   * @return array{findings: array<int, array<string, mixed>>, district_id: string}
+   */
+  private function entryLocationStatus(array $draft): array {
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $storyline_id = (string) ($payload['storyline_id'] ?? '');
+    $entry = trim((string) ($payload['entry_location_id'] ?? ''));
+    if ($entry === '') {
+      return [
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'storyline_entry_location_missing',
+          'message' => 'Needed: an Entry location for this storyline. Recommendation: attach a district in Step 5 (Districts), choose its district or one of its rooms as the Entry location, then open that district in the District Editor, right-click the tactical hex where the party starts, and check "Campaign start location".',
+          'entity_type' => 'storyline',
+          'entity_id' => $storyline_id,
+          'path' => '/entry_location_id',
+        ]],
+        'district_id' => '',
+      ];
+    }
+    $districts = [];
+    foreach ((array) ($payload['objects']['dungeons']['generation_specs'] ?? []) as $spec) {
+      if (!is_array($spec)) {
+        continue;
+      }
+      $id = trim((string) ($spec['dungeon_id'] ?? ''));
+      if ($id !== '') {
+        $districts[$id] = empty($spec['optional']);
+      }
+    }
+    foreach ((array) ($payload['objects']['rooms']['generation_specs'] ?? []) as $spec) {
+      if (!is_array($spec) || trim((string) ($spec['room_id'] ?? '')) !== $entry) {
+        continue;
+      }
+      $district_id = trim((string) ($spec['dungeon_id'] ?? ''));
+      if ($district_id !== '' && ($districts[$district_id] ?? FALSE)) {
+        return ['findings' => [], 'district_id' => $district_id];
+      }
+    }
+    if (!empty($districts[$entry])) {
+      return ['findings' => [], 'district_id' => $entry];
+    }
+    return [
+      'findings' => [[
+        'severity' => 'error',
+        'code' => 'storyline_entry_location_invalid',
+        'message' => sprintf(
+          'Needed: the Entry location "%s" must be an attached required district or one of its rooms. Recommendation: attach the district that contains the party starting point in Step 5 (Districts), then choose that district or one of its rooms as the Entry location.',
+          $entry,
+        ),
+        'entity_type' => 'storyline',
+        'entity_id' => $storyline_id,
+        'path' => '/entry_location_id',
+      ]],
+      'district_id' => '',
+    ];
+  }
+
+  /**
+   * Requires a Campaign start location on the entry district draft or publication.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  private function districtStartLocationStatus(string $district_id): array {
+    if ($district_id === '') {
+      return [];
+    }
+    $status = $this->dungeonEditorForValidation()->districtStartLocation($district_id);
+    $start = is_array($status['start_location'] ?? NULL) ? $status['start_location'] : [];
+    $hex = trim((string) ($start['tactical_hex_id'] ?? ''));
+    if ($hex !== '') {
+      return [];
+    }
+    return [[
+      'severity' => 'error',
+      'code' => 'district_campaign_start_location_missing',
+      'message' => sprintf(
+        'Needed: a Campaign start location on district "%s" so this storyline can start the party there. Recommendation: open district "%s" in the District Editor, right-click the tactical hex where the party starts, and check "Campaign start location".',
+        $district_id,
+        $district_id,
+      ),
+      'entity_type' => 'district',
+      'entity_id' => $district_id,
+      'path' => '/objects/dungeons/generation_specs',
+    ]];
+  }
+
+  private function worldPlacementStatus(array $draft): array {
+    $dungeon_editor = $this->dungeonEditorForValidation();
     $rows = [];
     $findings = [];
     $district_ids = [];
@@ -12457,11 +12562,16 @@ class StorylineAuthoringDraftService {
     $template_scene_rows = [];
     $chapter_rows = [];
     $task_rows = [];
+    $raw_chapter_orders = [];
+    foreach ($chapters as $chapter_index => $chapter) {
+      $raw_chapter_orders[$chapter_index] = (int) ($chapter['order'] ?? $chapter_index);
+    }
+    $canonical_chapters_zero_based = in_array(0, $raw_chapter_orders, TRUE);
     foreach ($chapters as $chapter_index => $chapter) {
       $chapter_id = (string) ($chapter['chapter_id'] ?? '');
       $chapter_rows[] = [
         'chapter_id' => $chapter_id,
-        'order' => max(1, (int) ($chapter['order'] ?? ($chapter_index + 1))),
+        'order' => max(1, $raw_chapter_orders[$chapter_index] + ($canonical_chapters_zero_based ? 1 : 0)),
         'title' => (string) ($chapter['name'] ?? $chapter['title'] ?? ''),
         'summary' => (string) ($chapter['summary'] ?? ''),
       ] + (isset($chapter['themes']) && is_array($chapter['themes']) ? ['themes' => array_values($chapter['themes'])] : []);

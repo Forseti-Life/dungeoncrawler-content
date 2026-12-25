@@ -226,6 +226,12 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
           'world_id' => 'World A',
           'level_id' => -1,
           'compiled_surface' => $surface,
+          'district_start_location' => [
+            'world_id' => 'World A',
+            'level_id' => -1,
+            'district_id' => H3SpatialHelper::h3CellParent($h3, 10),
+            'tactical_hex_id' => $h3,
+          ],
         ],
       ],
     ];
@@ -247,6 +253,7 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
       $this->createMock(InventoryManagementService::class),
       $this->createMock(ConnectorDefinitionService::class),
     );
+    $h3 = H3SpatialHelper::latLngToH3Index(40.0, -75.0, 14);
     $surface = [
       'schema_version' => 'district-surface-v1',
       'surface_id' => 'district-surface',
@@ -255,7 +262,7 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
       'hexes' => [[
         'q' => 0,
         'r' => 0,
-        'h3_index_res14' => H3SpatialHelper::latLngToH3Index(40.0, -75.0, 14),
+        'h3_index_res14' => $h3,
         'objects' => [[
           'instance_id' => 'eldric',
           'definition_ref' => ['family' => 'actor', 'definition_id' => 'eldric'],
@@ -283,6 +290,12 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
           'level_id' => 0,
           'generated_campaign_id' => 1,
           'compiled_surface' => $surface,
+          'district_start_location' => [
+            'world_id' => 'World A',
+            'level_id' => 0,
+            'district_id' => H3SpatialHelper::h3CellParent($h3, 10),
+            'tactical_hex_id' => $h3,
+          ],
         ],
         'room_placements' => [[
           'placement_id' => 'surface',
@@ -303,7 +316,7 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
     $this->assertSame($surface['hexes'], $published_package['room_row']['layout_data']['hexes']);
   }
 
-  public function testDistrictPackageUsesConfiguredStartLocationAndDefaultsToEntry(): void {
+  public function testDistrictPackageRequiresConfiguredStartLocation(): void {
     $service = new PublishedDistrictCopyService(
       $this->createMock(Connection::class),
       $this->createMock(CanonicalRoomProjectionService::class),
@@ -353,13 +366,13 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
       ],
     ];
 
-    $default_package = $service->buildPackage($published);
-    $this->assertSame([
-      'world_id' => 'World A',
-      'level_id' => -1,
-      'district_id' => $district,
-      'tactical_hex_id' => $entry,
-    ], $default_package['start_location']);
+    try {
+      $service->buildPackage($published);
+      $this->fail('Expected missing district start location to fail published copy.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame('published_district_copy_start_location_missing', $exception->getMessage());
+    }
 
     $configured = $published;
     $configured['aggregate']['metadata']['district_start_location'] = [

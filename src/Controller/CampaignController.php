@@ -13,7 +13,6 @@ use Drupal\Core\Form\FormBuilderInterface;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Form\CampaignCreateForm;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
-use Drupal\dungeoncrawler_content\Service\ChatSessionManager;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationService;
 use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\GameCoordinatorService;
@@ -21,6 +20,8 @@ use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
 use Drupal\dungeoncrawler_content\Service\RuntimeBootstrapService;
+use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
+use Drupal\dungeoncrawler_content\Service\StorylineQuestSourceBindingStorage;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -576,12 +577,18 @@ class CampaignController extends ControllerBase {
       throw new AccessDeniedHttpException();
     }
 
+    (new StorylineActorSourceBindingStorage($this->database))->assertCampaignInventoryCompositionReady($campaign_id);
+
     $quest_rows = $this->database->select('dc_campaign_quests', 'q')
       ->fields('q')
       ->condition('campaign_id', $campaign_id)
       ->condition('status', ['offered', 'available', 'lead', 'active', 'ready_for_turn_in'], 'IN')
       ->execute()
       ->fetchAll();
+    $quest_binding_storage = new StorylineQuestSourceBindingStorage($this->database);
+    foreach ($quest_rows as $quest_row) {
+      $quest_binding_storage->assertRuntimeCompositionReady((array) $quest_row);
+    }
     $this->ensureDefaultTavernDungeonExists($campaign_id, (string) ($campaign->theme ?? 'classic_dungeon'));
 
     $dungeon_rows = $this->database->select('dc_campaign_maps', 'd')
@@ -1791,19 +1798,11 @@ class CampaignController extends ControllerBase {
       $campaign_ids[] = (int) $campaign->id;
     }
 
-    $preserved_total = $this->preservePlayerCharactersForDeletionByCampaignIds($campaign_ids);
-
-    $chat_session_manager = $this->resolveChatSessionManager();
-    if ($chat_session_manager) {
-      try {
-        $chat_session_manager->deleteAllForCampaigns($campaign_ids);
-      }
-      catch (\Exception $e) {
-        $this->getLogger('dungeoncrawler_content')->error('Failed to delete chat sessions for archived campaign purge: {error}', [
-          'error' => $e->getMessage(),
-        ]);
-      }
+    $quest_binding_storage = new StorylineQuestSourceBindingStorage($this->database);
+    foreach ($campaign_ids as $campaign_id) {
+      $quest_binding_storage->assertCampaignDeletionReady($campaign_id);
     }
+    $preserved_total = $this->preservePlayerCharactersForDeletionByCampaignIds($campaign_ids);
 
     (new CampaignDeletionService($this->database))->deleteCampaignRowsBulk($campaign_ids);
 
@@ -1843,22 +1842,9 @@ class CampaignController extends ControllerBase {
     int $campaign_id,
     string $campaign_name,
     int $acting_uid,
-    ?ChatSessionManager $chat_session_manager = NULL
   ): int {
+    (new StorylineQuestSourceBindingStorage($this->database))->assertCampaignDeletionReady($campaign_id);
     $preserved_player_characters = $this->preservePlayerCharactersForDeletion($campaign_id);
-
-    $chat_session_manager = $chat_session_manager ?? $this->resolveChatSessionManager();
-    if ($chat_session_manager) {
-      try {
-        $chat_session_manager->deleteAllForCampaign($campaign_id);
-      }
-      catch (\Exception $e) {
-        $this->getLogger('dungeoncrawler_content')->error('Failed to delete chat sessions for campaign {id}: {error}', [
-          'id' => $campaign_id,
-          'error' => $e->getMessage(),
-        ]);
-      }
-    }
 
     (new CampaignDeletionService($this->database))->deleteCampaignRows($campaign_id);
 
@@ -1888,32 +1874,23 @@ class CampaignController extends ControllerBase {
   }
 
   /**
-   * Resolve optional chat session manager for campaign cascading deletes.
-   */
-  protected function resolveChatSessionManager(): ?ChatSessionManager {
-    if (!\Drupal::hasService('dungeoncrawler_content.chat_session_manager')) {
-      return NULL;
-    }
-    $candidate = \Drupal::service('dungeoncrawler_content.chat_session_manager');
-    return $candidate instanceof ChatSessionManager ? $candidate : NULL;
-  }
-
-  /**
    * Preserve player characters so campaign deletion does not destroy the roster.
    */
   protected function preservePlayerCharactersForDeletion(int $campaign_id): int {
+    $schema = $this->database->schema();
+    $columns = array_values(array_filter([
+      'id',
+      'uuid',
+      'uid',
+      'campaign_id',
+      'character_id',
+      'instance_id',
+      'role',
+      'type',
+      'status',
+    ], static fn(string $column): bool => $schema->fieldExists('dc_campaign_characters', $column)));
     $records = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', [
-        'id',
-        'uuid',
-        'uid',
-        'campaign_id',
-        'character_id',
-        'instance_id',
-        'role',
-        'type',
-        'status',
-      ])
+      ->fields('c', $columns)
       ->condition('campaign_id', $campaign_id)
       ->execute()
       ->fetchAll();
@@ -1945,8 +1922,13 @@ class CampaignController extends ControllerBase {
         continue;
       }
 
+      $fields = array_filter(
+        $this->buildDetachedPlayerCharacterFieldsForDeletion($record, $now),
+        static fn(string $column): bool => $schema->fieldExists('dc_campaign_characters', $column),
+        ARRAY_FILTER_USE_KEY,
+      );
       $this->database->update('dc_campaign_characters')
-        ->fields($this->buildDetachedPlayerCharacterFieldsForDeletion($record, $now))
+        ->fields($fields)
         ->condition('id', (int) $record->id)
         ->execute();
       $preserved++;
@@ -1967,18 +1949,20 @@ class CampaignController extends ControllerBase {
       return 0;
     }
 
+    $schema = $this->database->schema();
+    $columns = array_values(array_filter([
+      'id',
+      'uuid',
+      'uid',
+      'campaign_id',
+      'character_id',
+      'instance_id',
+      'role',
+      'type',
+      'status',
+    ], static fn(string $column): bool => $schema->fieldExists('dc_campaign_characters', $column)));
     $records = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', [
-        'id',
-        'uuid',
-        'uid',
-        'campaign_id',
-        'character_id',
-        'instance_id',
-        'role',
-        'type',
-        'status',
-      ])
+      ->fields('c', $columns)
       ->condition('campaign_id', $campaign_ids, 'IN')
       ->execute()
       ->fetchAll();
@@ -2010,8 +1994,13 @@ class CampaignController extends ControllerBase {
         continue;
       }
 
+      $fields = array_filter(
+        $this->buildDetachedPlayerCharacterFieldsForDeletion($record, $now),
+        static fn(string $column): bool => $schema->fieldExists('dc_campaign_characters', $column),
+        ARRAY_FILTER_USE_KEY,
+      );
       $this->database->update('dc_campaign_characters')
-        ->fields($this->buildDetachedPlayerCharacterFieldsForDeletion($record, $now))
+        ->fields($fields)
         ->condition('id', (int) $record->id)
         ->execute();
       $preserved++;

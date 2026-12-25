@@ -29,6 +29,9 @@ class CampaignCreateFormTest extends UnitTestCase {
    */
   public function testNorthPoleIsNotSelectableOrValid(): void {
     $stories = $this->createMock(StorylineManagerService::class);
+    $stories->method('listTemplates')->willReturn([
+      ['template_id' => 'storyline', 'name' => 'Pickup Rocks'],
+    ]);
     $stories->method('getTemplate')->willReturn(['name' => 'NorthPole']);
     $stories->method('isTemplateArchived')->willReturn(FALSE);
     $names = $this->createMock(CampaignNameGeneratorService::class);
@@ -52,14 +55,20 @@ class CampaignCreateFormTest extends UnitTestCase {
     $form->setStringTranslation($this->getStringTranslationStub());
     $state = new FormState();
     $built = $form->buildForm([], $state);
-    $this->assertSame('classic_dungeon', $built['theme']['#default_value']);
+    $this->assertSame('pickup_rocks', $built['theme']['#default_value']);
     $this->assertArrayNotHasKey('northpole', $built['theme']['#options']);
-    $this->assertArrayHasKey('classic_dungeon', $built['theme']['#options']);
+    $this->assertArrayNotHasKey('classic_dungeon', $built['theme']['#options']);
+    $this->assertArrayNotHasKey('introduction-to-game-mechanics', $built['theme']['#options']);
     $this->assertArrayHasKey('pickup_rocks', $built['theme']['#options']);
     $this->assertArrayNotHasKey('undead_crypt', $built['theme']['#options']);
     $state->setValue('theme', 'northpole');
     $form->validateForm($built, $state);
     $this->assertArrayHasKey('theme', $state->getErrors());
+
+    $classic = new FormState();
+    $classic->setValue('theme', 'classic_dungeon');
+    $form->validateForm($built, $classic);
+    $this->assertArrayHasKey('theme', $classic->getErrors());
 
     $retired = new FormState();
     $retired->setValue('theme', 'undead_crypt');
@@ -72,6 +81,9 @@ class CampaignCreateFormTest extends UnitTestCase {
    */
   public function testPickupRocksIsSelectableAndValid(): void {
     $stories = $this->createMock(StorylineManagerService::class);
+    $stories->method('listTemplates')->willReturn([
+      ['template_id' => 'storyline', 'name' => 'Pickup Rocks'],
+    ]);
     $stories->method('getTemplate')->willReturnCallback(
       static fn(string $template_id): array => ['name' => $template_id === 'storyline' ? 'Pickup Rocks' : 'Template'],
     );
@@ -111,6 +123,13 @@ class CampaignCreateFormTest extends UnitTestCase {
    */
   public function testArchivedPickupRocksIsNotSelectable(): void {
     $stories = $this->createMock(StorylineManagerService::class);
+    $stories->method('listTemplates')->willReturn([
+      [
+        'template_id' => 'storyline',
+        'name' => 'Pickup Rocks',
+        'template_data' => ['_archive_meta' => ['archived' => TRUE]],
+      ],
+    ]);
     $stories->method('getTemplate')->willReturn(['name' => 'Pickup Rocks']);
     $stories->method('isTemplateArchived')->willReturn(TRUE);
     $names = $this->createMock(CampaignNameGeneratorService::class);
@@ -211,7 +230,9 @@ class CampaignCreateFormTest extends UnitTestCase {
     $this->assertArrayHasKey('data-dc-storyline-filter-input', $built['storyline_filter']['#attributes']);
     $this->assertArrayHasKey('data-dc-storyline-filter-empty', $built['storyline_filter_empty']['#attributes']);
 
-    $this->assertArrayHasKey('classic_dungeon', $built['theme']['#options']);
+    $this->assertSame('pickup_rocks', $built['theme']['#default_value']);
+    $this->assertArrayNotHasKey('classic_dungeon', $built['theme']['#options']);
+    $this->assertArrayNotHasKey('introduction-to-game-mechanics', $built['theme']['#options']);
     $this->assertArrayHasKey('pickup_rocks', $built['theme']['#options']);
     $this->assertArrayHasKey('the-clans-blight', $built['theme']['#options']);
     $this->assertArrayNotHasKey('archived-story', $built['theme']['#options']);

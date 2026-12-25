@@ -823,14 +823,25 @@ class CampaignInitializationServiceTest extends UnitTestCase {
     $method->setAccessible(TRUE);
     $entry_parent = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellParent('8e2a134892cba6f', 10);
 
+    $start_location = [
+      'world_id' => 'Forseti',
+      'level_id' => -1,
+      'district_id' => $entry_parent,
+      'tactical_hex_id' => '8e2a134892cba6f',
+    ];
     $published = [
       'source' => ['dungeon_id' => 'district-a', 'version_id' => 'version-a'],
       'version_row' => ['version' => '1.0.0'],
-      'entry_h3_index_res14' => '8e2a134892cba6f',
       'aggregate' => [
+        'kind' => 'district',
         'name' => 'District A',
         'description' => '',
-        'metadata' => ['world_id' => 'Forseti', 'level_id' => -1, 'tags' => []],
+        'metadata' => [
+          'world_id' => 'Forseti',
+          'level_id' => -1,
+          'tags' => [],
+          'district_start_location' => $start_location,
+        ],
       ],
       'entrance_placement' => [
         'placement_id' => 'placement-a',
@@ -840,25 +851,24 @@ class CampaignInitializationServiceTest extends UnitTestCase {
     ];
 
     $profile = $method->invoke($service, $published, 'runtime-a');
-    $this->assertSame([
-      'world_id' => 'Forseti',
-      'level_id' => -1,
-      'district_id' => $entry_parent,
-      'tactical_hex_id' => '8e2a134892cba6f',
-    ], $profile['launch_policy']['start_location']);
+    $this->assertSame($start_location, $profile['launch_policy']['start_location']);
 
-    $configured = $published;
-    $configured['aggregate']['metadata']['district_start_location'] = [
-      'world_id' => 'Forseti',
-      'level_id' => 2,
-      'district_id' => $entry_parent,
-      'tactical_hex_id' => '8e2a134892cba6f',
-    ];
-    $profile = $method->invoke($service, $configured, 'runtime-a');
-    $this->assertSame($configured['aggregate']['metadata']['district_start_location'], $profile['launch_policy']['start_location']);
+    $missing = $published;
+    unset($missing['aggregate']['metadata']['district_start_location']);
+    try {
+      $method->invoke($service, $missing, 'runtime-a');
+      $this->fail('Expected missing district start location to fail profile build.');
+    }
+    catch (\ReflectionException $exception) {
+      throw $exception;
+    }
+    catch (\Throwable $exception) {
+      $this->assertStringContainsString('campaign_published_start_location_missing', $exception->getMessage());
+    }
 
     $without_world = $published;
-    unset($without_world['aggregate']['metadata']['world_id']);
+    $without_world['aggregate']['kind'] = 'dungeon';
+    unset($without_world['aggregate']['metadata']['district_start_location']);
     $profile = $method->invoke($service, $without_world, 'runtime-a');
     $this->assertArrayNotHasKey('start_location', $profile['launch_policy']);
   }

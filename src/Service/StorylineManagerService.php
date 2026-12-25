@@ -314,6 +314,15 @@ class StorylineManagerService {
       $this->assertExactTemplateRowIdentity($template_id, $row);
       $template = $this->hydrateTemplateRow($row);
       (new StorylinePublicationStorage($this->database))->record($template_id, $template['template_data']);
+      foreach ([
+        'dc_canonical_storyline_actors',
+        'dc_canonical_storyline_locations',
+        'dc_canonical_storyline_quests',
+      ] as $link_table) {
+        $this->database->delete($link_table)
+          ->condition('storyline_template_id', $template_id)
+          ->execute();
+      }
       $deleted = $this->database->delete(self::CANONICAL_STORYLINE_TABLE)
         ->condition('template_id', $template_id)
         ->execute();

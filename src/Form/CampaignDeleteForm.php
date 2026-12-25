@@ -9,8 +9,8 @@ use Drupal\Core\Form\ConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Core\Url;
-use Drupal\dungeoncrawler_content\Service\ChatSessionManager;
 use Drupal\dungeoncrawler_content\Service\CampaignDeletionService;
+use Drupal\dungeoncrawler_content\Service\StorylineQuestSourceBindingStorage;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -27,26 +27,22 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  *   - dc_campaign_characters (campaign instances only)
  *   - dc_campaign_quests + quest progress/log/reward/confirmation rows
  *   - dc_campaign_item_instances rows
- *   - dc_chat_sessions + dc_chat_messages via ChatSessionManager
  */
 class CampaignDeleteForm extends ConfirmFormBase {
 
   protected Connection $database;
   protected TimeInterface $time;
   protected AccountProxyInterface $currentUser;
-  protected ?ChatSessionManager $chatSessionManager;
   protected ?object $campaign = NULL;
 
   public function __construct(
     Connection $database,
     TimeInterface $time,
     AccountProxyInterface $current_user,
-    ?ChatSessionManager $chat_session_manager = NULL,
   ) {
     $this->database = $database;
     $this->time = $time;
     $this->currentUser = $current_user;
-    $this->chatSessionManager = $chat_session_manager;
   }
 
   /**
@@ -57,7 +53,6 @@ class CampaignDeleteForm extends ConfirmFormBase {
       $container->get('database'),
       $container->get('datetime.time'),
       $container->get('current_user'),
-      $container->get('dungeoncrawler_content.chat_session_manager'),
     );
   }
 
@@ -140,21 +135,8 @@ class CampaignDeleteForm extends ConfirmFormBase {
   public function submitForm(array &$form, FormStateInterface $form_state) {
     $campaign_id = (int) $this->campaign->id;
     $campaign_name = (string) $this->campaign->name;
+    (new StorylineQuestSourceBindingStorage($this->database))->assertCampaignDeletionReady($campaign_id);
     $preserved_player_characters = $this->preservePlayerCharacters($campaign_id);
-
-    // Cascading delete — order matters for foreign key safety.
-    // 1. Chat sessions + messages.
-    if ($this->chatSessionManager) {
-      try {
-        $this->chatSessionManager->deleteAllForCampaign($campaign_id);
-      }
-      catch (\Exception $e) {
-        \Drupal::logger('dungeoncrawler_content')->error('Failed to delete chat sessions for campaign {id}: {error}', [
-          'id' => $campaign_id,
-          'error' => $e->getMessage(),
-        ]);
-      }
-    }
 
     (new CampaignDeletionService($this->database))->deleteCampaignRows($campaign_id);
 
@@ -193,20 +175,22 @@ class CampaignDeleteForm extends ConfirmFormBase {
    * Preserve player characters so campaign deletion does not destroy the roster.
    */
   protected function preservePlayerCharacters(int $campaign_id): int {
+    $schema = $this->database->schema();
+    $columns = array_values(array_filter([
+      'id',
+      'uuid',
+      'uid',
+      'campaign_id',
+      'character_id',
+      'instance_id',
+      'role',
+      'type',
+      'status',
+      'character_data',
+      'state_data',
+    ], static fn(string $column): bool => $schema->fieldExists('dc_campaign_characters', $column)));
     $records = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', [
-        'id',
-        'uuid',
-        'uid',
-        'campaign_id',
-        'character_id',
-        'instance_id',
-        'role',
-        'type',
-        'status',
-        'character_data',
-        'state_data',
-      ])
+      ->fields('c', $columns)
       ->condition('campaign_id', $campaign_id)
       ->execute()
       ->fetchAll();
@@ -238,8 +222,13 @@ class CampaignDeleteForm extends ConfirmFormBase {
         continue;
       }
 
+      $fields = array_filter(
+        $this->buildDetachedPlayerCharacterFields($record, $now),
+        static fn(string $column): bool => $schema->fieldExists('dc_campaign_characters', $column),
+        ARRAY_FILTER_USE_KEY,
+      );
       $this->database->update('dc_campaign_characters')
-        ->fields($this->buildDetachedPlayerCharacterFields($record, $now))
+        ->fields($fields)
         ->condition('id', (int) $record->id)
         ->execute();
       $preserved++;

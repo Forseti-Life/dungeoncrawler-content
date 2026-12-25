@@ -96,6 +96,7 @@
             "connection_id_duplicate_in_dungeon",
             "connector_h3_endpoint_missing",
             "district_building_no_street_access",
+            "district_campaign_start_location_missing",
             "district_footprint_origin_mismatch",
             "district_h3_origin_missing",
             "district_infill_disconnected",
@@ -127,6 +128,7 @@
             "dungeon_id_reserved",
             "dungeon_id_scope_mismatch",
             "exit_port_dangling",
+            "graph_dangling_reference",
             "min_items",
             "placement_id_duplicate",
             "placement_origin_out_of_bounds",
@@ -240,6 +242,10 @@
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"
               },
+              "other_dungeon_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"
+              },
               "direction": {
                 "type": "string",
                 "minLength": 1,
@@ -253,6 +259,11 @@
                   "maxLength": 100
                 },
                 "maxItems": 50
+              },
+              "ground_placement_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
               },
               "terrain_type": {
                 "type": "string",

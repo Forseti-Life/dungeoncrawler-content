@@ -5,6 +5,8 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Component\Uuid\Php;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\StatementInterface;
+use Drupal\Core\Database\Query\SelectInterface;
 use Drupal\Core\Database\Query\Update;
 use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\Routing\UrlGeneratorInterface;
@@ -537,6 +539,55 @@ class DungeonEditorStatusTest extends TestCase {
     $validation = $service->validateAggregate($draft, 'publication');
     $this->assertFalse($validation['is_valid']);
     $this->assertContains('dungeon_entrance_missing', array_column($validation['findings'], 'code'));
+  }
+
+  public function testDistrictCampaignStartLocationIsRequiredForPublication(): void {
+    $statement = $this->createMock(StatementInterface::class);
+    $statement->method('fetchField')->willReturn('');
+    $statement->method('fetchAssoc')->willReturn([]);
+    $statement->method('fetchAll')->willReturn([]);
+    $query = $this->createMock(SelectInterface::class);
+    $query->method('fields')->willReturnSelf();
+    $query->method('condition')->willReturnSelf();
+    $query->method('orderBy')->willReturnSelf();
+    $query->method('range')->willReturnSelf();
+    $query->method('execute')->willReturn($statement);
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->willReturn($query);
+    $service = $this->service([], [], $database);
+    $draft = $this->draft([
+      'name' => 'North',
+      'description' => 'A district.',
+      'theme' => 'snow',
+      'kind' => 'district',
+    ], []);
+    $editing = $service->validateAggregate($draft, 'editing');
+    $editing_finding = array_values(array_filter(
+      $editing['findings'],
+      static fn(array $finding): bool => ($finding['code'] ?? '') === 'district_campaign_start_location_missing',
+    ));
+    $this->assertCount(1, $editing_finding);
+    $this->assertSame('warning', $editing_finding[0]['severity']);
+    $this->assertSame('draft_command', $editing_finding[0]['route']);
+    $this->assertSame(2, $editing_finding[0]['stage']);
+
+    $publication = $service->validateAggregate($draft, 'publication');
+    $publication_finding = array_values(array_filter(
+      $publication['findings'],
+      static fn(array $finding): bool => ($finding['code'] ?? '') === 'district_campaign_start_location_missing',
+    ));
+    $this->assertCount(1, $publication_finding);
+    $this->assertSame('error', $publication_finding[0]['severity']);
+    $this->assertStringContainsString('Campaign start location', $publication_finding[0]['message']);
+
+    $draft['dungeon']['metadata']['district_start_location'] = [
+      'world_id' => 'Forseti',
+      'level_id' => 0,
+      'district_id' => 'status-fixture',
+      'tactical_hex_id' => '8e2a134892cba6f',
+    ];
+    $configured = $service->validateAggregate($draft, 'publication');
+    $this->assertNotContains('district_campaign_start_location_missing', array_column($configured['findings'], 'code'));
   }
 
   public function testDistrictFootprintRejectsChangedOriginOrRotation(): void {

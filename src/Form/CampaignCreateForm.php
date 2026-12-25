@@ -23,7 +23,6 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  */
 class CampaignCreateForm extends FormBase {
 
-  private const DEFAULT_STORYLINE_TEMPLATE_ID = 'introduction-to-game-mechanics';
   private const PICKUP_ROCKS_STORYLINE_TEMPLATE_ID = 'storyline';
 
   protected Connection $database;
@@ -90,8 +89,10 @@ class CampaignCreateForm extends FormBase {
     $form['#attributes']['class'][] = 'dc-storyline-form';
     $form['#attributes']['data-dc-storyline-filter-form'] = '';
     $start_locations = $this->availableStartLocations();
-    $requested_theme = (string) ($form_state->getValue('theme') ?: 'classic_dungeon');
-    $selected_theme = array_key_exists($requested_theme, $start_locations) ? $requested_theme : 'classic_dungeon';
+    $requested_theme = (string) ($form_state->getValue('theme') ?: '');
+    $selected_theme = array_key_exists($requested_theme, $start_locations)
+      ? $requested_theme
+      : $this->defaultStartLocationKey($start_locations);
     $suggested_name = (string) ($form_state->getValue('name') ?: $this->campaignNameGenerator->generate($selected_theme));
     $form['name'] = [
       '#type' => 'textfield',
@@ -154,7 +155,7 @@ class CampaignCreateForm extends FormBase {
     }
     $form['storyline_template_id'] = [
       '#type' => 'hidden',
-      '#value' => $start_locations[$selected_theme]['template_id'] ?? self::DEFAULT_STORYLINE_TEMPLATE_ID,
+      '#value' => $selected_theme === '' ? '' : $start_locations[$selected_theme]['template_id'],
     ];
     $form['actions'] = ['#type' => 'actions'];
     $form['actions']['submit'] = [
@@ -189,8 +190,7 @@ class CampaignCreateForm extends FormBase {
     if ($form_state->getErrors() === []) {
       $storyline_template_id = $start_locations[$theme]['template_id'];
       $template = $this->storylineManager->getTemplate($storyline_template_id);
-      $is_legacy_classic = $theme === 'classic_dungeon';
-      if ((!is_array($template) || $this->storylineManager->isTemplateArchived($template)) && !$is_legacy_classic) {
+      if (!is_array($template) || $this->storylineManager->isTemplateArchived($template)) {
         $form_state->setErrorByName('', $this->t('The selected storyline is unavailable.'));
       }
       else {
@@ -257,20 +257,9 @@ class CampaignCreateForm extends FormBase {
    *   Options keyed by submitted theme value.
    */
   private function availableStartLocations(): array {
-    $locations = [
-      'classic_dungeon' => [
-        'label' => $this->t('Introduction to Game Mechanics (The Gilded Tavern)'),
-        'search_name' => 'Introduction to Game Mechanics (The Gilded Tavern)',
-        'display_name' => (string) $this->t('The Gilded Tavern'),
-        'template_id' => self::DEFAULT_STORYLINE_TEMPLATE_ID,
-        'enabled' => TRUE,
-      ],
-    ];
+    $locations = [];
 
     foreach ($this->loadStorylineTemplates() as $template_id => $template) {
-      if ($template_id === self::DEFAULT_STORYLINE_TEMPLATE_ID) {
-        continue;
-      }
       $name = trim((string) ($template['name'] ?? ''));
       if ($name === '') {
         $name = $template_id;
@@ -315,17 +304,22 @@ class CampaignCreateForm extends FormBase {
       }
     }
 
-    if ($templates === []) {
-      foreach ([self::PICKUP_ROCKS_STORYLINE_TEMPLATE_ID, self::DEFAULT_STORYLINE_TEMPLATE_ID] as $template_id) {
-        $template = $this->storylineManager->getTemplate($template_id);
-        if (is_array($template) && !$this->storylineManager->isTemplateArchived($template)) {
-          $template['template_id'] = $template_id;
-          $templates[$template_id] = $template;
-        }
+    return $templates;
+  }
+
+  /**
+   * Returns the first enabled start location key, or the first key when none are enabled.
+   *
+   * @param array<string, array{enabled:bool}> $start_locations
+   */
+  private function defaultStartLocationKey(array $start_locations): string {
+    foreach ($start_locations as $key => $location) {
+      if ($location['enabled']) {
+        return $key;
       }
     }
-
-    return $templates;
+    $key = array_key_first($start_locations);
+    return $key === NULL ? '' : (string) $key;
   }
 
   private function isPublishedDungeon(string $dungeon_id): bool {
@@ -347,30 +341,23 @@ class CampaignCreateForm extends FormBase {
   /**
    * Resolves the campaign source for the selected start location.
    *
-   * @return array<string, string>|null
-   *   Published dungeon source, or NULL for the legacy classic starter path.
+   * @return array<string, string>
+   *   Published dungeon source for the selected storyline.
    */
-  private function campaignSourceForTheme(string $theme): ?array {
+  private function campaignSourceForTheme(string $theme): array {
     $start_locations = $this->availableStartLocations();
     if (!array_key_exists($theme, $start_locations)) {
       throw new \RuntimeException(sprintf('Unknown start location %s.', $theme));
     }
     $location = $start_locations[$theme];
     $template_id = $location['template_id'];
-    $is_legacy_classic = $theme === 'classic_dungeon';
     $template = $this->storylineManager->getTemplate($template_id);
     if (!is_array($template) || $this->storylineManager->isTemplateArchived($template)) {
-      if ($is_legacy_classic) {
-        return NULL;
-      }
       throw new \RuntimeException(sprintf('Storyline %s is unavailable.', $template_id));
     }
     $data = $template['template_data'] ?? NULL;
     $dungeon_id = is_array($data) ? StorylineRealizationService::primaryEntryDungeonId($data) : '';
     if ($dungeon_id === '' || !$this->isPublishedDungeon($dungeon_id)) {
-      if ($is_legacy_classic) {
-        return NULL;
-      }
       throw new \RuntimeException(sprintf('Storyline %s has no published entry location.', $template_id));
     }
     return [
@@ -385,10 +372,10 @@ class CampaignCreateForm extends FormBase {
    */
   private function resolveStarterLaunchLocationLabel(string $theme): string {
     $start_locations = $this->availableStartLocations();
-    if (isset($start_locations[$theme]['display_name'])) {
-      return $start_locations[$theme]['display_name'];
+    if (!isset($start_locations[$theme]['display_name'])) {
+      throw new \RuntimeException(sprintf('Unknown start location %s.', $theme));
     }
-    return (string) $this->t('The Gilded Tavern');
+    return $start_locations[$theme]['display_name'];
   }
 
   /**

@@ -1530,6 +1530,9 @@ HTML;
           <label>Introduction path <select class="form-select" data-field="storyline_entry_introduction_path"><option value="direct">Direct</option><option value="brokered">Brokered</option></select></label>
           <label data-entry-broker-field hidden>Entry broker <select class="form-select" data-field="storyline_entry_broker" data-reference-key="storyline_entry_broker" data-blank-label="— none —"><option value="">— none —</option></select></label>
           <label>Entry location <select class="form-select" data-field="storyline_entry_location" data-reference-key="storyline_entry_location" data-blank-label="— none —"><option value="">— none —</option></select></label>
+          <div class="gm-storyline-wizard__section-help">
+            <p>Publishing requires an Entry location: choose an attached district or one of its rooms. The entry district also needs a Campaign start location. To set it, open the district in the District Editor, right-click the tactical hex where the party starts, and check <strong>Campaign start location</strong>.</p>
+          </div>
           <label>Ending <textarea class="form-textarea" rows="2" data-field="storyline_ending" placeholder="Public-facing completion state and outcome."></textarea></label>
         </section>
 
@@ -1905,6 +1908,9 @@ HTML;
 
         <section class="gm-storyline-wizard__step" data-step-panel="5" hidden>
           <h3>Step 5 · Districts</h3>
+          <div class="gm-storyline-wizard__section-help">
+            <p>Attach the district where the story begins, then choose it (or one of its rooms) as the Entry location in Step 1. That district must have a Campaign start location: open it in the District Editor, right-click the tactical hex where the party starts, and check <strong>Campaign start location</strong>. The storyline cannot publish until both are set.</p>
+          </div>
           <h4>Linked districts and sites</h4>
           <ul data-storyline-district-links><li>No districts or sites linked to this storyline.</li></ul>
           <div class="gm-storyline-wizard__collection" data-collection="dungeon_entries">

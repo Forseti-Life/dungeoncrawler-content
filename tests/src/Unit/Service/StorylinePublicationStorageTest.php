@@ -1277,6 +1277,25 @@ final class StorylinePublicationStorageTest extends UnitTestCase {
     $this->assertFalse($manager->deleteTemplate('story'));
   }
 
+  public function testDeletingTemplateRemovesCanonicalLinkRows(): void {
+    [$manager, $database] = $this->managerFixture();
+    $manager->saveTemplate(['template_id' => 'story', 'name' => 'Story']);
+    $manager->saveTemplate(['template_id' => 'other', 'name' => 'Other']);
+    foreach (['dc_canonical_storyline_actors', 'dc_canonical_storyline_locations', 'dc_canonical_storyline_quests'] as $table) {
+      foreach ([['story', '1.0.0'], ['story', '0.9.0'], ['other', '1.0.0']] as [$template_id, $version]) {
+        $database->insert($table)->fields([
+          'storyline_template_id' => $template_id,
+          'storyline_version' => $version,
+        ])->execute();
+      }
+    }
+    $this->assertTrue($manager->deleteTemplate('story'));
+    foreach (['dc_canonical_storyline_actors', 'dc_canonical_storyline_locations', 'dc_canonical_storyline_quests'] as $table) {
+      $this->assertSame(0, (int) $database->select($table, 'x')->condition('storyline_template_id', 'story')->countQuery()->execute()->fetchField());
+      $this->assertSame(1, (int) $database->select($table, 'x')->condition('storyline_template_id', 'other')->countQuery()->execute()->fetchField());
+    }
+  }
+
   public function testAmbiguousTemplateRowsAreNotOverwritten(): void {
     [$manager, $database] = $this->managerFixture();
     $manager->saveTemplate(['template_id' => 'story', 'name' => 'First']);
@@ -1343,6 +1362,9 @@ final class StorylinePublicationStorageTest extends UnitTestCase {
   private function managerFixture(): array {
     [, $database] = $this->fixture();
     $database->query('CREATE TABLE {dc_canonical_storylines} (template_id TEXT COLLATE NOCASE NOT NULL, version TEXT DEFAULT \'1.0.0\', name TEXT, synopsis TEXT, level_range TEXT, source TEXT, tags TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, primary_quest_id TEXT, contract_hash TEXT, template_data TEXT, created_at INTEGER, updated_at INTEGER)');
+    foreach (['dc_canonical_storyline_actors', 'dc_canonical_storyline_locations', 'dc_canonical_storyline_quests'] as $table) {
+      $database->query("CREATE TABLE {{$table}} (id INTEGER PRIMARY KEY AUTOINCREMENT, storyline_template_id TEXT, storyline_version TEXT, quest_template_id TEXT, quest_version TEXT, actor_id TEXT, actor_version TEXT, actor_role TEXT, location_id TEXT, version TEXT, location_version TEXT, location_type TEXT, location_role TEXT, display_name TEXT, source_module TEXT, payload_json TEXT, chapter_id TEXT, scene_id TEXT, source_scope TEXT, created_at INTEGER, updated_at INTEGER, marker TEXT)");
+    }
     $logger = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger->method('get')->willReturn($this->createMock(LoggerInterface::class));
     $manager = new class(
@@ -1371,7 +1393,9 @@ final class StorylinePublicationStorageTest extends UnitTestCase {
       'dc_canonical_objective_dungeon_refs', 'dc_canonical_objective_item_refs',
       'dc_canonical_objective_hazard_refs', 'dc_canonical_objective_refs',
     ] as $table) {
-      $database->query("CREATE TABLE {{$table}} (storyline_template_id TEXT, storyline_version TEXT, quest_template_id TEXT, quest_version TEXT, actor_id TEXT, actor_version TEXT, actor_role TEXT, location_id TEXT, version TEXT, location_version TEXT, location_type TEXT, location_role TEXT, display_name TEXT, source_module TEXT, payload_json TEXT, chapter_id TEXT, scene_id TEXT, source_scope TEXT, created_at INTEGER, updated_at INTEGER, marker TEXT)");
+      if (!$database->schema()->tableExists($table)) {
+        $database->query("CREATE TABLE {{$table}} (storyline_template_id TEXT, storyline_version TEXT, quest_template_id TEXT, quest_version TEXT, actor_id TEXT, actor_version TEXT, actor_role TEXT, location_id TEXT, version TEXT, location_version TEXT, location_type TEXT, location_role TEXT, display_name TEXT, source_module TEXT, payload_json TEXT, chapter_id TEXT, scene_id TEXT, source_scope TEXT, created_at INTEGER, updated_at INTEGER, marker TEXT)");
+      }
     }
     $database->query('CREATE TABLE {dc_canonical_quests} (id INTEGER PRIMARY KEY AUTOINCREMENT, template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, level_min INTEGER, level_max INTEGER, tags TEXT, prerequisites TEXT, estimated_duration_minutes INTEGER, storyline_template_id TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, contract_hash TEXT, objectives_schema TEXT, rewards_schema TEXT, story_impact TEXT, gm_notes TEXT, created_at INTEGER, updated_at INTEGER, UNIQUE(template_id, version))');
     $database->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');

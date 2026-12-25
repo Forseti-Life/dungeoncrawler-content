@@ -916,6 +916,19 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
       const taskId = match ? match[1] : '<task-id>';
       return `Needed: a defined story path for when this escort task fails. Recommendation: add a storyline-wide choice with no source task whose trigger is {subject_type: task, subject_id: ${taskId}, measure: failed} leading to a follow-up task; if a dead-end is intended, accept or defer the warning.`;
     }
+    if (code === 'storyline_entry_location_missing' || /Needed: an Entry location for this storyline/i.test(raw)) {
+      return 'Needed: an Entry location for this storyline. Recommendation: attach a district in Step 5 (Districts), choose that district or one of its rooms as the Entry location, then open the district in the District Editor, right-click the tactical hex where the party starts, and check "Campaign start location".';
+    }
+    if (code === 'storyline_entry_location_invalid' || /must be an attached required district or one of its rooms/i.test(raw)) {
+      const match = raw.match(/Entry location "([^"]+)"/i);
+      const target = match ? ` "${match[1]}"` : '';
+      return `Needed: the Entry location${target} must be an attached required district or one of its rooms. Recommendation: attach the district that contains the party starting point in Step 5 (Districts), then choose that district or one of its rooms as the Entry location.`;
+    }
+    if (code === 'district_campaign_start_location_missing' || /Campaign start location on district/i.test(raw)) {
+      const match = raw.match(/district "([^"]+)"/i);
+      const target = match ? ` on district "${match[1]}"` : '';
+      return `Needed: a Campaign start location${target} so this storyline can start the party there. Recommendation: open the district in the District Editor, right-click the tactical hex where the party starts, and check "Campaign start location".`;
+    }
     if (code === 'institution_seat_missing' || /has no seat reference/i.test(raw)) {
       return 'Needed: a district or placed room to serve as this institution\'s seat. Recommendation: choose an existing district or placed room in the institution editor, or create and place a district/room first; defer the warning if the seat is intentionally undefined.';
     }

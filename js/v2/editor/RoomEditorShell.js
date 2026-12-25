@@ -33,7 +33,7 @@
 /* global PIXI */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261224-analysis-v2-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261225-gate7-1';
 import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261215-room-objects-map-1';
@@ -54,14 +54,14 @@ import {
   rememberEditorGmMessage,
 } from './EditorGmChatClient.js?v=20261221-chat-history-1';
 import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261222-district-room-dedup-1';
-import { MapAssetClient } from '../map/MapAssetClient.js?v=20261225-room-map-v2-1';
-import { MapController } from '../map/MapController.js?v=20261225-room-map-v2-1';
-import { RoomSurfaceAdapter } from '../map/RoomSurfaceAdapter.js?v=20261225-room-map-v2-1';
+import { MapAssetClient } from '../map/MapAssetClient.js?v=20261225-gate7-1';
+import { MapController } from '../map/MapController.js?v=20261225-gate7-1';
+import { RoomSurfaceAdapter } from '../map/RoomSurfaceAdapter.js?v=20261225-gate7-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
   formatTerrainLabel,
-} from './terrainTypes.js?v=20261224-analysis-v2-1';
+} from './terrainTypes.js?v=20261225-gate7-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -552,7 +552,11 @@ export class RoomEditorShell {
         mountSettings.viewportHeight = viewportHeight;
       }
       const adapter = new RoomSurfaceAdapter();
-      controller = new MapController(adapter, { assetClient: this._mapAssetClient });
+      controller = new MapController(adapter, {
+        assetClient: this._mapAssetClient,
+        canvasBus: this.bus,
+        canvasFactory: () => hexCanvas,
+      });
       await controller.init(host, mountSettings);
     }
     catch (error) {

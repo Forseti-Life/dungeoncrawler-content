@@ -185,12 +185,25 @@ class CharacterStateService {
     if ((int) ($record->campaign_id ?? 0) > 0
       && (($campaign_id !== NULL && $campaign_id > 0 && (int) $record->campaign_id !== $campaign_id)
         || ($instance_id !== NULL && (string) $record->instance_id !== $instance_id))) {
+      $binding = (new StorylineActorSourceBindingStorage($this->database))->find((int) $record->id);
+      if ($binding !== NULL) {
+        $this->assertBoundActorScope($binding, $campaign_id, $instance_id, $character_id);
+      }
       throw new \InvalidArgumentException("Campaign actor not found: {$character_id}");
     }
 
     if (isset($record->campaign_id) && (int) $record->campaign_id === 0) {
-      if ($campaign_id !== NULL && $campaign_id > 0) {
-        throw new \InvalidArgumentException("Campaign actor not found: {$character_id}");
+      $bound_row = $this->findBoundCampaignActorForSource((int) $record->id, $campaign_id, $instance_id);
+      $campaign_row = $bound_row ?? ($campaign_id !== NULL && $campaign_id > 0
+        ? $this->loadCampaignCharacter($campaign_id, $instance_id, (int) $record->id)
+        : NULL);
+      if ($campaign_row !== NULL) {
+        $character_id = (string) $campaign_row['id'];
+        $record = $this->database->select('dc_campaign_characters', 'c')
+          ->fields('c')->condition('id', $campaign_row['id'])->execute()->fetchObject();
+        if (!$record) {
+          throw new \UnexpectedValueException('storyline_actor_binding_actor_missing:' . $character_id);
+        }
       }
     }
     return [$record, $character_id];
@@ -217,6 +230,29 @@ class CharacterStateService {
     }
     if ((int) ($record->campaign_id ?? 0) <= 0) {
       return;
+    }
+    $storage = new StorylineActorSourceBindingStorage($this->database);
+    $binding = $storage->find((int) $record->id, $lock);
+    if ($binding !== NULL) {
+      $this->assertBoundActorScope($binding, $campaign_id, NULL, $reference);
+    }
+    try {
+      $encoded = (string) ($record->state_data ?? '{}');
+      $object = json_decode($encoded, FALSE, 512, JSON_THROW_ON_ERROR);
+      $state = json_decode($encoded, TRUE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException $exception) {
+      throw new \UnexpectedValueException('storyline_actor_inventory_state_invalid:' . $reference, 0, $exception);
+    }
+    if (!$object instanceof \stdClass || !is_array($state)) {
+      throw new \UnexpectedValueException('storyline_actor_inventory_state_invalid:' . $reference);
+    }
+    $source_hash = StorylineActorSourceBindingStorage::sourceHash($state, $reference);
+    if ($source_hash !== NULL && $source_hash !== ($binding['source_hash'] ?? NULL)) {
+      throw new \UnexpectedValueException('storyline_actor_source_hash_unverified:' . $reference);
+    }
+    if ($binding !== NULL) {
+      throw new \LogicException('storyline_actor_inventory_composition_unavailable:' . $reference);
     }
   }
 
@@ -631,10 +667,22 @@ class CharacterStateService {
   public function setState(string $character_id, array $state, ?int $expected_version = NULL, ?int $campaign_id = NULL, ?string $instance_id = NULL): array {
     $target = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c', ['campaign_id', 'instance_id'])->condition('id', $character_id)->execute()->fetchAssoc();
+    if (is_array($target) && (int) $target['campaign_id'] > 0) {
+      $binding = (new StorylineActorSourceBindingStorage($this->database))->find((int) $character_id);
+      if ($binding !== NULL) {
+        $this->assertBoundActorScope($binding, $campaign_id, $instance_id, $character_id);
+      }
+    }
     if (is_array($target) && (int) $target['campaign_id'] > 0
       && (($campaign_id !== NULL && $campaign_id > 0 && (int) $target['campaign_id'] !== $campaign_id)
         || ($instance_id !== NULL && (string) $target['instance_id'] !== $instance_id))) {
       throw new \InvalidArgumentException('Campaign actor not found: ' . $character_id);
+    }
+    if (is_array($target) && (int) $target['campaign_id'] === 0) {
+      $bound_row = $this->findBoundCampaignActorForSource((int) $character_id, $campaign_id, $instance_id);
+      if ($bound_row !== NULL) {
+        $character_id = (string) $bound_row['id'];
+      }
     }
     // Prefer campaign-scoped runtime row when available.
     $campaign_row = $this->loadCampaignCharacter($campaign_id, $instance_id, (int) $character_id);
@@ -2136,6 +2184,47 @@ class CharacterStateService {
     );
 
     unset($transaction);
+  }
+
+  private function findBoundCampaignActorForSource(int $source_id, ?int $campaign_id, ?string $instance_id): ?array {
+    if (!$this->database->schema()->tableExists(StorylineActorSourceBindingStorage::TABLE)) {
+      return NULL;
+    }
+    $query = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id', 'instance_id'])
+      ->condition('c.campaign_id', 0, '>')
+      ->condition('c.source_character_id', $source_id);
+    if ($campaign_id !== NULL) {
+      $query->condition('c.campaign_id', $campaign_id);
+    }
+    if ($instance_id !== NULL) {
+      $query->condition('c.instance_id', $instance_id);
+    }
+    $bound_query = clone $query;
+    $bound_query->innerJoin(StorylineActorSourceBindingStorage::TABLE, 'b', 'b.campaign_character_id = c.id');
+    $bound_rows = $bound_query->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if ($bound_rows === []) {
+      return NULL;
+    }
+    if (count($bound_rows) !== 1 || (int) $query->countQuery()->execute()->fetchField() !== 1) {
+      throw new \UnexpectedValueException('storyline_actor_source_runtime_ambiguous:' . $source_id);
+    }
+    $bound = $bound_rows[0];
+    if ($instance_id !== NULL && $bound['instance_id'] !== $instance_id) {
+      throw new \UnexpectedValueException('storyline_actor_source_runtime_identity_invalid:' . $source_id);
+    }
+    $storage = new StorylineActorSourceBindingStorage($this->database);
+    if ($storage->find((int) $bound['id']) === NULL) {
+      throw new \UnexpectedValueException('storyline_actor_binding_missing:' . $bound['id']);
+    }
+    return $bound;
+  }
+
+  private function assertBoundActorScope(array $binding, ?int $campaign_id, ?string $instance_id, string $character_id): void {
+    if (($campaign_id !== NULL && $campaign_id !== (int) $binding['campaign_id'])
+      || ($instance_id !== NULL && $instance_id !== $binding['instance_id'])) {
+      throw new \UnexpectedValueException('storyline_actor_binding_scope_mismatch:' . $character_id);
+    }
   }
 
   /**

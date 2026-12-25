@@ -25,7 +25,7 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261224-analysis-v2-1';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261225-gate7-1';
 import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261215-hex-elevation-25d-1';
 import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261221-canonical-perception-sight-2';
 import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261206-explore-controls-1';
@@ -105,9 +105,9 @@ import {
   _buildLogicalActorIdentityKey,
   _buildRuntimeBundleQueryForRoom,
 } from './shell/GameShellProjectionHelpers.js?v=20261214-district-visibility-1';
-import { MapAssetClient } from './map/MapAssetClient.js?v=20261225-gameplay-map-v2-1';
-import { MapController } from './map/MapController.js?v=20261225-gameplay-map-v2-1';
-import { GameplaySurfaceAdapter, GAMEPLAY_DEFAULT_HEX_SIZE } from './map/GameplaySurfaceAdapter.js?v=20261225-gameplay-map-v2-1';
+import { MapAssetClient } from './map/MapAssetClient.js?v=20261225-gate7-1';
+import { MapController } from './map/MapController.js?v=20261225-gate7-1';
+import { GameplaySurfaceAdapter, GAMEPLAY_DEFAULT_HEX_SIZE } from './map/GameplaySurfaceAdapter.js?v=20261225-gate7-1';
 /** Canvas config defaults — matches old hexmap behavior.config */
 const DEFAULT_CANVAS_CONFIG = {
   hexSize: 30,
@@ -1717,6 +1717,8 @@ export class GameShell {
         const adapter = new GameplaySurfaceAdapter();
         controller = new MapController(adapter, {
           assetClient: this._mapAssetClient,
+          canvasBus: this.bus,
+          canvasFactory: () => hexCanvas,
           resolveAssetContext: (scene) => (
             scene?.coordinateSystem?.domain === 'h3' ? 'district' : 'room'
           ),

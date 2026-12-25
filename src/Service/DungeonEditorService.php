@@ -107,6 +107,7 @@ class DungeonEditorService {
     'district_street_missing' => 'draft_command',
     'district_street_ambiguous' => 'draft_command',
     'district_building_no_street_access' => 'draft_command',
+    'district_campaign_start_location_missing' => 'draft_command',
     'district_infill_overlap' => 'room_editor',
     'district_infill_disconnected' => 'room_editor',
     'district_infill_port_blocked' => 'room_editor',
@@ -184,6 +185,7 @@ class DungeonEditorService {
     'district_street_missing' => 2,
     'district_street_ambiguous' => 2,
     'district_building_no_street_access' => 2,
+    'district_campaign_start_location_missing' => 2,
     'district_infill_overlap' => 2,
     'district_infill_disconnected' => 2,
     'district_infill_port_blocked' => 2,
@@ -1302,6 +1304,44 @@ class DungeonEditorService {
       'h3_cell' => $placed ? $cell : NULL,
       'h3_anchor' => $placed ? $anchor : NULL,
       'conflicts' => array_keys($conflicts),
+    ];
+  }
+
+  /**
+   * Reads the authored campaign start location from the current draft or publication.
+   *
+   * @return array<string, mixed>
+   */
+  public function districtStartLocation(string $dungeon_id): array {
+    if (!preg_match(self::ID_PATTERN, $dungeon_id)) {
+      throw new \InvalidArgumentException('dungeon_id_invalid');
+    }
+    $draft_id = $this->latestAccessibleDraftId($dungeon_id);
+    $row = $draft_id !== NULL ? $this->loadDraftRow($draft_id) : $this->loadLatestPublishedDraftRow($dungeon_id);
+    if ($row === NULL) {
+      return [
+        'dungeon_id' => $dungeon_id,
+        'found' => FALSE,
+        'kind' => NULL,
+        'source' => 'missing',
+        'start_location' => NULL,
+      ];
+    }
+    $draft = $this->decodeDraft($row);
+    $dungeon = $draft['dungeon'];
+    $start = $dungeon['metadata']['district_start_location'] ?? NULL;
+    return [
+      'dungeon_id' => $dungeon_id,
+      'found' => TRUE,
+      'kind' => $dungeon['kind'] ?? NULL,
+      'source' => $draft['status'] === 'active' ? 'active_draft' : 'published',
+      'draft_id' => $draft['draft_id'],
+      'start_location' => is_array($start) ? [
+        'world_id' => is_string($start['world_id'] ?? NULL) ? $start['world_id'] : NULL,
+        'level_id' => is_int($start['level_id'] ?? NULL) ? $start['level_id'] : NULL,
+        'district_id' => is_string($start['district_id'] ?? NULL) ? $start['district_id'] : NULL,
+        'tactical_hex_id' => is_string($start['tactical_hex_id'] ?? NULL) ? $start['tactical_hex_id'] : NULL,
+      ] : NULL,
     ];
   }
 
@@ -5905,6 +5945,15 @@ class DungeonEditorService {
     }
 
     if ($district) {
+      $start_hex = $dungeon['metadata']['district_start_location']['tactical_hex_id'] ?? NULL;
+      if (!is_string($start_hex) || trim($start_hex) === '') {
+        $findings[] = $this->finding(
+          $profile === 'publication' ? 'error' : 'warning',
+          'district_campaign_start_location_missing',
+          'Needed: a campaign start location on this district so storylines can start the party here. Recommendation: right-click the tactical hex where the party starts and check "Campaign start location".',
+          [['dungeon_id' => (string) $dungeon['dungeon_id']]],
+        );
+      }
       $streets = array_keys(array_filter($placement_rooms, self::isDistrictGroundRoom(...)));
       if (count($streets) > 1) {
         $findings[] = $this->finding('error', 'district_street_ambiguous', 'A district can have at most one street room; several are placed.', array_map(static fn(string $id): array => ['placement_id' => $id], $streets));
