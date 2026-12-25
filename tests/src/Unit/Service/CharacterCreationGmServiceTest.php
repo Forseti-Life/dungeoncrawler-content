@@ -93,6 +93,7 @@ class CharacterCreationGmServiceTest extends TestCase {
       $this->assertNotEmpty($reference[$field]);
     }
     $this->assertContains('feat_selections', $reference['allowed_update_fields']);
+    $this->assertContains('class_skill_choice', $reference['allowed_update_fields']);
     $this->assertSame('fixture-tool', $reference['equipment']['weapons'][0]['id']);
   }
 

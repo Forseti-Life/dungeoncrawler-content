@@ -580,7 +580,7 @@ class CharacterCreationGmService {
   private function allowedUpdateFields(?int $campaign_id): array {
     $allowed_update_fields = [
       'name', 'concept', 'ancestry', 'heritage', 'ancestry_boosts', 'ancestry_feat', 'background',
-      'background_boosts', 'class', 'class_key_ability', 'class_feat', 'subclass',
+      'background_boosts', 'class', 'class_key_ability', 'class_skill_choice', 'class_feat', 'subclass',
       'arcane_thesis', 'feat_selections', 'cantrips', 'spells_first', 'free_boosts', 'trained_skills', 'alignment',
       'deity', 'general_feat', 'age', 'gender', 'appearance', 'personality',
       'roleplay_style', 'backstory', 'portrait_generate', 'portrait_prompt',
@@ -783,6 +783,7 @@ class CharacterCreationGmService {
       'background' => '',
       'background_boosts' => [],
       'class' => '',
+      'class_skill_choice' => '',
       'class_key_ability' => '',
       'class_feat' => '',
       'subclass' => '',

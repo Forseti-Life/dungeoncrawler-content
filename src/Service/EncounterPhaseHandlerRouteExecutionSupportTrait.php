@@ -1475,7 +1475,7 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       case 'arrest_fall':
       case 'grab_edge':
       case 'shield_block':
-      case 'attack_of_opportunity':
+      case 'reactive_strike':
       // REQ 2280: Hero point reroll is a free action (costs 0 actions).
       case 'hero_point_reroll':
       // REQ 2281: Heroic recovery (spend all HP) is a reaction (costs 0 actions).

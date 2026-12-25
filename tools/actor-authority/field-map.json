@@ -165,6 +165,10 @@
       "target": "document:build.class",
       "note": "pc_build only"
     },
+    "class_skill_choice": {
+      "target": "document:build.skills",
+      "note": "pc_build only; one class-required skill selection"
+    },
     "class_proficiencies": {
       "target": "document:build.skills"
     },
@@ -780,6 +784,7 @@
       "class",
       "class_feat",
       "class_key_ability",
+      "class_skill_choice",
       "class_proficiencies",
       "concept",
       "conditions",
@@ -931,6 +936,7 @@
       "class",
       "class_feat",
       "class_key_ability",
+      "class_skill_choice",
       "class_proficiencies",
       "concept",
       "conditions",

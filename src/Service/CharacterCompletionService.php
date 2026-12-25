@@ -115,6 +115,20 @@ final class CharacterCompletionService {
         $canonical['class_key_ability'] ?? '',
         $this->quickPlayBuilder->selectQuickPlayClassKeyAbility($class_id),
       ]);
+      $canonical['class_skill_choice'] = $this->canonicalizer->firstNonEmptyString([
+        $canonical['class_skill_choice'] ?? '',
+        $this->quickPlayBuilder->selectQuickPlayClassSkill(
+          $class_id,
+          (string) $canonical['class_key_ability']
+        ),
+      ]);
+      $stored_proficiencies = is_array($canonical['class_proficiencies'] ?? NULL)
+        ? $canonical['class_proficiencies']
+        : [];
+      $canonical['class_proficiencies'] = CharacterRulesCatalog::mergeInitialClassProficiencies(
+        $class_id,
+        $stored_proficiencies
+      );
       $canonical['subclass'] = $this->canonicalizer->firstNonEmptyString([
         $canonical['subclass'] ?? '',
         $this->quickPlayBuilder->selectQuickPlaySubclass($class_id),
@@ -250,6 +264,7 @@ final class CharacterCompletionService {
     $wizard['background'] = $background_id !== '' ? $background_id : strtolower(str_replace(' ', '-', $background_name));
     $wizard['class'] = $class_id;
     $wizard['class_key_ability'] = (string) ($canonical['class_key_ability'] ?? '');
+    $wizard['class_skill_choice'] = (string) ($canonical['class_skill_choice'] ?? '');
     $wizard['class_feat'] = (string) ($canonical['class_feat'] ?? '');
     $wizard['subclass'] = (string) ($canonical['subclass'] ?? '');
     $wizard['cantrips'] = SpellCatalogService::getSelectedCantripIds($canonical);

@@ -1266,6 +1266,16 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         'q' => (int) ($to_hex['q'] ?? 0),
         'r' => (int) ($to_hex['r'] ?? 0),
       ];
+      $destination_h3 = strtolower(trim((string) (
+        $to_hex['target_h3']
+        ?? $to_hex['h3_index_res14']
+        ?? $to_hex['h3_index']
+        ?? ''
+      )));
+      if ($destination_h3 !== '') {
+        $destination['target_h3'] = $destination_h3;
+      }
+      $from_hex = $this->resolveH3PresentationHex($dungeon_data, $from_h3);
       $distance_ft = $this->movementResolver->distanceFeet($from_hex, $destination);
       $maximum_feet = max(0, (int) ($effect['maximum_feet'] ?? 0));
       if (($effect['maximum_mode'] ?? '') === 'speed') {
@@ -2733,7 +2743,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
   }
 
   /**
-   * Router seam: execute shield-block intent block with legacy side effects.
+   * Adapt a direct Shield Block intent to the canonical reaction engine.
    */
   protected function routeShieldBlockIntentExecution(
     ?int $encounter_id,
@@ -2775,13 +2785,14 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       static fn(mixed $feature): string => strtolower(str_replace('_', '-', (string) (is_array($feature) ? ($feature['id'] ?? $feature['name'] ?? '') : $feature))),
       array_merge(
         (array) ($entity_data['class_features'] ?? []),
-        (array) ($entity_data['features'] ?? []),
+        (array) ($entity_data['classFeatures'] ?? []),
+        (array) ($entity_data['features']['classFeatures'] ?? []),
+        (array) ($entity_data['features']['feats'] ?? []),
         (array) ($entity_data['feats'] ?? []),
         (array) ($entity_data['abilities'] ?? [])
       )
     );
-    if (!in_array('shield-block', $feature_ids, TRUE)
-      && !in_array('shield-block-fighter', $feature_ids, TRUE)) {
+    if (!in_array('shield-block', $feature_ids, TRUE)) {
       return [
         'abort_response' => [
           'success' => FALSE,
@@ -2819,37 +2830,40 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       ];
     }
 
-    $incoming_damage = (int) ($params['incoming_damage'] ?? 0);
-    $hardness = (int) ($shield['hardness'] ?? 0);
-    $reduced = max(0, $incoming_damage - $hardness);
-    $shield_takes = (int) floor($reduced / 2);
-    $entity_takes = $reduced - $shield_takes;
-
-    if ($entity_takes > 0) {
-      $this->encounterActionExecutor->applyDamageBatch(
-        (int) $encounter_id,
-        (string) $actor_id,
-        [(string) $actor_id => ['physical' => $entity_takes]],
-        'shield_block_residual'
-      );
+    $reaction_result = $this->reactionWindow->executeReaction(
+      (int) ($participant['id'] ?? 0),
+      'shield_block',
+      $params + [
+        'type' => 'damage',
+        'target_id' => (int) ($participant['id'] ?? 0),
+        'damage_type' => (string) ($params['damage_type'] ?? 'physical'),
+      ],
+      (int) $encounter_id
+    );
+    if (!empty($reaction_result['error'])) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => $reaction_result,
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
     }
-
-    $shield['hp'] = max(0, (int) ($shield['hp'] ?? $shield['max_hp'] ?? 10) - $shield_takes);
-    if ($shield['hp'] <= 0) {
-      $shield['broken'] = TRUE;
-      $entity_data['shield_raised'] = FALSE;
-    }
-    $entity_data = $this->updateHeldShield($entity_data, $shield);
-    $this->encounterStore->updateParticipant((int) $participant['id'], ['entity_ref' => json_encode($entity_data)]);
+    $incoming_damage = (int) ($reaction_result['damage_blocked'] ?? 0)
+      + (int) ($reaction_result['damage_to_participant'] ?? 0);
+    $entity_takes = (int) ($reaction_result['damage_to_participant'] ?? 0);
+    $shield_takes = (int) ($reaction_result['damage_to_shield'] ?? 0);
 
     $game_state['turn']['reaction_available'] = FALSE;
-    $result = [
+    $result = $reaction_result + [
       'shield_block' => TRUE,
       'incoming_damage' => $incoming_damage,
-      'hardness' => $hardness,
+      'hardness' => (int) ($shield['hardness'] ?? 0),
       'entity_damage' => $entity_takes,
       'shield_damage' => $shield_takes,
-      'shield_broken' => $shield['broken'] ?? FALSE,
     ];
     $reaction_packet = $this->unifiedReactionEngine->buildReactionResolutionPacket(
       (string) $actor_id,
@@ -2884,7 +2898,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
           'reaction_packet' => $reaction_packet,
           'entity_damage' => $entity_takes,
           'shield_damage' => $shield_takes,
-          'shield_broken' => $shield['broken'] ?? FALSE,
+          'shield_broken' => !empty($reaction_result['shield_broke']),
           'round' => $game_state['round'] ?? NULL,
         ], NULL, $target_id),
       ],
@@ -2892,9 +2906,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
   }
 
   /**
-   * Router seam: execute attack-of-opportunity intent block with legacy side effects.
+   * Adapt a direct Reactive Strike intent to the canonical reaction engine.
    */
-  protected function routeAttackOfOpportunityIntentExecution(
+  protected function routeReactiveStrikeIntentExecution(
     ?int $encounter_id,
     ?string $actor_id,
     ?string $target_id,
@@ -2932,13 +2946,17 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $entity_data = !empty($participant['entity_ref']) ? json_decode($participant['entity_ref'], TRUE) : [];
     $class_features = array_map(
       static fn(mixed $feature): string => strtolower(str_replace('_', '-', (string) (is_array($feature) ? ($feature['id'] ?? $feature['name'] ?? '') : $feature))),
-      (array) ($entity_data['class_features'] ?? $entity_data['features'] ?? [])
+      array_merge(
+        (array) ($entity_data['class_features'] ?? []),
+        (array) ($entity_data['classFeatures'] ?? []),
+        (array) ($entity_data['features']['classFeatures'] ?? [])
+      )
     );
-    if (!in_array('attack-of-opportunity', $class_features, TRUE)) {
+    if (!in_array('reactive-strike', $class_features, TRUE)) {
       return [
         'abort_response' => [
           'success' => FALSE,
-          'result' => ['error' => 'Character does not have Attack of Opportunity class feature.'],
+          'result' => ['error' => 'Character does not have Reactive Strike class feature.'],
           'mutations' => [],
           'events' => [],
           'phase_transition' => NULL,
@@ -2950,7 +2968,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       return [
         'abort_response' => [
           'success' => FALSE,
-          'result' => ['error' => 'target required for Attack of Opportunity.'],
+          'result' => ['error' => 'target required for Reactive Strike.'],
           'mutations' => [],
           'events' => [],
           'phase_transition' => NULL,
@@ -2959,51 +2977,68 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       ];
     }
 
-    $weapon = $params['weapon'] ?? [];
-    $weapon['skip_map_count'] = TRUE;
-    $strike_result = $this->processStrike($encounter_id, $actor_id, $target_id, ['weapon' => $weapon, 'skip_map' => TRUE], $game_state);
+    $target_participant = $this->findEncounterParticipantByEntityId($encounter, $target_id);
+    if (!$target_participant) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => ['error' => 'Reactive Strike target participant not found.'],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
 
-    $trigger_type = $params['trigger_type'] ?? '';
-    $disrupted = (($strike_result['degree'] ?? '') === 'critical_success' && $trigger_type === 'manipulate');
+    $trigger_type = strtolower(trim((string) ($params['trigger_type'] ?? '')));
+    $trigger_traits = array_values(array_unique(array_filter(array_map(
+      static fn(mixed $trait): string => strtolower(trim((string) $trait)),
+      (array) ($params['trigger_traits'] ?? ($trigger_type !== '' ? [$trigger_type] : []))
+    ))));
+    $strike_result = $this->reactionWindow->executeReaction(
+      (int) ($participant['id'] ?? 0),
+      'reactive_strike',
+      array_merge($params, [
+        'actor_id' => (int) ($target_participant['id'] ?? 0),
+        'target_id' => (int) ($participant['id'] ?? 0),
+        'type' => (($params['attack_type'] ?? '') === 'ranged') ? 'ranged_strike' : 'move',
+        'attack_type' => (string) ($params['attack_type'] ?? 'melee'),
+        'traits' => $trigger_traits,
+      ]),
+      (int) $encounter_id
+    );
+    if (!empty($strike_result['error'])) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => $strike_result,
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
+
+    $disrupted = !empty($strike_result['disrupted']);
     $game_state['turn']['reaction_available'] = FALSE;
     $reaction_packet = $this->unifiedReactionEngine->buildReactionResolutionPacket(
       (string) $actor_id,
       (string) $target_id,
-      'attack_of_opportunity',
+      'reactive_strike',
       $disrupted ? 'disrupted' : 'resolved',
       ['encounter_id' => $encounter_id, 'trigger_type' => $trigger_type]
     );
-    $strike_execution_request = $this->requireOptionalContractPayload(
-      $strike_result['execution_request'] ?? NULL,
-      'combat_execution_request',
-      CombatResolutionContractService::EXECUTION_REQUEST_CONTRACT_VERSION,
-      'attack_of_opportunity.strike.execution_request'
-    );
-    $strike_resolution_envelope = $this->requireOptionalContractPayload(
-      $strike_result['resolution_envelope'] ?? NULL,
-      'combat_resolution_envelope',
-      CombatResolutionContractService::RESOLUTION_ENVELOPE_CONTRACT_VERSION,
-      'attack_of_opportunity.strike.resolution_envelope'
-    );
-    $strike_damage_packet = $this->requireOptionalContractPayload(
-      $strike_result['damage_packet'] ?? NULL,
-      'damage_application',
-      CombatResolutionContractService::DAMAGE_PACKET_CONTRACT_VERSION,
-      'attack_of_opportunity.strike.damage_packet'
-    );
     $execution_request = $this->combatResolutionContractService->buildCombatExecutionRequest(
-      'attack_of_opportunity',
+      'reactive_strike',
       (string) $actor_id,
       (string) $target_id,
       $params
     );
-    $resolution_packets = [$reaction_packet];
-    if (is_array($strike_damage_packet)) {
-      $resolution_packets[] = $strike_damage_packet;
-    }
     $resolution_envelope = $this->combatResolutionContractService->buildResolutionEnvelope(
       $execution_request,
-      $resolution_packets,
+      [$reaction_packet],
       [
         'degree' => $strike_result['degree'] ?? NULL,
         'damage' => $strike_result['damage'] ?? NULL,
@@ -3014,9 +3049,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       'execution_request' => $execution_request,
       'resolution_envelope' => $resolution_envelope,
       'reaction_packet' => $reaction_packet,
-      'strike_execution_request' => $strike_execution_request,
-      'strike_resolution_envelope' => $strike_resolution_envelope,
-      'attack_of_opportunity' => TRUE,
+      'reactive_strike' => TRUE,
       'disrupted' => $disrupted,
     ]);
 
@@ -3024,12 +3057,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       'result' => $result,
       'mutations' => [],
       'events' => [
-        GameEventLogger::buildEvent('attack_of_opportunity', 'encounter', $actor_id, [
+        GameEventLogger::buildEvent('reactive_strike', 'encounter', $actor_id, [
           'execution_request' => $execution_request,
           'resolution_envelope' => $resolution_envelope,
           'reaction_packet' => $reaction_packet,
-          'strike_execution_request' => $strike_execution_request,
-          'strike_resolution_envelope' => $strike_resolution_envelope,
           'target' => $target_id,
           'degree' => $strike_result['degree'] ?? NULL,
           'damage' => $strike_result['damage'] ?? NULL,

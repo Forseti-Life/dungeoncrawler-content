@@ -44,6 +44,7 @@ final class CharacterQuickPlayBuilder {
     $ancestry_machine_id = strtolower(str_replace(' ', '-', $ancestry_name));
     $heritage_id = $this->selectQuickPlayHeritage($ancestry_name);
     $class_key_ability = $this->selectQuickPlayClassKeyAbility($class_id);
+    $class_skill_choice = $this->selectQuickPlayClassSkill($class_id, $class_key_ability);
     $subclass = $this->selectQuickPlaySubclass($class_id);
     $arcane_thesis = $class_id === 'wizard' ? $this->selectQuickPlayArcaneThesis() : '';
     $ancestry_boosts = $this->selectQuickPlayAncestryBoosts($ancestry_machine_id, $heritage_id, $class_id);
@@ -111,6 +112,7 @@ final class CharacterQuickPlayBuilder {
       'background_boosts' => $background_boosts,
       'class' => $class_id,
       'class_key_ability' => $class_key_ability,
+      'class_skill_choice' => $class_skill_choice,
       'class_feat' => $class_feat,
       'subclass' => $subclass,
       'cantrips' => $spell_data['cantrips'],
@@ -138,7 +140,13 @@ final class CharacterQuickPlayBuilder {
     }
 
     $background = CharacterRulesCatalog::BACKGROUNDS[$background_id] ?? [];
-    $skills = $this->buildQuickPlaySkillMap($trained_skills, (string) ($background['skill'] ?? ''));
+    $skills = $this->buildQuickPlaySkillMap(
+      array_values(array_filter(array_merge(
+        [$class_skill_choice],
+        $trained_skills
+      ))),
+      (string) ($background['skill'] ?? '')
+    );
     $feats = $this->buildQuickPlayFeatList($class_id, $class_feat, $general_feat, (string) ($background['feat'] ?? ''));
 
     return [
@@ -148,6 +156,7 @@ final class CharacterQuickPlayBuilder {
       'ancestry_boosts' => $ancestry_boosts,
       'background_boosts' => $background_boosts,
       'class_key_ability' => $class_key_ability,
+      'class_skill_choice' => $class_skill_choice,
       'class_feat' => $class_feat,
       'subclass' => $subclass,
       'free_boosts' => $free_boosts,
@@ -308,6 +317,21 @@ final class CharacterQuickPlayBuilder {
     };
   }
 
+  public function selectQuickPlayClassSkill(string $class_id, string $class_key_ability = ''): string {
+    $options = array_map(
+      fn(mixed $skill): string => strtolower((string) $skill),
+      (array) (CharacterRulesCatalog::CLASSES[$class_id]['skill_choice']['options'] ?? [])
+    );
+    if ($options === []) {
+      return '';
+    }
+
+    $preferred = strtolower(trim($class_key_ability)) === 'dexterity'
+      ? 'acrobatics'
+      : 'athletics';
+    return in_array($preferred, $options, TRUE) ? $preferred : $options[0];
+  }
+
   public function selectQuickPlayAncestryBoosts(string $ancestry_machine_id, string $heritage_id, string $class_id): array {
     $config = CharacterRulesCatalog::getAncestryBoostConfig($ancestry_machine_id, $heritage_id);
     $fixed = array_map([$this, 'normalizeAbilityLabel'], (array) ($config['fixed_boosts'] ?? []));
@@ -391,6 +415,10 @@ final class CharacterQuickPlayBuilder {
   public function selectQuickPlaySkills(string $class_id, string $background_id, array $modifiers): array {
     $class_data = CharacterRulesCatalog::CLASSES[$class_id] ?? [];
     $background_skill = (string) (CharacterRulesCatalog::BACKGROUNDS[$background_id]['skill'] ?? '');
+    $class_skill_choice = ucwords($this->selectQuickPlayClassSkill(
+      $class_id,
+      $this->selectQuickPlayClassKeyAbility($class_id)
+    ));
     $base_count = (int) ($class_data['trained_skills'] ?? 3);
     $int_modifier = (int) ($modifiers['intelligence'] ?? 0);
     $required = max(1, $base_count + $int_modifier);
@@ -405,7 +433,9 @@ final class CharacterQuickPlayBuilder {
     ];
     foreach ($this->getQuickPlayAbilityPriorities($class_id) as $ability) {
       foreach ($priority_map[$ability] ?? [] as $skill) {
-        if ($skill === $background_skill || in_array($skill, $selected, TRUE)) {
+        if ($skill === $background_skill
+          || $skill === $class_skill_choice
+          || in_array($skill, $selected, TRUE)) {
           continue;
         }
         $selected[] = $skill;
@@ -417,7 +447,9 @@ final class CharacterQuickPlayBuilder {
 
     $all_skills = ['Acrobatics', 'Arcana', 'Athletics', 'Crafting', 'Deception', 'Diplomacy', 'Intimidation', 'Medicine', 'Nature', 'Occultism', 'Performance', 'Religion', 'Society', 'Stealth', 'Survival', 'Thievery'];
     foreach ($all_skills as $skill) {
-      if ($skill === $background_skill || in_array($skill, $selected, TRUE)) {
+      if ($skill === $background_skill
+        || $skill === $class_skill_choice
+        || in_array($skill, $selected, TRUE)) {
         continue;
       }
       $selected[] = $skill;

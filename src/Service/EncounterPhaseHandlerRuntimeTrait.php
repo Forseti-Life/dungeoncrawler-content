@@ -581,7 +581,7 @@ trait EncounterPhaseHandlerRuntimeTrait {
         $this->routeArrestFallIntentExecution(...),
         $this->routeGrabEdgeIntentExecution(...),
         $this->routeShieldBlockIntentExecution(...),
-        $this->routeAttackOfOpportunityIntentExecution(...),
+        $this->routeReactiveStrikeIntentExecution(...),
         $result,
         $mutations,
         $events

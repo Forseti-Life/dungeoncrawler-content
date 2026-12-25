@@ -78,6 +78,34 @@ Primary action entry point:
 
 Legacy combat mutation endpoints under `/api/combat/*` are non-canonical support surfaces; player action flow is coordinator-driven.
 
+### Level 1 Fighter rule reconciliation
+
+Level 1 Fighter creation derives initial proficiencies, automatic class
+features, and the Acrobatics/Athletics class skill through the canonical
+character completion boundary. Existing level 1 Fighters can be inspected
+without writes and reconciled through the actor command authority:
+
+```bash
+cd /var/www/html/dungeoncrawler
+./vendor/bin/drush --root=web \
+  --uri=https://dungeoncrawler.forseti.life \
+  php:script web/modules/custom/dungeoncrawler_content/scripts/reconcile-level-one-fighters.php
+```
+
+Dry-run mode is the default. Apply mode requires an administrator and an
+explicit JSON choice map for any row missing its class skill choice:
+
+```bash
+APPLY_LEVEL_ONE_FIGHTER_RECONCILIATION=1 \
+FIGHTER_CLASS_SKILL_CHOICES='{"123":"athletics"}' \
+./vendor/bin/drush --user=1 --root=web \
+  --uri=https://dungeoncrawler.forseti.life \
+  php:script web/modules/custom/dungeoncrawler_content/scripts/reconcile-level-one-fighters.php
+```
+
+The utility does not infer player choices and does not write directly to
+`dc_campaign_characters`; each apply uses `actor.build.apply_choices`.
+
 ### Native H3 Location and Layer Edges
 
 The public `/world` storyline globe aggregates published district origins

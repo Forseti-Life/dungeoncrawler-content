@@ -53,7 +53,14 @@ final class ReactionWindowService {
       $eligible_by_actor[$actor_id][] = [
         'id' => (string) ($option['reaction_type'] ?? ''),
         'reaction_type' => (string) ($option['reaction_type'] ?? ''),
-        'label' => (string) ($option['participant_name'] ?? $option['reaction_type'] ?? ''),
+        'label' => (string) (
+          $option['label']
+          ?? ucwords(str_replace(
+            ['-', '_'],
+            ' ',
+            (string) ($option['reaction_type'] ?? '')
+          ))
+        ),
         'trigger_match' => (array) ($option['trigger_match'] ?? []),
         'participant_id' => (int) ($option['participant_id'] ?? 0),
         'required_parameters' => (array) (
@@ -306,6 +313,26 @@ final class ReactionWindowService {
       $this->close($game_state, $window_id);
     }
     return $result;
+  }
+
+  /**
+   * Execute a canonical reaction outside a projected reaction window.
+   */
+  public function executeReaction(
+    int $participant_id,
+    string $reaction_type,
+    array $trigger_action,
+    int $encounter_id
+  ): array {
+    if (!$this->reactionHandler) {
+      throw new \RuntimeException('Reaction execution handler is unavailable.');
+    }
+    return $this->reactionHandler->executeReaction(
+      $participant_id,
+      $reaction_type,
+      $trigger_action,
+      $encounter_id
+    );
   }
 
   /**

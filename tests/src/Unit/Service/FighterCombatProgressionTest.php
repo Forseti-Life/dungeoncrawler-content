@@ -13,6 +13,8 @@ use Drupal\dungeoncrawler_content\Service\FeatLibraryService;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Drupal\dungeoncrawler_content\Service\CombatResolutionContractService;
 use Drupal\dungeoncrawler_content\Service\ReactionHandler;
+use Drupal\dungeoncrawler_content\Service\ReactionWindowService;
+use Drupal\dungeoncrawler_content\Service\UnifiedReactionEngine;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -176,6 +178,57 @@ class FighterCombatProgressionTest extends UnitTestCase {
     $this->assertTrue($weapon['on_failure_do_not_increase_map']);
   }
 
+  public function testPointBlankStanceChangesResolvedRangedStrikeFields(): void {
+    $resolver = new class {
+      use EncounterPhaseHandlerRouteExecutionCorePartCTrait {
+        resolveStrikeWeapon as public resolveWeapon;
+      }
+
+      protected function findDungeonEntityIndexByInstanceId(array $dungeon_data, string $entity_id): ?int {
+        return 0;
+      }
+
+      protected function loadCanonicalCharacterState(array $entity, int $campaign_id): ?array {
+        return [
+          'basicInfo' => ['level' => 1, 'class' => 'fighter'],
+          'abilities' => ['strength' => 16, 'dexterity' => 14],
+          'class_proficiencies' => ['martial_weapons' => 'expert'],
+          'stance_state' => [
+            'active_stances' => [[
+              'stance_id' => 'point-blank-shot',
+              'entered_round' => 1,
+            ]],
+          ],
+        ];
+      }
+    };
+    $dungeon = ['entities' => [['instance_id' => 'fighter-runtime']]];
+
+    $longbow = $resolver->resolveWeapon(
+      'fighter-runtime',
+      [
+        'weapon' => ['weapon_id' => 'longbow'],
+        'target_distance_ft' => 20,
+      ],
+      $dungeon,
+      12
+    );
+    $shortbow = $resolver->resolveWeapon(
+      'fighter-runtime',
+      [
+        'weapon' => ['weapon_id' => 'shortbow'],
+        'target_distance_ft' => 60,
+      ],
+      $dungeon,
+      12
+    );
+
+    $this->assertSame(0, $longbow['circumstance_attack_penalty']);
+    $this->assertTrue($longbow['point_blank_ignored_volley_penalty']);
+    $this->assertSame('1d6+2', $shortbow['damage_dice']);
+    $this->assertTrue($shortbow['point_blank_shot_active']);
+  }
+
   public function testSnaggingStrikeRequiresTwoHandMeleeWeapon(): void {
     $resolver = new class {
       use EncounterPhaseHandlerRouteExecutionCorePartCTrait {
@@ -213,19 +266,187 @@ class FighterCombatProgressionTest extends UnitTestCase {
     $this->assertStringContainsString('two-hand', $invalid['error']);
   }
 
-  public function testAttackOfOpportunityRequiresExplicitRuntimeFeature(): void {
+  public function testReactiveStrikeRequiresExplicitRuntimeFeature(): void {
     $reflection = new \ReflectionClass(ReactionHandler::class);
     $service = $reflection->newInstanceWithoutConstructor();
-    $method = $reflection->getMethod('hasAttackOfOpportunity');
+    $method = $reflection->getMethod('hasReactiveStrike');
 
     $explicit = ['entity_ref' => json_encode([
       'class' => 'fighter',
-      'class_features' => [['id' => 'attack-of-opportunity']],
+      'features' => [
+        'classFeatures' => [['id' => 'reactive-strike']],
+      ],
     ])];
     $implicit = ['entity_ref' => json_encode(['class' => 'fighter'])];
 
     $this->assertTrue($method->invoke($service, $explicit));
     $this->assertFalse($method->invoke($service, $implicit));
+  }
+
+  public function testReactiveStrikeTriggerContractIncludesRangedAndExcludesConcentrate(): void {
+    $reflection = new \ReflectionClass(ReactionHandler::class);
+    $service = $reflection->newInstanceWithoutConstructor();
+    $method = $reflection->getMethod('resolveReactiveStrikeTriggers');
+
+    $this->assertSame(
+      ['manipulate'],
+      $method->invoke($service, ['type' => 'interact'], ['manipulate'])
+    );
+    $this->assertSame(
+      ['move'],
+      $method->invoke($service, ['type' => 'stride'], ['move'])
+    );
+    $this->assertSame(
+      ['ranged_attack'],
+      $method->invoke(
+        $service,
+        ['type' => 'strike', 'attack_type' => 'ranged'],
+        []
+      )
+    );
+    $this->assertSame(
+      [],
+      $method->invoke($service, ['type' => 'seek'], ['concentrate'])
+    );
+  }
+
+  public function testReactiveShieldMatchesAHitBeforeFinalDamage(): void {
+    $reflection = new \ReflectionClass(ReactionHandler::class);
+    $service = $reflection->newInstanceWithoutConstructor();
+    $method = $reflection->getMethod('featReactionTriggerMatches');
+    $reactor = [
+      'id' => 7,
+      'entity_ref' => json_encode([
+        'shield' => ['ac_bonus' => 2, 'hardness' => 5, 'hp' => 20, 'bt' => 10],
+      ]),
+    ];
+
+    $this->assertTrue($method->invoke(
+      $service,
+      [
+        'id' => 'reactive-shield',
+        'trigger' => 'enemy_hits_with_melee_strike',
+      ],
+      [
+        'type' => 'strike',
+        'attack_type' => 'melee',
+        'target_id' => 7,
+        'degree' => 'success',
+      ],
+      $reactor,
+      9,
+      ['participants' => []]
+    ));
+  }
+
+  public function testReactiveShieldRecomputesCriticalAndNormalHitDamage(): void {
+    $reflection = new \ReflectionClass(ReactionHandler::class);
+    $service = $reflection->newInstanceWithoutConstructor();
+    $method = $reflection->getMethod('resolveIncomingAttackDefenseAdjustment');
+
+    $normal = $method->invoke($service, [
+      'degree' => 'success',
+      'total' => 15,
+      'target_ac' => 14,
+      'roll' => 10,
+      'damage' => 8,
+    ], 2);
+    $critical = $method->invoke($service, [
+      'degree' => 'critical_success',
+      'total' => 24,
+      'target_ac' => 14,
+      'roll' => 15,
+      'damage' => 10,
+    ], 2);
+
+    $this->assertSame('failure', $normal['adjusted_degree']);
+    $this->assertSame(8, $normal['damage_restored']);
+    $this->assertSame('success', $critical['adjusted_degree']);
+    $this->assertSame(5, $critical['damage_restored']);
+  }
+
+  public function testDirectShieldBlockUsesCanonicalReactionDamage(): void {
+    $encounter_store = $this->createMock(CombatEncounterStore::class);
+    $encounter_store->method('loadEncounter')->willReturn([
+      'participants' => [[
+        'id' => 10,
+        'entity_id' => 'fighter-runtime',
+        'entity_ref' => json_encode([
+          'shield_raised' => TRUE,
+          'shield' => ['ac_bonus' => 2, 'hardness' => 5, 'hp' => 20, 'bt' => 10],
+          'features' => [
+            'classFeatures' => [['id' => 'shield-block']],
+          ],
+        ]),
+      ]],
+    ]);
+    $reaction_handler = $this->createMock(ReactionHandler::class);
+    $reaction_handler->expects($this->once())
+      ->method('executeReaction')
+      ->with(
+        10,
+        'shield_block',
+        $this->callback(static fn(array $trigger): bool =>
+          (int) ($trigger['incoming_damage'] ?? 0) === 12
+          && (string) ($trigger['damage_type'] ?? '') === 'physical'
+        ),
+        44
+      )
+      ->willReturn([
+        'type' => 'shield_block',
+        'damage_blocked' => 5,
+        'damage_to_participant' => 7,
+        'damage_to_shield' => 7,
+        'shield_broke' => FALSE,
+      ]);
+    $contracts = $this->createMock(CombatResolutionContractService::class);
+    $contracts->method('buildCombatExecutionRequest')->willReturn([
+      'schema_version' => CombatResolutionContractService::EXECUTION_REQUEST_CONTRACT_VERSION,
+    ]);
+    $contracts->method('buildResolutionEnvelope')->willReturn([
+      'schema_version' => CombatResolutionContractService::RESOLUTION_ENVELOPE_CONTRACT_VERSION,
+    ]);
+    $reaction_engine = $this->createMock(UnifiedReactionEngine::class);
+    $reaction_engine->method('buildReactionResolutionPacket')->willReturn([
+      'schema_version' => 'reaction-resolution-v1',
+    ]);
+    $reaction_window = new ReactionWindowService(
+      NULL,
+      $reaction_handler
+    );
+    $handler = new class($encounter_store, $reaction_window, $contracts, $reaction_engine) {
+      use EncounterPhaseHandlerRouteExecutionCorePartATrait {
+        routeShieldBlockIntentExecution as public useShieldBlock;
+      }
+
+      public function __construct(
+        public CombatEncounterStore $encounterStore,
+        public ReactionWindowService $reactionWindow,
+        public CombatResolutionContractService $combatResolutionContractService,
+        public UnifiedReactionEngine $unifiedReactionEngine,
+      ) {}
+
+      protected function findEncounterParticipantByEntityId(array $encounter, string $entity_id): ?array {
+        return $encounter['participants'][0] ?? NULL;
+      }
+
+      protected function findHeldShield(array $entity_data): ?array {
+        return $entity_data['shield'] ?? NULL;
+      }
+    };
+    $state = ['turn' => ['reaction_available' => TRUE], 'round' => 1];
+
+    $result = $handler->useShieldBlock(
+      44,
+      'fighter-runtime',
+      'attacker',
+      ['incoming_damage' => 12, 'damage_type' => 'physical'],
+      $state
+    );
+
+    $this->assertSame(7, $result['result']['entity_damage']);
+    $this->assertSame(7, $result['result']['shield_damage']);
+    $this->assertFalse($state['turn']['reaction_available']);
   }
 
   public function testReactionHandlerConsumesCanonicalFeatReactionActions(): void {
@@ -263,14 +484,15 @@ class FighterCombatProgressionTest extends UnitTestCase {
       'id' => 7,
       'name' => 'Fighter',
       'team' => 'party',
+      'position_h3' => '8e754e64992d6df',
       'entity_ref' => json_encode([
         'active_defense_bonuses' => [['source' => 'dueling-parry']],
       ]),
     ];
     $encounter = ['participants' => [
       $reactor,
-      ['id' => 8, 'name' => 'Ally', 'team' => 'party'],
-      ['id' => 9, 'name' => 'Foe', 'team' => 'enemy'],
+      ['id' => 8, 'name' => 'Ally', 'team' => 'party', 'position_h3' => '8e754e64992d6df'],
+      ['id' => 9, 'name' => 'Foe', 'team' => 'enemy', 'position_h3' => '8e754e64992d6df'],
     ]];
 
     $riposte = [
@@ -1641,7 +1863,16 @@ class FighterCombatProgressionTest extends UnitTestCase {
       protected function syncEncounterParticipantTurnResources(?int $encounter_id, array $game_state): void {}
     };
     $state = ['turn' => ['actions_remaining' => 3], 'round' => 1];
-    $dungeon = ['entities' => [['instance_id' => 'fighter-runtime']]];
+    $dungeon = [
+      'entities' => [['instance_id' => 'fighter-runtime']],
+      'rooms' => [[
+        'hexes' => [[
+          'h3_index_res14' => '8e754e64992d6df',
+          'q' => 0,
+          'r' => 0,
+        ]],
+      ]],
+    ];
 
     $response = $handler->useFeat(
       'fighter-runtime',

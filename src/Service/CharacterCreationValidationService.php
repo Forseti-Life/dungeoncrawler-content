@@ -540,6 +540,30 @@ class CharacterCreationValidationService {
           $selected_skills = is_array($raw_skills)
             ? array_filter($raw_skills, static fn($v) => $v !== 0 && $v !== '' && $v !== NULL)
             : [];
+          $draft = $form_state->characterData();
+          $class_id = strtolower(trim((string) ($draft['class'] ?? $form_state->getValue('class', ''))));
+          $class_skill_options = array_map(
+            'strtolower',
+            (array) (CharacterRulesCatalog::CLASSES[$class_id]['skill_choice']['options'] ?? [])
+          );
+          $class_skill_choice = strtolower(trim((string) $form_state->getValue(
+            'class_skill_choice',
+            $draft['class_skill_choice'] ?? ''
+          )));
+          if ($class_skill_options !== []
+            && !in_array($class_skill_choice, $class_skill_options, TRUE)) {
+            $form_state->setErrorByName(
+              'class_skill_choice',
+              $this->t('Choose one of the class-required skills.')
+            );
+          }
+          elseif ($class_skill_choice !== ''
+            && in_array($class_skill_choice, array_map('strtolower', array_values($selected_skills)), TRUE)) {
+            $form_state->setErrorByName(
+              'trained_skills',
+              $this->t('The class-required skill must not also be selected as an additional skill.')
+            );
+          }
           $count = count($selected_skills);
           if ($count !== $required_skills) {
             $form_state->setErrorByName('trained_skills', $this->t('Select exactly @count skill(s). You have selected @selected.', [
@@ -2012,6 +2036,27 @@ class CharacterCreationValidationService {
         $int_modifier = $calculation['modifiers']['intelligence'] ?? 0;
         $total_skill_picks = max(1, $trained_skills + $int_modifier);
 
+        $all_skills = $this->getSkillTrainingOptions();
+        $class_skill_options = array_map(
+          'strtolower',
+          (array) ($class_data['skill_choice']['options'] ?? [])
+        );
+        if ($class_skill_options !== []) {
+          $class_skill_labels = [];
+          foreach ($class_skill_options as $skill_id) {
+            $skill_label = $all_skills[ucwords($skill_id)] ?? ucwords($skill_id);
+            $class_skill_labels[$skill_id] = $skill_label;
+          }
+          $form['class_skill_choice'] = [
+            '#type' => 'radios',
+            '#title' => $this->t('Class Skill Training'),
+            '#options' => $class_skill_labels,
+            '#default_value' => strtolower((string) ($character_data['class_skill_choice'] ?? '')),
+            '#description' => $this->t('Choose one skill granted by your class. Select your additional class skills separately below.'),
+            '#required' => TRUE,
+          ];
+        }
+
         $form['skills_section'] = [
           '#markup' => '<div class="section-instructions skills-section">'
           . '<h3>' . $this->t('Skill Training') . '</h3>'
@@ -2020,8 +2065,6 @@ class CharacterCreationValidationService {
           . '<p class="help-text">' . $this->t('Being trained in a skill gives you a +2 proficiency bonus. Choose skills that complement your class and planned activities.') . '</p>'
           . '</div>',
         ];
-
-        $all_skills = $this->getSkillTrainingOptions();
 
         $form['trained_skills'] = [
           '#type' => 'checkboxes',

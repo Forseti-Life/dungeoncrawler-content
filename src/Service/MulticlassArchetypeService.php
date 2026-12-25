@@ -49,7 +49,7 @@ class MulticlassArchetypeService {
         ['id' => 'fighter-mc-fighter-resiliency', 'name' => 'Fighter Resiliency', 'level' => 4, 'traits' => ['Archetype'],
           'benefit' => 'If you have an ability that gives you extra HP when you multiclass (e.g., Toughness), increase that HP by 3. If not, you gain an additional 3 HP.'],
         ['id' => 'fighter-mc-opportunist', 'name' => 'Opportunist', 'level' => 4, 'traits' => ['Archetype'],
-          'benefit' => 'You gain the Attack of Opportunity fighter class feature.'],
+          'benefit' => 'You gain the Reactive Strike fighter class feature.'],
         ['id' => 'fighter-mc-advanced-maneuver', 'name' => 'Advanced Maneuver', 'level' => 6, 'traits' => ['Archetype'],
           'prerequisites' => 'Fighter Dedication',
           'benefit' => 'You gain a fighter feat of 4th level or lower.'],

@@ -596,8 +596,8 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
       'grab_edge',
       // REQ 2231-2232: Shield Block (reaction).
       'shield_block',
-      // REQ 2228-2230: Attack of Opportunity (fighter reaction).
-      'attack_of_opportunity',
+      // REQ 2228-2230: Reactive Strike (fighter reaction).
+      'reactive_strike',
       // REQ 2280: Hero Point reroll (free action during attack).
       'hero_point_reroll',
       // REQ 2281: Spend all Hero Points to stabilize (removes dying, no wounded).

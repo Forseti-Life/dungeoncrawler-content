@@ -49,9 +49,9 @@ class ChampionCombatProgressionTest extends UnitTestCase {
       $this->assertArrayNotHasKey('todo', $effects, $feat_id);
     }
     $this->assertArrayNotHasKey(
-      'attack-of-opportunity',
+      'reactive-strike',
       ClassFeatEffects::EFFECTS,
-      'The shared Fighter reaction remains the single AoO authority.'
+      'The shared Fighter reaction remains owned by the Fighter runtime.'
     );
   }
 

@@ -1284,10 +1284,10 @@ final class ClassFeatEffects {
     'combat-reflexes' => [
       'override' => [
         'extra_reaction_count' => 1,
-        'extra_reaction_scope' => 'attack-of-opportunity',
+        'extra_reaction_scope' => 'reactive-strike',
         'refresh' => 'turn_start',
       ],
-      'note' => 'Combat Reflexes grants one restricted Attack of Opportunity reaction through the shared reaction economy.',
+      'note' => 'Combat Reflexes grants one restricted Reactive Strike through the shared reaction economy.',
     ],
     'twin-riposte' => [
       'actions' => [
@@ -2111,8 +2111,8 @@ final class ClassFeatEffects {
           'stance' => TRUE,
           'effects' => [
             'ranged_strikes_trigger_reactions' => FALSE,
-            'ranged_attack_of_opportunity' => [
-              'requires_attack_of_opportunity' => TRUE,
+            'ranged_reactive_strike' => [
+              'requires_reactive_strike' => TRUE,
               'requires_loaded_weapon' => TRUE,
               'maximum_range_feet' => 5,
             ],
@@ -2131,14 +2131,14 @@ final class ClassFeatEffects {
           'activity' => 'enter_stance',
           'stance' => TRUE,
           'effects' => [
-            'attack_of_opportunity_additional_triggers' => ['concentrate'],
-            'attack_of_opportunity_disrupts_on' => ['success', 'critical_success'],
+            'reactive_strike_additional_triggers' => ['concentrate'],
+            'reactive_strike_disrupts_on' => ['success', 'critical_success'],
             'disrupted_traits' => ['concentrate', 'manipulate'],
           ],
-          'description' => 'Enter a stance that expands Attack of Opportunity triggers and disrupts concentrate or manipulate actions on a hit.',
+          'description' => 'Enter a stance that expands Reactive Strike triggers and disrupts concentrate or manipulate actions on a hit.',
         ],
       ],
-      'note' => 'Disruptive Stance uses the shared stance and Attack of Opportunity trigger contracts.',
+      'note' => 'Disruptive Stance uses the shared stance and Reactive Strike trigger contracts.',
     ],
     'dueling-dance' => [
       'actions' => [
@@ -2171,16 +2171,16 @@ final class ClassFeatEffects {
           'stance' => TRUE,
           'requirements' => [
             'melee_weapon' => TRUE,
-            'feat' => ['attack-of-opportunity', 'lunge'],
+            'feat' => ['reactive-strike', 'lunge'],
           ],
           'effects' => [
-            'attack_of_opportunity_reach_bonus_feet' => 5,
+            'reactive_strike_reach_bonus_feet' => 5,
             'reach_reuses_action' => 'lunge',
           ],
-          'description' => 'Enter a stance that lets Attack of Opportunity use the extended reach granted by Lunge.',
+          'description' => 'Enter a stance that lets Reactive Strike use the extended reach granted by Lunge.',
         ],
       ],
-      'note' => 'Lunging Stance reuses the Lunge reach and Attack of Opportunity contracts.',
+      'note' => 'Lunging Stance reuses the Lunge reach and Reactive Strike contracts.',
     ],
     'paragon-s-guard' => [
       'actions' => [
@@ -4326,10 +4326,10 @@ final class ClassFeatEffects {
     'leave-an-opening' => [
       'override' => [
         'on_melee_critical_flat_footed_target' => TRUE,
-        'grants_ally_attack_of_opportunity' => TRUE,
+        'grants_ally_reactive_strike' => TRUE,
         'ally_choice' => TRUE,
       ],
-      'note' => 'Leave an Opening opens the shared ally Attack of Opportunity reaction.',
+      'note' => 'Leave an Opening opens the shared ally Reactive Strike reaction.',
     ],
     'blank-slate' => [
       'override' => [

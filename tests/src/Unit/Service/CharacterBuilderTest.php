@@ -68,6 +68,31 @@ class CharacterBuilderTest extends UnitTestCase {
     $this->assertTrue((bool) $payload['wizard_complete']);
     $this->assertSame(8, $payload['step']);
     $this->assertArrayHasKey('inventory', $payload);
+    $this->assertSame(
+      'athletics',
+      $payload['class_skill_choice']
+    );
+    $this->assertSame(
+      'Expert',
+      $payload['class_proficiencies']['martial_weapons']
+    );
+    $this->assertSame(
+      'Trained',
+      $payload['class_proficiencies']['class_dc']
+    );
+    $this->assertSame(
+      ['reactive-strike', 'shield-block'],
+      array_column($payload['features']['classFeatures'], 'id')
+    );
+    $this->assertNotContains(
+      'Athletics',
+      $payload['trained_skills']
+    );
+    $athletics = array_values(array_filter(
+      $payload['skills'],
+      static fn(array $skill): bool => strtolower((string) ($skill['name'] ?? '')) === 'athletics'
+    ));
+    $this->assertSame('trained', $athletics[0]['proficiency'] ?? NULL);
   }
 
 }

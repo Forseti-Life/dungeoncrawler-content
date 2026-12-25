@@ -13,7 +13,7 @@ use Drupal\Core\Database\Connection;
  * the start of their turn). Reactions fire in response to specific triggers.
  *
  * Implemented reactions:
- * - Attack of Opportunity (AoO): Triggered by manipulate/move/ranged actions
+ * - Reactive Strike: Triggered by manipulate, move, and ranged attack actions
  *   within reach. Fighter class feature; some monsters have it.
  * - Shield Block: Triggered by taking physical damage while shield is raised.
  *   Reduces damage by shield hardness; excess damages the shield.
@@ -59,9 +59,9 @@ class ReactionHandler {
   protected ?SpellCatalogService $spellCatalog;
 
   /**
-   * Action traits that trigger Attack of Opportunity.
+   * Action traits that trigger Reactive Strike directly.
    */
-  const AOO_TRIGGERS = ['manipulate', 'move', 'concentrate'];
+  const REACTIVE_STRIKE_TRIGGERS = ['manipulate', 'move'];
 
   /**
    * Damage types that Shield Block can reduce.
@@ -395,11 +395,11 @@ class ReactionHandler {
         );
       }
 
-      // Check Attack of Opportunity.
+      // Check Reactive Strike.
       if (!empty($participant['reaction_available'])
         && $pid !== (int) $actor_id
-        && $this->hasAttackOfOpportunity($participant)) {
-        $trigger_match = array_intersect($action_traits, self::AOO_TRIGGERS);
+        && $this->hasReactiveStrike($participant)) {
+        $trigger_match = $this->resolveReactiveStrikeTriggers($action, $action_traits);
         if (!empty($trigger_match)) {
           // Check reach: actor must be within melee reach.
           if ($this->isInReach($participant, $actor_id, $encounter)) {
@@ -407,7 +407,7 @@ class ReactionHandler {
               'participant_id' => $pid,
               'participant_entity_id' => (string) ($participant['entity_id'] ?? $participant['entity_ref'] ?? $pid),
               'participant_name' => $participant['name'] ?? 'Unknown',
-              'reaction_type' => 'attack_of_opportunity',
+              'reaction_type' => 'reactive_strike',
               'trigger_match' => array_values($trigger_match),
             ];
           }
@@ -711,7 +711,7 @@ class ReactionHandler {
    * @param int $participant_id
    *   Participant using their reaction.
    * @param string $reaction_type
-   *   'attack_of_opportunity' or 'shield_block'.
+   *   Canonical reaction identifier.
    * @param array $trigger_action
    *   The action/event that triggered this reaction.
    * @param int $encounter_id
@@ -722,6 +722,7 @@ class ReactionHandler {
    * @see /docs/dungeoncrawler/issues/combat-engine-service.md#executereaction
    */
   public function executeReaction($participant_id, $reaction_type, $trigger_action, $encounter_id) {
+    $reaction_type = strtolower(str_replace('-', '_', trim((string) $reaction_type)));
     if ($this->combatEffectModifier !== NULL) {
       $reaction_encounter = $this->store->loadEncounter((int) $encounter_id);
       $reactor = is_array($reaction_encounter)
@@ -955,12 +956,21 @@ class ReactionHandler {
           (int) ($trigger_action['actor_id'] ?? 0),
           (int) $encounter_id
         );
+      case 'reactive_strike':
+        return $this->processAttackOfOpportunity(
+          (int) $participant_id,
+          $trigger_action,
+          (int) ($trigger_action['actor_id'] ?? 0),
+          (int) $encounter_id,
+          'reactive_strike'
+        );
       case 'attack_of_opportunity':
         return $this->processAttackOfOpportunity(
           (int) $participant_id,
           $trigger_action,
           (int) ($trigger_action['actor_id'] ?? 0),
-          (int) $encounter_id
+          (int) $encounter_id,
+          'attack_of_opportunity'
         );
 
       case 'shield_block':
@@ -989,7 +999,11 @@ class ReactionHandler {
           ->fetchAssoc();
         if (is_array($participant)) {
           foreach ($this->resolveFeatReactionActions($participant) as $reaction) {
-            if (($reaction['id'] ?? '') !== $reaction_type) {
+            if (strtolower(str_replace(
+              '-',
+              '_',
+              trim((string) ($reaction['id'] ?? ''))
+            )) !== $reaction_type) {
               continue;
             }
             if (($reaction['activity'] ?? '') === 'leap') {
@@ -1276,16 +1290,38 @@ class ReactionHandler {
             }
             if (($reaction['activity'] ?? '') === 'incoming_attack_ac_bonus') {
               $entity_ref = $this->decodeEntityRef($participant);
-              $bonus = (int) ($reaction['ac_bonus'] ?? 0);
-              $negated = (int) ($trigger_action['total'] ?? PHP_INT_MAX)
-                < ((int) ($trigger_action['target_ac'] ?? 0) + $bonus);
+              $bonus = !empty($reaction['ac_bonus_from_raised_shield'])
+                ? (int) ($this->resolveShieldStats($participant)['ac_bonus'] ?? 0)
+                : (int) ($reaction['ac_bonus'] ?? 0);
+              if (!empty($reaction['ac_bonus_from_raised_shield'])) {
+                $entity_ref['shield_raised'] = TRUE;
+                $entity_ref['shield_raised_ac_bonus'] = $bonus;
+                $this->store->updateParticipant((int) $participant_id, [
+                  'entity_ref' => json_encode(
+                    $entity_ref,
+                    JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+                  ),
+                ]);
+              }
+              $attack_adjustment = $this->resolveIncomingAttackDefenseAdjustment(
+                $trigger_action,
+                $bonus
+              );
+              $negated = in_array(
+                $attack_adjustment['adjusted_degree'] ?? '',
+                ['failure', 'critical_failure'],
+                TRUE
+              );
               $healing = NULL;
-              if ($negated && (int) ($trigger_action['damage'] ?? 0) > 0) {
+              $damage_restored = (int) (
+                $attack_adjustment['damage_restored'] ?? 0
+              );
+              if ($damage_restored > 0) {
                 $healing = $this->applyReactionHealingBatch(
                   (int) $participant_id,
                   (int) ($trigger_action['target_id'] ?? 0),
                   (int) $encounter_id,
-                  (int) $trigger_action['damage'],
+                  $damage_restored,
                   $reaction_type
                 );
               }
@@ -1293,6 +1329,8 @@ class ReactionHandler {
                 'type' => $reaction_type,
                 'ac_bonus' => $bonus,
                 'attack_negated' => $negated,
+                'adjusted_degree' => $attack_adjustment['adjusted_degree'] ?? NULL,
+                'damage_restored_amount' => $damage_restored,
                 'damage_restored' => $healing,
               ];
               if ($negated
@@ -1919,7 +1957,7 @@ class ReactionHandler {
   }
 
   // -----------------------------------------------------------------------
-  // Attack of Opportunity.
+  // Reaction melee Strikes.
   // -----------------------------------------------------------------------
 
   /**
@@ -2045,9 +2083,15 @@ class ReactionHandler {
   }
 
   /**
-   * Resolve and apply an Attack of Opportunity through the common pipeline.
+   * Resolve and apply a reaction melee Strike through the common pipeline.
    */
-  public function processAttackOfOpportunity($participant_id, $triggering_action, $target_id, $encounter_id) {
+  public function processAttackOfOpportunity(
+    $participant_id,
+    $triggering_action,
+    $target_id,
+    $encounter_id,
+    string $reaction_type = 'reaction_strike'
+  ) {
     $attacker = $this->database->select('combat_participants', 'p')
       ->fields('p')
       ->condition('id', (int) $participant_id)
@@ -2063,12 +2107,12 @@ class ReactionHandler {
       ->fetchAssoc();
 
     if (!$attacker || !$target) {
-      return ['type' => 'attack_of_opportunity', 'error' => 'Participant not found'];
+      return ['type' => $reaction_type, 'error' => 'Participant not found'];
     }
 
     $encounter = $this->store->loadEncounter((int) $encounter_id);
 
-    // AoO uses no MAP (it's a reaction, not part of normal turn actions).
+    // Reaction Strikes use no MAP.
     $attack_bonus = $this->resolveAttackBonus($attacker)
       + (int) ($triggering_action['attack_bonus_adjustment'] ?? 0)
       + (int) ($triggering_action['reaction_check_modifier'] ?? 0);
@@ -2130,14 +2174,15 @@ class ReactionHandler {
       if ($degree === 'critical_success') {
         $damage *= 2;
 
-        // On crit: disrupt manipulate actions or stop movement.
+        // On crit: disrupt a manipulate action.
         $trigger_traits = array_map('strtolower', (array) ($triggering_action['traits'] ?? []));
         $disruptive = $this->hasActiveStance($attacker, 'disruptive-stance');
-        if (in_array('manipulate', $trigger_traits, TRUE) || in_array('concentrate', $trigger_traits, TRUE)) {
+        if (in_array('manipulate', $trigger_traits, TRUE)) {
           $disrupted = TRUE;
         }
-        if (in_array('move', $trigger_traits, TRUE)) {
-          $movement_stopped = TRUE;
+        if ($disruptive
+          && in_array('concentrate', $trigger_traits, TRUE)) {
+          $disrupted = TRUE;
         }
       }
       elseif ($this->hasActiveStance($attacker, 'disruptive-stance')) {
@@ -2153,13 +2198,13 @@ class ReactionHandler {
         (int) $encounter_id,
         $damage,
         'physical',
-        'attack_of_opportunity'
+        $reaction_type
       );
     }
 
     // Update action log with result.
     $result = [
-      'type' => 'attack_of_opportunity',
+      'type' => $reaction_type,
       'attacker_id' => (int) $participant_id,
       'target_id' => (int) $target_id,
       'roll' => $roll,
@@ -2308,35 +2353,30 @@ class ReactionHandler {
   // -----------------------------------------------------------------------
 
   /**
-   * Check if participant has Attack of Opportunity ability.
-   *
-   * PF2e: Fighters get AoO at level 1. Other classes/monsters may have it
-   * if specified in their features.
-   *
-   * @param array $participant
-   * @return bool
+   * Check whether a participant has the Fighter Reactive Strike feature.
    */
-  protected function hasAttackOfOpportunity(array $participant): bool {
+  protected function hasReactiveStrike(array $participant): bool {
     $entity_ref = $this->decodeEntityRef($participant);
 
     // Check explicit persisted feature/ability containers.
     $abilities = array_merge(
       (array) ($entity_ref['abilities'] ?? []),
-      (array) ($entity_ref['features'] ?? []),
       (array) ($entity_ref['class_features'] ?? []),
+      (array) ($entity_ref['classFeatures'] ?? []),
+      (array) ($entity_ref['features']['classFeatures'] ?? []),
+      (array) ($entity_ref['features']['class_features'] ?? []),
+      (array) ($entity_ref['features']['feats'] ?? []),
       (array) ($entity_ref['feats'] ?? [])
     );
     foreach ($abilities as $ability) {
       $name = strtolower(trim(str_replace('_', '-', is_string($ability)
         ? $ability
         : (string) ($ability['id'] ?? $ability['name'] ?? ''))));
-      if ($name === 'attack-of-opportunity' || $name === 'attack of opportunity' || $name === 'aoo') {
+      if ($name === 'reactive-strike' || $name === 'reactive strike') {
         return TRUE;
       }
     }
-
-    // Some creatures have it flagged.
-    return !empty($entity_ref['has_aoo']) || !empty($entity_ref['attack_of_opportunity']);
+    return FALSE;
   }
 
   /**
@@ -2429,6 +2469,28 @@ class ReactionHandler {
         && $target_id === $reactor_id
         && $degree === 'critical_failure'
         && $this->hasShieldRaised($reactor),
+      'enemy_hits_with_melee_strike' =>
+        $target_id === $reactor_id
+        && in_array($degree, ['success', 'critical_success'], TRUE)
+        && in_array(
+          strtolower((string) ($action['type'] ?? '')),
+          ['strike', 'melee_strike', 'attack'],
+          TRUE
+        )
+        && strtolower((string) (
+          $action['attack_type'] ?? 'melee'
+        )) !== 'ranged'
+        && $this->hasHeldShield($reactor),
+      'raised_shield_takes_physical_damage' =>
+        $target_id === $reactor_id
+        && strtolower((string) ($action['type'] ?? '')) === 'damage'
+        && in_array(
+          strtolower((string) ($action['damage_type'] ?? 'physical')),
+          self::SHIELD_BLOCK_TYPES,
+          TRUE
+        )
+        && $this->hasShieldRaised($reactor)
+        && $this->hasHeldShield($reactor),
       'opponent_triggers_shield_block' =>
         strtolower((string) ($action['type'] ?? '')) === 'shield_block',
       'you_kill_or_critically_hit_a_foe' =>
@@ -3088,6 +3150,7 @@ class ReactionHandler {
   protected function resolveShieldStats(array $participant): array {
     $entity_ref = $this->decodeEntityRef($participant);
     $shield = $entity_ref['shield'] ?? [];
+    $ac_bonus = (int) ($shield['ac_bonus'] ?? $shield['shield_bonus'] ?? 2);
     $hardness = (int) ($shield['hardness'] ?? 3);
     $hp = (int) ($shield['hp'] ?? $shield['current_hp'] ?? 12);
     $bt = (int) ($shield['bt'] ?? $shield['broken_threshold'] ?? 6);
@@ -3107,7 +3170,24 @@ class ReactionHandler {
       $hp *= 2;
       $bt *= 2;
     }
-    return ['hardness' => $hardness, 'hp' => $hp, 'bt' => $bt];
+    return [
+      'hardness' => $hardness,
+      'hp' => $hp,
+      'bt' => $bt,
+      'ac_bonus' => $ac_bonus,
+    ];
+  }
+
+  /**
+   * Check if a participant is holding an intact shield.
+   */
+  protected function hasHeldShield(array $participant): bool {
+    $shield = $this->decodeEntityRef($participant)['shield'] ?? NULL;
+    return is_array($shield)
+      && !empty($shield)
+      && empty($shield['broken'])
+      && empty($shield['destroyed'])
+      && (int) ($shield['hp'] ?? $shield['current_hp'] ?? 1) > 0;
   }
 
   /**
@@ -3215,6 +3295,69 @@ class ReactionHandler {
     ];
 
     return $map[$action_type] ?? [];
+  }
+
+  /**
+   * Recalculate an incoming attack result after a defensive AC bonus.
+   *
+   * @param array<string, mixed> $action
+   *
+   * @return array{adjusted_degree:string,damage_restored:int}
+   */
+  protected function resolveIncomingAttackDefenseAdjustment(
+    array $action,
+    int $ac_bonus
+  ): array {
+    $original_degree = strtolower((string) (
+      $action['degree'] ?? $action['outcome'] ?? ''
+    ));
+    $adjusted_degree = (new CombatCalculator())->calculateDegreeOfSuccess(
+      (int) ($action['total'] ?? 0),
+      (int) ($action['target_ac'] ?? 0) + $ac_bonus,
+      (int) ($action['roll'] ?? 10)
+    );
+    $damage = max(0, (int) ($action['damage'] ?? 0));
+    $damage_restored = 0;
+    if (in_array($adjusted_degree, ['failure', 'critical_failure'], TRUE)) {
+      $damage_restored = $damage;
+    }
+    elseif ($original_degree === 'critical_success'
+      && $adjusted_degree === 'success') {
+      $damage_restored = (int) ceil($damage / 2);
+    }
+    return [
+      'adjusted_degree' => $adjusted_degree,
+      'damage_restored' => $damage_restored,
+    ];
+  }
+
+  /**
+   * Resolve the current Reactive Strike trigger set.
+   *
+   * @param array<string, mixed> $action
+   * @param array<int, string> $action_traits
+   *
+   * @return array<int, string>
+   */
+  protected function resolveReactiveStrikeTriggers(array $action, array $action_traits): array {
+    $triggers = array_values(array_intersect(
+      $action_traits,
+      self::REACTIVE_STRIKE_TRIGGERS
+    ));
+    $attack_type = strtolower((string) (
+      $action['attack_type']
+      ?? $action['range_type']
+      ?? ''
+    ));
+    if ($attack_type === 'ranged'
+      || in_array(
+        strtolower((string) ($action['type'] ?? '')),
+        ['ranged', 'ranged_attack', 'ranged_strike'],
+        TRUE
+      )) {
+      $triggers[] = 'ranged_attack';
+    }
+    return array_values(array_unique($triggers));
   }
 
   /**

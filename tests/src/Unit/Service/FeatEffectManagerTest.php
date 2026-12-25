@@ -120,7 +120,7 @@ class FeatEffectManagerTest extends UnitTestCase {
       'level' => 9,
       'features' => [
         'classFeatures' => [
-          ['id' => 'attack-of-opportunity'],
+          ['id' => 'reactive-strike'],
           ['id' => 'bravery'],
           ['id' => 'battlefield-surveyor'],
           ['id' => 'combat-flexibility'],
@@ -129,7 +129,7 @@ class FeatEffectManagerTest extends UnitTestCase {
       ],
     ]);
 
-    $this->assertContains('attack-of-opportunity', $effects['applied_feats']);
+    $this->assertContains('reactive-strike', $effects['applied_feats']);
     $this->assertContains('bravery', $effects['applied_feats']);
     $this->assertSame(2, $effects['derived_adjustments']['initiative_bonus']);
     $this->assertSame(
@@ -1788,9 +1788,9 @@ class FeatEffectManagerTest extends UnitTestCase {
     $expectations = [
       'disarming-stance' => ['disarm_check_bonus', 1],
       'mobile-shot-stance' => ['ranged_strikes_trigger_reactions', FALSE],
-      'disruptive-stance' => ['attack_of_opportunity_additional_triggers', ['concentrate']],
+      'disruptive-stance' => ['reactive_strike_additional_triggers', ['concentrate']],
       'dueling-dance' => ['continuous_feat', 'dueling-parry'],
-      'lunging-stance' => ['attack_of_opportunity_reach_bonus_feet', 5],
+      'lunging-stance' => ['reactive_strike_reach_bonus_feet', 5],
       'paragon-s-guard' => ['shield_raised', TRUE],
       'graceful-poise' => ['modifies_action', 'double-slice'],
       'multishot-stance' => ['attack_penalty_for_two_strikes', -1],
@@ -1839,7 +1839,7 @@ class FeatEffectManagerTest extends UnitTestCase {
       'reflexive-shield' => ['allows_shield_block_damage_source', 'reflex_save'],
       'shield-warden' => ['can_block_for_adjacent_ally', TRUE],
       'quick-shield-block' => ['extra_reaction_scope', 'shield-block'],
-      'combat-reflexes' => ['extra_reaction_scope', 'attack-of-opportunity'],
+      'combat-reflexes' => ['extra_reaction_scope', 'reactive-strike'],
       'improved-dueling-riposte' => ['active_parry_required', FALSE],
       'improved-twin-riposte' => ['extra_reaction_scope', 'twin-riposte'],
       'improved-reflexive-shield' => ['shield_block_applies_to_adjacent_allies', TRUE],
@@ -2083,7 +2083,9 @@ class FeatEffectManagerTest extends UnitTestCase {
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Reactive Shield', $action['name']);
     $this->assertSame('reaction', $action['action_cost']);
+    $this->assertSame('incoming_attack_ac_bonus', $action['activity']);
     $this->assertSame('enemy_hits_with_melee_strike', $action['trigger']);
+    $this->assertTrue($action['ac_bonus_from_raised_shield']);
     $this->assertTrue($action['applies_to_triggering_attack']);
     $this->assertContains('reactive-shield', $effects['applied_feats']);
   }
@@ -6082,6 +6084,7 @@ class FeatEffectManagerTest extends UnitTestCase {
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Shield Block', $action['name']);
     $this->assertSame('reduce_damage_with_shield', $action['activity']);
+    $this->assertSame('raised_shield_takes_physical_damage', $action['trigger']);
     $this->assertSame('shield_hardness', $action['prevent_damage_up_to']);
     $this->assertContains('shield-block', $effects['applied_feats']);
   }

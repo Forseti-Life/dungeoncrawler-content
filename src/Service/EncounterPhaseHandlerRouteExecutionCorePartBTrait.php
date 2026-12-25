@@ -4612,12 +4612,42 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       }
 
       if ($feat_id_normalized === 'reactive-shield') {
-        return $this->routeRaiseShieldIntentExecution(
-          $encounter_id,
-          (string) $actor_id,
-          $params + ['uses_reaction' => TRUE],
-          $game_state
+        $triggering_participant = $encounter
+          ? $this->findEncounterParticipantByEntityId($encounter, $target_id)
+          : NULL;
+        if (!is_array($triggering_participant)) {
+          return [
+            'abort_response' => [
+              'success' => FALSE,
+              'result' => ['error' => 'Reactive Shield attacker participant not found.'],
+              'mutations' => [],
+              'events' => [],
+              'phase_transition' => NULL,
+              'narration' => NULL,
+            ],
+          ];
+        }
+        $reaction_result = $this->reactionWindow->executeReaction(
+          (int) ($participant['id'] ?? 0),
+          'reactive-shield',
+          array_merge($params, [
+            'actor_id' => (int) ($triggering_participant['id'] ?? 0),
+            'target_id' => (int) ($participant['id'] ?? 0),
+            'type' => 'strike',
+            'attack_type' => 'melee',
+            'degree' => (string) ($params['degree'] ?? 'success'),
+          ]),
+          $encounter_id
         );
+        $game_state['turn']['reaction_available'] = FALSE;
+        return [
+          'result' => $reaction_result + [
+            'feat_name' => $feat_name,
+            'feat_id' => $feat_id_normalized,
+          ],
+          'mutations' => [],
+          'events' => [],
+        ];
       }
 
       if ($feat_id_normalized === 'double-slice') {

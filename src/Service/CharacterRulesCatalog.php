@@ -786,6 +786,10 @@ final class CharacterRulesCatalog {
       'skills' => 'Choose 3 + Intelligence modifier',
       'weapons' => 'Expert in simple and martial weapons, trained in advanced weapons',
       'trained_skills' => 3,
+      'skill_choice' => [
+        'type' => 'one_of',
+        'options' => ['acrobatics', 'athletics'],
+      ],
       'weapon_groups' => TRUE,
       // Shield Block is a free general feat granted at L1.
       'shield_block' => [
@@ -2538,6 +2542,37 @@ final class CharacterRulesCatalog {
 
   public static function getClassData(string $class_id): ?array {
     return self::CLASSES[strtolower($class_id)] ?? NULL;
+  }
+
+  public static function mergeInitialClassProficiencies(
+    string $class_id,
+    array $stored = []
+  ): array {
+    $defaults = array_map(
+      static fn(mixed $rank): string => (string) $rank,
+      (array) (self::CLASSES[strtolower($class_id)]['proficiencies'] ?? [])
+    );
+    $rank_order = ['untrained', 'trained', 'expert', 'master', 'legendary'];
+    foreach ($stored as $key => $rank) {
+      $normalized_rank = strtolower(trim((string) $rank));
+      $rank_index = array_search($normalized_rank, $rank_order, TRUE);
+      if ($rank_index === FALSE) {
+        throw new \UnexpectedValueException(
+          sprintf(
+            'Invalid stored proficiency rank for %s.%s: %s',
+            strtolower($class_id),
+            (string) $key,
+            (string) $rank
+          )
+        );
+      }
+      $default_rank = strtolower(trim((string) ($defaults[$key] ?? 'untrained')));
+      $default_index = array_search($default_rank, $rank_order, TRUE);
+      if ($default_index === FALSE || $rank_index > $default_index) {
+        $defaults[(string) $key] = (string) $rank;
+      }
+    }
+    return $defaults;
   }
 
   public static function getClassHP(string $class_id): int {

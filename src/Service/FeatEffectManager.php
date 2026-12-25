@@ -53,16 +53,16 @@ class FeatEffectManager {
         continue;
       }
       $fighter_class_features = [
-        'attack-of-opportunity',
-        'shield-block-fighter',
+        'reactive-strike',
         'bravery',
-        'fighter-weapon-training',
         'fighter-weapon-mastery',
         'battlefield-surveyor',
         'weapon-specialization',
         'combat-flexibility',
         'improved-flexibility',
+        'battle-hardened',
         'juggernaut',
+        'tempered-reflexes',
         'armor-expertise',
         'fighter-expertise',
         'weapon-legend',
@@ -70,18 +70,37 @@ class FeatEffectManager {
         'armor-mastery',
         'versatile-legend',
       ];
+      $class_specific_reaction_features = $class_id === 'champion'
+        ? ['attack-of-opportunity']
+        : [];
       if (!in_array($feat_id, $fighter_class_features, TRUE)
+        && !in_array($feat_id, $class_specific_reaction_features, TRUE)
         && $this->routeFeatToTodoReview($effects, $feat_id, $character_data)) {
         continue;
       }
 
       switch ($feat_id) {
         case 'attack-of-opportunity':
+          if ($class_id !== 'champion') {
+            break;
+          }
           $effects['available_actions']['at_will'][] = [
             'id' => 'attack-of-opportunity',
             'name' => 'Attack of Opportunity',
             'action_cost' => 'reaction',
-            'trigger' => 'foe_uses_manipulate_or_move_or_ranged_action_or_leaves_reach',
+            'trigger' => 'foe_uses_manipulate_or_move_action',
+            'effect' => 'melee_strike',
+            'counts_toward_map' => FALSE,
+          ];
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'reactive-strike':
+          $effects['available_actions']['at_will'][] = [
+            'id' => 'reactive-strike',
+            'name' => 'Reactive Strike',
+            'action_cost' => 'reaction',
+            'trigger' => 'creature_in_reach_manipulates_moves_makes_ranged_attack_or_leaves',
             'effect' => 'melee_strike',
             'counts_toward_map' => FALSE,
           ];
@@ -106,17 +125,6 @@ class FeatEffectManager {
               'second_max_level' => 14,
             ]
           );
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'shield-block-fighter':
-          $effects['available_actions']['at_will'][] = [
-            'id' => 'shield-block',
-            'name' => 'Shield Block',
-            'action_cost' => 'reaction',
-            'trigger' => 'raised_shield_takes_physical_damage',
-            'effect' => 'reduce_damage_by_shield_hardness',
-          ];
           $effects['applied_feats'][] = $feat_id;
           break;
 
@@ -168,26 +176,29 @@ class FeatEffectManager {
           $effects['applied_feats'][] = $feat_id;
           break;
 
+        case 'battle-hardened':
+        case 'juggernaut':
           $effects['conditional_modifiers']['outcome_upgrades'][] = [
-            'id' => 'juggernaut-fortitude-outcomes',
+            'id' => $feat_id . '-fortitude-outcomes',
             'target' => 'saving_throw',
             'save' => 'Fortitude',
             'from' => 'success',
             'to' => 'critical_success',
           ];
-          $effects['notes'][] = 'Class proficiency feature persisted: Juggernaut.';
+          $effects['notes'][] = 'Fortitude save successes can improve to critical successes.';
           $effects['applied_feats'][] = $feat_id;
           break;
 
+        case 'tempered-reflexes':
         case 'evasion':
           $effects['conditional_modifiers']['outcome_upgrades'][] = [
-            'id' => 'evasion-reflex-outcomes',
+            'id' => $feat_id . '-reflex-outcomes',
             'target' => 'saving_throw',
             'save' => 'Reflex',
             'from' => 'success',
             'to' => 'critical_success',
           ];
-          $effects['notes'][] = 'Evasion: Reflex successes can improve to critical successes.';
+          $effects['notes'][] = 'Reflex save successes can improve to critical successes.';
           $effects['applied_feats'][] = $feat_id;
           break;
 
@@ -317,8 +328,10 @@ class FeatEffectManager {
             'id' => 'reactive-shield',
             'name' => 'Reactive Shield',
             'action_cost' => 'reaction',
+            'activity' => 'incoming_attack_ac_bonus',
             'trigger' => 'enemy_hits_with_melee_strike',
             'effect' => 'raise_a_shield',
+            'ac_bonus_from_raised_shield' => TRUE,
             'applies_to_triggering_attack' => TRUE,
             'description' => 'Trigger: an enemy hits you with a melee Strike. Raise your shield as a reaction and apply its AC bonus against the triggering attack.',
           ];
@@ -5573,9 +5586,10 @@ class FeatEffectManager {
             'name' => 'Shield Block',
             'action_cost' => 'reaction',
             'activity' => 'reduce_damage_with_shield',
+            'trigger' => 'raised_shield_takes_physical_damage',
             'prevent_damage_up_to' => 'shield_hardness',
             'remaining_damage_applies_to_you_and_shield' => TRUE,
-            'description' => 'Block incoming damage with a shield, preventing damage up to the shield’s Hardness and splitting the remainder between you and the shield.',
+            'description' => 'Block incoming physical damage with a shield, preventing damage up to its Hardness. You and the shield each take the full remaining damage.',
           ];
           $effects['applied_feats'][] = $feat_id;
           break;

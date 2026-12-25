@@ -708,6 +708,35 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       $str_mod = $ability_mod($ability_score($canonical_state, 'strength'));
       $dex_mod = $ability_mod($ability_score($canonical_state, 'dexterity'));
       $attack_ability_mod = $is_ranged ? $dex_mod : $str_mod;
+      $point_blank_active = FALSE;
+      foreach ((array) (
+        $canonical_state['stance_state']['active_stances'] ?? []
+      ) as $stance) {
+        if (is_array($stance)
+          && strtolower((string) ($stance['stance_id'] ?? '')) === 'point-blank-shot') {
+          $point_blank_active = TRUE;
+          break;
+        }
+      }
+      $target_distance_ft = is_numeric(
+        $params['target_distance_ft']
+        ?? $weapon_input['target_distance_ft']
+        ?? NULL
+      ) ? (int) (
+        $params['target_distance_ft']
+        ?? $weapon_input['target_distance_ft']
+      ) : NULL;
+      $volley_range_ft = 0;
+      foreach ($traits as $trait) {
+        if (preg_match(
+          '/^volley(?:-| )(\d+)(?:ft)?$/i',
+          trim((string) $trait),
+          $match
+        ) === 1) {
+          $volley_range_ft = (int) $match[1];
+          break;
+        }
+      }
 
       // Resolve structured weapon proficiency before legacy class-text fallback.
       $rank = 'untrained';
@@ -826,6 +855,20 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
 
       $attack_bonus = $attack_ability_mod + $rank_bonus + max(0, $level);
       $attack_bonus += (int) ($params['attack_bonus_adjustment'] ?? 0);
+      $circumstance_attack_penalty = 0;
+      $point_blank_ignored_volley_penalty = FALSE;
+      if ($is_ranged
+        && $volley_range_ft > 0
+        && $target_distance_ft !== NULL
+        && $target_distance_ft <= $volley_range_ft) {
+        if ($point_blank_active) {
+          $point_blank_ignored_volley_penalty = TRUE;
+        }
+        else {
+          $circumstance_attack_penalty = -2;
+          $attack_bonus += $circumstance_attack_penalty;
+        }
+      }
 
       $damage_dice = (string) ($weapon_stats['damage_dice'] ?? '1d4');
       $damage_type = (string) ($weapon_stats['damage_type'] ?? 'physical');
@@ -902,6 +945,13 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         $specialization_bonus = $rank_value;
       }
       $damage_mod += $specialization_bonus;
+      if ($point_blank_active
+        && $is_ranged
+        && $volley_range_ft === 0
+        && $target_distance_ft !== NULL
+        && $target_distance_ft <= (int) ($weapon_stats['range'] ?? 0)) {
+        $damage_mod += 2;
+      }
       if ($damage_mod !== 0) {
         $sign = $damage_mod > 0 ? '+' : '';
         $damage_dice .= $sign . (string) $damage_mod;
@@ -1169,6 +1219,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         'range' => $action_id === 'spirit-s-wrath'
           ? (int) floor((int) ($shared_action['range_feet'] ?? 120) / 5)
           : (int) ($weapon_stats['range'] ?? 1),
+        'target_distance_ft' => $target_distance_ft,
+        'circumstance_attack_penalty' => $circumstance_attack_penalty,
+        'point_blank_shot_active' => $point_blank_active,
+        'point_blank_ignored_volley_penalty' => $point_blank_ignored_volley_penalty,
         'proficiency_rank' => $rank,
         'weapon_specialization_damage' => $specialization_bonus,
         'is_agile' => $is_agile,

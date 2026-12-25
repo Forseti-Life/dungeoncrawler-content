@@ -1,23 +1,23 @@
 {
-  "name": "Test Fighter",
+  "name": "Audit Fighter",
   "level": 1,
   "ancestry": {
     "id": "human",
     "name": "Human",
-    "hp_bonus": 0,
+    "hp_bonus": 8,
     "size": "Medium",
     "speed": 25
   },
   "background": {
     "id": "warrior",
     "name": "Warrior",
-    "ability_boosts": ["STR", "CON"]
+    "ability_boosts": ["strength", "constitution"]
   },
   "class": {
     "id": "fighter",
     "name": "Fighter",
     "hp": 10,
-    "key_abilities": ["STR", "DEX"]
+    "key_abilities": ["strength", "dexterity"]
   },
   "ability_scores": {
     "strength": 18,
@@ -36,42 +36,73 @@
     "charisma": -1
   },
   "calculated_stats": {
-    "max_hp": 13,
+    "max_hp": 21,
     "hp_breakdown": {
+      "ancestry_bonus": 8,
       "class_base": 10,
       "con_modifier": 3,
-      "ancestry_bonus": 0,
-      "other": 0
+      "level_multiplier": 0,
+      "other_bonuses": 0
     },
-    "armor_class": 18,
+    "armor_class": 19,
     "ac_breakdown": {
       "base": 10,
       "dex_modifier": 2,
       "armor": 4,
-      "shield": 2,
-      "other": 0
+      "proficiency": 3,
+      "shield": 0
     }
   },
-  "proficiencies": {
-    "perception": "trained",
+  "class_proficiencies": {
+    "perception": "expert",
     "fortitude": "expert",
-    "reflex": "trained",
-    "will": "trained"
+    "reflex": "expert",
+    "will": "trained",
+    "class_dc": "trained",
+    "simple_weapons": "expert",
+    "martial_weapons": "expert",
+    "advanced_weapons": "trained",
+    "unarmed": "expert",
+    "unarmored": "trained",
+    "light_armor": "trained",
+    "medium_armor": "trained",
+    "heavy_armor": "trained"
   },
+  "class_skill_choice": "athletics",
+  "additional_trained_skills": ["crafting", "intimidation", "medicine"],
   "skills": {
     "athletics": "trained",
-    "intimidation": "trained"
+    "crafting": "trained",
+    "intimidation": "trained",
+    "medicine": "trained"
+  },
+  "class_features": [
+    {
+      "id": "reactive-strike",
+      "name": "Reactive Strike"
+    },
+    {
+      "id": "shield-block",
+      "name": "Shield Block"
+    }
+  ],
+  "class_feat": {
+    "id": "power-attack",
+    "name": "Power Attack"
   },
   "equipment": [
     {
       "name": "Scale Mail",
       "type": "armor",
-      "ac_bonus": 4
+      "ac_bonus": 4,
+      "dex_cap": 3
     },
     {
       "name": "Steel Shield",
       "type": "shield",
-      "ac_bonus": 2
+      "ac_bonus": 2,
+      "hardness": 5,
+      "hp": 20
     },
     {
       "name": "Longsword",
@@ -80,19 +111,19 @@
       "traits": ["versatile P"]
     }
   ],
-  "description": "Standard level 1 fighter for testing HP and AC calculations",
+  "description": "Canonical level 1 Strength Fighter contract.",
   "test_cases": {
     "hp_calculation": {
-      "expected": 13,
-      "formula": "10 (class) + 3 (CON mod) + 0 (ancestry)"
+      "expected": 21,
+      "formula": "8 ancestry + 10 class + 3 CON modifier"
     },
     "ac_calculation": {
-      "expected": 18,
-      "formula": "10 + 2 (DEX) + 4 (armor) + 2 (shield)"
+      "expected": 19,
+      "formula": "10 + 2 DEX + 4 armor + 3 trained proficiency"
     },
     "attack_bonus": {
-      "melee": 8,
-      "formula": "4 (STR) + 2 (trained) + 1 (level) + 1 (weapon)"
+      "melee": 9,
+      "formula": "4 STR + 5 expert proficiency"
     }
   }
 }

@@ -70,12 +70,15 @@ final class CharacterBuilder {
 
     $hp = $ancestry['hp'] + $class['hp'] + $con_mod;
 
-    $class_proficiencies = [
-      'perception' => (string) ($class['proficiencies']['perception'] ?? $class['perception'] ?? 'Trained'),
-      'fortitude' => (string) ($class['proficiencies']['fortitude'] ?? $class['fortitude'] ?? 'Trained'),
-      'reflex' => (string) ($class['proficiencies']['reflex'] ?? $class['reflex'] ?? 'Trained'),
-      'will' => (string) ($class['proficiencies']['will'] ?? $class['will'] ?? 'Trained'),
-    ];
+    $class_proficiencies = array_map(
+      static fn(mixed $rank): string => (string) $rank,
+      is_array($class['proficiencies'] ?? NULL) ? $class['proficiencies'] : [
+        'perception' => (string) ($class['perception'] ?? 'Trained'),
+        'fortitude' => (string) ($class['fortitude'] ?? 'Trained'),
+        'reflex' => (string) ($class['reflex'] ?? 'Trained'),
+        'will' => (string) ($class['will'] ?? 'Trained'),
+      ]
+    );
 
     // Proficiency bonus at level 1 = 2 + level for trained, 4 + level for expert.
     $trained = 3; // 2 + level(1)
@@ -185,12 +188,7 @@ final class CharacterBuilder {
           'subclass' => $options['subclass'] ?? '',
           'key_ability' => $class['key_ability'],
           'hp_per_level' => $class['hp'],
-          'proficiencies' => [
-            'perception' => $class_proficiencies['perception'],
-            'fortitude' => $class_proficiencies['fortitude'],
-            'reflex' => $class_proficiencies['reflex'],
-            'will' => $class_proficiencies['will'],
-          ],
+          'proficiencies' => $class_proficiencies,
           'class_features' => CharacterProgressionRegistry::CLASS_ADVANCEMENT[$class_name][1]['auto_features'] ?? [],
           'class_feats' => [],
           'skill_feats' => [],
@@ -262,6 +260,7 @@ final class CharacterBuilder {
       'motivations',
       'heritage',
       'class_key_ability',
+      'class_skill_choice',
       'class_feat',
       'subclass',
       'alignment',

@@ -1814,7 +1814,7 @@ class EncounterIntentRouter {
         'handled' => TRUE,
         'payload' => $handle_shield_block($encounter_id, $actor_id, $target_id, $params, $game_state),
       ],
-      'attack_of_opportunity' => [
+      'reactive_strike' => [
         'handled' => TRUE,
         'payload' => $handle_attack_of_opportunity($encounter_id, $actor_id, $target_id, $params, $game_state),
       ],

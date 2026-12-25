@@ -17,110 +17,50 @@ class CharacterProgressionRegistry {
   public const CLASS_ADVANCEMENT = [
     'fighter' => [
       1  => ['auto_features' => [
-        ['id' => 'attack-of-opportunity', 'name' => 'Attack of Opportunity',
-          'description' => 'You react to an opening from a foe. You can use a reaction to make a melee Strike against a triggering creature.'],
-        ['id' => 'fighter-weapon-training', 'name' => 'Fighter Weapon Training',
-          'description' => 'You are trained with all simple and martial weapons, and with all advanced weapons in one weapon group of your choice.'],
-        ['id' => 'shield-block-fighter', 'name' => 'Shield Block (Free Feat)',
-          'description' => 'Reaction. Trigger: you have a shield raised and take physical damage. Reduce the damage by your shield\'s Hardness; the shield and you each take any remaining damage after Hardness is applied. The shield takes damage equal to the remaining amount, potentially becoming dented or broken.'],
+        ['id' => 'reactive-strike', 'name' => 'Reactive Strike',
+          'description' => 'Reaction. Make a melee Strike when a creature in reach provokes an opening. The Strike neither applies nor counts toward the multiple attack penalty.'],
+        ['id' => 'shield-block', 'name' => 'Shield Block',
+          'description' => 'Reaction. While a shield is raised, reduce physical damage by its Hardness; you and the shield each take the full remaining damage.'],
       ]],
       3  => ['auto_features' => [
         ['id' => 'bravery', 'name' => 'Bravery',
           'description' => 'Your Will proficiency increases to Expert and fear effects are reduced when gained.'],
       ], 'proficiency_deltas' => [
         ['key' => 'will', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'perception', 'rank' => 'expert'],
-        ['key' => 'spell_attack', 'rank' => 'expert'],
-        ['key' => 'spell_dc', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'fortitude', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'reflex', 'rank' => 'expert'],
       ]],
       5  => ['auto_features' => [
         ['id' => 'fighter-weapon-mastery', 'name' => 'Fighter Weapon Mastery',
           'description' => 'Your proficiency rank with your chosen weapon group increases to Master.'],
       ], 'proficiency_deltas' => [
         ['key' => 'selected_weapon_group', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'reflex', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'reflex', 'rank' => 'expert'],
-        ['key' => 'light_armor', 'rank' => 'expert'],
-        ['key' => 'medium_armor', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'spell_attack', 'rank' => 'expert'],
-        ['key' => 'spell_dc', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'fortitude', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'battlefield-surveyor', 'name' => 'Battlefield Surveyor',
           'description' => 'You gain a +2 circumstance bonus to Perception checks for Initiative.'],
         ['id' => 'weapon-specialization', 'name' => 'Weapon Specialization',
-          'description' => 'You deal additional damage equal to half your weapon proficiency rank (minimum 1) with any weapon you are trained in.'],
+          'description' => 'You deal 2 additional damage with expert weapons, 3 with master weapons, and 4 with legendary weapons.'],
       ], 'proficiency_deltas' => [
         ['key' => 'perception', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'spell_attack', 'rank' => 'expert'],
-        ['key' => 'spell_dc', 'rank' => 'expert'],
-        ['key' => 'simple_weapons', 'rank' => 'expert'],
-        ['key' => 'unarmed', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'will', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'spell_attack', 'rank' => 'expert'],
-        ['key' => 'spell_dc', 'rank' => 'expert'],
-        ['key' => 'simple_weapons', 'rank' => 'expert'],
-        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'combat-flexibility', 'name' => 'Combat Flexibility',
           'description' => 'Once per day when you prepare, you can gain a fighter feat of 8th level or lower that you don\'t already have.'],
-        ['id' => 'juggernaut', 'name' => 'Juggernaut',
-          'description' => 'Your Fortitude saving throw proficiency increases to Master.'],
+        ['id' => 'battle-hardened', 'name' => 'Battle Hardened',
+          'description' => 'Your Fortitude saving throw proficiency increases to Master. A successful Fortitude save becomes a critical success.'],
       ], 'proficiency_deltas' => [
         ['key' => 'fortitude', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'fortitude', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'spell_attack', 'rank' => 'master'],
-        ['key' => 'spell_dc', 'rank' => 'master'],
-        ['key' => 'fortitude', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'perception', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'perception', 'rank' => 'expert'],
-        ['key' => 'will', 'rank' => 'master'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'armor-expertise', 'name' => 'Armor Expertise',
           'description' => 'Your armor proficiency increases to Expert for all armor and unarmored defense.'],
         ['id' => 'fighter-expertise', 'name' => 'Fighter Expertise',
-          'description' => 'Your class DC and attack rolls with all weapons increase to Expert proficiency.'],
+          'description' => 'Your fighter class DC proficiency increases to Expert.'],
       ], 'proficiency_deltas' => [
         ['key' => 'unarmored', 'rank' => 'expert'],
         ['key' => 'light_armor', 'rank' => 'expert'],
         ['key' => 'medium_armor', 'rank' => 'expert'],
         ['key' => 'heavy_armor', 'rank' => 'expert'],
         ['key' => 'class_dc', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'spell_attack', 'rank' => 'master'],
-        ['key' => 'spell_dc', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'class_dc', 'rank' => 'expert'],
-        ['key' => 'simple_weapons', 'rank' => 'expert'],
-        ['key' => 'unarmed', 'rank' => 'expert'],
-        ['key' => 'unarmored', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'spell_attack', 'rank' => 'master'],
-        ['key' => 'spell_dc', 'rank' => 'master'],
-        ['key' => 'will', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'simple_weapons', 'rank' => 'master'],
-        ['key' => 'unarmed', 'rank' => 'master'],
-        ['key' => 'perception', 'rank' => 'master'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'weapon-legend', 'name' => 'Weapon Legend',
@@ -129,33 +69,18 @@ class CharacterProgressionRegistry {
         ['key' => 'selected_weapon_group', 'rank' => 'legendary'],
         ['key' => 'simple_weapons', 'rank' => 'master'],
         ['key' => 'martial_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
         ['key' => 'advanced_weapons', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'light_armor', 'rank' => 'master'],
-        ['key' => 'medium_armor', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'simple_weapons', 'rank' => 'expert'],
-        ['key' => 'unarmed', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       15 => ['auto_features' => [
-        ['id' => 'evasion', 'name' => 'Evasion',
-          'description' => 'Your Reflex proficiency increases to Master.'],
+        ['id' => 'tempered-reflexes', 'name' => 'Tempered Reflexes',
+          'description' => 'Your Reflex proficiency increases to Master. A successful Reflex save becomes a critical success.'],
         ['id' => 'greater-weapon-specialization', 'name' => 'Greater Weapon Specialization',
           'description' => 'Your additional damage from Weapon Specialization increases to your full proficiency rank.'],
         ['id' => 'improved-flexibility', 'name' => 'Improved Flexibility',
           'description' => 'Combat Flexibility can prepare two temporary Fighter feats during daily preparation.'],
       ], 'proficiency_deltas' => [
         ['key' => 'reflex', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'spell_attack', 'rank' => 'legendary'],
-        ['key' => 'spell_dc', 'rank' => 'legendary'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'reflex', 'rank' => 'expert'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'spell_attack', 'rank' => 'master'],
-        ['key' => 'spell_dc', 'rank' => 'master'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'armor-mastery', 'name' => 'Armor Mastery',
@@ -165,13 +90,6 @@ class CharacterProgressionRegistry {
         ['key' => 'light_armor', 'rank' => 'master'],
         ['key' => 'medium_armor', 'rank' => 'master'],
         ['key' => 'heavy_armor', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'will', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'class_dc', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'spell_attack', 'rank' => 'legendary'],
-        ['key' => 'spell_dc', 'rank' => 'legendary'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'versatile-legend', 'name' => 'Versatile Legend',
@@ -182,9 +100,6 @@ class CharacterProgressionRegistry {
         ['key' => 'unarmed', 'rank' => 'legendary'],
         ['key' => 'class_dc', 'rank' => 'master'],
         ['key' => 'advanced_weapons', 'rank' => 'master'],
-      ], 'proficiency_deltas' => [
-        ['key' => 'spell_attack', 'rank' => 'legendary'],
-        ['key' => 'spell_dc', 'rank' => 'legendary'],
       ]],
     ],
     'wizard' => [

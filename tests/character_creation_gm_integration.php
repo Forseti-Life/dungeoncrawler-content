@@ -68,7 +68,7 @@ try {
   $check(isset($preview['candidate_step_choices'][2]['choices']['background_boosts']['selection_count']), 'Candidate reference must expose actual background boost limits.');
   $fixed_background_ability = \Drupal::service('dungeoncrawler_content.ability_score_tracker')->normalizeAbilityKey(\Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog::BACKGROUNDS['warrior']['fixed_boost']);
   $check(!array_key_exists($fixed_background_ability, $preview['candidate_step_choices'][2]['choices']['background_boosts']['options']), 'Background choices must exclude the already applied fixed boost.');
-  $check(!isset($preview['proposed_execution']) && $before === $manager->loadCharacter($id)->character_data, 'Candidate inspection must neither save nor expose approval.');
+  $check(!isset($preview['proposed_execution']) && $before === $repository->loadCharacter($id)->character_data, 'Candidate inspection must neither save nor expose approval.');
   $cards = $call('get_character_creation_reference', [
     'updates' => [
       'class' => 'wizard',
@@ -77,7 +77,7 @@ try {
   ])['tool_result'];
   $check(count($cards['candidate_step_choices']) === 1 && $cards['candidate_step_choices'][0]['number'] === 4, 'Detailed native reference reads must honor the requested step.');
   $check(!empty($cards['candidate_step_choices'][0]['option_cards']['arcane_thesis']['options']), 'The GM must see the actual native conditional option descriptions and facts.');
-  $check($before === $manager->loadCharacter($id)->character_data, 'Detailed candidate option lookups must stay read-only.');
+  $check($before === $repository->loadCharacter($id)->character_data, 'Detailed candidate option lookups must stay read-only.');
   $chat = \Drupal::service('dungeoncrawler_content.chat_session_manager');
   $preview_session = $chat->ensureEditorGmSession('character_creation', (string) $id, 'Original Preview Fixture');
   $chat->postMessage((int) $preview_session['id'], 0, 'Game Master Agent', 'gm', '', 'Inspected candidate choices.', 'dialogue', 'private',
@@ -94,7 +94,7 @@ try {
   $check($intent['type'] === 'direct_response', 'Review requests must stay read-only rather than propose a build mutation.');
   $plan = $call('plan_character_draft_updates', ['updates' => ['name' => 'Original Workspace Fixture']]);
   $check(!$plan['tool_result']['requires_approval'], 'Character changes must not require a separate approval.');
-  $check($before === $manager->loadCharacter($id)->character_data, 'Planning must not persist.');
+  $check($before === $repository->loadCharacter($id)->character_data, 'Planning must not persist.');
   $proposal = $plan['tool_result']['proposed_execution'];
   $direct_save = $call($proposal['tool_name'], $proposal['arguments'])['tool_result'];
   $check(!empty($direct_save['next_steps']) && str_starts_with($direct_save['next_steps'][0], 'Step 2:'), 'Direct tool saves must return validation-derived next steps, without requiring conversational synthesis.');
@@ -103,7 +103,7 @@ try {
   $check($saved['revision'] === $draft['revision'] + 1, 'Apply must increment the revision.');
   $check($saved['payload']['basicInfo']['name'] === 'Original Workspace Fixture', 'Canonical identity must reflect edits.');
   $check($saved['payload']['wizard']['name'] === 'Original Workspace Fixture', 'Wizard mirror must reflect edits.');
-  $check((int) $manager->loadCharacter($id)->status === 0, 'GM apply must not finalize.');
+  $check((int) $repository->loadCharacter($id)->status === 0, 'GM apply must not finalize.');
   $drafts->applyDraftUpdates($id, $saved['revision'], ['concept' => 'Original newer saved concept']);
   $authoritative = $call($proposal['tool_name'], $proposal['arguments']);
   $check($authoritative['tool_result']['applied_to_revision'] === $saved['revision'] + 1, 'GM patches must use the latest locked revision instead of surfacing stale conflicts.');
@@ -197,7 +197,7 @@ try {
   $wizard_choices = $drafts->validateData(array_replace($payload, $wizard_updates))['steps'][3]['choices'];
   $wizard_updates['cantrips'] = array_slice(array_keys($wizard_choices['cantrips']['options']), 0, $wizard_choices['cantrips']['selection_count']);
   $wizard_updates['spells_first'] = array_slice(array_values(array_unique([...($wizard_choices['spells_first']['required_from']['options'] ?? []), ...array_keys($wizard_choices['spells_first']['options'])])), 0, $wizard_choices['spells_first']['selection_count']);
-  $before_projection = $manager->loadCharacter($id)->character_data;
+  $before_projection = $repository->loadCharacter($id)->character_data;
   $wizard_plan = $drafts->planUpdates($id, $wizard_updates);
   $check($wizard_plan['blocking_errors'] === [], 'Conditional class selections must validate: ' . json_encode($wizard_plan['blocking_errors']));
   $conditional_issues = array_filter(
@@ -205,11 +205,11 @@ try {
     static fn(array $issue): bool => str_contains($issue['field'], 'improved-familiar-attunement'),
   );
   $check($conditional_issues === [], 'Valid nested selections must not become phantom required fields under non-tree rendering containers.');
-  $check($before_projection === $manager->loadCharacter($id)->character_data, 'Dependent payload planning must not persist.');
+  $check($before_projection === $repository->loadCharacter($id)->character_data, 'Dependent payload planning must not persist.');
   $wizard = $drafts->applyDraftUpdates($id, $applied['draft']['revision'], $wizard_updates)['draft'];
   $check($wizard['payload']['familiar']['name'] === 'Original Companion', 'GM familiar choices must construct the canonical familiar.');
   $check($wizard['payload']['familiar']['abilities'] === $wizard_updates['feat_selections']['improved-familiar-attunement']['selected_familiar_abilities'], 'Projected familiar abilities must survive persistence.');
-  $check($manager->getSelectedCantripIds($wizard['payload']) === $wizard_updates['cantrips'], 'GM spell choices must construct the canonical spell payload.');
+  $check(\Drupal\dungeoncrawler_content\Service\SpellCatalogService::getSelectedCantripIds($wizard['payload']) === $wizard_updates['cantrips'], 'GM spell choices must construct the canonical spell payload.');
   $equipment_ids = array_merge(...array_values(array_map(static fn(array $items): array => array_column($items, 'id'), $form->creationEquipmentCatalog())));
   $over_budget = $drafts->planUpdates($id, ['equipment_ids' => $equipment_ids]);
   $check($over_budget['blocking_errors'] !== [] && $over_budget['proposed_execution'] === NULL, 'Over-budget equipment must not expose approval.');
@@ -224,10 +224,10 @@ try {
   $affordable = array_values(array_filter($catalog_items, static fn(array $item): bool => $item['cost'] > 0 && $item['cost'] <= 15))[0];
   $equipped = $drafts->applyDraftUpdates($id, $wizard['revision'], ['equipment_ids' => [$affordable['id']]])['draft'];
   $check(array_column($equipped['payload']['inventory']['carried'], 'id') === [$affordable['id']], 'GM equipment must construct the native inventory.');
-  $check(abs($manager::currencyDenominationsToGoldValue($equipped['payload']['inventory']['currency']) - (15 - $affordable['cost'])) < 0.001, 'Starting currency must match the native equipment projection.');
+  $check(abs(\Drupal\dungeoncrawler_content\Service\DowntimeEconomyRules::currencyDenominationsToGoldValue($equipped['payload']['inventory']['currency']) - (15 - $affordable['cost'])) < 0.001, 'Starting currency must match the native equipment projection.');
   $fighter = $drafts->applyDraftUpdates($id, $equipped['revision'], ['class' => 'fighter', 'class_key_ability' => 'strength'])['draft'];
   $check(empty($fighter['payload']['familiar']), 'Changing to a class without a familiar must remove the dependent familiar.');
-  $check($manager::getSelectedCantripIds($fighter['payload']) === [], 'Changing to a noncaster must remove stale class spells.');
+  $check(\Drupal\dungeoncrawler_content\Service\SpellCatalogService::getSelectedCantripIds($fighter['payload']) === [], 'Changing to a noncaster must remove stale class spells.');
   $check(str_contains($drafts->validationNextSteps(['ready' => TRUE])[0], 'Create Legacy Character'), 'Ready characters still need an explicit review/final-submission next step.');
 
   $base = [
@@ -313,14 +313,22 @@ try {
     'name' => 'Original Ready Validation Fixture',
     'ancestry' => 'orc', 'ancestry_feat' => 'orc-ferocity', 'ancestry_boosts' => ['dexterity'],
     'background' => 'warrior', 'background_boosts' => ['constitution'],
-    'class' => 'fighter', 'class_key_ability' => 'strength', 'class_feat' => 'sudden-charge',
+    'class' => 'fighter', 'class_key_ability' => 'strength',
+    'class_skill_choice' => 'athletics', 'class_feat' => 'sudden-charge',
     'free_boosts' => ['strength', 'dexterity', 'constitution', 'intelligence'],
     'general_feat' => 'toughness', 'roleplay_style' => 'balanced', 'equipment_ids' => [],
   ];
   $options = $state_validator->validateCharacterDraft($complete)['steps'];
   $complete['heritage'] = array_key_first(array_filter($options[1]['choices']['heritage']['options'], static fn($key): bool => $key !== '', ARRAY_FILTER_USE_KEY));
   $complete['alignment'] = array_key_first(array_filter($options[5]['choices']['alignment']['options'], static fn($key): bool => $key !== '', ARRAY_FILTER_USE_KEY));
-  $complete['trained_skills'] = array_slice(array_keys($options[5]['choices']['trained_skills']['options']), 0, 4);
+  $complete['trained_skills'] = array_slice(
+    array_values(array_filter(
+      array_keys($options[5]['choices']['trained_skills']['options']),
+      static fn(string $skill): bool => strtolower($skill) !== 'athletics'
+    )),
+    0,
+    4
+  );
   $ready_draft = $drafts->createDraft();
   $ready_plan = $drafts->planUpdates($ready_draft['character_id'], $complete);
   $check($ready_plan['validation']['ready'], 'A complete build must pass the shared validator: ' . json_encode($ready_plan['validation']['steps']));

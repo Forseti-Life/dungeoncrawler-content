@@ -137,7 +137,7 @@ class CharacterCreationStepForm extends FormBase {
       3 => ['background', 'background_boosts'],
       4 => ['ancestry_feat', 'class', 'class_key_ability', 'class_feat', 'subclass', 'arcane_thesis', 'cantrips', 'spells_first', 'feat_selections'],
       5 => ['free_boosts'],
-      6 => ['general_feat', 'trained_skills', 'feat_selections'],
+      6 => ['general_feat', 'class_skill_choice', 'trained_skills', 'feat_selections'],
       7 => ['equipment_ids'],
     ] as $step => $fields) {
       if (array_intersect($fields, $changed_fields) !== []) {
@@ -738,10 +738,18 @@ class CharacterCreationStepForm extends FormBase {
     }
     foreach ($report['warnings'] as $issue) {
       if ($step === 8 || $issue['step'] === $step) {
-        $this->messenger()->addWarning($this->t('@field: @message', [
-          '@field' => ucfirst(str_replace('_', ' ', (string) $issue['field'])),
-          '@message' => (string) $issue['message'],
-        ]));
+        if ($step === 8) {
+          $form_state->setErrorByName(
+            'wizard_readiness_' . $issue['step'] . '_' . $issue['field'],
+            $issue['message']
+          );
+        }
+        else {
+          $this->messenger()->addWarning($this->t('@field: @message', [
+            '@field' => ucfirst(str_replace('_', ' ', (string) $issue['field'])),
+            '@message' => (string) $issue['message'],
+          ]));
+        }
       }
     }
   }
@@ -1259,6 +1267,10 @@ class CharacterCreationStepForm extends FormBase {
 
     // Step 6: Clean trained_skills checkbox data and build feats summary.
     if ((int) $step === 6) {
+      $character_data['class_skill_choice'] = strtolower(trim((string) $form_state->getValue(
+        'class_skill_choice',
+        $character_data['class_skill_choice'] ?? ''
+      )));
       $raw_skills = $form_state->getValue('trained_skills', []);
       $character_data['trained_skills'] = is_array($raw_skills)
         ? array_values(array_filter($raw_skills, static fn($v) => $v !== 0 && $v !== '' && $v !== NULL))

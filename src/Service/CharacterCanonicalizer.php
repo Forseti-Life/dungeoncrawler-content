@@ -93,6 +93,20 @@ class CharacterCanonicalizer {
       $wizard['class'] ?? '',
       $canonical['class'] ?? '',
     ]);
+    $canonical['class_skill_choice'] = strtolower(trim((string) $this->firstNonEmptyString([
+      $characterData['class_skill_choice'] ?? '',
+      $wizard['class_skill_choice'] ?? '',
+      $canonical['class_skill_choice'] ?? '',
+    ])));
+    $stored_class_proficiencies = is_array($characterData['class_proficiencies'] ?? NULL)
+      ? $characterData['class_proficiencies']
+      : (is_array($canonical['class_proficiencies'] ?? NULL)
+        ? $canonical['class_proficiencies']
+        : []);
+    $canonical['class_proficiencies'] = CharacterRulesCatalog::mergeInitialClassProficiencies(
+      strtolower((string) $canonical['class']),
+      $stored_class_proficiencies
+    );
     $canonical['alignment'] = $this->firstNonEmptyString([
       $basic_info['alignment'] ?? '',
       $characterData['alignment'] ?? '',
@@ -322,6 +336,7 @@ class CharacterCanonicalizer {
    * Keep canonical and legacy mirror structures synchronized.
    */
   public function synchronizeLegacyCharacterMirrors(array $character_data): array {
+    $this->hydrateCanonicalClassSkill($character_data);
     $character_data['basicInfo'] = array_replace(
       is_array($character_data['basicInfo'] ?? NULL) ? $character_data['basicInfo'] : [],
       [
@@ -352,6 +367,67 @@ class CharacterCanonicalizer {
     }
 
     return $character_data;
+  }
+
+  /**
+   * Project a chosen class skill into the canonical runtime skill list.
+   */
+  private function hydrateCanonicalClassSkill(array &$character_data): void {
+    $skill_id = $this->normalizeSkillName(
+      (string) ($character_data['class_skill_choice'] ?? '')
+    );
+    if ($skill_id === NULL) {
+      return;
+    }
+
+    $skills = is_array($character_data['skills'] ?? NULL)
+      ? array_values($character_data['skills'])
+      : [];
+    $rank_order = ['untrained', 'trained', 'expert', 'master', 'legendary'];
+    $ability_key = CharacterCalculator::SKILLS[$skill_id] ?? '';
+    $ability_score = (int) (
+      $character_data['abilities'][$ability_key]
+      ?? $character_data['abilities'][substr($ability_key, 0, 3)]
+      ?? 10
+    );
+    $calculator = new CharacterCalculator();
+    $found = FALSE;
+    foreach ($skills as &$skill) {
+      if (!is_array($skill)
+        || $this->normalizeSkillName((string) ($skill['name'] ?? '')) !== $skill_id) {
+        continue;
+      }
+      $current_rank = strtolower((string) (
+        $skill['proficiency']
+        ?? $skill['proficiencyRank']
+        ?? 'untrained'
+      ));
+      $rank = array_search($current_rank, $rank_order, TRUE) !== FALSE
+        && array_search($current_rank, $rank_order, TRUE) >= 1
+          ? $current_rank
+          : 'trained';
+      $skill['proficiency'] = $rank;
+      $skill['modifier'] = $calculator->calculateAbilityModifier($ability_score)
+        + $calculator->calculateProficiencyBonus(
+          $rank,
+          (int) ($character_data['level'] ?? $character_data['basicInfo']['level'] ?? 1)
+        );
+      $found = TRUE;
+      break;
+    }
+    unset($skill);
+    if (!$found) {
+      $skills[] = [
+        'name' => ucwords($skill_id),
+        'modifier' => $calculator->calculateAbilityModifier($ability_score)
+          + $calculator->calculateProficiencyBonus(
+            'trained',
+            (int) ($character_data['level'] ?? $character_data['basicInfo']['level'] ?? 1)
+          ),
+        'proficiency' => 'trained',
+      ];
+    }
+    $character_data['skills'] = $skills;
   }
 
   /**
@@ -825,6 +901,13 @@ class CharacterCanonicalizer {
       if ($normalized !== NULL) {
         $skill_ranks[$normalized] = 'trained';
       }
+    }
+
+    $class_skill_choice = $this->normalizeSkillName(
+      (string) ($data['class_skill_choice'] ?? '')
+    );
+    if ($class_skill_choice !== NULL) {
+      $skill_ranks[$class_skill_choice] = 'trained';
     }
 
     foreach ((array) ($data['trained_skills'] ?? []) as $skill_name) {

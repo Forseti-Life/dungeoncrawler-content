@@ -17,7 +17,7 @@ class CharacterQuickPlayBuilderTest extends UnitTestCase {
     $this->assertSame('strength', $builder->selectQuickPlayClassKeyAbility('fighter'));
     $this->assertSame('wisdom', $builder->getQuickPlayAbilityPriorities('cleric')[0]);
     $this->assertSame(
-      ['Athletics', 'Medicine', 'Acrobatics'],
+      ['Medicine', 'Acrobatics', 'Stealth'],
       $builder->selectQuickPlaySkills(
         'fighter',
         'acolyte',

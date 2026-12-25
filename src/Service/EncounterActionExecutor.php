@@ -947,6 +947,23 @@ class EncounterActionExecutor {
           'hostile_action'
         );
       }
+
+      if ($this->movementResolver instanceof MovementResolverService) {
+        $attacker_hex = $this->resolveParticipantPresentationHex(
+          $attacker_participant,
+          $dungeon_data
+        );
+        $target_hex = $this->resolveParticipantPresentationHex(
+          $target_participant,
+          $dungeon_data
+        );
+        if (is_array($attacker_hex) && is_array($target_hex)) {
+          $params['target_distance_ft'] = $this->movementResolver->distanceFeet(
+            $attacker_hex,
+            $target_hex
+          );
+        }
+      }
       $restricted_pools_before = (array) ($game_state['turn']['restricted_action_pools'] ?? []);
       $used_restricted_action = FALSE;
       if ((int) ($game_state['turn']['actions_remaining'] ?? 0) <= 0) {
@@ -997,6 +1014,9 @@ class EncounterActionExecutor {
           [
             'type' => 'strike',
             'attack_type' => (string) ($weapon['type'] ?? 'melee'),
+            'total' => (int) ($attack_result['total'] ?? 0),
+            'target_ac' => (int) ($attack_result['target_ac'] ?? 0),
+            'roll' => (int) ($attack_result['roll'] ?? 0),
             'traits' => ['attack'],
             'actor_id' => (int) ($attacker_participant['id'] ?? 0),
             'actor_entity_id' => (string) $actor_id,
@@ -1075,11 +1095,15 @@ class EncounterActionExecutor {
           [
             'type' => 'strike',
             'traits' => ['attack'],
+            'attack_type' => (string) ($weapon['type'] ?? 'melee'),
             'actor_id' => (int) ($attacker_participant['id'] ?? 0),
             'actor_entity_id' => (string) $actor_id,
             'target_id' => (int) ($target_participant['id'] ?? 0),
             'target_entity_id' => (string) $target_id,
             'degree' => (string) ($attack_result['degree'] ?? ''),
+            'total' => (int) ($attack_result['total'] ?? 0),
+            'target_ac' => (int) ($attack_result['target_ac'] ?? 0),
+            'roll' => (int) ($attack_result['roll'] ?? 0),
             'target_defeated' => !empty($updated_target['is_defeated']),
             'damage' => (int) (
               $strike_damage['damage_packet']['amount']
@@ -6987,6 +7011,43 @@ class EncounterActionExecutor {
       return NULL;
     }
     return ['h3_index_res14' => $h3];
+  }
+
+  /**
+   * Resolve participant H3 placement to a dungeon presentation hex.
+   */
+  protected function resolveParticipantPresentationHex(
+    array $participant,
+    array $dungeon_data
+  ): ?array {
+    $h3 = strtolower(trim((string) ($participant['position_h3'] ?? '')));
+    if ($h3 === '') {
+      return NULL;
+    }
+    foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? $room['_layout_data']['hexes'] ?? []) as $hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        $candidate_h3 = strtolower(trim((string) (
+          $hex['h3_index_res14']
+          ?? $hex['h3_index']
+          ?? ''
+        )));
+        if ($candidate_h3 === $h3
+          && is_numeric($hex['q'] ?? NULL)
+          && is_numeric($hex['r'] ?? NULL)) {
+          return [
+            'q' => (int) $hex['q'],
+            'r' => (int) $hex['r'],
+          ];
+        }
+      }
+    }
+    return NULL;
   }
 
   /**
