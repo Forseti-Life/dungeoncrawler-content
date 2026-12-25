@@ -28,17 +28,11 @@
  *                         level-map port marker)
  *   canvas:zoom-changed — { scale }
  *
- * Subscribes to bus events:
- *   room:changed               — regenerate hex grid for new room
- *   map:changed                — regenerate hex grid for a level map aggregate
- *                                ({ mapId, placements, ports, objects, links,
- *                                occupancy });
- *                                additive to room:changed, see _renderMapAggregate.
- *                                A port may carry highlight: 'source' | 'legal'
- *                                | 'illegal' for the linking gesture.
- *   canvas:coordinates-toggled — redraw grid labels
- *   canvas:grid-toggled        — redraw grid lines
- *   canvas:reset-view          — restore default camera transform
+ * Scene API:
+ *   setScene({ scene, renderer }) — replace the canonical scene
+ *   applyPatch(patch, scene)      — apply a validated scene patch
+ *   setViewport(camera, size)     — apply a canonical camera
+ *   render(options)               — explicitly render a scene
  */
 
 /* global PIXI */
@@ -119,6 +113,8 @@ export class HexCanvas {
      */
     this.currentMap = null;
     this.geographicCells = null;
+    this._scene = null;
+    this._rendererPayload = null;
 
     this._unsubs = [];
     this._lastRoomTransitionId = '';
@@ -172,103 +168,6 @@ export class HexCanvas {
     this.generateHexGrid();
     this.drawCompassRose();
 
-    this._unsubs.push(
-      this.bus.on('room:changed', ({ roomId, room, transition, mapVisualState, displayResolution } = {}) => {
-        const transitionId = String(transition?.id || '').trim();
-        if (transitionId && transitionId === this._lastRoomTransitionId) {
-          return;
-        }
-        if (transitionId) {
-          this._lastRoomTransitionId = transitionId;
-        }
-        this.currentRoomId = roomId || room?.room_id || null;
-        this.currentRoom = room || null;
-        this.currentMapVisualState = mapVisualState && typeof mapVisualState === 'object'
-          ? mapVisualState
-          : null;
-        const previousResolution = this.currentDisplayResolution;
-        this.currentDisplayResolution = Number(displayResolution || 14);
-        this._syncResolutionControl();
-        this.generateHexGrid();
-        if (previousResolution !== this.currentDisplayResolution && this.app?.screen) {
-          this.setWorldPosition(this.app.screen.width / 2, this.app.screen.height / 2);
-        }
-        if (room?.name) {
-          this.showRoomBanner(room.name, room.subtitle ?? null);
-        }
-      }),
-      this.bus.on('map:changed', ({ mapId = null, placements = null, ports = [], objects = [], links = [], occupancy = {} } = {}) => {
-        this.currentMap = Array.isArray(placements)
-          ? {
-            mapId: mapId ? String(mapId) : null,
-            placements,
-            ports: Array.isArray(ports) ? ports : [],
-            objects: Array.isArray(objects) ? objects : [],
-            links: Array.isArray(links) ? links : [],
-            occupancy: occupancy && typeof occupancy === 'object' ? occupancy : {},
-          }
-          : null;
-        this.generateHexGrid();
-      }),
-      // map:ghost — a transient candidate footprint during a drag. Purely a
-      // courtesy preview: { hexes:[{q,r}], valid:boolean } draws, null clears.
-      // Never touches currentMap; the server decides what actually lands.
-      this.bus.on('map:ghost', (ghost = null) => {
-        this._renderMapGhost(ghost);
-      }),
-      // map:link-preview — a transient line while a link is being dragged:
-      // { from: {q,r}, to: {q,r} } draws, null clears.
-      this.bus.on('map:link-preview', (preview = null) => {
-        this._renderMapLinkPreview(preview);
-      }),
-      this.bus.on('canvas:coordinates-toggled', ({ enabled } = {}) => {
-        this.config.showCoordinates = Boolean(enabled);
-        this.generateHexGrid();
-      }),
-      this.bus.on('canvas:grid-toggled', ({ enabled } = {}) => {
-        this.config.showGrid = Boolean(enabled);
-        this.generateHexGrid();
-      }),
-      this.bus.on('canvas:reset-view', ({ externalViewport } = {}) => {
-        if (externalViewport === true) {
-          return;
-        }
-        const centerX = this.app?.screen?.width ? this.app.screen.width / 2 : 0;
-        const centerY = this.app?.screen?.height ? this.app.screen.height / 2 : 0;
-        this.setWorldScale(1);
-        this.setWorldPosition(centerX, centerY);
-        this.bus.emit('canvas:zoom-changed', { scale: 1 });
-      }),
-      this.bus.on('room:changed', () => {
-        this.clearMovementBandOverlay();
-      }),
-      this.bus.on('map:resolution-rejected', ({ acceptedResolution, message } = {}) => {
-        this.currentDisplayResolution = Number(acceptedResolution || 14);
-        this._syncResolutionControl();
-        const status = this.container.closest('.game-shell__map-panel')
-          ?.querySelector('[data-status="map-resolution"]');
-        if (status && message) {
-          status.textContent = String(message);
-        }
-      }),
-    );
-
-    this._resolutionSelect = this.container.closest('.game-shell__map-panel')
-      ?.querySelector('[data-map-resolution]') || null;
-    if (this._resolutionSelect) {
-      const onResolutionChange = () => {
-        const status = this.container.closest('.game-shell__map-panel')
-          ?.querySelector('[data-status="map-resolution"]');
-        if (status) {
-          status.textContent = `Waiting for the server to accept r${this._resolutionSelect.value}; showing r${this.currentDisplayResolution}.`;
-        }
-        this.bus.emit('map:resolution-requested', {
-          resolution: Number(this._resolutionSelect.value),
-        });
-      };
-      this._resolutionSelect.addEventListener('change', onResolutionChange);
-      this._unsubs.push(() => this._resolutionSelect?.removeEventListener('change', onResolutionChange));
-    }
   }
 
   destroy() {
@@ -425,9 +324,6 @@ export class HexCanvas {
     const nextCenterY = height / 2;
     this.setWorldPosition(nextCenterX + previousOffsetX, nextCenterY + previousOffsetY);
     this.drawCompassRose();
-    if (this.currentRoom?.name) {
-      this.showRoomBanner(this.currentRoom.name, this.currentRoom.subtitle ?? null);
-    }
   }
 
   /**
@@ -443,6 +339,112 @@ export class HexCanvas {
     }
     this.geographicCells = cells;
     this.generateHexGrid();
+  }
+
+  /**
+   * Replace the complete scene and optional renderer-only payload.
+   * Renderer payload is reserved for geometry that is not in map-scene-v1.
+   */
+  setScene({ scene, renderer = null } = {}) {
+    if (!scene || typeof scene !== 'object') {
+      throw new Error('[HexCanvas] setScene requires a scene');
+    }
+    this._scene = scene;
+    this._rendererPayload = renderer && typeof renderer === 'object' ? renderer : null;
+
+    if (renderer?.geographicCells !== undefined) {
+      this.setGeographicCells(renderer.geographicCells);
+      return;
+    }
+
+    this.geographicCells = null;
+    const getList = (value) => Array.isArray(value) ? value : [];
+    const cells = getList(scene.cells);
+    if (cells.length > 0) {
+      this.currentRoom = {
+        room_id: scene.sceneId || scene.scene_id || null,
+        name: scene.sceneId || scene.scene_id || null,
+        hexes: cells.map((cell) => {
+          const match = /^axial:(-?\d+),(-?\d+)$/.exec(String(cell.cell_key || ''));
+          if (!match) return null;
+          return {
+            q: Number(match[1]),
+            r: Number(match[2]),
+            terrain_type: cell.terrain_type,
+            visible: cell.visible !== false,
+            is_visible: cell.visible !== false,
+          };
+        }).filter(Boolean),
+      };
+      this.currentRoomId = String(scene.sceneId || scene.scene_id || '');
+    } else {
+      this.currentRoom = null;
+      this.currentRoomId = null;
+    }
+
+    if (renderer?.mapAggregate && typeof renderer.mapAggregate === 'object') {
+      this.currentMap = renderer.mapAggregate;
+    } else {
+      this.currentMap = null;
+    }
+    this.generateHexGrid();
+  }
+
+  /** Apply a scene patch envelope to a scene-backed renderer. */
+  applyPatch(patch, scene = null) {
+    if (!patch || typeof patch !== 'object') {
+      throw new Error('[HexCanvas] applyPatch requires a patch');
+    }
+    if (!this._scene && !scene) {
+      throw new Error('[HexCanvas] applyPatch requires setScene() first');
+    }
+    if (scene) {
+      this._scene = scene;
+    }
+    const operations = Array.isArray(patch.operations) ? patch.operations : [];
+    for (const operation of operations) {
+      if (operation.op === 'set_camera') {
+        this.setViewport(operation.camera);
+      } else if (operation.op === 'set_asset' && operation.asset?.kind === 'terrain') {
+        const key = String(operation.asset.asset_key || '').replace(/^terrain:/, '');
+        if (operation.asset.status === 'available' && operation.asset.url) {
+          this._terrainTextures.set(key, operation.asset.url);
+          this.generateHexGrid();
+        }
+      }
+    }
+  }
+
+  /** Apply a MapScene camera directly to the world-space layers. */
+  setViewport(camera, viewportSize = null) {
+    if (!camera || typeof camera !== 'object') {
+      throw new Error('[HexCanvas] setViewport requires a camera');
+    }
+    const size = viewportSize
+      || (this.app?.screen?.width > 0 && this.app?.screen?.height > 0
+        ? { width: this.app.screen.width, height: this.app.screen.height }
+        : camera.viewport_size);
+    if (!camera.center || !size) {
+      throw new Error('[HexCanvas] setViewport requires camera.center and viewport size');
+    }
+    const zoom = Number(camera.zoom);
+    if (!Number.isFinite(zoom) || zoom <= 0) {
+      throw new Error(`[HexCanvas] setViewport requires zoom > 0, got ${camera.zoom}`);
+    }
+    const rotation = Number(camera.rotation_degrees || 0) * Math.PI / 180;
+    this.setWorldRotation(-rotation);
+    this.setWorldScale(zoom);
+    this.setWorldPosition(
+      size.width / 2 - zoom * (camera.center.x * Math.cos(rotation) + camera.center.y * Math.sin(rotation)),
+      size.height / 2 - zoom * (-camera.center.x * Math.sin(rotation) + camera.center.y * Math.cos(rotation)),
+    );
+  }
+
+  /** Explicit scene render entry point. */
+  render({ scene = this._scene, renderer = this._rendererPayload } = {}) {
+    if (scene) {
+      this.setScene({ scene, renderer });
+    }
   }
 
   // ---------------------------------------------------------------------------

@@ -12,7 +12,10 @@ import { MapPatchBuilder } from './MapPatchBuilder.js';
 import { ASSET_CONTEXTS, MapAssetClient } from './MapAssetClient.js';
 import { TerrainTextureStore } from './TerrainTextureStore.js';
 import * as MapGeometry from './MapGeometry.js';
-import { MapViewportController } from './MapViewportController.js';
+import {
+  MapViewportController,
+  applyCameraToHexCanvas,
+} from './MapViewportController.js';
 import { MapInteractionRouter } from './MapInteractionRouter.js';
 import { MapSurfaceAdapter } from './MapSurfaceAdapter.js';
 
@@ -161,6 +164,34 @@ export class MapController {
     ) {
       fail('options.wheelSensitivity must be a finite number > 0');
     }
+    if (
+      options.canvasFactory !== undefined
+      && typeof options.canvasFactory !== 'function'
+    ) {
+      fail('options.canvasFactory must be a function');
+    }
+    if (
+      options.canvasOptions !== undefined
+      && !isPlainObject(options.canvasOptions)
+    ) {
+      fail('options.canvasOptions must be an object');
+    }
+    if (
+      options.rendererPayload !== undefined
+      && !isPlainObject(options.rendererPayload)
+    ) {
+      fail('options.rendererPayload must be an object');
+    }
+    if (
+      options.canvasBus !== undefined
+      && (
+        !options.canvasBus
+        || typeof options.canvasBus.on !== 'function'
+        || typeof options.canvasBus.emit !== 'function'
+      )
+    ) {
+      fail('options.canvasBus must provide on() and emit()');
+    }
     this._adapter = adapter;
     this._assetClient = assetClient;
     this._textureStore = textureStore;
@@ -170,6 +201,8 @@ export class MapController {
     this._viewport = null;
     this._interaction = null;
     this._unsubscribeAsset = null;
+    this._unsubscribeScene = null;
+    this._canvas = null;
     this._assetRequestSeq = 0;
   }
 
@@ -210,6 +243,8 @@ export class MapController {
     const options = this._options;
     let mounted = false;
     let unsubscribeAsset = null;
+    let unsubscribeScene = null;
+    let canvas = null;
     try {
       await this._adapter.mount(host, settings);
       mounted = true;
@@ -264,16 +299,71 @@ export class MapController {
       unsubscribeAsset = store.on(STORE_EVENTS.ASSET_CHANGED, (event) => {
         this._textureStore.updateAsset(event.asset);
       });
+      unsubscribeScene = store.on(STORE_EVENTS.CHANGE, (event) => {
+        if (!this._canvas) return;
+        if (typeof this._canvas.applyPatch === 'function') {
+          this._canvas.applyPatch(event.patch, event.scene);
+        } else if (typeof this._canvas.setScene === 'function') {
+          this._canvas.setScene({
+            scene: event.scene,
+            renderer: this._options.rendererPayload,
+          });
+        }
+      });
+
+      if (options.canvasFactory !== undefined) {
+        canvas = options.canvasFactory(
+          host,
+          options.canvasBus,
+          options.canvasOptions || {},
+        );
+        if (!canvas || typeof canvas !== 'object') {
+          fail('options.canvasFactory must return a canvas object');
+        }
+        if (!canvas.app && typeof canvas.init === 'function') {
+          canvas.init();
+        }
+        if (typeof canvas.setScene === 'function') {
+          canvas.setScene({
+            scene,
+            renderer: options.rendererPayload,
+          });
+        }
+        if (typeof canvas.setViewport === 'function') {
+          const size = canvas.app?.screen?.width > 0
+            ? { width: canvas.app.screen.width, height: canvas.app.screen.height }
+            : scene.camera.viewport_size;
+          canvas.setViewport(scene.camera, size);
+        } else if (
+          typeof canvas.setWorldPosition === 'function'
+          && typeof canvas.setWorldScale === 'function'
+          && typeof canvas.setWorldRotation === 'function'
+        ) {
+          applyCameraToHexCanvas(canvas, scene.camera);
+        }
+      }
 
       this._store = store;
       this._viewport = viewport;
       this._interaction = interaction;
       this._unsubscribeAsset = unsubscribeAsset;
+      this._unsubscribeScene = unsubscribeScene;
+      this._canvas = canvas;
       this._state = 'initialized';
       return scene;
     } catch (error) {
+      if (unsubscribeScene) {
+        unsubscribeScene();
+      }
       if (unsubscribeAsset) {
         unsubscribeAsset();
+      }
+      if (canvas && typeof canvas.destroy === 'function') {
+        try {
+          canvas.destroy();
+        } catch (canvasError) {
+          console.error('MapController: canvas destroy after init failure failed:', canvasError);
+        }
       }
       if (mounted) {
         try {
@@ -561,6 +651,12 @@ export class MapController {
     return this._interaction;
   }
 
+  /** @returns {*} Controller-owned HexCanvas, or null when canvas ownership is disabled. */
+  getCanvas() {
+    this._requireInitialized('getCanvas');
+    return this._canvas;
+  }
+
   /** @returns {MapAssetClient} */
   getAssetClient() {
     return this._assetClient;
@@ -588,6 +684,14 @@ export class MapController {
       this._unsubscribeAsset();
       this._unsubscribeAsset = null;
     }
+    if (this._unsubscribeScene) {
+      this._unsubscribeScene();
+      this._unsubscribeScene = null;
+    }
+    if (this._canvas && typeof this._canvas.destroy === 'function') {
+      this._canvas.destroy();
+    }
+    this._canvas = null;
     let teardownError = null;
     try {
       await this._adapter.teardown();

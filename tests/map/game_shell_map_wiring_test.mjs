@@ -29,7 +29,7 @@ globalThis.CustomEvent = globalThis.CustomEvent || class CustomEvent {
   constructor(type, init) { this.type = type; this.detail = init && init.detail; }
 };
 
-const STAMP = '20261225-gameplay-map-v2-1';
+const STAMP = '20261225-gate7-1';
 const { GameShell } = await import(`../../js/v2/GameShell.js?v=${STAMP}`);
 const { MapController } = await import(`../../js/v2/map/MapController.js?v=${STAMP}`);
 const { MapAssetClient } = await import(`../../js/v2/map/MapAssetClient.js?v=${STAMP}`);

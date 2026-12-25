@@ -201,6 +201,37 @@ test('MapController accepts cache-busted MapAssetClient module instances', async
   await controller.dispose();
 });
 
+test('MapController owns an optional scene canvas and disposes it', async () => {
+  const calls = [];
+  const canvas = {
+    app: { screen: { width: 300, height: 200 } },
+    init() { calls.push('init'); },
+    setScene({ scene }) { calls.push(['setScene', scene.sceneId]); },
+    setViewport(camera, size) { calls.push(['setViewport', camera.zoom, size]); },
+    setWorldPosition() {},
+    setWorldScale() {},
+    setWorldRotation() {},
+    destroy() { calls.push('destroy'); },
+  };
+  const bus = { on() { return () => {}; }, emit() {} };
+  const controller = new MapController(new FakeAdapter(), {
+    assetContext: 'room',
+    canvasBus: bus,
+    canvasOptions: { hexSize: 24 },
+    canvasFactory(host, receivedBus, options) {
+      calls.push(['factory', host, receivedBus, options]);
+      return canvas;
+    },
+  });
+  const host = hostElement(300, 200);
+  await controller.init(host, { mode: 'view' });
+  assert.equal(controller.getCanvas(), canvas);
+  assert.deepEqual(calls[0], ['factory', host, bus, { hexSize: 24 }]);
+  assert.deepEqual(calls[1], ['setScene', 'scene:test-1']);
+  await controller.dispose();
+  assert.equal(calls.at(-1), 'destroy');
+});
+
 test('init mounts adapter, loads scene, wires modules, and rolls back failures', async () => {
   const adapter = new FakeAdapter();
   const controller = new MapController(adapter, { assetContext: 'room' });

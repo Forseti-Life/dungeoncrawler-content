@@ -1,4 +1,4 @@
-import { buildStorylinesByDistrict, destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261225-world-map-v2-1';
+import { buildStorylinesByDistrict, destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261225-gate7-1';
 
 (function (Drupal, once, drupalSettings) {
   Drupal.behaviors.dungeoncrawlerWorldManagement = {

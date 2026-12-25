@@ -15,7 +15,7 @@
  * During Phase 10 parallel testing it runs alongside the old hexmap library.
  */
 
-import { GameShell } from './v2/GameShell.js?v=20261225-gameplay-map-v2-1';
+import { GameShell } from './v2/GameShell.js?v=20261225-gate7-1';
 
 const HEXMAP_V2_ENTRY_VERSION = '20261211-path-timing-1';
 

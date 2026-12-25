@@ -8,8 +8,8 @@ import {
   buildStorylinesByDistrict,
   buildWorldSurfaceMountSettings,
 } from '../../js/district-world-map.js';
-import { MapController } from '../../js/v2/map/MapController.js?v=20261225-world-map-v2-1';
-import { WorldSurfaceAdapter } from '../../js/v2/map/WorldSurfaceAdapter.js';
+import { MapController } from '../../js/v2/map/MapController.js?v=20261225-gate7-1';
+import { WorldSurfaceAdapter } from '../../js/v2/map/WorldSurfaceAdapter.js?v=20261225-gate7-1';
 
 const H3_A = '8928308280fffff';
 const H3_B = '8928308280ffff0';
@@ -128,13 +128,13 @@ test('mount settings initialize a world MapController scene', async () => {
 
 test('world map render wires the shared controller without removing pure helpers', () => {
   const source = readFileSync(new URL('../../js/district-world-map.js', import.meta.url), 'utf8');
-  assert.match(source, /import \{ MapController \} from '\.\/v2\/map\/MapController\.js\?v=20261225-world-map-v2-1';/);
-  assert.match(source, /import \{ WorldSurfaceAdapter \} from '\.\/v2\/map\/WorldSurfaceAdapter\.js\?v=20261225-world-map-v2-1';/);
+  assert.match(source, /import \{ MapController \} from '\.\/v2\/map\/MapController\.js\?v=20261225-gate7-1';/);
+  assert.match(source, /import \{ WorldSurfaceAdapter \} from '\.\/v2\/map\/WorldSurfaceAdapter\.js\?v=20261225-gate7-1';/);
   assert.match(source, /export function buildWorldSurfaceMountSettings\(/);
   assert.match(source, /syncWorldScene\(state, container, worldSettings\);/);
   assert.match(source, /const worldSettings = buildWorldSurfaceMountSettings\(\{/);
   assert.match(source, /worldId,\s+campaignId,/);
-  assert.match(source, /const controller = new MapController\(new WorldSurfaceAdapter\(\)\);/);
+  assert.match(source, /const controller = new MapController\(new WorldSurfaceAdapter\(\), \{/);
   assert.match(source, /controller\.init\(state\.host, \{/);
   assert.match(source, /disposeWorldController\(controller, '\[district-world-map\] map scene dispose failed'\);/);
   assert.match(source, /export function destroyDistrictMap\(container\) \{[\s\S]*disposeWorldController\(controller,/);
@@ -142,9 +142,9 @@ test('world map render wires the shared controller without removing pure helpers
 
 test('world-management passes the world identity with a versioned import and library bumps', () => {
   const worldManagement = readFileSync(new URL('../../js/world-management.js', import.meta.url), 'utf8');
-  assert.match(worldManagement, /from '\.\/district-world-map\.js\?v=20261225-world-map-v2-1';/);
+  assert.match(worldManagement, /from '\.\/district-world-map\.js\?v=20261225-gate7-1';/);
   assert.match(worldManagement, /worldId: find\('id'\)\.value\.trim\(\) \|\| contextInput\.value\.trim\(\),/);
   const libraries = readFileSync(new URL('../../dungeoncrawler_content.libraries.yml', import.meta.url), 'utf8');
-  assert.match(libraries, /district-world-map:\n {2}version: 20261225-world-map-v2-1/);
-  assert.match(libraries, /world-management:\n {2}version: 20261225-world-map-v2-1/);
+  assert.match(libraries, /district-world-map:\n {2}version: 20261225-gate7-1/);
+  assert.match(libraries, /world-management:\n {2}version: 20261225-gate7-1/);
 });

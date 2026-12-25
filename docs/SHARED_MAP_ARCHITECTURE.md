@@ -1,6 +1,6 @@
 # Shared Map Architecture
 
-Status date: 2026-12-26. This document describes the shared map stack as it exists in the repository at HEAD `7f593c754ab` (Gates 0–6 implemented). It intentionally replaces the "implementation 0%" status in earlier planning notes.
+Status date: 2026-12-25. Gates 0–6 are implemented; Gate 7 is in implementation.
 
 ## 1. Purpose and authority boundary
 
@@ -101,9 +101,9 @@ Patches are envelopes with `schema_version`, `scene_id`, `base_revision`, `sourc
 | Dungeon editor | `js/v2/editor/DungeonEditorShell.js` uses `DungeonEditorSurfaceAdapter` + `MapController` + v2 `HexCanvas`. |
 | Gameplay map | `js/v2/GameShell.js` uses `GameplaySurfaceAdapter` + `MapController` + v2 `HexCanvas`. |
 | Dungeon analysis | `js/dungeon-analysis-v2-bridge.js` (`DungeonAnalysisHexCanvasBridge`) uses `AnalysisMapSurfaceAdapter` with v2 `HexCanvas`; the legacy page controller `js/dungeon-analysis.js` still runs the page. |
-| World map / district map | `js/district-world-map.js` uses `WorldSurfaceAdapter` + `MapController` and also retains a direct legacy `HexCanvas` path. |
+| World map / district map | `js/district-world-map.js` uses `WorldSurfaceAdapter` + `MapController`; geographic polygons are passed as renderer-only payload. |
 
-`HexCanvas` remains the PIXI renderer for all live surfaces. Shells still call legacy camera/scale/pan helpers and `setTerrainTextures`; `MapController.applyTerrainTextures()` is the bridge from `TerrainTextureStore` to `HexCanvas`. The migration is in progress, not complete.
+`HexCanvas` remains the PIXI renderer. Live shells can delegate canvas ownership and scene/camera operations to `MapController`; `MapController.applyTerrainTextures()` remains the terrain texture bridge to `HexCanvas`.
 
 ## 6. Asset pipeline
 
@@ -125,11 +125,7 @@ Patches are envelopes with `schema_version`, `scene_id`, `base_revision`, `sourc
 
 ### Legacy hexmap chain
 
-The active renderer is `js/v2/canvas/HexCanvas.js`, not the legacy `js/hexmap*.js` chain. The legacy chain is:
-
-`js/hexmap-entry.js` → `js/hexmap.deprecated.js` → `js/hexmap-api.js`, `js/HexmapStateSync.js`, `js/HexmapNavigation.js`.
-
-The unattached `hexmap` library block in `dungeoncrawler_content.libraries.yml` is the only module declaration that lists `js/hexmap-entry.js`. No module code attaches `dungeoncrawler_content/hexmap`. See the audit summary below for file-level deletion recommendations.
+The active renderer is `js/v2/canvas/HexCanvas.js`, not the legacy `js/hexmap*.js` chain. The dead `js/hexmap-entry.js` → `js/hexmap.deprecated.js` → `js/hexmap-api.js`, `js/HexmapStateSync.js`, `js/HexmapNavigation.js` chain has been removed, together with the unattached `dungeoncrawler_content/hexmap` library block.
 
 ### Live legacy dependencies on the analysis page
 
@@ -170,8 +166,8 @@ Before deleting the unattached chain, confirm no custom theme or external module
 ## 11. Deliberate migration direction
 
 1. Keep the domain authority boundary intact: map stack projects and presents; domains write.
-2. Finish moving shells off legacy `HexCanvas` camera/scale/pan calls onto `MapViewportController` and adapter intents.
+2. Use `MapController`/`MapViewportController` for owned canvas, scene, camera, and patch operations; retain only intentional DOM/input glue in shells.
 3. Migrate the dungeon analysis page controller into the v2 bridge/module path, then relocate or modularize `js/hexmap-render-contract.js` helpers and delete the legacy contract global.
-4. Remove the unattached `hexmap` library and the dead `hexmap-entry.js` chain after confirming no external consumers.
+4. Keep the removed dead `hexmap` library/entry chain out of production; external themes must migrate to the v2 entry point.
 5. Reconcile capability defaults and the stale library/comment/contract-test contradictions.
 

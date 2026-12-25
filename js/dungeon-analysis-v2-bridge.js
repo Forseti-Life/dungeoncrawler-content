@@ -8,14 +8,14 @@
  */
 
 import { GameEventBus } from './v2/GameEventBus.js';
-import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261224-analysis-v2-1';
+import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261225-gate7-1';
 import {
   ANALYSIS_DEFAULT_HEX_SIZE,
   ANALYSIS_DEFAULT_VIEWPORT,
   AnalysisMapSurfaceAdapter,
 } from './v2/map/AnalysisMapSurfaceAdapter.js';
 import { MapAssetClient } from './v2/map/MapAssetClient.js';
-import { MapController } from './v2/map/MapController.js';
+import { MapController } from './v2/map/MapController.js?v=20261225-gate7-1';
 import { STORE_EVENTS } from './v2/map/MapSceneStore.js';
 
 const MIN_ZOOM = 0.01;
@@ -289,11 +289,10 @@ export class DungeonAnalysisHexCanvasBridge {
       this._disposeControllerOnce(controller).catch((error) => {
         console.error('DungeonAnalysisHexCanvasBridge: controller dispose failed during destroy:', error);
       });
-    }
-
-    if (this.canvas && typeof this.canvas.destroy === 'function') {
+    } else if (this.canvas && typeof this.canvas.destroy === 'function') {
       this.canvas.destroy();
     }
+
     this.canvas = null;
     if (this.bus && typeof this.bus.destroy === 'function') {
       this.bus.destroy();
@@ -492,6 +491,8 @@ export class DungeonAnalysisHexCanvasBridge {
       viewportElement: this.container,
       getViewportSize: () => this._getViewportSize(),
       wheelSensitivity: this._wheelSensitivity,
+      canvasBus: this.bus,
+      canvasFactory: () => this.canvas,
     };
   }
 

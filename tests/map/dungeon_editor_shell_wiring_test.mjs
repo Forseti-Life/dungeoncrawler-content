@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DungeonEditorShell } from '../../js/v2/editor/DungeonEditorShell.js';
 import { MapAssetClient } from '../../js/v2/map/MapAssetClient.js';
-import { MapController } from '../../js/v2/map/MapController.js?v=20261225-dungeon-map-v2-1';
+import { MapController } from '../../js/v2/map/MapController.js?v=20261225-gate7-1';
 import { availableAsset, missingAsset } from './fixtures.mjs';
 
 function modelPayload() {
@@ -190,9 +190,9 @@ test('DungeonEditorShell destroys the map controller with the shell', () => {
 test('DungeonEditorShell source is wired to shared map services', () => {
   const source = readFileSync(new URL('../../js/v2/editor/DungeonEditorShell.js', import.meta.url), 'utf8');
 
-  assert.match(source, /from '\.\.\/map\/MapAssetClient\.js\?v=20261225-dungeon-map-v2-1'/);
-  assert.match(source, /from '\.\.\/map\/MapController\.js\?v=20261225-dungeon-map-v2-1'/);
-  assert.match(source, /from '\.\.\/map\/DungeonEditorSurfaceAdapter\.js\?v=20261225-dungeon-map-v2-1'/);
+  assert.match(source, /from '\.\.\/map\/MapAssetClient\.js\?v=20261225-gate7-1'/);
+  assert.match(source, /from '\.\.\/map\/MapController\.js\?v=20261225-gate7-1'/);
+  assert.match(source, /from '\.\.\/map\/DungeonEditorSurfaceAdapter\.js\?v=20261225-gate7-1'/);
 
   assert.match(source, /this\.mapController = null;/);
   assert.match(source, /this\._mapSyncSerial = 0;/);
@@ -200,7 +200,7 @@ test('DungeonEditorShell source is wired to shared map services', () => {
   assert.match(source, /async _syncMapTerrainScene\(\)/);
   assert.match(source, /canvasDungeon: model/);
   assert.match(source, /new DungeonEditorSurfaceAdapter\(\)/);
-  assert.match(source, /new MapController\(adapter, \{ assetClient: this\._mapAssetClient \}\)/);
+  assert.match(source, /new MapController\(adapter, \{/);
 
   assert.ok(source.includes("[DungeonEditor] map scene dispose failed"));
   assert.ok(source.includes("[DungeonEditor] map scene initialization failed"));

@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { RoomEditorShell } from '../../js/v2/editor/RoomEditorShell.js';
 import { MapAssetClient } from '../../js/v2/map/MapAssetClient.js';
-import { MapController } from '../../js/v2/map/MapController.js?v=20261225-room-map-v2-1';
+import { MapController } from '../../js/v2/map/MapController.js?v=20261225-gate7-1';
 import { availableAsset, missingAsset } from './fixtures.mjs';
 
 function roomPayload() {

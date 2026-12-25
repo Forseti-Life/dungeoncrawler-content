@@ -1,7 +1,7 @@
-import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261224-analysis-v2-1';
+import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261225-gate7-1';
 import { GameEventBus } from './v2/GameEventBus.js';
-import { MapController } from './v2/map/MapController.js?v=20261225-world-map-v2-1';
-import { WorldSurfaceAdapter } from './v2/map/WorldSurfaceAdapter.js?v=20261225-world-map-v2-1';
+import { MapController } from './v2/map/MapController.js?v=20261225-gate7-1';
+import { WorldSurfaceAdapter } from './v2/map/WorldSurfaceAdapter.js?v=20261225-gate7-1';
 
 const maps = new WeakMap();
 
@@ -248,6 +248,7 @@ function syncWorldScene(state, container, baseSettings) {
     contextId: baseSettings.contextId,
     campaignId: baseSettings.campaignId,
     world: baseSettings.world,
+    rendererPayload: baseSettings.rendererPayload,
   });
   const ready = state.mapController?.state === 'initialized' && state.sceneKey === sceneKey;
   const pending = state.mapPendingKey === sceneKey;
@@ -260,9 +261,23 @@ function syncWorldScene(state, container, baseSettings) {
   state.mapPendingKey = sceneKey;
   state.mapPendingSerial = serial;
   disposeWorldController(previous, '[district-world-map] map scene dispose failed');
-  const controller = new MapController(new WorldSurfaceAdapter());
+  const rendererPayload = baseSettings.rendererPayload;
+  const controller = new MapController(new WorldSurfaceAdapter(), {
+    canvasBus: state.bus,
+    canvasOptions: {
+      gridWidth: 0,
+      gridHeight: 0,
+      minZoom: 0.1,
+      maxZoom: 8,
+      backgroundColor: 0xe8f2f7,
+    },
+    rendererPayload,
+    canvasFactory: (host, bus, canvasOptions) => new HexCanvas(host, bus, canvasOptions),
+  });
+  const mountSettings = { ...baseSettings };
+  delete mountSettings.rendererPayload;
   controller.init(state.host, {
-    ...baseSettings,
+    ...mountSettings,
     revision: Math.max(serial, worldSceneSequence),
   }).then(() => {
     if (maps.get(container) !== state || state.mapSyncSerial !== serial || state.sceneKey !== sceneKey) {
@@ -270,6 +285,7 @@ function syncWorldScene(state, container, baseSettings) {
       return;
     }
     state.mapController = controller;
+    state.canvas = controller.getCanvas();
     state.mapPendingKey = '';
     state.mapPendingSerial = 0;
   }).catch((error) => {
@@ -364,10 +380,19 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
       container.append(controls, host);
     }
     const bus = new GameEventBus();
-    const canvas = new HexCanvas(host, bus, {
-      gridWidth: 0, gridHeight: 0, minZoom: 0.1, maxZoom: 8, backgroundColor: 0xe8f2f7,
-    });
-    canvas.init();
+    const canvas = {
+      get app() { return state?.canvas?.app || null; },
+      get config() { return state?.canvas?.config || { minZoom: 0.1, maxZoom: 8 }; },
+      init() { return state?.canvas?.init?.(); },
+      resizeToContainer() { return state?.canvas?.resizeToContainer?.(); },
+      zoomBy(factor) { return state?.canvas?.zoomBy?.(factor); },
+      panBy(x, y) { return state?.canvas?.panBy?.(x, y); },
+      setWorldScale(scale) { return state?.canvas?.setWorldScale?.(scale); },
+      setWorldPosition(x, y) { return state?.canvas?.setWorldPosition?.(x, y); },
+      setGeographicCells(cells) { return state?.canvas?.setGeographicCells?.(cells); },
+      getWorldPosition() { return state?.canvas?.getWorldPosition?.() || { x: 0, y: 0 }; },
+      getWorldScale() { return state?.canvas?.getWorldScale?.() || 1; },
+    };
     const scale = document.createElement('div');
     scale.className = 'district-world-map__scale';
     const tooltip = document.createElement('div');
@@ -376,7 +401,7 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
     tooltip.hidden = true;
     host.append(scale);
     document.body.append(tooltip);
-    state = { bus, canvas, host, cells, scale, tooltip, geometryKey: '', bounds: null, pendingFit: false, onSelect, onExplore, onExploreCancel, polygons: [], hoverDetails: new Map(), hoveredCellId: null, onWindowScroll: null, mapController: null, mapSyncSerial: 0, mapPendingKey: '', mapPendingSerial: 0, sceneKey: '' };
+    state = { bus, canvas: null, host, cells, scale, tooltip, geometryKey: '', bounds: null, pendingFit: false, onSelect, onExplore, onExploreCancel, polygons: [], hoverDetails: new Map(), hoveredCellId: null, onWindowScroll: null, mapController: null, mapSyncSerial: 0, mapPendingKey: '', mapPendingSerial: 0, sceneKey: '' };
     maps.set(container, state);
     bus.on('canvas:geographic-cell-selected', ({ h3_cell }) => state.onSelect(h3_cell));
     const pointForEvent = (event) => {
@@ -557,7 +582,6 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
   });
   state.hoverDetails = hoverDetails;
   state.polygons = drawable.map((cell) => ({ id: cell.id, vertices: cell.vertices }));
-  state.canvas.setGeographicCells(drawable);
   const worldSettings = buildWorldSurfaceMountSettings({
     geometry,
     exploreGeometry,
@@ -568,6 +592,7 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
     viewportWidth: host.clientWidth,
     viewportHeight: host.clientHeight,
   });
+  worldSettings.rendererPayload = { geographicCells: drawable };
   syncWorldScene(state, container, worldSettings);
   if (focused && state.cells) {
     Array.from(state.cells.children).find((cell) => cell.getAttribute('data-h3-cell') === focused)?.focus();
@@ -592,7 +617,6 @@ export function destroyDistrictMap(container) {
   window.removeEventListener('scroll', state.onWindowScroll, true);
   state.tooltip.remove();
   state.observer.disconnect();
-  state.canvas.destroy();
   state.bus.destroy();
   maps.delete(container);
 }
