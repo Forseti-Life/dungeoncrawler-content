@@ -6510,7 +6510,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 ? currentStorylinePayload.process_flow.objectives
                 : []).find((entry) => String(entry?.objective_id || '') === objectiveId);
               const choiceLabel = choice?.label || 'This choice';
-              const objectiveLabel = objective?.description
+              const objectiveLabel = String(objective?.description || '')
+                .trim().replace(/[.!?]+$/u, '')
                 || (objectiveId ? humanizeOutlineLabel(objectiveId, 'objective') : '');
               return objectiveLabel
                 ? `Choice "${choiceLabel}" is missing the objective that completes it. Next action: set its trigger source to objective "${objectiveLabel}".`
@@ -6635,7 +6636,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           const validation = contextSnapshot?.validation_summary || {};
           const plan = assistantWorklistPlan(state, validation, formatAssistantFinding, isImageGenerationFinding);
           const creativeSeen = new Set();
-          const creative = plan.creative.filter((entry) => {
+          const creative = [...plan.creative].sort((left, right) => {
+            const leftRaw = /draft-[0-9a-f-]+-(?:scene|task|objective|choice|decision)-/iu.test(String(left?.message || ''));
+            const rightRaw = /draft-[0-9a-f-]+-(?:scene|task|objective|choice|decision)-/iu.test(String(right?.message || ''));
+            return Number(leftRaw) - Number(rightRaw);
+          }).filter((entry) => {
             const code = String(entry?.code || '').trim();
             const entityId = String(entry?.entity_id || '').trim();
             const message = String(entry?.message || '').trim();

@@ -57,6 +57,11 @@ assert(
   'raw and formatted scene-location findings share one deduplication key',
 );
 assert(
+  script.includes('const creative = [...plan.creative].sort(')
+    && script.includes('return Number(leftRaw) - Number(rightRaw);'),
+  'friendly guidance wins over duplicate raw internal-ID wording',
+);
+assert(
   /gm-storyline-builder:\s*\n\s+version: 20261228-friendly-validation-1\b/.test(libraries),
   'the builder asset version is bumped for the guidance fix',
 );
