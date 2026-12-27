@@ -57,15 +57,23 @@ final class EditorWarningReviewTest extends UnitTestCase {
   public function testPublishedDistrictWarningsRemainReviewableWithoutEditingContent(): void {
     $this->assertTrue(EditorWarningReview::isEditable(
       'dungeon',
-      ['status' => 'published'],
+      ['draft_id' => '17064663-e0f5-41f9-8130-5d72ce7bba46', 'status' => 'published'],
+    ));
+    $this->assertFalse(EditorWarningReview::isEditable(
+      'dungeon',
+      ['draft_id' => NULL, 'status' => 'published'],
+    ));
+    $this->assertFalse(EditorWarningReview::isEditable(
+      'dungeon',
+      ['draft_id' => '', 'status' => 'published'],
     ));
     $this->assertFalse(EditorWarningReview::isEditable(
       'storyline',
-      ['status' => 'published'],
+      ['draft_id' => '17064663-e0f5-41f9-8130-5d72ce7bba46', 'status' => 'published'],
     ));
     $this->assertFalse(EditorWarningReview::isEditable(
       'room',
-      ['status' => 'published'],
+      ['draft_id' => '17064663-e0f5-41f9-8130-5d72ce7bba46', 'status' => 'published'],
     ));
   }
 

@@ -55,6 +55,13 @@ final class EditorWarningReview {
   }
 
   public static function isEditable(string $surface, array $draft): bool {
+    $id = trim((string) ($draft['draft_id'] ?? ''));
+    if (preg_match(
+      '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D',
+      $id,
+    ) !== 1) {
+      return FALSE;
+    }
     if ($surface === 'storyline') {
       return $draft['status'] === 'editing';
     }
