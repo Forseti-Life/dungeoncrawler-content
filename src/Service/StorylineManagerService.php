@@ -5001,20 +5001,23 @@ class StorylineManagerService {
       }
 
       if (!is_array($outline['bootstrap_handoff'] ?? NULL)) {
-        $speaker_name = trim((string) ($speaker_contact['display_name'] ?? $definition['speaker_name'] ?? 'Questgiver'));
-        $speaker_id = trim((string) ($speaker_contact['entity_id'] ?? $definition['speaker_npc_id'] ?? 'tavern_keeper'));
-        $lead_name = trim((string) (($outline['entry_dungeon']['name'] ?? $definition['name'] ?? 'the first lead')));
-        $outline['bootstrap_handoff'] = [
-          'speaker_npc_id' => $speaker_id !== '' ? $speaker_id : 'tavern_keeper',
-          'speaker_name' => $speaker_name !== '' ? $speaker_name : 'Questgiver',
-          'lead_text' => ($speaker_name !== '' ? $speaker_name : 'The questgiver') . ' points the party toward ' . $lead_name . '.',
-        ];
+        $speaker_name = trim((string) ($speaker_contact['display_name'] ?? $definition['speaker_name'] ?? ''));
+        $speaker_id = trim((string) ($speaker_contact['entity_id'] ?? $definition['speaker_npc_id'] ?? ''));
+        if ($speaker_id !== '' && $speaker_name !== '') {
+          $lead_name = trim((string) (($outline['entry_dungeon']['name'] ?? $definition['name'] ?? 'the first lead')));
+          $outline['bootstrap_handoff'] = [
+            'speaker_npc_id' => $speaker_id,
+            'speaker_name' => $speaker_name,
+            'lead_text' => $speaker_name . ' points the party toward ' . $lead_name . '.',
+          ];
+        }
       }
 
       if (
         !is_array($outline['progression_connectors'] ?? NULL)
         && is_array($outline['entry_dungeon'] ?? NULL)
         && is_array($outline['bootstrap_handoff'] ?? NULL)
+        && trim((string) ($outline['bootstrap_handoff']['speaker_npc_id'] ?? '')) !== ''
       ) {
         $outline['progression_connectors'] = $this->buildDefaultBootstrapProgressionConnectors($outline, $lead_location_id);
       }

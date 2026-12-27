@@ -191,7 +191,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       'metadata' => [
         'generated_outline' => [
           'entry_point' => [
-            'primary_dungeon_id' => 'district',
+            'primary_district_id' => 'district',
             'primary_location_id' => 'arrival',
           ],
         ],
@@ -223,6 +223,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
     self::assertSame([], $complete->invoke($service, $definition, 'definition'));
     self::assertSame([], $progression->invoke($service, $definition, 'definition'));
     (new \ReflectionProperty(StorylineManagerService::class, 'canonicalLocationTemplateIndex'))->setValue($service, [
+      'district_ids' => ['district' => TRUE],
       'dungeon_ids' => ['district' => TRUE],
       'room_ids' => ['arrival' => TRUE],
       'dungeon_room_ids' => ['district' => ['arrival' => TRUE]],
@@ -236,7 +237,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
     $definition['questline']['primary_quest_id'] = 'missing-task';
     self::assertStringContainsString('requires at least one quest/task node', implode(' ', $progression->invoke($service, $definition, 'definition')));
     self::assertStringContainsString('Storyline synopsis is required', implode(' ', $complete->invoke($service, $definition, 'definition')));
-    self::assertStringContainsString('primary_quest_giver_id is required', implode(' ', $cross_references->invoke($service, $definition)));
+    self::assertSame([], $cross_references->invoke($service, $definition));
   }
 
   /**
@@ -250,7 +251,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
       'metadata' => [
         'generated_outline' => [
           'entry_point' => [
-            'primary_dungeon_id' => 'district',
+            'primary_district_id' => 'district',
             'primary_location_id' => 'arrival',
           ],
         ],
@@ -275,7 +276,39 @@ class StorylineManagerServiceTest extends UnitTestCase {
     ]);
     $outline = $definition['metadata']['generated_outline'];
     self::assertSame('guide', $outline['bootstrap_handoff']['speaker_npc_id']);
-    self::assertSame('district', $outline['progression_connectors'][0]['target_dungeon_id']);
+    self::assertSame('district', $outline['progression_connectors'][0]['target_district_id']);
+  }
+
+  /**
+   * Quest-driven bootstrap without a real quest giver invents no handoff.
+   */
+  public function testQuestDrivenBootstrapWithoutContactsDoesNotInventHandoff(): void {
+    $service = $this->buildService();
+    $definition = $service->prepareStorylineDefinition([
+      'name' => 'Quest story without guide',
+      'source' => 'npc-storyline-bootstrap',
+      'metadata' => [
+        'generated_outline' => [
+          'entry_point' => [
+            'primary_dungeon_id' => 'district',
+            'primary_location_id' => 'arrival',
+          ],
+        ],
+      ],
+      'chapters' => [
+        [
+          'chapter_id' => 'chapter',
+          'name' => 'Chapter',
+          'scenes' => [
+            ['scene_id' => 'scene', 'name' => 'Scene', 'quest_ids' => ['task']],
+          ],
+        ],
+      ],
+    ]);
+    $outline = $definition['metadata']['generated_outline'];
+    self::assertArrayNotHasKey('bootstrap_handoff', $outline);
+    self::assertArrayNotHasKey('progression_connectors', $outline);
+    self::assertStringNotContainsString('tavern_keeper', json_encode($definition, JSON_THROW_ON_ERROR));
   }
 
   public function testRoomMaterializationUsesCurrentPrincipalAndRespectsTransactions(): void {
