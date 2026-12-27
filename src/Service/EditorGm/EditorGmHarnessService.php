@@ -1337,10 +1337,15 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     $text = trim($author_message);
     if (preg_match('/\brename\b.*?\b(?:storyline|draft|title)\b.*?\b(?:to|as)\b\s*(.+)$/iu', $text, $match) !== 1
       && preg_match('/\brename\b\s+(?:the\s+)?(?:storyline|draft)\s+(?:to|as)\s+(.+)$/iu', $text, $match) !== 1
+      && preg_match('/\brename\b\s+(?:this|it)(?:\s+(?:storyline|draft|title))?\s+(?:to|as)\s+(.+)$/iu', $text, $match) !== 1
       && preg_match('/\brename\b\s+(?:to|as)\s+(.+)$/iu', $text, $match) !== 1) {
       return NULL;
     }
-    $title = trim(trim((string) ($match[1] ?? '')), "\"' ");
+    $raw_title = trim((string) ($match[1] ?? ''));
+    if (preg_match('/^the\s+(["\'])(.+)\1$/iu', $raw_title, $quoted_title) === 1) {
+      $raw_title = $quoted_title[2];
+    }
+    $title = trim(trim($raw_title), "\"' ");
     if ($title === '' || mb_strlen($title) > 255) {
       return NULL;
     }
@@ -4253,7 +4258,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     $text = $this->normalizeStorylineDraftApproval($utterance);
     $polite = "(?:please |let'?s |(?:can|could|would|will) you (?:please )?)*";
     if (preg_match("/^{$polite}(?:preview|propose|suggest|explain|show me)\\b/u", $text) === 1
-      || preg_match("/\\b(?:do not|don't|dont|without)\\s+(?:actually\\s+)?(?:fix|apply|save|edit|change|update|write|publish|execute|modify|remove|strip|record|create|build|generate|defer|restore)\\b/u", $text) === 1
+      || preg_match("/\\b(?:do not|don't|dont|without)\\s+(?:actually\\s+)?(?:fix|apply|save|edit|change|update|write|publish|execute|modify|remove|strip|record|create|build|generate|defer|restore|rename)\\b/u", $text) === 1
       || preg_match('/\b(?:dry run|preview only|for review only)\b/u', $text) === 1) {
       return FALSE;
     }
@@ -4263,7 +4268,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       || preg_match('/\b(?:review and (?:create|publish)|finalize the storyline|publish the (?:storyline|draft))\b/', $text) === 1
       || preg_match("/^{$polite}(?:build|generate)\\b.*\\b(?:characters?|actors?|character sheets?|actor sheets?)\\b/u", $text) === 1
       || preg_match("/^{$polite}(?:defer|restore)\\b.*\\b(?:checks?|requirements?|beats?|conflicts?|decisions?|scaffolding|elements?)\\b/u", $text) === 1
-      || preg_match("/(?:^|[.!?]\\s+){$polite}(?:fix|resolve|repair|correct|address|apply|save|edit|update|change|add|remove|replace|set|record|link|create|generate|build|write|implement)\\s+\\S/u", $text) === 1) {
+      || preg_match("/(?:^|[.!?]\\s+){$polite}(?:fix|resolve|repair|correct|address|apply|save|edit|update|change|add|remove|replace|set|record|link|create|generate|build|write|implement|rename)\\s+\\S/u", $text) === 1) {
       return TRUE;
     }
     return NULL;

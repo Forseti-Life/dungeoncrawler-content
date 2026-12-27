@@ -184,15 +184,83 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     $this->assertFalse($method->invoke($harness, 'Do not change the institutions.'));
   }
 
+  public function testStorylineWriteIntentTreatsRenameAsMutation(): void {
+    $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod($harness, 'storylineDraftWriteIntent');
+
+    foreach (['Rename this to "Forest Frontier"', 'Rename this to Forest Frontier', 'Rename the storyline to Forest Frontier.'] as $request) {
+      $this->assertTrue($method->invoke($harness, $request), $request);
+    }
+    foreach (['Do not rename this', 'How do I rename this storyline?', 'Preview rename this to Forest Frontier'] as $request) {
+      $this->assertNotTrue($method->invoke($harness, $request), $request);
+    }
+  }
+
   public function testStorylineRenamePlanUsesTitleDirective(): void {
     $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
     $method = new \ReflectionMethod($harness, 'storylineRenamePlan');
     $snapshot = ['draft' => ['revision' => 25]];
 
-    $plan = $method->invoke($harness, 'Rename the storyline to "Talk to Samantha"', $snapshot);
-    $this->assertSame(25, $plan['expected_revision']);
-    $this->assertSame('/title', $plan['operations'][0]['path']);
-    $this->assertSame('Talk to Samantha', $plan['operations'][0]['value']);
+    foreach ([
+      'Rename the storyline to "Talk to Samantha"' => 'Talk to Samantha',
+      'Rename this to the "Forest Frontier"' => 'Forest Frontier',
+      'Rename this to Forest Frontier' => 'Forest Frontier',
+    ] as $request => $expected_title) {
+      $plan = $method->invoke($harness, $request, $snapshot);
+      $this->assertSame(25, $plan['expected_revision'], $request);
+      $this->assertSame('/title', $plan['operations'][0]['path'], $request);
+      $this->assertSame($expected_title, $plan['operations'][0]['value'], $request);
+    }
+  }
+
+  public function testStorylineRenameCommandAppliesDirectly(): void {
+    $operations = [['type' => 'set', 'path' => '/title', 'value' => 'Forest Frontier']];
+    $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn([
+      'draft_id' => 'draft-1', 'revision' => 25, 'status' => 'editing',
+      'payload' => ['title' => ''],
+    ]);
+    $drafts->method('validateDraft')->willReturn(['valid' => TRUE, 'errors' => [], 'warnings' => []]);
+    $drafts->expects($this->once())->method('planDraftOperations')->with('draft-1', 25, $operations)
+      ->willReturn(['has_changes' => TRUE]);
+    $drafts->expects($this->once())->method('applyDraftOperations')
+      ->with('draft-1', 25, $this->stringStartsWith('storyline-op-'), $operations)
+      ->willReturn(['saved' => TRUE]);
+
+    $context = new \Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext(
+      'draft-1', 'editing', $drafts, $this->createMock(\Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::class),
+    );
+    $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([
+      new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineDraftOperationsTool(),
+      new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\ApplyStorylineDraftOperationsTool(),
+    ], [], NULL);
+    $assembler = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmContextAssemblerInterface::class);
+    $assembler->method('assemble')->willReturn(['draft' => ['draft_id' => 'draft-1', 'revision' => 25]]);
+    $surface = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmSurfaceInterface::class);
+    $surface->method('id')->willReturn('storyline_builder');
+    $surface->method('label')->willReturn('Storyline Builder');
+    $surface->method('scope')->willReturn('draft');
+    $surface->method('validationProfiles')->willReturn(['editing']);
+    $surface->method('registry')->willReturn($registry);
+    $surface->method('assembler')->willReturn($assembler);
+    $surface->method('createContext')->willReturn($context);
+    $ai = $this->createMock(\Drupal\ai_conversation\Service\AIApiService::class);
+    $ai->expects($this->never())->method('invokeModelDirect');
+    $logger_factory = $this->createMock(\Drupal\Core\Logger\LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new \Psr\Log\NullLogger());
+    $parser = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser($ai, $logger_factory);
+    $harness = new EditorGmHarnessService([$surface], $parser, $ai);
+
+    $result = $harness->handle('storyline_builder', 'draft-1', [
+      'schema_version' => EditorGmHarnessService::REQUEST_CONTRACT_VERSION,
+      'tool_context' => ['tool_id' => 'storyline_builder', 'draft_id' => 'draft-1'],
+      'intent' => ['type' => 'natural_language', 'utterance' => 'Rename this to the "Forest Frontier"'],
+      'options' => ['dry_run' => FALSE],
+    ]);
+
+    $this->assertSame(['plan_storyline_draft_operations', 'apply_storyline_draft_operations'], array_column($result['tool_calls'], 'tool'));
+    $this->assertTrue($result['tool_result']['saved']);
+    $this->assertNotTrue($result['tool_result']['requires_approval'] ?? FALSE);
   }
 
   public function testStorylineNamedActorRepairPlanUsesNamedDirective(): void {

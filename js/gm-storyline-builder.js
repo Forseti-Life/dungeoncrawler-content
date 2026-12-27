@@ -2139,19 +2139,35 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
 
         function entriesFromCollection(collection, keys) {
           const rows = wizard.querySelectorAll(`[data-rows="${collection}"] .gm-storyline-wizard__row`);
+          const templateRow = wizard.querySelector(`[data-row-template="${collection}"]`)
+            ?.content.querySelector('.gm-storyline-wizard__row');
           return Array.from(rows).map((row) => {
             const item = {};
             keys.forEach((key) => {
               item[key] = fieldValue(row.querySelector(`[data-col-field="${key}"]`)).trim();
             });
             return { row, item };
-          }).filter(({ row, item }) => Object.entries(item).some(([key, value]) => {
-            if (value === '' || (collection === 'conflict_entries' && key === 'status' && value === 'active')) {
+          }).filter(({ row, item }) => {
+            const untouchedPlaceholder = !rowSource.get(row) && Boolean(templateRow)
+              && Object.entries(item).every(([key, value]) => {
+                const field = row.querySelector(`[data-col-field="${key}"]`);
+                if (field?.dataset.autoDerived === 'true') {
+                  return true;
+                }
+                const templateField = templateRow.querySelector(`[data-col-field="${key}"]`);
+                return !templateField || value === fieldValue(templateField).trim();
+              });
+            if (untouchedPlaceholder) {
               return false;
             }
-            const field = row.querySelector(`[data-col-field="${key}"]`);
-            return field?.dataset.autoDerived !== 'true';
-          }));
+            return Object.entries(item).some(([key, value]) => {
+              if (value === '' || (collection === 'conflict_entries' && key === 'status' && value === 'active')) {
+                return false;
+              }
+              const field = row.querySelector(`[data-col-field="${key}"]`);
+              return field?.dataset.autoDerived !== 'true';
+            });
+          });
         }
 
         function listFromCollection(collection, keys) {

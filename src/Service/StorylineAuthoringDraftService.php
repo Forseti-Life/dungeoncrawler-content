@@ -8713,6 +8713,17 @@ class StorylineAuthoringDraftService {
     $storyline_id = (string) ($payload['storyline_id'] ?? '');
     $entry = trim((string) ($payload['entry_location_id'] ?? ''));
     if ($entry === '') {
+      $authored_spatial_content = array_filter([
+        ...array_filter((array) ($payload['process_flow']['chapters'] ?? []), 'is_array'),
+        ...array_filter((array) ($payload['process_flow']['scenes'] ?? []), 'is_array'),
+        ...array_filter((array) ($payload['process_flow']['tasks'] ?? []), 'is_array'),
+        ...array_filter((array) ($payload['process_flow']['objectives'] ?? []), 'is_array'),
+        ...array_filter((array) ($payload['objects']['dungeons']['generation_specs'] ?? []), 'is_array'),
+        ...array_filter((array) ($payload['objects']['rooms']['generation_specs'] ?? []), 'is_array'),
+      ]) !== [];
+      if (!$authored_spatial_content) {
+        return ['findings' => [], 'district_id' => ''];
+      }
       return [
         'findings' => [[
           'severity' => 'error',
@@ -10523,6 +10534,10 @@ class StorylineAuthoringDraftService {
       ? $flow['scenes']
       : ($flow['journal_entries'] ?? []);
     $scenes = array_column(array_filter((array) $scene_rows, 'is_array'), 'title', 'scene_id');
+    if ($scene_rows === []
+      && (array) ($payload['objects']['rooms']['generation_specs'] ?? []) === []) {
+      return [];
+    }
     $findings = [];
     foreach ((array) ($payload['objects']['rooms']['generation_specs'] ?? []) as $room) {
       $room_id = is_array($room) ? trim((string) ($room['room_id'] ?? '')) : '';

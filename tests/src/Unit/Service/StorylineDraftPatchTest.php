@@ -515,6 +515,25 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(['scene_location_missing'], array_column($findings, 'code'));
   }
 
+  public function testBlankDraftIgnoresSyntheticFallbackSceneLocation(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'roomSceneFindings');
+    $payload = [
+      'process_flow' => ['scenes' => []],
+      'objects' => ['rooms' => ['generation_specs' => []]],
+    ];
+    $definition = [
+      'chapters' => [[
+        'scenes' => [[
+          'scene_id' => 'synthetic-opening-scene',
+          'asset_references' => [],
+        ]],
+      ]],
+      'asset_references' => [],
+    ];
+
+    $this->assertSame([], $method->invoke(NULL, $payload, $definition));
+  }
+
   public function testChapterDistrictLocatesScenesWithoutRoomGroupings(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'roomSceneFindings');
     $payload = [
@@ -3938,6 +3957,15 @@ class StorylineDraftPatchTest extends UnitTestCase {
       $this->assertStringContainsString('Campaign start location', $finding['message']);
       $this->assertFalse($validation['valid']);
     }
+  }
+
+  public function testBlankStorylineDoesNotReportAnEntryOrSceneError(): void {
+    $service = $this->entryValidationService([], []);
+    $validation = $service->validateDraft('storyline-draft', 'editing');
+    $codes = array_column($validation['findings'] ?? [], 'code');
+
+    $this->assertNotContains('storyline_entry_location_missing', $codes);
+    $this->assertNotContains('scene_location_missing', $codes);
   }
 
   public function testStorylineValidationRejectsAnUnattachedEntryLocation(): void {

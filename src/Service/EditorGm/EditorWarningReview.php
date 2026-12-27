@@ -55,7 +55,11 @@ final class EditorWarningReview {
   }
 
   public static function isEditable(string $surface, array $draft): bool {
-    return $draft['status'] === ($surface === 'storyline' ? 'editing' : 'active');
+    if ($surface === 'storyline') {
+      return $draft['status'] === 'editing';
+    }
+    return $draft['status'] === 'active'
+      || ($surface === 'dungeon' && $draft['status'] === 'published');
   }
 
   /**

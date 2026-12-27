@@ -54,4 +54,19 @@ final class EditorWarningReviewTest extends UnitTestCase {
     $this->assertNull($review->summary('storyline', $draft, $validation)['first_open_warning']);
   }
 
+  public function testPublishedDistrictWarningsRemainReviewableWithoutEditingContent(): void {
+    $this->assertTrue(EditorWarningReview::isEditable(
+      'dungeon',
+      ['status' => 'published'],
+    ));
+    $this->assertFalse(EditorWarningReview::isEditable(
+      'storyline',
+      ['status' => 'published'],
+    ));
+    $this->assertFalse(EditorWarningReview::isEditable(
+      'room',
+      ['status' => 'published'],
+    ));
+  }
+
 }
