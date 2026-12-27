@@ -2148,7 +2148,13 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             });
             return { row, item };
           }).filter(({ row, item }) => {
-            const untouchedPlaceholder = !rowSource.get(row) && Boolean(templateRow)
+            const source = rowSource.get(row);
+            const hasNoSavedValues = !source || (
+              typeof source === 'object'
+              && !Array.isArray(source)
+              && Object.keys(source).length === 0
+            );
+            const untouchedPlaceholder = hasNoSavedValues && Boolean(templateRow)
               && Object.entries(item).every(([key, value]) => {
                 const field = row.querySelector(`[data-col-field="${key}"]`);
                 if (field?.dataset.autoDerived === 'true') {
