@@ -4,6 +4,9 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 /**
  * Contract for encounter-master orchestration capabilities.
+ *
+ * This extends the standard phase handler contract with encounter-specific
+ * room-framework bootstrap behavior needed by coordinator orchestration.
  */
 interface EncounterMasterInterface extends PhaseHandlerInterface {
 

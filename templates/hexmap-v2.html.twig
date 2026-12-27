@@ -114,6 +114,38 @@
         <span data-status="hex-info" class="hexmap-hud__hex-info" hidden></span>
         <div id="map-target-pick-prompt" class="hexmap-hud__target-pick" hidden>{{ 'Pick target'|t }}</div>
 
+        {# Persistent nearby-district status strip (h3_scope streaming UX) #}
+        <div id="map-h3-nearby-status" class="hexmap-h3-strip" data-h3-nearby-strip data-state="ready" role="status" aria-live="polite">
+          <div class="hexmap-h3-strip__head">
+            <span class="hexmap-h3-strip__title">{{ 'Map Status'|t }}</span>
+            <span class="hexmap-h3-strip__summary" data-h3-strip-summary>{{ 'Ready'|t }}</span>
+            <span class="hexmap-h3-strip__progress" data-h3-strip-progress>{{ 'Visited —/—'|t }}</span>
+            <span class="hexmap-h3-strip__countdown" data-h3-strip-countdown hidden></span>
+            <button type="button" class="hexmap-h3-strip__action" data-h3-strip-retry hidden>{{ 'Retry now'|t }}</button>
+            <button type="button" class="hexmap-h3-strip__action" data-h3-strip-cancel hidden>{{ 'Stop waiting'|t }}</button>
+            <button type="button" class="hexmap-h3-strip__action hexmap-h3-strip__action--ghost" data-h3-strip-inspect aria-expanded="false" aria-controls="map-h3-diagnostics">{{ 'Inspect'|t }}</button>
+            <button type="button" class="hexmap-h3-strip__action hexmap-h3-strip__action--ghost" data-h3-strip-diagnostics-toggle aria-expanded="false" aria-controls="map-h3-diagnostics">{{ 'Diagnostics'|t }}</button>
+          </div>
+          <div class="hexmap-h3-strip__list" data-h3-strip-list role="list" aria-label="{{ 'Per-district H3 status'|t }}"></div>
+          <p class="hexmap-h3-strip__dependency" data-h3-strip-dependency hidden></p>
+        </div>
+
+        {# Diagnostics panel: server contract fields and renderer state #}
+        <div id="map-h3-diagnostics" class="hexmap-h3-diagnostics" data-h3-diagnostics hidden>
+          <div class="hexmap-h3-diagnostics__row"><span>{{ 'Scope R10'|t }}</span><code data-h3-diag="r10">—</code></div>
+          <div class="hexmap-h3-diagnostics__row"><span>{{ 'Chunk R11'|t }}</span><code data-h3-diag="chunk">—</code></div>
+          <div class="hexmap-h3-diagnostics__row"><span>{{ 'Source'|t }}</span><code data-h3-diag="source">—</code></div>
+          <div class="hexmap-h3-diagnostics__row"><span>{{ 'Version'|t }}</span><code data-h3-diag="version">—</code></div>
+          <div class="hexmap-h3-diagnostics__row"><span>{{ 'Job'|t }}</span><code data-h3-diag="job">—</code></div>
+          <div class="hexmap-h3-diagnostics__row"><span>{{ 'Rendered scope'|t }}</span><code data-h3-diag="render">0 districts / 0 cells / 0 chunks</code></div>
+          <div class="hexmap-h3-diagnostics__row"><span>{{ 'Rendered rooms / cells'|t }}</span><code data-h3-diag="render-counts">—</code></div>
+          <div class="hexmap-h3-diagnostics__row"><span>{{ 'Visited R10 scopes (this session)'|t }}</span><code data-h3-diag="journey">—</code></div>
+          <p class="hexmap-h3-strip__contract-gap" data-h3-journey-gap hidden></p>
+          <div class="hexmap-h3-diagnostics__row"><span>{{ 'Renderer unload / eviction (+2 R10 rings)'|t }}</span><code data-h3-diag="evicted">0 · R10 +2 ring threshold</code></div>
+          <p class="hexmap-h3-strip__details">{{ 'R10 journey tuple: name · canonical source/provenance · stage · realized rooms · realized cells · rendered rooms · rendered cells · retry · recent event'|t }}</p>
+          <div class="hexmap-h3-diagnostics__events"><strong>{{ 'Recent map events'|t }}</strong><ol data-h3-events aria-live="polite" aria-relevant="additions text"></ol></div>
+        </div>
+
       </div>
 
       {# Game Coordinator — Algorithmic GM Narration Overlay #}

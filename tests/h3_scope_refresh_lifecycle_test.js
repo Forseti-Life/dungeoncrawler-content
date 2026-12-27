@@ -84,7 +84,7 @@ const targetPickSource = extractMethod(
 );
 const movementActionSource = extractMethod(
   source,
-  'async _executeHexMovementAction(actionType, q, r) {',
+  'async _executeHexMovementAction(actionType, q, r, clickedHex = null) {',
   'executeHexMovementAction',
 );
 const applyRuntimeStateSource = extractMethod(

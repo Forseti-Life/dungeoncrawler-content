@@ -63,7 +63,7 @@ function loadProjectionHelpers() {
 function loadSpriteService() {
   const source = fs.readFileSync(path.join(ROOT, 'js/SpriteService.js'), 'utf8');
   const transformed = source.replace(/^export class /gm, 'class ');
-  const factory = new Function('PIXI', 'Image', `${transformed}\nreturn SpriteService;`);
+  const factory = new Function('PIXI', 'Image', 'document', `${transformed}\nreturn SpriteService;`);
   return factory;
 }
 
@@ -222,7 +222,7 @@ check('an explicit metadata sprite_id still wins over the derived portrait key',
 // 4. Texture-ready notification (the async timing gap).
 // ---------------------------------------------------------------------------
 
-function makeSpriteEnv() {
+function makeSpriteEnv(documentRef = undefined) {
   const textureCache = {};
   const loaders = [];
   const PIXI = {
@@ -242,7 +242,7 @@ function makeSpriteEnv() {
 
     get src() { return this._src; }
   }
-  const SpriteService = spriteServiceFactory(PIXI, FakeImage);
+  const SpriteService = spriteServiceFactory(PIXI, FakeImage, documentRef);
   return { SpriteService, textureCache, loaders };
 }
 
@@ -328,6 +328,37 @@ check('a failing texture-ready listener cannot break the others', () => {
   assert.strictEqual(survived, 1);
 });
 
+check('concurrent entities share one in-flight texture decode', () => {
+  const { SpriteService, loaders } = makeSpriteEnv();
+  const service = new SpriteService();
+
+  service.loadAndApplyTexture(makeEntity(), '/dc/skeleton.png', 'portrait__same', {});
+  service.loadAndApplyTexture(makeEntity(), '/dc/skeleton.png', 'portrait__same', {});
+
+  assert.strictEqual(loaders.length, 1, 'one image load must serve every matching entity');
+});
+
+check('SVG portraits are rasterized before entering the WebGL texture pipeline', () => {
+  const { SpriteService, textureCache, loaders } = makeSpriteEnv({
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ({ drawImage: () => {} }),
+    }),
+  });
+  const service = new SpriteService();
+  service.loadAndApplyTexture(makeEntity(), '/dc/blackmire.svg', 'portrait__svg', {});
+
+  loaders[0].naturalWidth = 600;
+  loaders[0].naturalHeight = 800;
+  loaders[0].onload();
+
+  const resource = textureCache.portrait__svg.baseTexture.img;
+  assert.notStrictEqual(resource, loaders[0], 'the raw SVG Image must not be uploaded to WebGL');
+  assert.strictEqual(resource.width, 600);
+  assert.strictEqual(resource.height, 800);
+});
+
 // ---------------------------------------------------------------------------
 // 5. Portrait application must not be gated on furniture definitions.
 // ---------------------------------------------------------------------------
@@ -380,6 +411,44 @@ check('GameShell releases the texture-ready subscription on destroy', () => {
     /_spriteTextureReadyUnsub\s*\(\);/.test(gameShellSource),
     'the texture-ready subscription must be unsubscribed during teardown',
   );
+});
+
+check('token renderer rejects destroyed texture-cache entries', () => {
+  const tokenSource = fs.readFileSync(
+    path.join(ROOT, 'js/v2/canvas/HexTokenRenderer.js'),
+    'utf8',
+  );
+  const signature = '  _usableCachedTexture(spriteKey) {';
+  const start = tokenSource.indexOf(signature);
+  assert(start !== -1, 'usable texture helper is present');
+  let depth = 0;
+  let end = -1;
+  for (let index = tokenSource.indexOf('{', start); index < tokenSource.length; index += 1) {
+    if (tokenSource[index] === '{') depth += 1;
+    if (tokenSource[index] === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        end = index + 1;
+        break;
+      }
+    }
+  }
+  assert(end !== -1, 'usable texture helper is complete');
+  const method = tokenSource.slice(start, end)
+    .replace(signature, 'function usableCachedTexture(spriteKey) {');
+  const PIXI = {
+    utils: {
+      TextureCache: {
+        stale: { destroyed: true, baseTexture: { valid: false } },
+        good: { destroyed: false, baseTexture: { valid: true } },
+      },
+    },
+  };
+  const window = { PIXI };
+  const resolve = new Function('window', 'PIXI', `${method}\nreturn usableCachedTexture;`)(window, PIXI);
+  assert.strictEqual(resolve('stale'), null, 'destroyed entries must fall back');
+  assert.strictEqual(resolve('good'), PIXI.utils.TextureCache.good, 'valid entries remain usable');
+  assert(!('stale' in PIXI.utils.TextureCache), 'stale entries are evicted from the cache');
 });
 
 console.log(`\nPassed: ${passed}`);

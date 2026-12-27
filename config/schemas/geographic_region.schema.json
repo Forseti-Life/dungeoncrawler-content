@@ -1,0 +1,140 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://dungeoncrawler.forseti.life/schemas/geographic_region.schema.json",
+  "title": "Geographic Region Metadata Contract",
+  "description": "Resolved canonical geographic region metadata for an H3 resolution 8 cell. Region fields match GeographicRegionResolver output; metadata reuses the canonical aggregate metadata shape.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "h3_index_h8",
+    "source_dataset",
+    "source_resolution",
+    "source_priority",
+    "region_code",
+    "region_name",
+    "biome_name",
+    "realm_name",
+    "environment_type",
+    "color_rgb",
+    "metadata"
+  ],
+  "properties": {
+    "h3_index_h8": {
+      "type": "string",
+      "pattern": "^88[0-9a-f]{13}$",
+      "description": "Lowercase H3 resolution 8 cell index."
+    },
+    "source_dataset": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Winning source dataset identifier (canonical overlay, ecoregion, or Koppen fallback)."
+    },
+    "source_resolution": {
+      "type": "string",
+      "description": "Source dataset native resolution label, when supplied."
+    },
+    "source_priority": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Lower priority values win; legacy Koppen fallback uses 100."
+    },
+    "region_code": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S(?:.*\\S)?$"
+    },
+    "region_name": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S(?:.*\\S)?$"
+    },
+    "biome_name": {
+      "type": "string"
+    },
+    "realm_name": {
+      "type": "string"
+    },
+    "environment_type": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S(?:.*\\S)?$"
+    },
+    "color_rgb": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "Thematic color from the Koppen fallback when available; may be empty."
+    },
+    "metadata": {
+      "$ref": "#/definitions/metadata"
+    }
+  },
+  "definitions": {
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "tags",
+        "provenance",
+        "catalog_version"
+      ],
+      "properties": {
+        "tags": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 50,
+          "items": {
+            "type": "string"
+          }
+        },
+        "provenance": {
+          "type": "object"
+        },
+        "catalog_version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "map_context_id": {
+          "type": "string",
+          "description": "Geographic map-context identity; distinct from the canonical world_id."
+        },
+        "world_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S(?:.*\\S)?$",
+          "default": "Forseti",
+          "description": "Canonical world identity. Distinct from map_context_id, which identifies a geographic map context."
+        },
+        "level_id": {
+          "type": "integer",
+          "default": 0,
+          "description": "Signed integer level identity within the canonical world."
+        },
+        "ceiling_height_ft": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Level ceiling height in feet. Subzero levels allow 1–20 ft; positive levels allow 2–20 ft; level 0 allows 2 ft or more with no theoretical upper bound. Nonzero levels default to 15 ft and level 0 defaults to 1000 ft."
+        },
+        "h3_origin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "properties": {
+            "latitude": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "longitude": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@ Current test system for `dungeoncrawler_content`.
 
 1. **PHPUnit suites** (configured in `phpunit.xml`)
    - `tests/src/Unit`
-   - `tests/src/Kernel` (configured, currently no files)
+   - `tests/src/Kernel` (configured, no directory or test files in this checkout)
    - `tests/src/Functional`
 2. **Drush executable PHP regression scripts** (`tests/*_test.php`)
 3. **Node contract/regression scripts** (`tests/*_test.js`)
@@ -30,18 +30,26 @@ From Drupal root (`/var/www/html/dungeoncrawler`):
 node web/modules/custom/dungeoncrawler_content/tests/action_rail_contract_routing_test.js
 ```
 
-## Inventory snapshot (updated 2026-07-13)
+## Inventory snapshot (2026-12-26 working tree)
+
+Counts below include files present in the current checkout, including
+uncommitted additions; they are not a release-branch count.
 
 | Category | Count |
 |---|---:|
-| PHPUnit test files (`tests/src/**/*Test.php`) | 191 |
-| Unit PHPUnit files | 157 |
-| Functional PHPUnit files | 34 |
+| PHPUnit test files (`tests/src/**/*Test.php`) | 570 |
+| Unit PHPUnit files | 537 |
+| Functional PHPUnit files | 33 |
 | Kernel PHPUnit files | 0 |
-| Top-level drush PHP scripts (`tests/*_test.php`) | 14 |
-| Top-level Node scripts (`tests/*_test.js`) | 109 |
+| Top-level Drush PHP scripts (`tests/*_test.php`) | 38 |
+| Top-level Node scripts (`tests/*_test.js`) | 365 |
 | `markTestIncomplete()` occurrences | 9 |
-| `TODO` occurrences under `tests/` | 21 |
+| `TODO` tokens in PHP/JS/Python/shell test sources | 20 |
+
+The district-generation work adds focused coverage under
+`tests/src/Unit/Generation/`, `tests/src/Unit/Service/Generation/`,
+`tests/src/Unit/Service/Elevation/` and
+`tests/src/Unit/Schema/DistrictGenerationContractsSchemaTest.php`.
 
 ## Pending / still needed
 

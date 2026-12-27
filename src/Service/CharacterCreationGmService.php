@@ -351,17 +351,34 @@ class CharacterCreationGmService {
           throw new \RuntimeException("character_wizard_granted_skills_exceed_selection_count: step {$issue['step']} {$field}");
         }
       }
-      $value = empty($choice['multiple']) ? $options[0] : array_slice(array_values(array_unique([...$required, ...$options])), 0, $choice['selection_count']);
-      // A feat's own sub-choice is stored inside feat_selections.
       $path = explode('][', $field);
-      $patch = $path[0] === 'feat_selections'
-        ? ['feat_selections' => array_replace($this->plannedCandidate['feat_selections'] ?? [], [$path[1] => [$path[2] => $value] + ($this->plannedCandidate['feat_selections'][$path[1]] ?? [])])]
-        : [$field => $value];
-      $plan = $this->planUpdates($character_id, $patch + $plan['updates']);
-      $blocking_errors = $this->autofillBlockingErrors($plan);
-      if ($blocking_errors !== []) {
-        throw new \RuntimeException("character_wizard_offered_option_rejected: step {$issue['step']} {$field} = " . json_encode($value) . ': ' . implode('; ', array_column($blocking_errors, 'message')));
+      $candidate_values = empty($choice['multiple'])
+        ? $options
+        : [array_slice(array_values(array_unique([...$required, ...$options])), 0, $choice['selection_count'])];
+      $candidate_plan = NULL;
+      $value = NULL;
+      $rejected_errors = [];
+      $planned_feat_selections = $this->plannedCandidate['feat_selections'] ?? [];
+      foreach ($candidate_values as $candidate_value) {
+        $patch = $path[0] === 'feat_selections'
+          ? ['feat_selections' => array_replace($planned_feat_selections, [$path[1] => [$path[2] => $candidate_value] + ($planned_feat_selections[$path[1]] ?? [])])]
+          : [$field => $candidate_value];
+        $proposed_plan = $this->planUpdates($character_id, $patch + $plan['updates']);
+        $blocking_errors = $this->autofillBlockingErrors($proposed_plan);
+        if ($blocking_errors === []) {
+          $candidate_plan = $proposed_plan;
+          $value = $candidate_value;
+          break;
+        }
+        $rejected_errors = $blocking_errors;
       }
+      if ($candidate_plan === NULL || $value === NULL) {
+        throw new \RuntimeException(
+          "character_wizard_offered_option_rejected: step {$issue['step']} {$field}: " .
+          implode('; ', array_column($rejected_errors, 'message'))
+        );
+      }
+      $plan = $candidate_plan;
       $chosen[$field] = implode(', ', array_map(static fn(string $id): string => ucfirst(trim(preg_split('/ [-—] /u', (string) $choice['options'][$id])[0])), (array) $value));
     }
 
@@ -615,6 +632,7 @@ class CharacterCreationGmService {
       'background',
       'class',
       'class_key_ability',
+      'class_skill_choice',
       'class_feat',
       'subclass',
       'ancestry_feat',

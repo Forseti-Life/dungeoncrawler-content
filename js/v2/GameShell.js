@@ -25,11 +25,12 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261225-gate7-1';
-import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261215-hex-elevation-25d-1';
-import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261221-canonical-perception-sight-2';
-import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261206-explore-controls-1';
-import { EncounterSystem } from './systems/EncounterSystem.js?v=20261205-protect-companion-1';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261227-district-approval-1';
+import { classifyH3Scope, classifyDistrictMoveFailure } from './utils/h3-scope-status-utils.js?v=20261227-district-approval-1';
+import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261225-pixi-destroy-safety-1';
+import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261225-pixi-destroy-safety-1';
+import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261225-move-trace-1';
+import { EncounterSystem } from './systems/EncounterSystem.js?v=20261225-unified-combat-move-1';
 import { NavigationSystem } from './systems/NavigationSystem.js?v=20261211-hydration-simplify-1';
 import { PlayerAutomation } from './systems/PlayerAutomation.js?v=20260608-v2-chat-persistence-dev-1';
 import { QuestSystem } from './systems/QuestSystem.js?v=20260608-v2-quest-summary-merge-2';
@@ -50,7 +51,7 @@ import { GameShellCampaignSettingsCoordinator } from './shell/GameShellCampaignS
 import { GameShellTargetPickController } from './shell/GameShellTargetPickController.js';
 import { GameShellQuestCoordinator } from './shell/GameShellQuestCoordinator.js?v=20261214-district-visibility-1';
 import { GameShellRoomGenerationCoordinator } from './shell/GameShellRoomGenerationCoordinator.js';
-import { SpriteService } from '../SpriteService.js?v=20260828-v5-map-actor-portraits-1';
+import { SpriteService } from '../SpriteService.js?v=20261227-runtime-recovery-1';
 import { GameCoordinator } from '../game-coordinator/GameCoordinator.js?v=20261129-pinned-state-identity-1';
 import {
   EntityManager,
@@ -119,7 +120,7 @@ const DEFAULT_CANVAS_CONFIG = {
   backgroundColor: 0x1a1a2e,
   serverStateSyncIntervalMs: 3000,
 };
-const HEXMAP_UI_BUILD_VERSION = '20261204-h3-simple-scope-1';
+const HEXMAP_UI_BUILD_VERSION = '20261227-district-approval-1';
 export class GameShell {
   /**
    * @param {HTMLElement} container - Root DOM container for hexmap-v2
@@ -175,6 +176,18 @@ export class GameShell {
     this._mapAssetClient = null;
     this._gameplayMapSyncSerial = 0;
     this._lastGameplayMapSyncKey = '';
+    /** @type {object|null} Normalized server h3_scope streaming status. */
+    this._h3ScopeStatus = null;
+    this._h3ScopePollTimer = null;
+    this._h3CountdownInterval = null;
+    this._h3StripControlsBound = false;
+    this._h3LastRuntimeQuery = null;
+    this._h3StatusShown = false;
+    this._h3LastStageByDistrict = new Map();
+    this._h3RecentEvents = [];
+    this._h3VisitedR10s = new Set();
+    this._h3ExpectedR10s = null;
+    this._h3RetryAfterMissing = false;
 
     /** @type {{ encounter: EncounterSystem, navigation: NavigationSystem, automation: PlayerAutomation, quest: QuestSystem }} */
     this.systems = {};
@@ -1462,6 +1475,17 @@ export class GameShell {
       ...DEFAULT_CANVAS_CONFIG,
       interactivePassiveScope: true,
       stagePanEnabled: false,
+      wheelZoomHandler: ({ point, deltaY }) => {
+        const interaction = this.mapController?.getInteraction?.();
+        if (!interaction) return false;
+        try {
+          return interaction.handleWheel(point, deltaY).changed === true;
+        }
+        catch (error) {
+          console.warn('[GameShell] centralized map zoom failed', error);
+          return false;
+        }
+      },
     });
     hexCanvas.init();
 
@@ -1618,6 +1642,17 @@ export class GameShell {
       },
       topology: topologyKey,
       object_refs: Array.from(objectRefs).sort(),
+      h3_scope: (() => {
+        const scope = _isPlainObject(mapMeta.h3_scope) ? mapMeta.h3_scope : null;
+        if (!scope) return null;
+        const status = classifyH3Scope([scope]);
+        return {
+          status: status.status,
+          h3_chunk_res11: scope.h3_chunk_res11 ?? null,
+          version: status.version ?? null,
+          loading: status.status === 'loading' ? [status.job ?? null, status.source ?? null] : null,
+        };
+      })(),
     });
   }
 
@@ -1670,18 +1705,66 @@ export class GameShell {
       this._lastGameplayMapSyncKey = syncKey;
 
       const previous = this.mapController;
-      this.mapController = null;
-      if (previous) {
-        try {
-          await previous.dispose();
-        }
-        catch (error) {
-          console.warn('[GameShell] map controller dispose failed', error);
-        }
-      }
-      if (serial !== this._gameplayMapSyncSerial) {
-        return;
-      }
+      // Stage the new scene without touching the live HexCanvas; the previous
+      // controller keeps rendering the current scope until the swap commits.
+      let stagedScene = null;
+      let stagedViewport = null;
+      let stagedCommitted = false;
+      let stagedPatches = [];
+      const stagedCanvas = {
+        get app() {
+          return hexCanvas.app;
+        },
+        get config() {
+          return hexCanvas.config;
+        },
+        get container() {
+          return hexCanvas.container;
+        },
+        init(...args) {
+          return typeof hexCanvas.init === 'function' ? hexCanvas.init(...args) : undefined;
+        },
+        setScene(payload) {
+          if (stagedCommitted) {
+            hexCanvas.setScene?.(payload);
+            return;
+          }
+          stagedScene = {
+            scene: payload?.scene ?? null,
+            renderer: payload?.renderer ?? null,
+          };
+          stagedPatches = [];
+        },
+        setViewport(camera, size) {
+          if (stagedCommitted) {
+            hexCanvas.setViewport?.(camera, size);
+            return;
+          }
+          stagedViewport = { camera, size };
+        },
+        applyPatch(patch, scene) {
+          if (stagedCommitted) {
+            hexCanvas.applyPatch?.(patch, scene);
+            return;
+          }
+          stagedPatches.push({ patch, scene });
+        },
+        // The shared HexCanvas is owned by GameShell, not by a controller.
+        destroy() {},
+        commitSceneSwap() {
+          if (stagedCommitted) return;
+          stagedCommitted = true;
+          if (stagedScene) {
+            hexCanvas.setScene?.(stagedScene);
+          }
+          if (stagedViewport) {
+            hexCanvas.setViewport?.(stagedViewport.camera, stagedViewport.size);
+          }
+          const pending = stagedPatches;
+          stagedPatches = [];
+          pending.forEach(({ patch, scene }) => hexCanvas.applyPatch?.(patch, scene));
+        },
+      };
 
       const host = this.container?.querySelector?.('[data-hexmap-canvas]')
         ?? this.container
@@ -1718,7 +1801,8 @@ export class GameShell {
         controller = new MapController(adapter, {
           assetClient: this._mapAssetClient,
           canvasBus: this.bus,
-          canvasFactory: () => hexCanvas,
+          canvasFactory: () => stagedCanvas,
+          rendererPayload: { mapVisualState: visualState },
           resolveAssetContext: (scene) => (
             scene?.coordinateSystem?.domain === 'h3' ? 'district' : 'room'
           ),
@@ -1736,6 +1820,14 @@ export class GameShell {
       }
       catch (error) {
         console.warn('[GameShell] map scene initialization failed', error);
+        if (controller) {
+          try {
+            await controller.dispose();
+          }
+          catch (disposeError) {
+            console.warn('[GameShell] failed map controller dispose failed', disposeError);
+          }
+        }
         if (serial === this._gameplayMapSyncSerial && this._lastGameplayMapSyncKey === syncKey) {
           this._lastGameplayMapSyncKey = '';
         }
@@ -1750,7 +1842,47 @@ export class GameShell {
         }
         return;
       }
+      try {
+        const previousScope = hexCanvas.currentMapVisualState?.map_meta?.h3_scope || {};
+        const previousR10 = String(previousScope.h3_r10 || previousScope.district_r10 || '');
+        const previousChunk = String(previousScope.h3_chunk_res11 || '');
+        const nextScope = visualState?.map_meta?.h3_scope || {};
+        const nextR10 = String(nextScope.h3_r10 || nextScope.district_r10 || '');
+        const nextChunk = String(nextScope.h3_chunk_res11 || '');
+        stagedCanvas.commitSceneSwap();
+        if (previousR10 !== nextR10 || previousChunk !== nextChunk) {
+          this.bus?.emit?.('map:h3-stage-event', {
+            type: 'scope-swap',
+            fromR10: previousR10,
+            toR10: nextR10,
+            fromChunk: previousChunk,
+            toChunk: nextChunk,
+            districtR10s: Array.isArray(nextScope.district_r10s) ? nextScope.district_r10s : null,
+          });
+        }
+      }
+      catch (error) {
+        console.warn('[GameShell] map scene swap failed', error);
+        try {
+          await controller.dispose();
+        }
+        catch (disposeError) {
+          console.warn('[GameShell] failed map controller dispose failed', disposeError);
+        }
+        if (serial === this._gameplayMapSyncSerial && this._lastGameplayMapSyncKey === syncKey) {
+          this._lastGameplayMapSyncKey = '';
+        }
+        return;
+      }
       this.mapController = controller;
+      if (previous && previous !== controller) {
+        try {
+          await previous.dispose();
+        }
+        catch (error) {
+          console.warn('[GameShell] map controller dispose failed', error);
+        }
+      }
 
       try {
         await controller.refreshAssets();
@@ -1796,6 +1928,17 @@ export class GameShell {
     if (!position && !hex) return false;
     position = position || { x: hex.x, y: hex.y };
     const scale = canvas.getWorldScale();
+    const viewport = this.mapController?.getViewport?.();
+    if (viewport) {
+      const camera = viewport.getCamera();
+      viewport.applyCamera({
+        ...camera,
+        center: { x: position.x, y: position.y },
+        focus: null,
+        fit_mode: 'manual',
+      });
+      return true;
+    }
     canvas.setWorldPosition(
       canvas.app.screen.width / 2 - position.x * scale,
       canvas.app.screen.height / 2 - position.y * scale,
@@ -1854,10 +1997,15 @@ export class GameShell {
       }
       if (drag.moved) {
         const rect = view.getBoundingClientRect();
-        canvas.panBy(
-          (event.clientX - drag.lastX) * canvas.app.screen.width / rect.width,
-          (event.clientY - drag.lastY) * canvas.app.screen.height / rect.height,
-        );
+        const deltaX = (event.clientX - drag.lastX) * canvas.app.screen.width / rect.width;
+        const deltaY = (event.clientY - drag.lastY) * canvas.app.screen.height / rect.height;
+        const interaction = this.mapController?.getInteraction?.();
+        if (interaction) {
+          interaction.panBy(deltaX, deltaY);
+        }
+        else {
+          canvas.panBy(deltaX, deltaY);
+        }
         drag.lastX = event.clientX;
         drag.lastY = event.clientY;
       }
@@ -1898,34 +2046,684 @@ export class GameShell {
     });
   }
 
-  _promptUndefinedDistrict() {
-    if (this._undefinedDistrictPromptOpen) return;
+  _promptUndefinedDistrict(scope = null) {
+    const district = scope?.district;
+    if (this._undefinedDistrictPromptOpen || scope?.status !== 'missing'
+      || district?.generation_required !== true || district?.generation_available === false
+      || !scope?.actorId || !scope?.targetH3) return;
     this._undefinedDistrictPromptOpen = true;
+    const cost = String(district.provisional_cost?.label || 'Cost is not yet available');
     this.bus.emit('chat:choice-prompt', {
       speaker: 'System',
-      text: 'This area is outside every district defined in this storyline. Generate a new district here?',
+      text: `This area has not been created yet. Generate it? ${cost}.`,
       choices: [
-        { id: 'generate', label: 'Generate district' },
-        { id: 'decline', label: 'Not now' },
+        { id: 'generate', label: 'Generate' },
+        { id: 'cancel', label: 'Cancel' },
       ],
-      onChoice: (choice) => {
+      onChoice: async (choice) => {
         this._undefinedDistrictPromptOpen = false;
-        this.bus.emit('chat:system-message', {
-          speaker: 'System',
-          kind: 'system',
-          view: 'room',
-          channel: 'room',
-          text: choice === 'generate'
-            ? 'District generation is planned but not built yet. This area cannot be entered for now.'
-            : 'This area is outside the storyline districts and cannot be entered.',
-        });
+        if (choice !== 'generate') return;
+        try {
+          const campaignId = this.resolveCampaignId();
+          const response = await fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(scope.actorId)}/district/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ targetH3: scope.targetH3, acknowledge: true }),
+          });
+          const result = await response.json();
+          if (!response.ok || !result?.success) throw new Error(result?.error || 'Unable to queue generation.');
+          this._applyH3ScopeStatus?.({ status: 'loading', district: result.district, retryAfter: result.district?.retryAfter ?? 2,
+            message: 'Generating this area. Please wait.', h3_r10: result.district?.h3_r10 });
+        } catch (error) {
+          this.bus.emit('chat:system-message', { speaker: 'System', kind: 'error', text: error.message || 'Unable to queue generation.' });
+        }
       },
     });
   }
 
-  _movePlayerToHex(q, r) {
+  _isH3ScopeLoading() {
+    return ['discover', 'queued', 'loading', 'copying', 'indexed', 'connectorizing'].includes(this._h3ScopeStatus?.status);
+  }
+
+  _isH3ScopePreparing() {
+    return ['discover', 'queued', 'loading', 'copying', 'indexed', 'connectorizing'].includes(this._h3ScopeStatus?.status);
+  }
+
+  _h3ScopeWaitingMessage(status = null) {
+    const source = status || this._h3ScopeStatus || null;
+    return String(source?.message || '').trim()
+      || 'The destination district is loading. Waiting for the map before moving.';
+  }
+
+  _h3ScopeWaitingExplanation() {
+    return `Map actions are paused while the destination district loads. ${this._h3ScopeWaitingMessage()}`;
+  }
+
+  _h3ScopeStatusText(status) {
+    const state = String(status?.status || '').trim().toLowerCase();
+    const message = String(status?.message || '').trim();
+    const stageLabels = {
+      discover: 'Discovering canonical district',
+      queued: 'Canonical district queued for preparation',
+      loading: 'Loading canonical district',
+      copying: 'Copying canonical district',
+      indexed: 'Indexing canonical district',
+      connectorizing: 'Connectorizing canonical district',
+      failed: 'Canonical district failed to load',
+      blocked: 'Canonical district is blocked',
+      missing: 'Canonical district is missing',
+      not_applicable: (status?.vertical === true || status?.is_vertical === true || status?.vertical === 'vertical')
+        ? 'Not applicable on this map (vertical area)'
+        : 'Not applicable on this map.',
+    };
+    const label = stageLabels[state] || '';
+    if (state === 'ready') return '';
+    return message ? `${label || state}: ${message}` : label;
+  }
+
+  _showH3ScopeStatus(status) {
+    const state = String(status?.status || '').trim().toLowerCase();
+    const statusElement = this.container?.querySelector?.('[data-status="map-resolution"]') || null;
+    if (!statusElement) return;
+    if (typeof statusElement.dataset === 'object' && statusElement.dataset !== null) {
+      statusElement.dataset.statusState = state && state !== 'ready' ? state : '';
+    }
+    if (state && state !== 'ready') {
+      statusElement.textContent = this._h3ScopeStatusText(status);
+      this._h3StatusShown = true;
+    } else if (this._h3StatusShown) {
+      statusElement.textContent = 'Tactical view (r14): click a hex to move or pick a tactical target.';
+      this._h3StatusShown = false;
+    }
+  }
+
+  _clearH3ScopePoll() {
+    if (this._h3ScopePollTimer) {
+      globalThis.clearTimeout(this._h3ScopePollTimer);
+      this._h3ScopePollTimer = null;
+    }
+  }
+
+  _scheduleH3ScopePoll(delayMs = 2000) {
+    this._clearH3ScopePoll?.();
+    const wait = Math.max(0, Number(delayMs));
+    const timeout = Number.isFinite(wait) ? wait : 2000;
+    this._h3ScopePollTimer = globalThis.setTimeout(() => {
+      this._h3ScopePollTimer = null;
+      if (this._nativeScopeDestroyed) return;
+      if (this._isH3ScopeLoading?.() !== true) return;
+      const query = { ...(this._h3LastRuntimeQuery || {}) };
+      Promise.resolve()
+        .then(() => this.loadRuntimeStateBundle(query))
+        .catch((error) => {
+          console.warn('[GameShell] H3 scope status poll failed', error);
+          if (this._isH3ScopeLoading?.() === true) {
+            this._scheduleH3ScopePoll(timeout);
+          }
+        });
+    }, timeout);
+    return this._h3ScopePollTimer;
+  }
+
+  _applyH3ScopeStatus(status) {
+    if (!status) return null;
+    const normalized = typeof status === 'string'
+      ? { status: status, message: '', retryAfter: null, source: null, version: null, job: null }
+      : { ...status };
+    const state = String(normalized.status || '').trim().toLowerCase() || 'ready';
+    normalized.status = state;
+    if (!Array.isArray(normalized.districtStates) && normalized.district && typeof normalized.district === 'object') {
+      const serverDistrict = normalized.district;
+      const districtId = serverDistrict.h3_r10 || serverDistrict.district_id || '';
+      normalized.districtStates = [{
+        ...serverDistrict,
+        ...(serverDistrict.status ? {} : { status: state }),
+        ...(districtId ? { district: districtId } : {}),
+        vertical: serverDistrict.vertical === true || serverDistrict.is_vertical === true || serverDistrict.vertical === 'vertical',
+        ...(serverDistrict.vertical === true || serverDistrict.is_vertical === true || serverDistrict.vertical === 'vertical' ? { is_vertical: true } : {}),
+        raw: serverDistrict,
+      }];
+    }
+    const previous = this._h3ScopeStatus;
+    this._h3ScopeStatus = state === 'ready' ? null : normalized;
+    this._showH3ScopeStatus?.(normalized);
+    this._renderH3ScopeStrip?.(normalized, normalized.districtStates || normalized.districts || null);
+    this.bus?.emit?.('map:h3-scope-status', normalized);
+
+    const districtRows = Array.isArray(normalized.districtStates) ? normalized.districtStates : [];
+    const stageRows = districtRows.length > 0
+      ? districtRows
+      : (normalized.h3_r10 || normalized.district_id ? [normalized] : []);
+    stageRows.forEach((entry) => {
+      const raw = entry?.raw && typeof entry.raw === 'object' ? entry.raw : entry;
+      const district = String(entry?.district || entry?.h3_r10 || raw?.h3_r10 || raw?.district_id || '').trim();
+      const districtState = String(entry?.status || '').trim().toLowerCase();
+      const stageSummary = h3StageProgressSummary({ raw, stages: entry?.stages ?? raw?.stages, stage: entry?.stage ?? raw?.stage });
+      const stageKey = `${districtState}|${stageSummary.current || ''}`;
+      if (!district || !districtState || this._h3LastStageByDistrict?.get(district) === stageKey) return;
+      this._h3LastStageByDistrict?.set(district, stageKey);
+      this.bus?.emit?.('map:h3-stage-event', {
+        type: 'district-stage',
+        district,
+        name: String(raw?.name || entry?.name || ''),
+        state: districtState,
+        stage: entry?.stage ?? raw?.stage ?? stageSummary.current ?? null,
+        stages: Array.isArray(entry?.stages) ? entry.stages : (Array.isArray(raw?.stages) ? raw.stages : null),
+        stageSummary: stageSummary.gap ? null : stageSummary.text,
+        sourceId: String(raw?.source_id || entry?.source || ''),
+      });
+    });
+
+    if (['discover', 'queued', 'loading', 'copying', 'indexed', 'connectorizing'].includes(state)) {
+      const key = `${state}|${normalized.message || ''}|${normalized.job || ''}|${normalized.source || ''}`;
+      if (!previous || previous.status !== state || this._h3ScopeStatusKey !== key) {
+        this._h3ScopeStatusKey = key;
+        this.bus?.emit?.('chat:system-message', {
+          speaker: 'System',
+          kind: 'info',
+          view: 'room',
+          channel: 'room',
+          text: this._h3ScopeStatusText?.(normalized) || 'The server is preparing the canonical district.',
+        });
+      }
+      const retryAfter = Number(normalized.retryAfter);
+      const suppliedRetryAfter = normalized.retryAfter !== null
+        && normalized.retryAfter !== undefined
+        && Number.isFinite(retryAfter)
+        && retryAfter >= 0;
+      this._h3RetryAfterMissing = !suppliedRetryAfter;
+      const waitSeconds = suppliedRetryAfter ? retryAfter : 2;
+      this._startH3RetryCountdown?.(waitSeconds);
+      this._scheduleH3ScopePoll?.(waitSeconds * 1000);
+    } else if (state === 'failed' || state === 'blocked') {
+      this._clearH3ScopePoll?.();
+      this._stopH3RetryCountdown?.();
+      this._h3ScopeStatusKey = '';
+      const verb = state === 'blocked' ? 'Canonical district blocked' : 'Canonical district failed';
+      const message = String(normalized.message || '').trim();
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'error',
+        view: 'room',
+        channel: 'room',
+        text: `${verb}${message ? `: ${message}` : '.'} Map actions are paused.`,
+      });
+    } else if (state === 'missing') {
+      this._clearH3ScopePoll?.();
+      this._stopH3RetryCountdown?.();
+      this._h3ScopeStatusKey = '';
+      this._promptUndefinedDistrict?.(normalized);
+    } else if (state === 'not_applicable') {
+      this._clearH3ScopePoll?.();
+      this._stopH3RetryCountdown?.();
+      this._h3ScopeStatusKey = '';
+    } else {
+      this._clearH3ScopePoll?.();
+      this._stopH3RetryCountdown?.();
+      this._h3ScopeStatusKey = '';
+    }
+    return normalized;
+  }
+
+  _enterH3ScopeLoading({ message = '', retryAfter, source = null, version = null, job = null, ...envelope } = {}) {
+    const wait = Number(retryAfter);
+    return this._applyH3ScopeStatus?.({
+      ...envelope,
+      status: 'loading',
+      message: String(message || '').trim(),
+      ...(retryAfter !== undefined ? { retryAfter: Number.isFinite(wait) && wait > 0 ? wait : retryAfter } : {}),
+      source,
+      version,
+      job,
+    });
+  }
+
+  _bindH3ScopeStripControls() {
+    if (this._h3StripControlsBound || typeof document === 'undefined') return;
+    this._h3StripControlsBound = true;
+    const strip = document.getElementById('map-h3-nearby-status');
+    const diagnostics = document.getElementById('map-h3-diagnostics');
+    const retry = strip?.querySelector?.('[data-h3-strip-retry]') || null;
+    const cancel = strip?.querySelector?.('[data-h3-strip-cancel]') || null;
+    const toggle = strip?.querySelector?.('[data-h3-strip-diagnostics-toggle]') || null;
+    const inspectHead = strip?.querySelector?.('[data-h3-strip-inspect]') || null;
+    const onInspectHead = () => {
+      this._openH3ScopeInspect?.(this._h3InspectDistrict || null);
+    };
+    const onRetry = () => {
+      if (this._nativeScopeDestroyed) return;
+      const query = { ...(this._h3LastRuntimeQuery || {}) };
+      this._clearH3ScopePoll?.();
+      Promise.resolve()
+        .then(() => this.loadRuntimeStateBundle(query))
+        .catch((error) => console.warn('[GameShell] H3 scope retry failed', error));
+    };
+    const onCancel = () => {
+      this._clearH3ScopePoll?.();
+      this._stopH3RetryCountdown?.();
+      this._h3ScopeStatusKey = '';
+    };
+    const onToggle = () => {
+      if (!diagnostics) return;
+      const nextHidden = diagnostics.hidden !== true ? true : false;
+      diagnostics.hidden = nextHidden;
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
+      }
+      if (!nextHidden && typeof this._updateH3ScopeDiagnostics === 'function') {
+        this._updateH3ScopeDiagnostics(this._h3ScopeStatus || { status: 'ready' }, this.mapVisualState?.map_meta?.h3_scope || null);
+      }
+    };
+    retry?.addEventListener?.('click', onRetry);
+    cancel?.addEventListener?.('click', onCancel);
+    toggle?.addEventListener?.('click', onToggle);
+    inspectHead?.addEventListener?.('click', onInspectHead);
+    this._domUnsubs.push(() => {
+      retry?.removeEventListener?.('click', onRetry);
+      cancel?.removeEventListener?.('click', onCancel);
+      toggle?.removeEventListener?.('click', onToggle);
+      inspectHead?.removeEventListener?.('click', onInspectHead);
+    });
+  }
+
+  _renderH3ScopeStrip(status = null, districtStates = null) {
+    if (typeof document === 'undefined') return;
+    const strip = document.getElementById('map-h3-nearby-status');
+    if (!strip) return;
+    const state = String(status?.status || 'ready').trim().toLowerCase() || 'ready';
+    strip.dataset.state = state;
+    const states = Array.isArray(districtStates)
+      ? districtStates
+      : Object.values(status?.districts && typeof status.districts === 'object' ? status.districts : {});
+    if (states.length === 0 && (status?.h3_r10 || status?.district_id)) states.push(status);
+    const labels = {
+      discover: 'Discover', queued: 'Queued', loading: 'Loading', copying: 'Copying',
+      indexed: 'Indexed', connectorizing: 'Connectorizing', ready: 'Ready',
+      failed: 'Failed', blocked: 'Blocked', missing: 'Missing', not_applicable: 'N/A',
+    };
+    const icons = {
+      discover: '⌕', queued: '◷', loading: '↻', copying: '▧', indexed: '▦',
+      connectorizing: '↔', ready: '✓', blocked: '⛔', failed: '✕',
+      missing: '?', not_applicable: '↕', unknown: '!',
+    };
+    const summary = strip.querySelector('[data-h3-strip-summary]');
+    if (summary) {
+      if (state === 'ready') {
+        const verticalCount = states.filter((entry) => {
+          const raw = entry?.raw && typeof entry.raw === 'object' ? entry.raw : entry;
+          return String(entry?.status || '').toLowerCase() === 'not_applicable'
+            && (entry?.vertical === true || raw?.vertical === true || raw?.is_vertical === true || raw?.vertical === 'vertical');
+        }).length;
+        summary.textContent = verticalCount > 0
+          ? `Nearby map ready. ${verticalCount} vertical district${verticalCount === 1 ? '' : 's'} N/A on this map.`
+          : 'Nearby map ready.';
+      } else {
+        summary.textContent = this._h3ScopeStatusText?.(status) || `${labels[state] || state}`;
+      }
+    }
+    const list = strip.querySelector('[data-h3-strip-list]');
+    if (list) {
+      list.textContent = '';
+      if (Array.isArray(list.children)) list.children.length = 0;
+      states.forEach((entry) => {
+        if (!entry || typeof entry !== 'object') return;
+        const raw = entry.raw && typeof entry.raw === 'object' ? entry.raw : entry;
+        const entryState = String(entry.status || '').trim().toLowerCase() || 'unknown';
+        const knownState = Object.prototype.hasOwnProperty.call(labels, entryState);
+        const district = String(entry.district || entry.h3_r10 || raw.h3_r10 || raw.district_id || '').trim();
+        const name = String(raw.name || entry.name || '').trim();
+        const canonicalSourceKind = String(raw.canonical_source_kind || '').trim();
+        const provenanceKind = canonicalSourceKind.toLowerCase().replace(/-/g, '_');
+        const generationPath = String(raw.generation_path || '').trim();
+        const sourceId = String(raw.source_id || '').trim();
+        const sourceVersion = String(raw.source_version_id || '').trim();
+        const jobKey = String(raw.job_key || '').trim();
+        const sourceReason = String(raw.canonical_source_reason || '').trim();
+        const canonicalLabel = h3CanonicalActionLabel({ status: entryState, raw, canonicalSourceKind, canonicalPackageAction: entry.canonicalPackageAction, canonicalAction: entry.canonicalAction, sourceMode: entry.sourceMode, generationPath });
+        const stageSummary = h3StageProgressSummary({ raw, stages: entry.stages, stage: entry.stage });
+        const explicitVertical = entry.vertical === true || entry.is_vertical === true || raw.vertical === true || raw.is_vertical === true || raw.vertical === 'vertical';
+        const attachmentIds = Array.isArray(raw.storyline_attachment_ids) ? raw.storyline_attachment_ids : [];
+        const attachmentLabels = Array.isArray(raw.storyline_attachment_labels) ? raw.storyline_attachment_labels : [];
+        const realizedRooms = raw.realized_rooms ?? raw.realized_room_count ?? entry.realizedRooms ?? entry.realizedRoomCount;
+        const realizedCells = raw.realized_cells ?? raw.realized_cell_count ?? entry.realizedCells ?? entry.realizedCellCount;
+        const retryAfterPresent = Object.prototype.hasOwnProperty.call(raw, 'retryAfter')
+          || Object.prototype.hasOwnProperty.call(raw, 'retry_after');
+        const retryAfter = Object.prototype.hasOwnProperty.call(raw, 'retryAfter') ? raw.retryAfter : raw.retry_after;
+        const retryablePresent = Object.prototype.hasOwnProperty.call(raw, 'retryable');
+        const retryable = raw.retryable;
+        const rendererStats = this.canvas?.app?.getRenderStats?.() || this.canvas?.getRenderStats?.() || null;
+        const rendered = rendererStats?.renderedByDistrict?.[district] || { roomCount: 0, cellCount: 0 };
+        const gaps = [];
+        [
+          ['name', Boolean(name)],
+          ['source_id', Object.prototype.hasOwnProperty.call(raw, 'source_id')],
+          ['canonical_source_kind', Boolean(canonicalSourceKind)],
+          ['generation_path', Object.prototype.hasOwnProperty.call(raw, 'generation_path')
+            && (raw.generation_path !== null || provenanceKind === 'storyline_authored')],
+          ['room_id (rendered rooms)', rendered.roomCount !== null],
+          ['canonical_source_reason', Boolean(sourceReason)],
+          ['realized_rooms', Object.prototype.hasOwnProperty.call(raw, 'realized_rooms')],
+          ['realized_cells', Object.prototype.hasOwnProperty.call(raw, 'realized_cells')],
+          ['status', Object.prototype.hasOwnProperty.call(raw, 'status')],
+        ].forEach(([field, present]) => { if (!present) gaps.push(field); });
+        if (canonicalLabel.gap) gaps.push(canonicalLabel.gap);
+        if (stageSummary.gap) gaps.push('stages');
+        if (!retryAfterPresent) gaps.push('retryAfter');
+        if (!retryablePresent) gaps.push('retryable');
+
+        const row = document.createElement('div');
+        row.className = 'hexmap-h3-strip__district';
+        row.setAttribute('role', 'listitem');
+        row.dataset.state = knownState ? entryState : 'unknown';
+        const head = document.createElement('div');
+        head.className = 'hexmap-h3-strip__district-head';
+        const icon = document.createElement('span');
+        icon.className = 'hexmap-h3-strip__icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = icons[entryState] || icons.unknown;
+        const title = document.createElement('strong');
+        title.textContent = name || district || 'R10 name and identifier unavailable';
+        const stateLabel = document.createElement('span');
+        stateLabel.className = 'hexmap-h3-strip__state';
+        const explicitlyVertical = explicitVertical;
+        stateLabel.textContent = knownState
+          ? `${labels[entryState]}${entryState === 'not_applicable' && explicitlyVertical ? ' (vertical)' : ''}`
+          : 'State unavailable';
+        head.appendChild(icon);
+        head.appendChild(title);
+        head.appendChild(stateLabel);
+        row.appendChild(head);
+
+        const provenanceLabel = canonicalLabel.label;
+        const details = document.createElement('p');
+        details.className = 'hexmap-h3-strip__details';
+        details.textContent = `${provenanceLabel} · Canonical source kind: ${canonicalSourceKind || 'not supplied'} · Canonical source ID: ${sourceId || (Object.prototype.hasOwnProperty.call(raw, 'source_id') ? 'not assigned' : 'not supplied')}${sourceVersion ? ` · Version: ${sourceVersion}` : ''}${jobKey ? ` · Job: ${jobKey}` : ''}${generationPath ? ` · Generation path: ${generationPath}` : (Object.prototype.hasOwnProperty.call(raw, 'generation_path') && provenanceKind === 'storyline_authored' ? ' · Generation path: not applicable' : '')}`;
+        row.appendChild(details);
+
+        const provenance = document.createElement('p');
+        provenance.className = 'hexmap-h3-strip__details';
+        const attachments = [];
+        if (attachmentIds.length) attachments.push(`Storyline attachment IDs: ${attachmentIds.map(String).join(', ')}`);
+        if (attachmentLabels.length) attachments.push(`Labels: ${attachmentLabels.map(String).join(', ')}`);
+        provenance.textContent = `Canonical source reason: ${sourceReason || 'not supplied'}${attachments.length ? ` · ${attachments.join(' · ')}` : ''}`;
+        row.appendChild(provenance);
+
+        const counts = document.createElement('p');
+        counts.className = 'hexmap-h3-strip__details';
+        const renderRooms = rendered.roomCount;
+        const renderCells = rendered.cellCount;
+        counts.textContent = `Realized rooms/cells: ${realizedRooms ?? '—'} / ${realizedCells ?? '—'} · Rendered rooms/cells: ${renderRooms ?? '—'} / ${renderCells ?? '—'}`;
+        row.appendChild(counts);
+
+        const retry = document.createElement('p');
+        retry.className = 'hexmap-h3-strip__details';
+        const retryValue = retryAfter === null || retryAfter === undefined || retryAfter === '' ? 'not scheduled' : `${retryAfter}s`;
+        retry.textContent = `Retry: ${retryablePresent ? (retryable === true ? 'available' : 'not available') : 'not supplied'} · After: ${retryAfterPresent ? retryValue : 'not supplied'}`;
+        row.appendChild(retry);
+
+        const stagesLine = document.createElement('p');
+        stagesLine.className = 'hexmap-h3-strip__details hexmap-h3-strip__stages';
+        stagesLine.dataset.stages = stageSummary.current || '';
+        stagesLine.textContent = stageSummary.text;
+        row.appendChild(stagesLine);
+
+        const recentEvent = Array.isArray(this._h3RecentEvents)
+          ? (this._h3RecentEvents.find((event) => {
+            const text = String(event?.text || '').toLowerCase();
+            return district && text.includes(district.toLowerCase());
+          }) || this._h3RecentEvents[0] || null)
+          : null;
+        const tuple = document.createElement('p');
+        tuple.className = 'hexmap-h3-strip__details hexmap-h3-strip__tuple';
+        tuple.textContent = h3JourneyTuple({
+          name: name || district,
+          provenance: canonicalLabel.explicit ? provenanceLabel : `${provenanceLabel} (explicit server action missing)`,
+          stage: stageSummary.gap ? (entry.stage || entryState) : stageSummary.current,
+          realizedRooms,
+          realizedCells,
+          renderedRooms: renderRooms,
+          renderedCells: renderCells,
+          retry: retryablePresent ? (retryable === true ? (retryAfterPresent && retryAfter !== null && retryAfter !== undefined ? `available (${retryAfter}s)` : 'available') : 'not available') : 'not supplied',
+          event: recentEvent?.text || (recentEvent?.type ? String(recentEvent.type) : 'none this session'),
+        });
+        tuple.title = 'District: name · provenance · stage · realized rooms · realized cells · rendered rooms · rendered cells · retry · recent event';
+        row.appendChild(tuple);
+
+        const inspect = document.createElement('button');
+        inspect.type = 'button';
+        inspect.className = 'hexmap-h3-strip__inspect';
+        inspect.setAttribute('data-h3-strip-inspect', district);
+        inspect.setAttribute('aria-label', `Inspect diagnostics for ${name || district || 'district'}`);
+        inspect.textContent = 'Inspect';
+        if (typeof inspect.addEventListener === 'function') {
+          inspect.addEventListener('click', (event) => {
+            event?.preventDefault?.();
+            event?.stopPropagation?.();
+            this._h3InspectDistrict = district;
+            this._openH3ScopeInspect?.(district);
+          });
+        }
+        row.appendChild(inspect);
+
+        const actorId = this.launchCharacter?.instanceId || this.launchCharacter?.instance_id;
+        if (entryState === 'missing' && raw.generation_required === true
+          && raw.generation_available === true && actorId && district) {
+          const generate = document.createElement('button');
+          generate.type = 'button';
+          generate.textContent = 'Generate…';
+          generate.setAttribute('data-h3-strip-generate', district);
+          generate.addEventListener('click', () => this._promptUndefinedDistrict?.({
+            status: 'missing', district: raw, actorId, targetH3: district,
+          }));
+          row.appendChild(generate);
+        }
+
+        if (gaps.length) {
+          const gap = document.createElement('p');
+          gap.className = 'hexmap-h3-strip__contract-gap';
+          gap.textContent = `Server contract gap: missing ${gaps.join(', ')}.`;
+          row.appendChild(gap);
+        }
+        if (entry.message) row.title = String(entry.message);
+        list.appendChild(row);
+      });
+    }
+    const counting = ['discover', 'queued', 'loading', 'copying', 'indexed', 'connectorizing'].includes(state);
+    const retry = strip.querySelector('[data-h3-strip-retry]');
+    if (retry) {
+      retry.hidden = counting || (status?.retryable !== true && state !== 'failed' && state !== 'blocked' && state !== 'missing');
+    }
+    const cancel = strip.querySelector('[data-h3-strip-cancel]');
+    if (cancel) cancel.hidden = !counting;
+    const dependency = strip.querySelector('[data-h3-strip-dependency]');
+    if (dependency) {
+      if (counting) {
+        dependency.hidden = false;
+        dependency.textContent = `${this._h3ScopeStatusText?.(status) || 'Canonical district preparation is in progress.'} Movement and target actions stay disabled until the server reports ready.`;
+      } else if (state === 'failed' || state === 'blocked') {
+        dependency.hidden = false;
+        dependency.textContent = state === 'blocked'
+          ? 'This map is blocked by the server, so map actions are disabled. Retry or change resolution.'
+          : 'The canonical district failed to load on the server, so map actions are disabled. Retry or change resolution.';
+      } else if (state === 'missing') {
+        dependency.hidden = false;
+        dependency.textContent = 'The server reports no canonical district for this area. A district must be generated before it can be entered.';
+      } else {
+        dependency.hidden = true;
+        dependency.textContent = '';
+      }
+    }
+    this._updateH3ScopeDiagnostics?.(status || { status: state }, this.mapVisualState?.map_meta?.h3_scope || null);
+  }
+
+  _openH3ScopeInspect(district = null, status = null) {
+    if (typeof document === 'undefined') return;
+    const state = status || this._h3ScopeStatus || { status: 'ready' };
+    const states = Object.values(state?.districts && typeof state.districts === 'object' ? state.districts : {});
+    const fallbackDistrict = district
+      || states.map((entry) => entry?.district || entry?.h3_r10 || entry?.raw?.h3_r10 || '').find(Boolean)
+      || state?.h3_r10 || state?.district_id || '';
+    this._updateH3ScopeDiagnostics?.(state, this.mapVisualState?.map_meta?.h3_scope || null);
+    const panel = document.getElementById('map-h3-diagnostics') || document.getElementById('map-h3-nearby-status-diagnostics');
+    if (panel) panel.hidden = false;
+    const toggle = document.getElementById('map-h3-nearby-status')?.querySelector?.('[data-h3-strip-diagnostics-toggle]');
+    if (toggle) toggle.setAttribute('aria-expanded', 'true');
+    if (fallbackDistrict && typeof document.querySelector === 'function') {
+      const r10 = document.querySelector('[data-h3-diag="r10"]');
+      if (r10) r10.textContent = String(fallbackDistrict);
+    }
+  }
+
+  _startH3RetryCountdown(seconds = 2) {
+    this._stopH3RetryCountdown?.();
+    if (typeof document === 'undefined') return;
+    const strip = document.getElementById('map-h3-nearby-status');
+    const countdown = strip?.querySelector?.('[data-h3-strip-countdown]') || null;
+    if (!countdown) return;
+    let remaining = Math.max(0, Math.ceil(Number(seconds) || 0));
+    countdown.hidden = false;
+    countdown.textContent = this._h3RetryAfterMissing
+      ? `Client check in ${remaining}s (server retryAfter missing)`
+      : `Retrying in ${remaining}s`;
+    this._h3CountdownInterval = globalThis.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        countdown.textContent = this._h3RetryAfterMissing ? 'Checking (client interval)' : 'Retrying…';
+        this._stopH3RetryCountdown?.({ keepText: true });
+        return;
+      }
+      countdown.textContent = this._h3RetryAfterMissing
+        ? `Client check in ${remaining}s (server retryAfter missing)`
+        : `Retrying in ${remaining}s`;
+    }, 1000);
+  }
+
+  _stopH3RetryCountdown({ keepText = false } = {}) {
+    if (this._h3CountdownInterval) {
+      globalThis.clearInterval(this._h3CountdownInterval);
+      this._h3CountdownInterval = null;
+    }
+    if (!keepText && typeof document !== 'undefined') {
+      const countdown = document.getElementById('map-h3-nearby-status')?.querySelector?.('[data-h3-strip-countdown]') || null;
+      if (countdown) {
+        countdown.hidden = true;
+        countdown.textContent = '';
+      }
+    }
+  }
+
+  _recordH3StageEvent(event = {}) {
+    if (!event || typeof event !== 'object') return;
+    const type = String(event.type || '').trim();
+    const district = String(event.district || '').trim();
+    const state = String(event.state || '').trim().toLowerCase();
+    const fromR10 = String(event.fromR10 || '').trim();
+    const toR10 = String(event.toR10 || '').trim();
+    const fromChunk = String(event.fromChunk || '').trim();
+    const toChunk = String(event.toChunk || '').trim();
+    const cells = Number.isFinite(Number(event.cells)) ? Number(event.cells) : null;
+    let text = '';
+    if (type === 'district-stage') {
+      const stageLabels = { discover: 'Discover', queued: 'Queued', loading: 'Loading', copying: 'Copying', indexed: 'Indexed', connectorizing: 'Connectorizing', ready: 'Ready', blocked: 'Blocked', failed: 'Failed', not_applicable: 'N/A', missing: 'Missing' };
+      text = `${String(event.name || district || 'R10 district')} · ${stageLabels[state] || 'State unavailable'}`;
+    } else if (type === 'scope-swap') {
+      text = `Scope swap: ${fromR10 || 'unknown'} → ${toR10 || 'unknown'}${fromChunk || toChunk ? ` · chunks ${fromChunk || 'unknown'} → ${toChunk || 'unknown'}` : ''}`;
+      if (toR10) this._h3VisitedR10s?.add(toR10);
+      this._h3ExpectedR10s = Array.isArray(event.districtR10s)
+        ? Array.from(new Set(event.districtR10s.map((id) => String(id || '').trim()).filter(Boolean)))
+        : null;
+      this._renderH3JourneyProgress?.();
+    } else if (type === 'renderer-unload') {
+      const chunkCount = Array.isArray(event.chunks) ? event.chunks.length : 0;
+      const districtCount = Array.isArray(event.districts) ? event.districts.length : 0;
+      const eviction = event.reason === 'r10_plus_2_eviction' ? ' (+2 R10 rings)' : '';
+      text = `Renderer unload${eviction}: ${cells ?? 'unknown'} cells, ${chunkCount} chunks, ${districtCount} districts`;
+    } else {
+      return;
+    }
+    const record = { type, text, at: new Date().toLocaleTimeString() };
+    this._h3RecentEvents = [record, ...(this._h3RecentEvents || [])].slice(0, 5);
+    if (typeof document === 'undefined') return;
+    const panel = document.getElementById('map-h3-diagnostics');
+    const list = panel?.querySelector?.('[data-h3-events]') || null;
+    if (list) {
+      list.textContent = '';
+      if (Array.isArray(list.children)) list.children.length = 0;
+      this._h3RecentEvents.forEach((item) => {
+        const row = document.createElement('li');
+        row.textContent = `${item.at} · ${item.text}`;
+        list.appendChild(row);
+      });
+    }
+  }
+
+  _renderH3JourneyProgress(scope = null) {
+    const currentScope = scope || this.mapVisualState?.map_meta?.h3_scope || {};
+    const expected = Array.isArray(this._h3ExpectedR10s)
+      ? this._h3ExpectedR10s
+      : (Array.isArray(currentScope.district_r10s) ? Array.from(new Set(currentScope.district_r10s.map((id) => String(id || '').trim()).filter(Boolean))) : null);
+    const visited = this._h3VisitedR10s instanceof Set ? this._h3VisitedR10s : new Set();
+    const count = expected ? expected.filter((id) => visited.has(id)).length : visited.size;
+    const progress = expected ? `Visited ${count}/${expected.length} R10 scopes this session` : `Visited ${count}/? R10 scopes this session`;
+    if (typeof document === 'undefined') return;
+    const strip = document.getElementById('map-h3-nearby-status');
+    const progressElement = strip?.querySelector?.('[data-h3-strip-progress]');
+    if (progressElement) progressElement.textContent = progress;
+    const panel = document.getElementById('map-h3-diagnostics');
+    const journey = panel?.querySelector?.('[data-h3-diag="journey"]');
+    if (journey) journey.textContent = progress;
+    const gap = panel?.querySelector?.('[data-h3-journey-gap]');
+    if (gap) {
+      gap.hidden = expected !== null;
+      gap.textContent = expected === null
+        ? 'Server contract gap: district_r10s is missing; visited-scope denominator is unavailable.'
+        : '';
+    }
+  }
+
+  _updateH3ScopeDiagnostics(status = null, scope = null) {
+    if (typeof document === 'undefined') return;
+    const panel = document.getElementById('map-h3-diagnostics');
+    if (!panel || panel.hidden === true) return;
+    const rawScope = scope || this.mapVisualState?.map_meta?.h3_scope || {};
+    const set = (key, value) => {
+      const el = panel.querySelector(`[data-h3-diag="${key}"]`);
+      if (el) el.textContent = value === null || value === undefined || value === '' ? '—' : String(value);
+    };
+    const states = Array.isArray(status?.districtStates) ? status.districtStates : [];
+    const firstDistrict = states[0] || {};
+    set('r10', rawScope.district_r10 ?? status?.h3_r10 ?? firstDistrict.h3_r10 ?? firstDistrict.district ?? '');
+    set('chunk', rawScope.h3_chunk_res11 ?? status?.h3_chunk_res11 ?? '');
+    set('source', status?.source ?? firstDistrict.source ?? rawScope.source_id ?? '');
+    set('version', status?.version ?? firstDistrict.version ?? rawScope.source_version_id ?? '');
+    set('job', status?.job ?? firstDistrict.job ?? rawScope.job_key ?? '');
+    const render = this.canvas?.app?.getRenderStats?.() || this.canvas?.getRenderStats?.() || null;
+    set('render', render ? `${render.districtCount ?? 0} districts / ${render.hexCount ?? 0} cells / ${render.chunkCount ?? 0} chunks` : '');
+    set('render-counts', render ? `${render.renderedRoomCount ?? '—'} rooms / ${render.hexCount ?? 0} cells` : '');
+    set('evicted', render ? `${render.evictedCount ?? 0} · R10 +2 ring threshold` : '');
+    this._renderH3JourneyProgress?.(rawScope);
+    const eventList = panel.querySelector('[data-h3-events]');
+    if (eventList && this._h3RecentEvents?.length && eventList.children?.length === 0) {
+      this._h3RecentEvents.forEach((item) => {
+        const row = document.createElement('li');
+        row.textContent = `${item.at} · ${item.text}`;
+        eventList.appendChild(row);
+      });
+    }
+  }
+
+  _movePlayerToHex(q, r, roomHex = null) {
     const actor = this.findLaunchPlayerEntity();
-    if (this._explorationMovePending || this._nativeScopeRefreshPending || !this.canDragEntityOnMap(actor)) {
+    if (this._isH3ScopeLoading?.() && !this._isH3ScopePreparing?.()) {
+      this.bus.emit('chat:system-message', {
+        speaker: 'System',
+        kind: 'info',
+        text: this._h3ScopeWaitingMessage?.() || 'The destination district is loading. Waiting for the map before moving.',
+      });
+      return;
+    }
+    if (this._explorationMovePending || (this._nativeScopeRefreshPending && !this._isH3ScopePreparing?.()) || !this.canDragEntityOnMap(actor)) {
       this.bus.emit('chat:system-message', {
         speaker: 'System',
         kind: 'error',
@@ -1938,7 +2736,7 @@ export class GameShell {
       return;
     }
     this._explorationMovePending = true;
-    void this.moveEntityWithinRoom(actor, String(this.resolveActiveRoomId() || ''), q, r)
+    void this.moveEntityWithinRoom(actor, String(this.resolveActiveRoomId() || ''), q, r, roomHex)
       .finally(() => { this._explorationMovePending = false; });
   }
 
@@ -1975,7 +2773,8 @@ export class GameShell {
 
     bindClick('reset-view', () => {
       this.bus?.emit('canvas:reset-view');
-      if (this._followPlayer) this._focusPlayer();
+      this._followPlayer = true;
+      this._focusPlayer();
     });
 
     bindClick('refocus-player', () => {
@@ -1991,6 +2790,9 @@ export class GameShell {
 
     this._bindRightDragPan();
     this._bindCanvasResizeObserver();
+    if (typeof this._bindH3ScopeStripControls === 'function') {
+      this._bindH3ScopeStripControls();
+    }
 
     const onKeydown = (event) => {
       if (event.key === 'Escape') {
@@ -2017,7 +2819,7 @@ export class GameShell {
         return;
       }
       event.preventDefault();
-      if (this._nativeScopeRefreshPending) {
+      if (this._nativeScopeRefreshPending && !this._isH3ScopePreparing?.()) {
         this.bus.emit('chat:system-message', {
           speaker: 'System', kind: 'error', text: 'Waiting for the server to refresh the map before moving.',
         });
@@ -2039,19 +2841,9 @@ export class GameShell {
       const q = position.q + direction[0];
       const r = position.r + direction[1];
       const hex = this.canvas?.app?.findHexByCoords(q, r);
-      if (!hex) {
-        // The player's r11 scope always covers adjacent hexes, so a missing
-        // neighbor lies outside every district defined for this storyline.
-        this._promptUndefinedDistrict();
-        return;
-      }
-      if (hex.roomHexData?.is_visible === false) {
-        this.bus.emit('chat:system-message', {
-          speaker: 'System', kind: 'error', text: 'The adjacent hex is not visible in the current map.',
-        });
-        return;
-      }
-      this._movePlayerToHex(q, r);
+      // Always submit H3 moves; whether a district exists is decided by the
+      // server's h3_scope status, never by client-side hex presence.
+      this._movePlayerToHex(q, r, hex?.roomHexData ?? null);
     };
     window.addEventListener('keydown', onKeydown);
     this._domUnsubs.push(() => window.removeEventListener('keydown', onKeydown));
@@ -2062,6 +2854,7 @@ export class GameShell {
     this._busUnsubs = [];
 
     this._busUnsubs.push(
+      this.bus.on('map:h3-stage-event', (event) => this._recordH3StageEvent(event)),
       this.bus.on('canvas:pan-started', () => {
         this._followPlayer = false;
         this._hideHexContextMenu();
@@ -2154,6 +2947,9 @@ export class GameShell {
       }),
 
       this.bus.on('canvas:district-selected', () => {
+        if (this._h3ScopeStatus && this._h3ScopeStatus.status !== 'ready') {
+          return;
+        }
         const status = this.container.querySelector('[data-status="map-resolution"]');
         if (status) {
           status.textContent = 'District view is for overview. Switch to Tactical (r14) to move or pick a tactical target.';
@@ -2174,7 +2970,8 @@ export class GameShell {
       }),
 
       this.bus.on('hex:door-clicked', ({ button = 0, roomHex = null } = {}) => {
-        if (Number(button) !== 0 || this._targetPickSession || this._nativeScopeRefreshPending
+        if (Number(button) !== 0 || this._targetPickSession
+          || (this._nativeScopeRefreshPending && !this._isH3ScopePreparing?.())
           || roomHex?.is_visible === false) {
           return;
         }
@@ -2187,6 +2984,18 @@ export class GameShell {
       }),
 
       this.bus.on('hex:clicked', ({ q, r, button = 0, clientX = null, clientY = null, entities = [], roomHex = null } = {}) => {
+        console.info('[GameShell] click movement trace', {
+          stage: 'received',
+          q,
+          r,
+          button: Number(button),
+          h3: roomHex?.hex_id || roomHex?.h3_index_res14 || roomHex?.h3_index || null,
+          passive: roomHex?.h3_scope_passive === true,
+          visible: roomHex?.is_visible !== false,
+          entityCount: Array.isArray(entities) ? entities.length : 0,
+          targetPick: Boolean(this._targetPickSession),
+          liveCombat: this.isLiveCombatEncounterActive(),
+        });
         if (!Number.isFinite(Number(q)) || !Number.isFinite(Number(r))) {
           return;
         }
@@ -2217,6 +3026,16 @@ export class GameShell {
         this._hideHexContextMenu();
 
         const hex = roomHex || this.getActiveRoomHex?.(q, r);
+        console.info('[GameShell] click movement trace', {
+          stage: 'resolved',
+          q: Number(q),
+          r: Number(r),
+          h3: hex?.hex_id || hex?.h3_index_res14 || hex?.h3_index || null,
+          doorCount: Array.isArray(hex?.objects)
+            ? hex.objects.filter((object) => object?.category === 'door').length
+            : 0,
+          occupantCount: hexEntities.length,
+        });
         const doors = Array.isArray(hex?.objects)
           ? hex.objects.filter((object) => object?.category === 'door')
           : [];
@@ -2225,9 +3044,34 @@ export class GameShell {
           return;
         }
 
-        if (Number(button) === 0 && !this._targetPickSession && !this.isLiveCombatEncounterActive()
+        if (Number(button) === 0 && !this._targetPickSession
           && hexEntities.length === 0 && hex?.is_visible !== false) {
-          this._movePlayerToHex(Number(q), Number(r));
+          if (this.isLiveCombatEncounterActive()) {
+            const actor = this.findLaunchPlayerEntity?.() || null;
+            const position = actor?.getComponent?.('PositionComponent') || null;
+            const distance = position && this.movementSystem?.hexDistance
+              ? this.movementSystem.hexDistance(
+                Number(position.q),
+                Number(position.r),
+                Number(q),
+                Number(r),
+              )
+              : 2;
+            const actionType = distance === 1 ? 'step' : 'stride';
+            console.info('[GameShell] click movement trace', {
+              stage: 'dispatch-combat',
+              actionType,
+              targetH3: hex?.hex_id || hex?.h3_index_res14 || hex?.h3_index || null,
+            });
+            void this._executeHexMovementAction(actionType, Number(q), Number(r), hex);
+          }
+          else {
+            console.info('[GameShell] click movement trace', {
+              stage: 'dispatch-exploration',
+              targetH3: hex?.hex_id || hex?.h3_index_res14 || hex?.h3_index || null,
+            });
+            this._movePlayerToHex(Number(q), Number(r), hex ?? null);
+          }
           return;
         }
 
@@ -2293,7 +3137,7 @@ export class GameShell {
   }
 
   _beginTargetPickSession({ actionKey = '', button = null, promptLabel = '' } = {}) {
-    if (this._nativeScopeRefreshPending) {
+    if (this._nativeScopeRefreshPending && !this._isH3ScopePreparing?.()) {
       const message = 'Waiting for the server to refresh the map around your position.';
       const status = this.container.querySelector('[data-status="map-resolution"]');
       if (status) {
@@ -2573,6 +3417,14 @@ export class GameShell {
    */
   destroy() {
     this._nativeScopeDestroyed = true;
+    if (this._h3ScopePollTimer) {
+      globalThis.clearTimeout(this._h3ScopePollTimer);
+      this._h3ScopePollTimer = null;
+    }
+    if (this._h3CountdownInterval) {
+      globalThis.clearInterval(this._h3CountdownInterval);
+      this._h3CountdownInterval = null;
+    }
     this._runtimeStateRequestSequence = (this._runtimeStateRequestSequence || 0) + 1;
     this._clearTargetPickSession('destroy');
     if (this._tabChangedHandler) {
@@ -2727,27 +3579,65 @@ export class GameShell {
     return { available: true, reason: '', path, pathHexes, pathFeet };
   }
 
-  async _executeHexMovementAction(actionType, q, r) {
-    if (this._nativeScopeRefreshPending) {
+  async _executeHexMovementAction(actionType, q, r, clickedHex = null) {
+    if (this._nativeScopeRefreshPending && !this._isH3ScopePreparing?.()) {
       return;
     }
-    const encounterSystem = this.systems?.encounter || null;
     if (this.isLiveCombatEncounterActive()) {
-      if (!encounterSystem || typeof encounterSystem.executeDirectMovementAction !== 'function') {
+      const targetHex = clickedHex || this.getActiveRoomHex(Number(q), Number(r));
+      const targetH3 = String(
+        targetHex?.hex_id
+        || targetHex?.h3_index_res14
+        || targetHex?.h3_index
+        || ''
+      ).trim().toLowerCase();
+      const selectedActor = this._getStateValue('selectedEntity') || null;
+      const actor = this.canDragEntityOnMap(selectedActor)
+        ? selectedActor
+        : (this.findLaunchPlayerEntity?.() || null);
+      if (!actor || !targetH3 || !this.canDragEntityOnMap(actor)) {
+        console.info('[GameShell] click movement trace', {
+          stage: 'combat-blocked',
+          actor: actor?.id || null,
+          targetH3: targetH3 || null,
+          canMoveActor: Boolean(actor && this.canDragEntityOnMap(actor)),
+          refreshPending: this._nativeScopeRefreshPending === true,
+        });
         return;
       }
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.targetQ = String(q);
-      button.dataset.targetR = String(r);
-      button.dataset.actionLabel = actionType === 'step' ? 'Step' : 'Stride';
-      const targetHex = this.getActiveRoomHex(Number(q), Number(r));
-      const targetH3 = String(targetHex?.hex_id || targetHex?.h3_index_res14 || '').trim().toLowerCase();
-      if (targetH3) {
-        button.dataset.targetH3 = targetH3;
-      }
       this._hideHexContextMenu();
-      await encounterSystem.executeDirectMovementAction(actionType, button);
+      const actorPosition = actor?.getComponent?.('PositionComponent') || null;
+      const movement = actor?.getComponent?.('MovementComponent') || null;
+      const path = actorPosition && this.movementSystem?.findPath
+        ? this.movementSystem.findPath(
+          Number(actorPosition.q),
+          Number(actorPosition.r),
+          Number(q),
+          Number(r),
+          64,
+        )
+        : null;
+      const distanceFt = Array.isArray(path)
+        ? Math.max(0, path.length - 1) * Number(movement?.hexMovementCost || 5)
+        : null;
+      const result = await this.performCombatAction({
+        actionType,
+        actorId: actor.id,
+        characterId: this.getEntityCharacterId(actor) || null,
+        actionCost: 1,
+        distanceFt,
+        targetHex: {
+          q: Number(q),
+          r: Number(r),
+          h3_index_res14: targetH3,
+        },
+      });
+      console.info('[GameShell] click movement trace', {
+        stage: 'combat-result',
+        targetH3,
+        success: result?.success === true,
+        error: result?.error || null,
+      });
       return;
     }
 
@@ -2760,7 +3650,7 @@ export class GameShell {
       return;
     }
     const roomId = String(this.resolveActiveRoomId() || '').trim();
-    await this.moveEntityWithinRoom(actor, roomId, Number(q), Number(r));
+    await this.moveEntityWithinRoom(actor, roomId, Number(q), Number(r), clickedHex);
   }
 
   _showHexContextMenuForHex(q, r, options = {}) {
@@ -2970,6 +3860,7 @@ export class GameShell {
     if (typeof fetch !== 'function') {
       throw new Error('Runtime state API is unavailable in this environment.');
     }
+    this._h3LastRuntimeQuery = { ...(query || {}) };
 
     const params = new URLSearchParams();
     const numericCampaignId = Number(query.campaign_id || query.campaignId || this.resolveCampaignId() || 0);
@@ -3041,11 +3932,37 @@ export class GameShell {
         error.code = 'h3_actor_moved_during_hydration';
         throw error;
       }
+      const bundleScopeEnvelope = payload?.map_visual_state?.map_meta?.h3_scope && typeof payload.map_visual_state.map_meta.h3_scope === 'object'
+        ? payload.map_visual_state.map_meta.h3_scope
+        : (payload?.h3_scope && typeof payload.h3_scope === 'object' ? payload.h3_scope : null);
+      let bundleScopeStatus = '';
+      if (bundleScopeEnvelope) {
+        const candidate = String(bundleScopeEnvelope.status || bundleScopeEnvelope.streaming_status || '').trim().toLowerCase();
+        if (['loading', 'queued', 'failed', 'blocked', 'missing'].includes(candidate)) {
+          bundleScopeStatus = candidate;
+        } else if (bundleScopeEnvelope.streaming_status && typeof bundleScopeEnvelope.streaming_status === 'object') {
+          const values = Object.values(bundleScopeEnvelope.streaming_status)
+            .map((entry) => String(entry?.status || entry || '').trim().toLowerCase());
+          bundleScopeStatus = values.includes('loading') ? 'loading'
+            : (values.includes('queued') ? 'queued'
+              : (values.includes('failed') ? 'failed'
+                : (values.includes('blocked') ? 'blocked' : (values.includes('missing') ? 'missing' : ''))));
+        }
+      }
+      if ((!response.ok || !payload?.success) && bundleScopeEnvelope && bundleScopeStatus) {
+        // The server returned an authoritative bundle whose map scope is still
+        // streaming: apply it as a scope status update instead of failing.
+        this.applyRuntimeStateBundle(payload);
+        return payload;
+      }
       if (!response.ok || !payload?.success) {
-        const error = new Error(payload?.error || 'Unable to load runtime state.');
+        const error = new Error(payload?.error || payload?.message || 'Unable to load runtime state.');
         error.status = Number(response.status || 0);
-        error.code = String(payload?.error || '').trim().toLowerCase();
-        error.retryAfter = Number(payload?.retry_after || response.headers.get('Retry-After') || 0) || 0;
+        error.code = String(payload?.code || payload?.error || '').trim().toLowerCase();
+        error.retryAfter = Number(
+          payload?.retry_after ?? payload?.retryAfter ?? response.headers?.get?.('Retry-After') ?? 0,
+        ) || 0;
+        error.retryable = payload?.retryable === true;
         error.payload = payload;
         throw error;
       }
@@ -3081,11 +3998,12 @@ export class GameShell {
     const questSummary = bundle?.quest_summary && typeof bundle.quest_summary === 'object'
       ? normalizeQuestSummaryPayload(bundle.quest_summary)
       : null;
-
-    this.launchContext = {
-      ...this.launchContext,
-      ...launchContext,
-    };
+    if (Object.keys(launchContext).length > 0) {
+      this.launchContext = {
+        ...this.launchContext,
+        ...launchContext,
+      };
+    }
     if (Object.keys(dungeonPayload).length > 0) {
       this.dungeonData = dungeonPayload;
       this._navigationCapabilitiesCache = {
@@ -3095,18 +4013,166 @@ export class GameShell {
         byRoom: new Map(),
       };
     }
-    if (Object.keys(visualState).length > 0) {
-      this.mapVisualState = visualState;
-    }
     if (Object.keys(launchCharacter).length > 0) {
       this.launchCharacter = launchCharacter;
       this.characterData = launchCharacter;
     }
     if (questSummary) {
       this.questSummary = questSummary;
-      this.bus?.emit('quest:progress-updated', { questSummary });
+      this.bus?.emit?.('quest:progress-updated', { questSummary });
     }
 
+    // Consume the server h3_scope status contract. While the scope is not
+    // ready, keep the currently rendered map scope untouched and surface the
+    // streaming state instead of swapping or clearing the canvas.
+    const rawScope = visualState?.map_meta?.h3_scope && typeof visualState.map_meta.h3_scope === 'object'
+      ? visualState.map_meta.h3_scope
+      : null;
+    const scopeEnvelopes = [];
+    const collectScopeEnvelopes = (container) => {
+      if (!container) return;
+      const list = Array.isArray(container) ? container : Object.values(container);
+      list.forEach((entry) => {
+        if (!entry || typeof entry !== 'object') return;
+        if (entry.status || entry.streaming_status !== undefined) {
+          scopeEnvelopes.push(entry);
+        }
+        if (Array.isArray(entry.districts)) {
+          entry.districts.forEach((district) => {
+            if (district && typeof district === 'object') scopeEnvelopes.push(district);
+          });
+        }
+        if (Array.isArray(entry.chunks)) {
+          entry.chunks.forEach((chunk) => {
+            if (chunk && typeof chunk === 'object' && Array.isArray(chunk.districts)) {
+              chunk.districts.forEach((district) => {
+                if (district && typeof district === 'object') scopeEnvelopes.push(district);
+              });
+            }
+          });
+        }
+        if (entry.envelope && typeof entry.envelope === 'object') scopeEnvelopes.push(entry.envelope);
+      });
+    };
+    if (rawScope) {
+      collectScopeEnvelopes(rawScope.streaming_status);
+      collectScopeEnvelopes(rawScope.chunk_status);
+      collectScopeEnvelopes(rawScope.chunks_status);
+      if (!rawScope.streaming_status && !rawScope.chunk_status && rawScope.status) {
+        scopeEnvelopes.push(rawScope);
+      }
+      if (rawScope.h3_scope_status) {
+        collectScopeEnvelopes(rawScope.h3_scope_status);
+      }
+    }
+    if (bundle?.h3_scope_status) {
+      collectScopeEnvelopes(bundle.h3_scope_status);
+    }
+    const envelopeStatuses = scopeEnvelopes
+      .filter((envelope) => !(envelope?.status === 'missing' && envelope?.generation_required === true))
+      .map((envelope) => String(envelope?.status || '').trim().toLowerCase())
+      .filter(Boolean);
+    const scopeStatus = ['loading', 'queued', 'discover', 'copying', 'indexed', 'connectorizing', 'failed', 'blocked', 'missing']
+      .find((candidate) => envelopeStatuses.includes(candidate)) || 'ready';
+    const explicitRetryable = (envelope) => (typeof envelope?.retryable === 'boolean' ? envelope.retryable : null);
+    const explicitRetryAfter = (envelope) => {
+      const supplied = envelope?.retryAfter ?? envelope?.retry_after ?? null;
+      if (supplied === null || supplied === undefined || supplied === '') return null;
+      const value = Number(supplied);
+      return Number.isFinite(value) && value >= 0 ? value : null;
+    };
+    const isExplicitVertical = (envelope) => envelope?.vertical === true || envelope?.is_vertical === true || envelope?.vertical === 'vertical';
+    const districtStates = scopeEnvelopes
+      .map((envelope) => {
+        const entryState = String(envelope?.status || '').trim().toLowerCase();
+        if (!entryState) return null;
+        const district = envelope.h3_r10 ?? envelope.district_id ?? envelope.r10 ?? envelope.district ?? null;
+        const explicitVertical = isExplicitVertical(envelope);
+        return {
+          district,
+          r10: district,
+          status: entryState,
+          vertical: explicitVertical,
+          ...(explicitVertical ? { is_vertical: true } : {}),
+          message: String(envelope.message || '').trim(),
+          source: envelope.source_id ?? envelope.source ?? null,
+          version: envelope.source_version_id ?? envelope.version ?? null,
+          job: envelope.job_key ?? envelope.job ?? null,
+          retryAfter: explicitRetryAfter(envelope),
+          retryable: explicitRetryable(envelope),
+          name: envelope.name ?? envelope.district_name ?? null,
+          district_name: envelope.district_name ?? null,
+          source_mode: envelope.source_mode ?? null,
+          canonical_source_kind: envelope.canonical_source_kind ?? null,
+          canonical_action: envelope.canonical_action ?? null,
+          canonical_package_action: envelope.canonical_package_action ?? null,
+          generation_path: envelope.generation_path ?? null,
+          canonical_source_reason: envelope.canonical_source_reason ?? null,
+          storyline_refs: Array.isArray(envelope.storyline_refs) ? envelope.storyline_refs : null,
+          storyline_attachment_ids: Array.isArray(envelope.storyline_attachment_ids) ? envelope.storyline_attachment_ids : null,
+          storyline_attachment_labels: Array.isArray(envelope.storyline_attachment_labels) ? envelope.storyline_attachment_labels : null,
+          realized_rooms: envelope.realized_rooms ?? envelope.realized_room_count ?? null,
+          realized_cells: envelope.realized_cells ?? envelope.realized_cell_count ?? null,
+          realized_room_count: envelope.realized_room_count ?? null,
+          realized_cell_count: envelope.realized_cell_count ?? null,
+          stage: envelope.stage ?? null,
+          stages: Array.isArray(envelope.stages) ? envelope.stages : null,
+          h3_chunk_res11: envelope.h3_chunk_res11 ?? null,
+          raw: envelope,
+        };
+      })
+      .filter(Boolean);
+    if (rawScope && scopeStatus !== 'ready') {
+      const pickEnvelope = () => scopeEnvelopes.find((envelope) => String(envelope?.status || '').trim().toLowerCase() === scopeStatus) || scopeEnvelopes[0] || {};
+      const envelope = pickEnvelope();
+      const picked = districtStates.find((entry) => entry.raw === envelope) || null;
+      const scopeStatusObject = {
+        status: scopeStatus,
+        message: String(envelope?.message || rawScope?.message || '').trim(),
+        retryAfter: explicitRetryAfter(envelope) ?? explicitRetryAfter(rawScope),
+        retryable: explicitRetryable(envelope) ?? explicitRetryable(rawScope),
+        source: envelope?.source_id ?? envelope?.source ?? rawScope?.source_id ?? rawScope?.source ?? null,
+        version: envelope?.source_version_id ?? envelope?.version ?? rawScope?.source_version_id ?? rawScope?.version ?? null,
+        job: envelope?.job_key ?? envelope?.job ?? rawScope?.job_key ?? rawScope?.job ?? null,
+        h3_chunk_res11: rawScope?.h3_chunk_res11 ?? envelope?.h3_chunk_res11 ?? null,
+        h3_r10: rawScope?.district_r10 ?? envelope?.h3_r10 ?? envelope?.district_id ?? null,
+        vertical: isExplicitVertical(envelope) || isExplicitVertical(rawScope),
+        ...(isExplicitVertical(envelope) || isExplicitVertical(rawScope) ? { is_vertical: true } : {}),
+        stage: envelope?.stage ?? null,
+        stages: Array.isArray(envelope?.stages) ? envelope.stages : null,
+        canonical_action: envelope?.canonical_action ?? null,
+        canonical_package_action: envelope?.canonical_package_action ?? null,
+        source_mode: envelope?.source_mode ?? null,
+        canonical_source_kind: envelope?.canonical_source_kind ?? null,
+        generation_path: envelope?.generation_path ?? null,
+        districtStates,
+      };
+      this._applyH3ScopeStatus?.(scopeStatusObject);
+      if (this._nativeScopeRefreshPending !== true) {
+        this._nativeScopeRefreshPending = true;
+      }
+      return;
+    }
+    if (rawScope) {
+      this._h3ScopeStatus = null;
+      this._clearH3ScopePoll?.();
+      this._stopH3RetryCountdown?.();
+      const hasDistrictStates = districtStates.length > 0;
+      if (this._h3StatusShown || this._h3ScopeStatusKey || hasDistrictStates) {
+        this._h3ScopeStatusKey = '';
+        this._showH3ScopeStatus?.({ status: 'ready' });
+      }
+      this._renderH3ScopeStrip?.({ status: 'ready', districtStates }, districtStates);
+      this._updateH3ScopeDiagnostics?.({ status: 'ready', districtStates }, rawScope);
+    }
+
+    this.launchContext = {
+      ...this.launchContext,
+      ...launchContext,
+    };
+    if (Object.keys(visualState).length > 0) {
+      this.mapVisualState = visualState;
+    }
     this._syncActiveRoomAuthorityFromRuntimePayload();
     const authoritativeScope = this.mapVisualState?.map_meta?.h3_scope;
     const authoritativeMapId = String(
@@ -3730,6 +4796,25 @@ export class GameShell {
     return normalizedCapabilities;
   }
 
+  // Resolves the H3 cell to submit for a map click, even when the destination
+  // hex is not rendered in the current client scope. Prefers rendered hex data,
+  // then an available server navigation capability whose origin matches (q, r).
+  _resolveTargetH3ForCoords(q, r, hex = null) {
+    const fromHex = String(
+      hex?.hex_id
+      || hex?.h3_index_res14
+      || hex?.h3_index
+      || ''
+    ).trim().toLowerCase();
+    if (fromHex) return fromHex;
+    const capability = this.resolveNavigationCapabilityAtHex?.(q, r) || null;
+    return String(
+      capability?.target_h3_index_res14
+      || capability?.target_h3
+      || ''
+    ).trim().toLowerCase();
+  }
+
   // --- ported from hexmap.js ---
   resolveNavigationCapabilityAtHex(q, r) {
     return this.resolveNavigationCapabilities(this.resolveActiveRoomId()).find((capability) => {
@@ -4298,6 +5383,9 @@ export class GameShell {
     const nextPending = Boolean(pending);
     const changed = nextPending !== this._nativeScopeRefreshPending;
     this._nativeScopeRefreshPending = nextPending;
+    // The canvas keeps the current map visible while a refresh is pending;
+    // only its non-map overlays (tokens/effects/selection) are hidden.
+    this.canvas?.setSceneRefreshPending?.(nextPending);
 
     if (changed) {
       console.info('[GameShell] movement scope pending changed', {
@@ -4340,17 +5428,36 @@ export class GameShell {
         const target = String(position.roomId) === String(this.resolveActiveRoomId() || '')
           ? this.getActiveRoomHex(position.q, position.r)
           : null;
+        const sameRoom = String(position.roomId ?? '') === String(this.resolveActiveRoomId() || '');
+        const chunkChanged = Boolean(target?.h3_chunk_res11)
+          && target.h3_chunk_res11 !== scope.h3_chunk_res11;
         if (!destinationScope
           && !this._h3ForceRefresh
+          && !chunkChanged
+          && sameRoom
           && target?.h3_chunk_res11
           && target.h3_chunk_res11 === scope.h3_chunk_res11) {
           return;
         }
         const movementSequence = this._h3MovementSequence;
-        await this.canvas?.tokens?.waitForMotion(this.findLaunchPlayerEntity());
+        const motion = this.canvas?.tokens?.waitForMotion?.(this.findLaunchPlayerEntity());
+        if (motion && typeof motion.then === 'function') {
+          await motion;
+        }
         if (movementSequence !== this._h3MovementSequence) continue;
         if (this._nativeScopeDestroyed) return;
         this._h3ForceRefresh = false;
+        const wasPending = this._nativeScopeRefreshPending === true;
+        if (!wasPending && (chunkChanged || !sameRoom || destinationScope)) {
+          // The previous chunk's tokens no longer describe the destination scope;
+          // drop their presentation and selection while the old renderer stays
+          // visible until the authoritative bundle arrives.
+          this.bus?.emit?.('room:entities-changed', {
+            roomId: String(position.roomId ?? '') || null,
+            entities: [],
+          });
+          this._setStateValue?.('selectedHex', null);
+        }
         this._setNativeScopeRefreshPending(true);
         try {
           const refreshQuery = {
@@ -4369,7 +5476,12 @@ export class GameShell {
           });
           await this.loadRuntimeStateBundle(refreshQuery);
           this._h3PendingDestinationScope = null;
-          this._setNativeScopeRefreshPending(false);
+          if (movementSequence !== this._h3MovementSequence) {
+            continue;
+          }
+          // Pending stays set until applyRuntimeStateBundle accepts the
+          // authoritative scope; a bundle that is still streaming keeps the
+          // scope paused instead of re-enabling actions on stale data.
           console.info('[GameShell] movement scope refresh complete', { movementSequence });
         } catch (error) {
           if (movementSequence !== this._h3MovementSequence) {
@@ -4380,6 +5492,108 @@ export class GameShell {
           }
           if (error?.code === 'runtime_state_superseded') {
             console.warn('[GameShell] H3 scope refresh superseded by newer runtime state.');
+            return;
+          }
+          const refreshFailurePayload = error?.payload && typeof error.payload === 'object' ? error.payload : null;
+          const refreshFailureCode = String(error?.code || refreshFailurePayload?.code || '').trim().toLowerCase();
+          if (refreshFailureCode === 'district_loading' || refreshFailureCode === 'district_queued') {
+            const waitingStatus = refreshFailureCode === 'district_queued' ? 'queued' : 'loading';
+            const serverRetryAfter = error?.retryAfter ?? refreshFailurePayload?.retryAfter ?? refreshFailurePayload?.retry_after;
+            const retryAfterValue = Number(serverRetryAfter);
+            const suppliedRetryAfter = serverRetryAfter !== undefined && serverRetryAfter !== null
+              && Number.isFinite(retryAfterValue) && retryAfterValue > 0;
+            const waitSeconds = suppliedRetryAfter ? retryAfterValue : 2;
+            const waitingMessage = String(refreshFailurePayload?.message || refreshFailurePayload?.error || error?.message || '').trim();
+            const waitingDistrict = refreshFailurePayload?.district || {};
+            const waitingEnvelope = {
+              status: waitingStatus,
+              message: waitingMessage,
+              ...(suppliedRetryAfter ? { retryAfter: retryAfterValue } : {}),
+              ...(typeof refreshFailurePayload?.retryable === 'boolean' ? { retryable: refreshFailurePayload.retryable } : {}),
+              ...(waitingDistrict.source_id !== undefined ? { source_id: waitingDistrict.source_id } : {}),
+              ...(waitingDistrict.source_id !== undefined ? { source: waitingDistrict.source_id } : {}),
+              ...(waitingDistrict.source_version_id !== undefined ? { source_version_id: waitingDistrict.source_version_id } : {}),
+              ...(waitingDistrict.source_version_id !== undefined ? { version: waitingDistrict.source_version_id } : {}),
+              ...(waitingDistrict.job_key !== undefined ? { job_key: waitingDistrict.job_key } : {}),
+              ...(waitingDistrict.job_key !== undefined ? { job: waitingDistrict.job_key } : {}),
+              ...(waitingDistrict.h3_r10 !== undefined ? { h3_r10: waitingDistrict.h3_r10 } : {}),
+              ...(refreshFailurePayload?.district_id !== undefined ? { district_id: refreshFailurePayload.district_id } : {}),
+              ...(waitingDistrict.status ? { district: waitingDistrict } : {}),
+              ...(waitingDistrict.stage !== undefined ? { stage: waitingDistrict.stage } : {}),
+              ...(Array.isArray(waitingDistrict.stages) ? { stages: waitingDistrict.stages } : {}),
+              ...(waitingDistrict.canonical_action !== undefined ? { canonical_action: waitingDistrict.canonical_action } : {}),
+              ...(waitingDistrict.canonical_package_action !== undefined ? { canonical_package_action: waitingDistrict.canonical_package_action } : {}),
+              ...(waitingDistrict.source_mode !== undefined ? { source_mode: waitingDistrict.source_mode } : {}),
+            };
+            if (waitingStatus === 'queued') {
+              this._applyH3ScopeStatus?.(waitingEnvelope);
+            } else {
+              this._enterH3ScopeLoading?.(waitingEnvelope);
+            }
+            this._setNativeScopeRefreshPending(
+              true,
+              waitingStatus === 'queued'
+                ? 'District queued; map actions are paused until the destination district is ready.'
+                : 'District loading; map actions are paused until the destination district is ready.',
+            );
+            return;
+          }
+          if (refreshFailureCode === 'district_failed' || refreshFailureCode === 'district_blocked') {
+            const nextStatus = refreshFailureCode === 'district_blocked' ? 'blocked' : 'failed';
+            const failureMessage = String(refreshFailurePayload?.message || refreshFailurePayload?.error || error?.message || '').trim();
+            const failedDistrict = refreshFailurePayload?.district && typeof refreshFailurePayload.district === 'object' ? refreshFailurePayload.district : null;
+            this._applyH3ScopeStatus?.({
+              status: nextStatus,
+              message: failureMessage,
+              ...(typeof refreshFailurePayload?.retryable === 'boolean' ? { retryable: refreshFailurePayload.retryable } : {}),
+              source: refreshFailurePayload?.district?.source_id ?? null,
+              version: refreshFailurePayload?.district?.source_version_id ?? null,
+              job: refreshFailurePayload?.district?.job_key ?? null,
+              h3_r10: refreshFailurePayload?.district?.h3_r10 ?? refreshFailurePayload?.district_id ?? null,
+              ...(failedDistrict ? { district: failedDistrict } : {}),
+              ...(failedDistrict?.stage !== undefined ? { stage: failedDistrict.stage } : {}),
+              ...(Array.isArray(failedDistrict?.stages) ? { stages: failedDistrict.stages } : {}),
+            });
+            this._h3PendingDestinationScope = null;
+            this._h3ForceRefresh = true;
+            this._setNativeScopeRefreshPending(
+              true,
+              nextStatus === 'blocked'
+                ? 'District blocked; map actions are paused.'
+                : 'District failed to load; map actions are paused. Change resolution to retry.',
+            );
+            return;
+          }
+          if (refreshFailureCode === 'district_not_applicable' || refreshFailureCode === 'district_not_applicable_vertical') {
+            const notApplicableMessage = String(refreshFailurePayload?.message || refreshFailurePayload?.error || error?.message || '').trim();
+            const naDistrict = refreshFailurePayload?.district && typeof refreshFailurePayload.district === 'object' ? refreshFailurePayload.district : null;
+            const naVertical = refreshFailureCode === 'district_not_applicable_vertical'
+              || naDistrict?.vertical === true
+              || naDistrict?.is_vertical === true
+              || refreshFailurePayload?.vertical === true
+              || refreshFailurePayload?.is_vertical === true;
+            this._applyH3ScopeStatus?.({
+              status: 'not_applicable',
+              message: notApplicableMessage,
+              source: refreshFailurePayload?.district?.source_id ?? null,
+              version: refreshFailurePayload?.district?.source_version_id ?? null,
+              job: refreshFailurePayload?.district?.job_key ?? null,
+              h3_r10: refreshFailurePayload?.district?.h3_r10 ?? refreshFailurePayload?.district_id ?? null,
+              vertical: naVertical,
+              ...(naVertical ? { is_vertical: true } : {}),
+              ...(naDistrict ? { district: naDistrict } : {}),
+              ...(naDistrict?.stage !== undefined ? { stage: naDistrict.stage } : {}),
+              ...(Array.isArray(naDistrict?.stages) ? { stages: naDistrict.stages } : {}),
+              ...(naDistrict?.canonical_action !== undefined ? { canonical_action: naDistrict.canonical_action } : {}),
+              ...(naDistrict?.canonical_package_action !== undefined ? { canonical_package_action: naDistrict.canonical_package_action } : {}),
+              ...(naDistrict?.source_mode !== undefined ? { source_mode: naDistrict.source_mode } : {}),
+            });
+            this._h3PendingDestinationScope = null;
+            this._h3ForceRefresh = true;
+            this._setNativeScopeRefreshPending(
+              true,
+              'Not applicable on this map (vertical area); map actions are paused.',
+            );
             return;
           }
           console.error('[GameShell] H3 scope refresh failed:', error);
@@ -4713,6 +5927,7 @@ export class GameShell {
   }
 
   async moveEntityWithinRoom(entity, roomId, q, r) {
+    const targetHex = arguments[4] ?? null;
     const lifecycleStartedAt = typeof performance !== 'undefined' && performance.now
       ? performance.now()
       : Date.now();
@@ -4783,10 +5998,16 @@ export class GameShell {
     try {
       let requestBody;
       if (this.mapVisualState?.map_meta?.h3_scope) {
-        const hex = this.canvas?.app?.findHexByCoords(Number(q), Number(r))?.roomHexData;
-        const targetH3 = String(hex?.hex_id || '').trim().toLowerCase();
-        if (!targetH3 || hex?.is_visible === false) {
-          throw new Error('The destination hex is not visible in the current map.');
+        const hex = targetHex
+          ?? this.canvas?.app?.findHexByCoords(Number(q), Number(r))?.roomHexData;
+        const targetH3 = this._resolveTargetH3ForCoords?.(q, r, hex) || String(
+          hex?.hex_id
+          || hex?.h3_index_res14
+          || hex?.h3_index
+          || ''
+        ).trim().toLowerCase();
+        if (!targetH3) {
+          throw new Error('The destination H3 cell could not be resolved for this move.');
         }
         requestBody = {
           moveId,
@@ -4829,8 +6050,119 @@ export class GameShell {
       moveLog('response-parsed', payload);
       markLifecycle('response_parse');
       if (!response.ok || !payload?.success) {
-        const rejection = String(payload?.error || '').trim();
+        const rejection = String(payload?.error || payload?.message || '').trim();
         const retryable = payload?.retryable === true;
+        const rejectionCode = String(payload?.code || '').trim().toLowerCase();
+        const districtEnvelope = payload?.district && typeof payload.district === 'object' ? payload.district : {};
+        if (rejectionCode === 'district_loading') {
+          const retryAfterValue = payload?.retryAfter ?? payload?.retry_after ?? districtEnvelope?.retryAfter;
+          const retryAfterNumber = Number(retryAfterValue);
+          const suppliedRetryAfter = retryAfterValue !== undefined && retryAfterValue !== null
+            && Number.isFinite(retryAfterNumber) && retryAfterNumber >= 0;
+          this._enterH3ScopeLoading?.({
+            message: rejection || String(districtEnvelope?.message || '').trim(),
+            ...(suppliedRetryAfter ? { retryAfter: retryAfterNumber } : {}),
+            district: districtEnvelope,
+            source: districtEnvelope?.source_id ?? districtEnvelope?.source ?? null,
+            version: districtEnvelope?.source_version_id ?? districtEnvelope?.version ?? null,
+            job: districtEnvelope?.job_key ?? districtEnvelope?.job ?? null,
+          });
+          this.bus?.emit?.('chat:system-message', {
+            speaker: 'System',
+            kind: 'info',
+            text: rejection
+              ? `Move paused (${response.status}): ${rejection}`
+              : `Move paused (${response.status}): the destination district is loading.`,
+          });
+          return false;
+        }
+        if (rejectionCode === 'district_queued') {
+          const retryAfterValue = payload?.retryAfter ?? payload?.retry_after ?? districtEnvelope?.retryAfter;
+          const retryAfterNumber = Number(retryAfterValue);
+          const suppliedRetryAfter = retryAfterValue !== undefined && retryAfterValue !== null
+            && Number.isFinite(retryAfterNumber) && retryAfterNumber >= 0;
+          this._applyH3ScopeStatus?.({
+            status: 'queued',
+            message: rejection || String(districtEnvelope?.message || '').trim(),
+            ...(suppliedRetryAfter ? { retryAfter: retryAfterNumber } : {}),
+            ...(typeof payload?.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
+            district: districtEnvelope,
+            source: districtEnvelope?.source_id ?? districtEnvelope?.source ?? null,
+            version: districtEnvelope?.source_version_id ?? districtEnvelope?.version ?? null,
+            job: districtEnvelope?.job_key ?? districtEnvelope?.job ?? null,
+            h3_r10: districtEnvelope?.h3_r10 ?? districtEnvelope?.district_id ?? null,
+          });
+          this.bus?.emit?.('chat:system-message', {
+            speaker: 'System',
+            kind: 'info',
+            text: rejection
+              ? `Move paused (${response.status}): ${rejection}`
+              : `Move paused (${response.status}): the destination district is queued.`,
+          });
+          return false;
+        }
+        if (rejectionCode === 'district_not_applicable' || rejectionCode === 'district_not_applicable_vertical') {
+          const naVertical = rejectionCode === 'district_not_applicable_vertical'
+            || districtEnvelope?.vertical === true
+            || districtEnvelope?.is_vertical === true
+            || payload?.vertical === true
+            || payload?.is_vertical === true;
+          this._applyH3ScopeStatus?.({
+            status: 'not_applicable',
+            message: rejection || String(districtEnvelope?.message || '').trim(),
+            source: districtEnvelope?.source_id ?? districtEnvelope?.source ?? null,
+            version: districtEnvelope?.source_version_id ?? districtEnvelope?.version ?? null,
+            job: districtEnvelope?.job_key ?? districtEnvelope?.job ?? null,
+            h3_r10: districtEnvelope?.h3_r10 ?? districtEnvelope?.district_id ?? null,
+            vertical: naVertical,
+            ...(naVertical ? { is_vertical: true } : {}),
+            ...(Object.keys(districtEnvelope || {}).length > 0 ? { district: districtEnvelope } : {}),
+          });
+          this.bus?.emit?.('chat:system-message', {
+            speaker: 'System',
+            kind: 'error',
+            text: rejection
+              ? `Move rejected (not applicable): ${rejection}`
+              : `Move rejected (${response.status}): that target is not applicable on this map.`,
+          });
+          return false;
+        }
+        if (rejectionCode === 'active_encounter') {
+          await this.syncCoordinatorStateFromServer(roomId);
+          this.bus?.emit?.('chat:system-message', {
+            speaker: 'System',
+            kind: 'info',
+            text: rejection || 'Combat is active. Use the turn movement action.',
+          });
+          return false;
+        }
+        if (rejectionCode === 'district_failed' || rejectionCode === 'district_blocked' || rejectionCode === 'district_missing') {
+          const nextStatus = rejectionCode === 'district_blocked'
+            ? 'blocked'
+            : (rejectionCode === 'district_missing' ? 'missing' : 'failed');
+          this._applyH3ScopeStatus?.({
+            status: nextStatus,
+            message: rejection || String(districtEnvelope?.message || '').trim(),
+            retryAfter: payload?.retryAfter ?? payload?.retry_after ?? districtEnvelope?.retryAfter ?? null,
+            retryable: retryable,
+            source: districtEnvelope?.source_id ?? districtEnvelope?.source ?? null,
+            version: districtEnvelope?.source_version_id ?? districtEnvelope?.version ?? null,
+            job: districtEnvelope?.job_key ?? districtEnvelope?.job ?? null,
+            h3_r10: districtEnvelope?.h3_r10 ?? districtEnvelope?.district_id ?? null,
+            actorId: instanceId,
+            targetH3: requestBody.targetH3,
+            ...(Object.keys(districtEnvelope || {}).length > 0 ? { district: districtEnvelope } : {}),
+          });
+          this.bus?.emit?.('chat:system-message', {
+            speaker: 'System',
+            kind: 'error',
+            text: rejection
+              ? `Move rejected (${response.status}): ${rejection}`
+              : `Move rejected by the server (${response.status}).`,
+          });
+          return false;
+        }
+        console.warn('[GameShell] room move rejected', { status: response.status, code: rejectionCode || null });
         this.bus?.emit?.('chat:system-message', {
           speaker: 'System',
           kind: retryable ? 'info' : 'error',
@@ -4876,6 +6208,14 @@ export class GameShell {
         || destinationCapability?.destination_id
         || ''
       ).trim();
+      const targetMapId = String(payload?.data?.mapId || '').trim();
+      const currentMapId = String(
+        this.mapVisualState?.map_meta?.h3_scope?.dungeon_id
+        || this.dungeonData?.map_id
+        || this.launchContext?.map_id
+        || ''
+      ).trim();
+      const mapChanged = targetMapId !== '' && currentMapId !== '' && targetMapId !== currentMapId;
       const animationStepCount = Math.max(path.length, 1);
       let finalClientPlacement = null;
       let requiresAuthoritativeRefresh = false;
@@ -4955,7 +6295,36 @@ export class GameShell {
         }
       }
       movementConfirmed = true;
-      if (levelChanged
+      if (targetMapId && targetMapId !== currentMapId) {
+        this._h3MovementSequence = (this._h3MovementSequence || 0) + 1;
+        this._h3LatestActorPosition = {
+          roomId: finalClientPlacement?.roomId || this.resolveActiveRoomId() || roomId,
+          q: finalClientPlacement?.q ?? 0,
+          r: finalClientPlacement?.r ?? 0,
+        };
+        this._h3PendingDestinationScope = {
+          map_id: targetMapId,
+          dungeon_level_id: responseLevelId,
+        };
+        this._h3ForceRefresh = true;
+        moveLog('map-switch-refresh-required', {
+          finalH3,
+          targetMapId,
+          renderedH3: finalClientPlacement?.h3Index || null,
+        });
+        this.bus?.emit?.('chat:system-message', {
+          speaker: 'System',
+          kind: 'info',
+          text: `${actorLabel} moved to a different map. Refreshing the destination layer.`,
+        });
+        await this.loadRuntimeStateBundle({
+          mapId: targetMapId,
+          levelId: Number.isFinite(responseLevelId) && responseLevelId > 0 ? responseLevelId : undefined,
+          force: true,
+          reason: 'native-movement-map-switch',
+        });
+      }
+      else if (levelChanged
         || requiresAuthoritativeRefresh
         || !finalClientPlacement
         || finalClientPlacement.h3Index !== finalH3) {
@@ -4967,7 +6336,7 @@ export class GameShell {
         };
         this._h3PendingDestinationScope = levelChanged
           ? {
-            map_id: destinationMapId || String(this.dungeonData?.map_id || this.launchContext?.map_id || '').trim(),
+            map_id: destinationMapId || currentMapId,
             dungeon_level_id: responseLevelId,
           }
           : null;
@@ -5055,7 +6424,7 @@ export class GameShell {
       return false;
     };
 
-    if (this._nativeScopeRefreshPending) {
+    if (this._nativeScopeRefreshPending && !this._isH3ScopePreparing?.()) {
       return rejectDrop('Map movement is paused while the server refreshes the current H3 scope.');
     }
 
@@ -5674,6 +7043,12 @@ export class GameShell {
       character_id: Number(options?.characterId || 0) || null,
       target_hex: options?.targetHex ?? null,
       to_hex: options?.targetHex ?? null,
+      target_h3: String(
+        options?.targetHex?.h3_index_res14
+        || options?.targetHex?.h3_index
+        || options?.targetHex?.hex_id
+        || ''
+      ).trim().toLowerCase() || null,
       destination_hex: options?.destinationHex ?? null,
       interaction_type: options?.interactionType ?? null,
       door_room_id: options?.door?.room_id ?? null,

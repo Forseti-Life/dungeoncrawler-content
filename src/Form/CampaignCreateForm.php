@@ -266,7 +266,12 @@ class CampaignCreateForm extends FormBase {
       }
       $data = $template['template_data'] ?? NULL;
       $dungeon_id = is_array($data) ? StorylineRealizationService::primaryEntryDungeonId($data) : '';
-      $launchable = $dungeon_id === '' || $this->isPublishedDungeon($dungeon_id);
+      $launch_source = is_array($data) && is_array($data['metadata']['launch_source'] ?? NULL)
+        ? $data['metadata']['launch_source']
+        : [];
+      $launchable = ($launch_source['kind'] ?? NULL) === 'forest_cave'
+        || $dungeon_id === ''
+        || $this->isPublishedDungeon($dungeon_id);
       $key = $template_id === self::PICKUP_ROCKS_STORYLINE_TEMPLATE_ID ? 'pickup_rocks' : $template_id;
       $locations[$key] = [
         'label' => $launchable
@@ -356,6 +361,14 @@ class CampaignCreateForm extends FormBase {
       throw new \RuntimeException(sprintf('Storyline %s is unavailable.', $template_id));
     }
     $data = $template['template_data'] ?? NULL;
+    $launch_source = is_array($data) && is_array($data['metadata']['launch_source'] ?? NULL)
+      ? $data['metadata']['launch_source']
+      : [];
+    if (($launch_source['kind'] ?? NULL) === 'forest_cave') {
+      return $launch_source + [
+        'storyline_template_id' => $template_id,
+      ];
+    }
     $dungeon_id = is_array($data) ? StorylineRealizationService::primaryEntryDungeonId($data) : '';
     if ($dungeon_id === '' || !$this->isPublishedDungeon($dungeon_id)) {
       throw new \RuntimeException(sprintf('Storyline %s has no published entry location.', $template_id));

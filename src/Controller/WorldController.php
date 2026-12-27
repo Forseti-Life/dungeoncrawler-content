@@ -2,20 +2,40 @@
 
 namespace Drupal\dungeoncrawler_content\Controller;
 
+use Drupal\Core\Access\CsrfRequestHeaderAccessCheck;
+use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Render\Markup;
 use Drupal\Core\Url;
 use Drupal\Component\Utility\Html;
+use Drupal\dungeoncrawler_content\Service\Elevation\ElevationJobLedger;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationReceiptRepository;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobRecoveryQueryService;
+use Drupal\dungeoncrawler_content\Service\GeographicRegionResolver;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Controller for the World/Lore page.
  */
 class WorldController extends ControllerBase {
+  private const WORLD_HEATMAP_RESOLUTIONS = [8, 10, 14];
+
+  private const DISTRICT_READINESS_STATUSES = ['pending', 'running', 'ready', 'failed', 'blocked'];
+
+  private const DISTRICT_READINESS_PRIORITY = [
+    'failed' => 5,
+    'running' => 4,
+    'blocked' => 3,
+    'pending' => 2,
+    'ready' => 1,
+  ];
 
   /**
    * Generated-image table namespace for world page assets.
@@ -28,13 +48,34 @@ class WorldController extends ControllerBase {
   protected GeneratedImageRepository $imageRepository;
 
   protected ?Connection $database;
+  protected CsrfTokenGenerator $csrfToken;
+  protected ?DungeonEditorService $dungeonEditor;
+  protected ?DistrictJobRecoveryQueryService $districtJobRecovery;
+  protected ?DistrictJobLedger $districtJobLedger;
+  protected ?ElevationJobLedger $elevationJobLedger;
+  protected ?DistrictGenerationReceiptRepository $districtReceiptRepository;
 
   /**
    * Constructs the world controller.
    */
-  public function __construct(GeneratedImageRepository $image_repository, ?Connection $database = NULL) {
+  public function __construct(
+    GeneratedImageRepository $image_repository,
+    CsrfTokenGenerator $csrf_token,
+    ?Connection $database = NULL,
+    ?DungeonEditorService $dungeon_editor = NULL,
+    ?DistrictJobRecoveryQueryService $district_job_recovery = NULL,
+    ?DistrictJobLedger $district_job_ledger = NULL,
+    ?ElevationJobLedger $elevation_job_ledger = NULL,
+    ?DistrictGenerationReceiptRepository $district_receipt_repository = NULL,
+  ) {
     $this->imageRepository = $image_repository;
+    $this->csrfToken = $csrf_token;
     $this->database = $database;
+    $this->dungeonEditor = $dungeon_editor;
+    $this->districtJobRecovery = $district_job_recovery;
+    $this->districtJobLedger = $district_job_ledger;
+    $this->elevationJobLedger = $elevation_job_ledger;
+    $this->districtReceiptRepository = $district_receipt_repository;
   }
 
   /**
@@ -43,7 +84,23 @@ class WorldController extends ControllerBase {
   public static function create(ContainerInterface $container): static {
     return new static(
       $container->get('dungeoncrawler_content.generated_image_repository'),
+      $container->get('csrf_token'),
       $container->get('database'),
+      $container->has('dungeoncrawler_content.dungeon_editor')
+        ? $container->get('dungeoncrawler_content.dungeon_editor')
+        : NULL,
+      $container->has('dungeoncrawler_content.district_job_recovery_query')
+        ? $container->get('dungeoncrawler_content.district_job_recovery_query')
+        : NULL,
+      $container->has('dungeoncrawler_content.district_jobs')
+        ? $container->get('dungeoncrawler_content.district_jobs')
+        : NULL,
+      $container->has('dungeoncrawler_content.elevation_job_ledger')
+        ? $container->get('dungeoncrawler_content.elevation_job_ledger')
+        : NULL,
+      $container->has('dungeoncrawler_content.district_generation_receipts')
+        ? $container->get('dungeoncrawler_content.district_generation_receipts')
+        : NULL,
     );
   }
 
@@ -67,7 +124,7 @@ class WorldController extends ControllerBase {
           <div>
             <span class="world-storyline-globe__eyebrow">Canonical world density</span>
             <h2>World Heatmaps</h2>
-            <p>Compare published storylines at R5–R13, or choose R14 to see placed-object density in the selected world and level.</p>
+            <p>Compare climate regions at R8, published storylines at R10, or placed-object density at R14.</p>
           </div>
           <div class="world-storyline-globe__actions">
             <a class="btn btn-outline-warning" href="' . Url::fromRoute('dungeoncrawler_content.world_management')->toString() . '">Select a District Location</a>
@@ -89,15 +146,8 @@ class WorldController extends ControllerBase {
           </label>
           <label>H3 resolution
             <select data-world-storyline-resolution>
-              <option value="5">R5</option>
-              <option value="6">R6</option>
-              <option value="7" selected>R7</option>
-              <option value="8">R8</option>
-              <option value="9">R9</option>
-              <option value="10">R10</option>
-              <option value="11">R11</option>
-              <option value="12">R12</option>
-              <option value="13">R13</option>
+              <option value="8">R8 · Regions</option>
+              <option value="10" selected>R10</option>
               <option value="14">R14 · Placed objects</option>
             </select>
           </label>
@@ -123,6 +173,7 @@ class WorldController extends ControllerBase {
           </label>
           <div class="world-storyline-globe__actions" role="group" aria-label="Globe view controls">
             <button type="button" data-world-storyline-highest-density>Highest density</button>
+            <button type="button" data-world-storyline-fullscreen>Fullscreen</button>
           </div>
         </div>'),
       ],
@@ -149,11 +200,81 @@ class WorldController extends ControllerBase {
       'details' => [
         '#markup' => '<aside class="world-storyline-globe__details" data-world-storyline-details aria-live="polite">
           <strong>Select a hex</strong>
-          <span>Click any highlighted H3 cell to inspect its storylines.</span>
+          <span>Click any highlighted H3 cell to inspect its data.</span>
         </aside>',
       ],
+      'hex_selector' => [
+        '#markup' => '<div class="world-storyline-globe__hex-selector" data-world-storyline-hex-selector>
+          <label for="world-storyline-hex-select">Navigate to hex</label>
+          <div class="world-storyline-globe__actions">
+            <select id="world-storyline-hex-select" data-world-storyline-hex-select>
+              <option value="">Loading hexes…</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" data-world-storyline-hex-go>Go to hex</button>
+          </div>
+        </div>',
+      ],
       'hint' => [
-        '#markup' => '<p class="world-storyline-globe__hint">Drag to rotate · scroll or select a zoom number · R5–R13: storylines · R14: placed-object anchors · Highest density centers the current selection</p>',
+        '#markup' => '<p class="world-storyline-globe__hint">Drag to rotate · scroll or select a zoom number · R8: climate regions · R10: storylines · R14: placed-object anchors · Use the hex selector to navigate directly.</p>',
+      ],
+    ];
+
+    $build['world_gm_agent'] = [
+      '#type' => 'container',
+      '#attributes' => [
+        'class' => ['gm-storyline-wizard__assistant-panel', 'gm-storyline-wizard__assistant-panel--primary', 'editor-gm-agent', 'mb-5'],
+        'data-world-gm-agent' => '',
+      ],
+      'header' => [
+        '#markup' => '<div class="gm-storyline-wizard__assistant-header">
+          <div>
+            <p class="gm-storyline-wizard__assistant-eyebrow">World tools</p>
+            <h3 id="world-gm-title">Game Master Agent</h3>
+            <p>Use the standard GM harness to inspect map state and route to the right editor toolset.</p>
+          </div>
+          <span class="editor-gm-agent__state" data-world-gm-state role="status" aria-live="polite">Idle</span>
+        </div>',
+      ],
+      'prompts' => [
+        '#markup' => '<div class="gm-storyline-wizard__assistant-prompts" aria-label="Suggested requests">
+          <button type="button" class="btn btn-secondary btn-sm" data-editor-gm-prompt="list_attention_items">List attention items</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-editor-gm-prompt="summarize_editor_suite_status">Summarize editor suite status</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-editor-gm-prompt="route_to_editor {\"target\":\"world\"}">Route me to world editing tools</button>
+        </div>',
+      ],
+      'conversation_title' => [
+        '#markup' => '<h4 class="gm-storyline-wizard__assistant-log-title">GM conversation</h4>',
+      ],
+      'transcript' => [
+        '#markup' => '<ol class="gm-storyline-wizard__assistant-log" data-world-gm-transcript aria-label="GM conversation" aria-live="polite" aria-relevant="additions"></ol>',
+      ],
+      'composer' => [
+        '#markup' => '<form class="gm-storyline-wizard__assistant-composer" data-world-gm-form>
+          <label for="world-gm-input">Ask the Game Master Agent</label>
+          <textarea id="world-gm-input" class="form-textarea" rows="4" data-world-gm-input placeholder="Try: list_attention_items"></textarea>
+          <div class="gm-storyline-wizard__assistant-composer-actions">
+            <span>Enter to send · Shift + Enter for a new line</span>
+            <button type="submit" class="btn btn-primary" data-world-gm-action="gm-send">Send to GM</button>
+          </div>
+        </form>',
+      ],
+      'disclosures' => [
+        '#markup' => '<div class="editor-gm-agent__disclosures">
+          <section aria-label="Grounded GM context">
+            <button type="button" class="btn btn-secondary btn-sm"
+                    data-world-gm-action="gm-toggle-context"
+                    aria-expanded="false"
+                    aria-controls="world-gm-context-body">What the GM sees</button>
+            <div id="world-gm-context-body" class="room-editor__gm-context-body" data-world-gm-context hidden></div>
+          </section>
+          <section aria-label="Assistant toolset">
+            <button type="button" class="btn btn-secondary btn-sm"
+                    data-world-gm-action="gm-toggle-tools"
+                    aria-expanded="false"
+                    aria-controls="world-gm-tools-body">Toolset</button>
+            <div id="world-gm-tools-body" class="room-editor__gm-tools-body" data-world-gm-tools hidden></div>
+          </section>
+        </div>',
       ],
     ];
 
@@ -283,9 +404,26 @@ class WorldController extends ControllerBase {
 
     $build['#attached']['library'][] = 'dungeoncrawler_content/game-cards';
     $build['#attached']['library'][] = 'dungeoncrawler_content/world-storyline-globe';
+    $build['#attached']['library'][] = 'dungeoncrawler_content/world-gm-agent';
+    $build['world_gm_agent']['#weight'] = -20;
+    $build['storyline_globe']['#weight'] = -10;
     $build['#attached']['drupalSettings']['dungeoncrawlerWorldStorylineGlobe'] = [
       'dataUrl' => Url::fromRoute('dungeoncrawler_content.world_storyline_density')->toString(),
       'explorerUrl' => Url::fromRoute('dungeoncrawler_content.storyline_explorer')->toString(),
+      'districtEditorUrlTemplate' => str_replace('placeholder-dungeon', '{dungeon_id}', Url::fromRoute('dungeoncrawler_content.dungeon_editor_edit', ['dungeon_id' => 'placeholder-dungeon'])->toString()),
+      'worldManagementUrl' => Url::fromRoute('dungeoncrawler_content.world_management')->toString(),
+      'districtReassignUrlTemplate' => str_replace('placeholder-dungeon', '{dungeon_id}', Url::fromRoute('dungeoncrawler_content.world_district_reassign', ['dungeon_id' => 'placeholder-dungeon'])->toString()),
+      'districtDeleteUrlTemplate' => str_replace('placeholder-dungeon', '{dungeon_id}', Url::fromRoute('dungeoncrawler_content.world_district_delete', ['dungeon_id' => 'placeholder-dungeon'])->toString()),
+      'districtRelocationPreviewUrl' => Url::fromRoute('dungeoncrawler_content.district_relocation_preview')->toString(),
+      'districtJobInspectUrl' => Url::fromRoute('dungeoncrawler_content.world_district_job_inspect')->toString(),
+      'districtJobRetryUrl' => Url::fromRoute('dungeoncrawler_content.world_district_job_retry')->toString(),
+      'canManageDistricts' => $this->currentUser()->isAuthenticated() && $this->currentUser()->hasPermission('administer dungeoncrawler content'),
+      'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
+    ];
+    $build['#attached']['drupalSettings']['dungeoncrawlerWorldGm'] = [
+      'enabled' => $this->currentUser()->isAuthenticated(),
+      'gmUrl' => Url::fromRoute('dungeoncrawler_content.editor_suite_gm_describe')->toString(),
+      'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
     ];
 
     return $build;
@@ -332,9 +470,434 @@ class WorldController extends ControllerBase {
   }
 
   /**
-   * Aggregate storyline origins at R5-R14 and placed-object anchors at R14.
+   * Reassign a district to a new R10 H3 cell.
+   */
+  public function reassignDistrict(string $dungeon_id, Request $request): JsonResponse {
+    if (!($this->database instanceof Connection)) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_storage_unavailable',
+          'message' => 'District storage is unavailable.',
+        ],
+      ], 503);
+    }
+    if (!$this->currentUser()->isAuthenticated() || !$this->currentUser()->hasPermission('administer dungeoncrawler content')) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_forbidden',
+          'message' => 'You do not have permission to change district placement.',
+        ],
+      ], 403);
+    }
+    try {
+      $body = json_decode((string) $request->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($body) || !is_string($body['target_h3_index'] ?? NULL)) {
+        throw new \InvalidArgumentException('world_district_reassign_request_invalid');
+      }
+      $target = strtolower(trim($body['target_h3_index']));
+      if (!preg_match('/^[0-9a-f]{1,16}$/', $target)
+        || H3SpatialHelper::h3CellResolution($target) !== 10) {
+        throw new \InvalidArgumentException('world_district_reassign_target_invalid');
+      }
+      $row = $this->database->select('dungeoncrawler_content_dungeons', 'd')
+        ->fields('d', ['dungeon_id', 'dungeon_data', 'published_version_id'])
+        ->condition('d.dungeon_id', $dungeon_id)
+        ->execute()
+        ->fetchAssoc();
+      if (!$row) {
+        throw new \RuntimeException('world_district_not_found');
+      }
+      $payload = json_decode((string) ($row['dungeon_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($payload)) {
+        throw new \RuntimeException('world_district_payload_invalid');
+      }
+      $metadata = is_array($payload['metadata'] ?? NULL) ? $payload['metadata'] : [];
+      if (($payload['kind'] ?? 'district') !== 'district') {
+        throw new \RuntimeException('world_district_kind_invalid');
+      }
+      if (!$this->dungeonEditor instanceof DungeonEditorService) {
+        throw new \RuntimeException('world_district_editor_service_unavailable');
+      }
+      $map_context = trim((string) ($metadata['map_context_id'] ?? ''));
+      $world_id = trim((string) ($metadata['world_id'] ?? ''));
+      $level_id = is_int($metadata['level_id'] ?? NULL) ? (int) $metadata['level_id'] : 0;
+      $source_latitude = (float) ($metadata['h3_origin']['latitude'] ?? 0);
+      $source_longitude = (float) ($metadata['h3_origin']['longitude'] ?? 0);
+      $source = H3SpatialHelper::latLngToH3Index($source_latitude, $source_longitude, 10);
+      if ($map_context === '' || $world_id === '') {
+        throw new \DomainException('world_district_identity_invalid');
+      }
+      $preview = $this->dungeonEditor->districtRelocationPreview(
+        $dungeon_id,
+        $source,
+        $map_context,
+        $target,
+      );
+      if (!empty($preview['target_occupied'])) {
+        throw new \DomainException('world_district_target_occupied');
+      }
+      $center = H3SpatialHelper::h3CellCenter($target);
+      $metadata['h3_origin'] = [
+        'latitude' => (float) $center['latitude'],
+        'longitude' => (float) $center['longitude'],
+      ];
+      $draft = $this->dungeonEditor->createDraft($dungeon_id);
+      $draft_id = trim((string) ($draft['draft_id'] ?? ''));
+      $revision = (int) ($draft['revision'] ?? 0);
+      if ($draft_id === '') {
+        throw new \RuntimeException('world_district_move_draft_unavailable');
+      }
+      $uuid = \Drupal::service('uuid');
+      $this->dungeonEditor->applyCommand($draft_id, [
+        'command_id' => $uuid->generate(),
+        'expected_revision' => $revision,
+        'type' => 'set_dungeon_metadata',
+        'payload' => ['changes' => ['metadata' => ['h3_origin' => $metadata['h3_origin']]]],
+        'issued_at' => gmdate(DATE_RFC3339),
+      ]);
+      $updated = $this->dungeonEditor->getDraft($draft_id);
+      $updated_revision = (int) ($updated['revision'] ?? $revision);
+      $version = $this->nextDistrictPublicationVersion((string) ($row['published_version_id'] ?? ''));
+      $this->dungeonEditor->publish(
+        $draft_id,
+        $updated_revision,
+        (int) $this->currentUser()->id(),
+        [
+          'version' => $version,
+          'publication_note' => 'Moved district H3 R10 origin through World map.',
+          'expected_base_version_id' => (string) ($draft['base_version_id'] ?? ($row['published_version_id'] ?? '')),
+        ],
+      );
+      return new JsonResponse([
+        'data' => [
+          'dungeon_id' => $dungeon_id,
+          'target_h3_index' => $target,
+          'origin' => $metadata['h3_origin'],
+          'metadata_custom' => $this->nonSystemDistrictMetadata($metadata),
+        ],
+      ]);
+    }
+    catch (\Throwable $exception) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_reassign_failed',
+          'message' => $exception->getMessage(),
+        ],
+      ], 400);
+    }
+  }
+
+  /**
+   * Deletes a district from the canonical district table.
+   */
+  public function deleteDistrict(string $dungeon_id): JsonResponse {
+    if (!($this->database instanceof Connection)) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_storage_unavailable',
+          'message' => 'District storage is unavailable.',
+        ],
+      ], 503);
+    }
+    if (!$this->currentUser()->isAuthenticated() || !$this->currentUser()->hasPermission('administer dungeoncrawler content')) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_forbidden',
+          'message' => 'You do not have permission to delete districts.',
+        ],
+      ], 403);
+    }
+    try {
+      $transaction = $this->database->startTransaction();
+      $deleted = $this->database->delete('dungeoncrawler_content_dungeons')
+        ->condition('dungeon_id', $dungeon_id)
+        ->execute();
+      if ($deleted < 1) {
+        throw new \RuntimeException('world_district_not_found');
+      }
+      $this->database->delete('dungeoncrawler_content_h3_room_cells')
+        ->condition('dungeon_id', $dungeon_id)
+        ->execute();
+      $this->database->delete('dungeoncrawler_content_h3_room_anchors')
+        ->condition('dungeon_id', $dungeon_id)
+        ->execute();
+      $this->database->delete('dungeoncrawler_content_dungeon_editor_drafts')
+        ->condition('dungeon_id', $dungeon_id)
+        ->execute();
+      unset($transaction);
+      return new JsonResponse(['data' => ['dungeon_id' => $dungeon_id, 'deleted' => TRUE]]);
+    }
+    catch (\Throwable $exception) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_delete_failed',
+          'message' => $exception->getMessage(),
+        ],
+      ], 400);
+    }
+  }
+
+  /**
+   * Reads district job readiness and the stored generation receipt summary.
+   */
+  public function inspectDistrictJob(Request $request): JsonResponse {
+    if (!($this->database instanceof Connection)
+      || !($this->districtJobRecovery instanceof DistrictJobRecoveryQueryService)
+      || !($this->districtReceiptRepository instanceof DistrictGenerationReceiptRepository)) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_job_storage_unavailable',
+          'message' => 'District job readiness storage is unavailable.',
+        ],
+      ], 503);
+    }
+    if (!$this->canManageDistrictRecovery()) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_job_forbidden',
+          'message' => 'You do not have permission to inspect district jobs.',
+        ],
+      ], 403);
+    }
+    try {
+      $identity = $this->normalizeDistrictJobInput($request->query->all(), 'world_district_job_inspect_request_invalid');
+      return new JsonResponse(['data' => $this->inspectDistrictJobIdentity($identity)]);
+    }
+    catch (\Throwable $exception) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_job_inspect_failed',
+          'message' => $exception->getMessage(),
+        ],
+      ], 400);
+    }
+  }
+
+  /**
+   * Retries failed district and/or elevation jobs through existing adapters.
+   */
+  public function retryDistrictJob(Request $request): JsonResponse {
+    if (!($this->database instanceof Connection)
+      || !($this->districtJobRecovery instanceof DistrictJobRecoveryQueryService)
+      || !($this->districtJobLedger instanceof DistrictJobLedger)
+      || !($this->elevationJobLedger instanceof ElevationJobLedger)) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_job_storage_unavailable',
+          'message' => 'District job recovery storage is unavailable.',
+        ],
+      ], 503);
+    }
+    if (!$this->canManageDistrictRecovery()) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_job_forbidden',
+          'message' => 'You do not have permission to retry district jobs.',
+        ],
+      ], 403);
+    }
+    try {
+      $body = json_decode((string) $request->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($body)) {
+        throw new \InvalidArgumentException('world_district_job_retry_request_invalid');
+      }
+      $identity = $this->normalizeDistrictJobInput($body, 'world_district_job_retry_request_invalid');
+      $scope = NULL;
+      if (array_key_exists('scope', $body) && $body['scope'] !== NULL) {
+        if (!is_string($body['scope']) || !in_array($body['scope'], ['district', 'elevation', 'failed'], TRUE)) {
+          throw new \InvalidArgumentException('district_job_recovery_scope_invalid');
+        }
+        $scope = $body['scope'];
+      }
+      return new JsonResponse(['data' => $this->retryFailedDistrictJobIdentity($identity, $scope)]);
+    }
+    catch (\Throwable $exception) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_district_job_retry_failed',
+          'message' => $exception->getMessage(),
+        ],
+      ], 400);
+    }
+  }
+
+  /**
+   * Checks permission for district job recovery affordances.
+   */
+  protected function canManageDistrictRecovery(): bool {
+    return $this->currentUser()->isAuthenticated()
+      && $this->currentUser()->hasPermission('administer dungeoncrawler content');
+  }
+
+  /**
+   * Normalizes a district job identity from query or JSON input.
+   *
+   * @return array{campaign_id:int,world_id:string,level_id:int,h3_r10:string}
+   *   Normalized identity.
+   */
+  protected function normalizeDistrictJobInput(array $source, string $error_code): array {
+    $campaign_id = $this->parseDistrictJobInteger($source['campaign_id'] ?? NULL);
+    $level_id = $this->parseDistrictJobInteger($source['level_id'] ?? NULL);
+    $world_id = is_string($source['world_id'] ?? NULL) ? trim($source['world_id']) : '';
+    $h3_r10 = is_string($source['h3_r10'] ?? NULL) ? strtolower(trim($source['h3_r10'])) : '';
+    if ($campaign_id === NULL || $campaign_id < 1
+      || $level_id === NULL
+      || $level_id < DistrictJobLedger::MIN_LEVEL_ID
+      || $level_id > DistrictJobLedger::MAX_LEVEL_ID
+      || $world_id === '' || strlen($world_id) > 128 || !mb_check_encoding($world_id, 'UTF-8')
+      || !preg_match('/^[0-9a-f]{15}$/D', $h3_r10)
+      || H3SpatialHelper::h3CellResolution($h3_r10) !== 10) {
+      throw new \InvalidArgumentException($error_code);
+    }
+    return [
+      'campaign_id' => $campaign_id,
+      'world_id' => $world_id,
+      'level_id' => $level_id,
+      'h3_r10' => $h3_r10,
+    ];
+  }
+
+  /**
+   * Parses an integer accepted from a query string or JSON body.
+   */
+  private function parseDistrictJobInteger(mixed $value): ?int {
+    if (is_int($value)) {
+      return $value;
+    }
+    if (!is_string($value) || !preg_match('/^-?[0-9]{1,18}$/D', $value)) {
+      return NULL;
+    }
+    $parsed = filter_var($value, FILTER_VALIDATE_INT);
+    return $parsed === FALSE ? NULL : $parsed;
+  }
+
+  /**
+   * Builds the read-only district job inspection payload.
+   *
+   * @param array{campaign_id:int,world_id:string,level_id:int,h3_r10:string} $identity
+   *   Normalized district job identity.
+   *
+   * @return array<string, mixed>
+   *   Readiness projection and stored receipt summary.
+   */
+  protected function inspectDistrictJobIdentity(array $identity): array {
+    $recovery = $this->districtJobRecovery;
+    $receipts = $this->districtReceiptRepository;
+    if (!$recovery instanceof DistrictJobRecoveryQueryService
+      || !$receipts instanceof DistrictGenerationReceiptRepository) {
+      throw new \RuntimeException('world_district_job_storage_unavailable');
+    }
+    return [
+      'identity' => $identity,
+      'readiness' => $recovery->readiness(
+        $identity['campaign_id'],
+        $identity['world_id'],
+        $identity['level_id'],
+        $identity['h3_r10'],
+      ),
+      'receipt' => $receipts->load(
+        (string) $identity['campaign_id'],
+        $identity['world_id'],
+        $identity['level_id'],
+        $identity['h3_r10'],
+      ),
+    ];
+  }
+
+  /**
+   * Retries failed jobs using only their immutable stored requests.
+   *
+   * @param array{campaign_id:int,world_id:string,level_id:int,h3_r10:string} $identity
+   *   Normalized district job identity.
+   * @param string|null $scope
+   *   Optional district, elevation, or failed (all retryable) scope.
+   *
+   * @return array<string, mixed>
+   *   Retried scopes and refreshed readiness projection.
+   */
+  protected function retryFailedDistrictJobIdentity(array $identity, ?string $scope = NULL): array {
+    $recovery = $this->districtJobRecovery;
+    if (!$recovery instanceof DistrictJobRecoveryQueryService
+      || !$this->districtJobLedger instanceof DistrictJobLedger
+      || !$this->elevationJobLedger instanceof ElevationJobLedger) {
+      throw new \RuntimeException('world_district_job_storage_unavailable');
+    }
+    $readiness = $recovery->readiness(
+      $identity['campaign_id'],
+      $identity['world_id'],
+      $identity['level_id'],
+      $identity['h3_r10'],
+    );
+    $scopes = [];
+    if ($scope === NULL || $scope === 'failed') {
+      foreach ([
+        DistrictJobRecoveryQueryService::SCOPE_DISTRICT => $readiness['district_job']['retryable'] ?? FALSE,
+        DistrictJobRecoveryQueryService::SCOPE_ELEVATION => $readiness['elevation_job']['retryable'] ?? FALSE,
+      ] as $candidate => $retryable) {
+        if ($retryable) {
+          $scopes[] = $candidate;
+        }
+      }
+    }
+    elseif (in_array($scope, DistrictJobRecoveryQueryService::SCOPES, TRUE)) {
+      $scopes[] = $scope;
+    }
+    if ($scopes === []) {
+      throw new \RuntimeException('district_job_retry_requires_failed_status');
+    }
+
+    $requests = [];
+    foreach ($scopes as $candidate) {
+      $row = $candidate === DistrictJobRecoveryQueryService::SCOPE_DISTRICT
+        ? $this->districtJobLedger->status($identity['campaign_id'], $identity['world_id'], $identity['level_id'], $identity['h3_r10'])
+        : $this->elevationJobLedger->status($identity['campaign_id'], $identity['world_id'], $identity['level_id'], $identity['h3_r10']);
+      $prefix = $candidate === DistrictJobRecoveryQueryService::SCOPE_DISTRICT ? 'district_job' : 'elevation_job';
+      if ($row === NULL) {
+        throw new \RuntimeException($prefix . '_missing');
+      }
+      if (($row['status'] ?? NULL) !== 'failed') {
+        throw new \RuntimeException($prefix . '_retry_requires_failed_status');
+      }
+      try {
+        $request = json_decode((string) ($row['request_json'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+      }
+      catch (\JsonException $exception) {
+        throw new \RuntimeException($prefix . '_stored_request_invalid', 0, $exception);
+      }
+      if (!is_array($request) || $request === [] || array_is_list($request)) {
+        throw new \RuntimeException($prefix . '_stored_request_invalid');
+      }
+      $requests[$candidate] = $request;
+    }
+
+    $retried = [];
+    foreach ($requests as $candidate => $request) {
+      if ($recovery->retryFailed($candidate, $request)) {
+        $retried[] = $candidate;
+      }
+    }
+    return [
+      'identity' => $identity,
+      'retried' => $retried,
+      'readiness' => $recovery->readiness(
+        $identity['campaign_id'],
+        $identity['world_id'],
+        $identity['level_id'],
+        $identity['h3_r10'],
+      ),
+    ];
+  }
+
+  /**
+   * Aggregate region, storyline, and placed-object density layers.
    */
   protected function buildStorylineDensityPayload(array $storyline_rows, array $district_rows): array {
+    $district_readiness = $this->buildDistrictReadinessPayload($this->loadDistrictJobReadinessRows());
+    $readiness_by_cell = [];
+    foreach ($district_readiness['entries'] as $entry) {
+      $readiness_by_cell[$entry['world_id'] . '|' . $entry['level_id'] . '|' . $entry['h3_r10']] = $entry;
+    }
+    $readiness_by_district = [];
     $districts = [];
     $unlocated_object_count = 0;
     foreach ($district_rows as $row) {
@@ -355,6 +918,8 @@ class WorldController extends ControllerBase {
         'name' => (string) ($payload['name'] ?? ''),
         'latitude' => (float) $origin['latitude'],
         'longitude' => (float) $origin['longitude'],
+        'metadata_custom' => $this->nonSystemDistrictMetadata($metadata),
+        'map_context_id' => trim((string) ($metadata['map_context_id'] ?? '')),
         'world_id' => trim((string) ($metadata['world_id'] ?? '')),
         'level_id' => (int) ($metadata['level_id'] ?? 0),
         'placements' => (array) ($metadata['compiled_surface']['placements'] ?? []),
@@ -363,30 +928,35 @@ class WorldController extends ControllerBase {
 
     $district_markers = [];
     foreach ($districts as $district) {
-      if (!preg_match('/^(North\s*Pole|Absalom)\b/i', $district['name'], $match)) {
-        continue;
-      }
       $indexes = [];
-      foreach (range(5, 14) as $resolution) {
+      foreach (self::WORLD_HEATMAP_RESOLUTIONS as $resolution) {
         $indexes[$resolution] = H3SpatialHelper::latLngToH3Index(
           $district['latitude'],
           $district['longitude'],
           $resolution,
         );
       }
+      $world_id = $district['world_id'] !== '' ? $district['world_id'] : 'default';
+      $h3_r10 = strtolower((string) ($indexes[10] ?? ''));
+      $readiness = $readiness_by_cell[$world_id . '|' . $district['level_id'] . '|' . $h3_r10] ?? NULL;
+      $readiness_by_district[$district['dungeon_id']] = $readiness;
       $district_markers[] = [
         'dungeon_id' => $district['dungeon_id'],
-        'name' => preg_replace('/^North\s*Pole/i', 'North Pole', $district['name']),
-        'family' => strcasecmp($match[1], 'Absalom') === 0 ? 'Absalom' : 'North Pole',
-        'world_id' => $district['world_id'] !== '' ? $district['world_id'] : 'default',
+        'name' => $district['name'] !== '' ? $district['name'] : $district['dungeon_id'],
+        'family' => 'District',
+        'world_id' => $world_id,
         'level_id' => $district['level_id'],
+        'map_context_id' => $district['map_context_id'],
+        'metadata_custom' => $district['metadata_custom'],
         'latitude' => $district['latitude'],
         'longitude' => $district['longitude'],
         'h3_indexes' => $indexes,
+        'h3_r10' => $h3_r10,
+        'readiness' => $readiness,
       ];
     }
 
-    $aggregates = array_fill_keys(range(5, 14), []);
+    $aggregates = array_fill_keys(self::WORLD_HEATMAP_RESOLUTIONS, []);
     $world_level_storyline_ids = [];
     foreach ($storyline_rows as $storyline_row) {
       $template_id = trim((string) ($storyline_row['template_id'] ?? ''));
@@ -400,7 +970,7 @@ class WorldController extends ControllerBase {
         if ($district === NULL) {
           continue;
         }
-        for ($resolution = 5; $resolution <= 14; $resolution++) {
+        foreach ([10, 14] as $resolution) {
           $cell = H3SpatialHelper::latLngToH3Index(
             $district['latitude'],
             $district['longitude'],
@@ -442,6 +1012,48 @@ class WorldController extends ControllerBase {
           unset($entry);
         }
       }
+    }
+
+    foreach ($this->loadResolution8RegionRows() as $row) {
+      $cell = strtolower(trim((string) ($row['h3_index_h8'] ?? '')));
+      if ($cell === '') {
+        continue;
+      }
+      $entry = &$aggregates[8][$cell];
+      $entry ??= [
+        'h3_index' => $cell,
+        'resolution' => 8,
+        'storylines' => [],
+        'storylines_by_level' => [],
+        'storylines_by_world_level' => [],
+        'districts' => [],
+        'districts_by_level' => [],
+        'districts_by_world_level' => [],
+        'regions' => [],
+        'world_ids' => [],
+        'level_ids' => [],
+      ];
+      $region_code = trim((string) ($row['region_code'] ?? ''));
+      if ($region_code === '') {
+        continue;
+      }
+      $region_name = trim((string) ($row['region_name'] ?? ''));
+      if ($region_name === '') {
+        $region_name = $region_code;
+      }
+      $environment_type = trim((string) ($row['environment_type'] ?? ''));
+      $entry['regions'][$region_code] = [
+        'source_dataset' => (string) ($row['source_dataset'] ?? ''),
+        'source_resolution' => (string) ($row['source_resolution'] ?? ''),
+        'source_priority' => (int) ($row['source_priority'] ?? 0),
+        'region_code' => $region_code,
+        'region_name' => $region_name,
+        'biome_name' => (string) ($row['biome_name'] ?? ''),
+        'realm_name' => (string) ($row['realm_name'] ?? ''),
+        'environment_type' => $environment_type !== '' ? $environment_type : $region_name,
+        'color_rgb' => (string) ($row['color_rgb'] ?? ''),
+      ];
+      unset($entry);
     }
 
     $world_object_counts = [];
@@ -499,7 +1111,7 @@ class WorldController extends ControllerBase {
     ))), TRUE);
     foreach ($aggregates as $resolution => $entries) {
       $occupied_cells = array_keys($entries);
-      $context_radius = $resolution <= 7 ? 3 : ($resolution <= 10 ? 2 : 1);
+      $context_radius = $resolution === 8 ? 2 : ($resolution === 10 ? 2 : 1);
       foreach ($occupied_cells as $occupied_cell) {
         foreach (H3SpatialHelper::h3GridDisk($occupied_cell, $context_radius) as $context_cell) {
           $entries[$context_cell] ??= [
@@ -532,6 +1144,7 @@ class WorldController extends ControllerBase {
           $boundary[] = $boundary[0];
         }
         $storylines = array_values($entry['storylines']);
+        $regions = array_values($entry['regions'] ?? []);
         $district_list = array_values($entry['districts']);
         $levels = [];
         $level_keys = array_values(array_unique(array_merge(
@@ -583,7 +1196,9 @@ class WorldController extends ControllerBase {
           $worlds[$world_key] = $world_levels;
         }
         usort($storylines, static fn(array $a, array $b): int => strcasecmp($a['name'], $b['name']));
+        usort($regions, static fn(array $a, array $b): int => strcmp($a['region_code'], $b['region_code']));
         usort($district_list, static fn(array $a, array $b): int => strcmp($a['dungeon_id'], $b['dungeon_id']));
+        $count = $resolution === 8 ? count($regions) : count($storylines);
         $features[] = [
           'type' => 'Feature',
           'geometry' => [
@@ -593,10 +1208,12 @@ class WorldController extends ControllerBase {
           'properties' => [
             'h3_index' => $entry['h3_index'],
             'resolution' => $entry['resolution'],
-            'count' => count($storylines),
+            'count' => $count,
             'district_count' => count($district_list),
             'center' => $center,
             'storylines' => $storylines,
+            'regions' => $regions,
+            'region_count' => count($regions),
             'districts' => $district_list,
             'levels' => $levels,
             'worlds' => $worlds,
@@ -638,6 +1255,17 @@ class WorldController extends ControllerBase {
       ];
     }
 
+    $region_count = 0;
+    if (isset($resolutions['8']['features'])) {
+      $all_regions = [];
+      foreach ($resolutions['8']['features'] as $feature) {
+        foreach ((array) ($feature['properties']['regions'] ?? []) as $region) {
+          $all_regions[(string) ($region['source_dataset'] ?? '') . ':' . (string) ($region['region_code'] ?? '')] = TRUE;
+        }
+      }
+      $region_count = count($all_regions);
+    }
+
     $available_worlds = array_keys($world_level_storyline_ids);
     sort($available_worlds, SORT_STRING);
     $world_levels = [];
@@ -659,11 +1287,25 @@ class WorldController extends ControllerBase {
       'generated_at' => time(),
       'world_object_counts' => $world_object_counts,
       'unlocated_object_count' => $unlocated_object_count,
-      'minimum_resolution' => 5,
+      'minimum_resolution' => 8,
       'maximum_resolution' => 14,
       'storyline_count' => count($storyline_rows),
+      'region_count' => $region_count,
       'district_count' => count($districts),
+      'district_index' => array_map(static fn(array $district): array => [
+        'dungeon_id' => $district['dungeon_id'],
+        'name' => $district['name'],
+        'map_context_id' => $district['map_context_id'],
+        'world_id' => $district['world_id'],
+        'level_id' => $district['level_id'],
+        'latitude' => $district['latitude'],
+        'longitude' => $district['longitude'],
+        'metadata_custom' => $district['metadata_custom'],
+        'h3_r10' => strtolower((string) H3SpatialHelper::latLngToH3Index((float) $district['latitude'], (float) $district['longitude'], 10)),
+        'readiness' => $readiness_by_district[$district['dungeon_id']] ?? NULL,
+      ], $districts),
       'district_markers' => $district_markers,
+      'district_readiness' => $district_readiness,
       'available_worlds' => $available_worlds,
       'default_world' => $default_world,
       'world_levels' => $world_levels,
@@ -671,6 +1313,242 @@ class WorldController extends ControllerBase {
       'world_storyline_counts' => $world_storyline_counts,
       'resolutions' => $resolutions,
     ];
+  }
+
+  /**
+   * Builds the read-only district generation readiness projection.
+   *
+   * @param array<int, array<string, mixed>> $job_rows
+   *   District job rows keyed by campaign identity. Multiple campaign rows for
+   *   one world/level/H3 cell are collapsed with the most urgent status first.
+   *
+   * @return array<string, mixed>
+   *   Status labels, per-status cell counts, and normalized readiness entries.
+   */
+  protected function buildDistrictReadinessPayload(array $job_rows): array {
+    $grouped = [];
+    foreach ($job_rows as $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      $entry = $this->normalizeDistrictReadinessRow($row);
+      if ($entry === NULL) {
+        continue;
+      }
+      $key = $entry['world_id'] . '|' . $entry['level_id'] . '|' . $entry['h3_r10'];
+      $grouped[$key][$entry['campaign_id']] = $entry;
+    }
+
+    $entries = [];
+    $counts = array_fill_keys(self::DISTRICT_READINESS_STATUSES, 0);
+    foreach ($grouped as $campaign_rows) {
+      $campaigns = array_values($campaign_rows);
+      usort($campaigns, static function (array $a, array $b): int {
+        $priority = (self::DISTRICT_READINESS_PRIORITY[$b['status']] ?? 0)
+          <=> (self::DISTRICT_READINESS_PRIORITY[$a['status']] ?? 0);
+        if ($priority !== 0) {
+          return $priority;
+        }
+        $updated = (int) ($b['updated'] ?? 0) <=> (int) ($a['updated'] ?? 0);
+        if ($updated !== 0) {
+          return $updated;
+        }
+        return strcmp((string) $a['campaign_id'], (string) $b['campaign_id']);
+      });
+      $primary = $campaigns[0];
+      $counts[$primary['status']] = ($counts[$primary['status']] ?? 0) + 1;
+      $entries[] = [
+        'campaign_id' => $primary['campaign_id'],
+        'world_id' => $primary['world_id'],
+        'level_id' => $primary['level_id'],
+        'h3_r10' => $primary['h3_r10'],
+        'status' => $primary['status'],
+        'job_status' => $primary['job_status'],
+        'readiness_status' => $primary['readiness_status'],
+        'ready' => $primary['ready'],
+        'retryable' => $primary['retryable'],
+        'receipt_ref' => $primary['receipt_ref'],
+        'attempts' => $primary['attempts'],
+        'last_error' => $primary['last_error'],
+        'updated' => $primary['updated'],
+        'job_count' => count($campaigns),
+        'campaigns' => array_map(static fn(array $campaign): array => [
+          'campaign_id' => $campaign['campaign_id'],
+          'status' => $campaign['status'],
+          'job_status' => $campaign['job_status'],
+          'readiness_status' => $campaign['readiness_status'],
+          'ready' => $campaign['ready'],
+          'retryable' => $campaign['retryable'],
+          'receipt_ref' => $campaign['receipt_ref'],
+          'attempts' => $campaign['attempts'],
+          'last_error' => $campaign['last_error'],
+          'updated' => $campaign['updated'],
+        ], $campaigns),
+      ];
+    }
+    usort($entries, static function (array $a, array $b): int {
+      return strcmp($a['world_id'], $b['world_id'])
+        ?: ($a['level_id'] <=> $b['level_id'])
+        ?: strcmp($a['h3_r10'], $b['h3_r10'])
+        ?: strcmp((string) $a['campaign_id'], (string) $b['campaign_id']);
+    });
+
+    return [
+      'statuses' => self::DISTRICT_READINESS_STATUSES,
+      'status_labels' => [
+        'pending' => 'Pending',
+        'running' => 'Running',
+        'ready' => 'Ready',
+        'failed' => 'Failed',
+        'blocked' => 'Blocked',
+      ],
+      'counts' => $counts,
+      'entries' => $entries,
+    ];
+  }
+
+  /**
+   * Normalizes one district job row for read-only readiness presentation.
+   *
+   * @param array<string, mixed> $row
+   *   Raw district job row.
+   *
+   * @return array<string, mixed>|null
+   *   Normalized row, or NULL when required identity fields are missing.
+   */
+  private function normalizeDistrictReadinessRow(array $row): ?array {
+    $world_id = trim((string) ($row['world_id'] ?? ''));
+    $h3_r10 = strtolower(trim((string) ($row['h3_r10'] ?? '')));
+    $campaign_id = $row['campaign_id'] ?? NULL;
+    $level_id = $row['level_id'] ?? NULL;
+    if ($world_id === '' || $h3_r10 === '' || !is_numeric($campaign_id) || !is_numeric($level_id)) {
+      return NULL;
+    }
+    $job_status = strtolower(trim((string) ($row['status'] ?? '')));
+    if (!in_array($job_status, ['pending', 'running', 'ready', 'failed'], TRUE)) {
+      $job_status = 'pending';
+    }
+    $readiness_status = strtolower(trim((string) ($row['readiness_status'] ?? '')));
+    if (!in_array($readiness_status, ['pending', 'blocked', 'ready', 'failed'], TRUE)) {
+      $readiness_status = 'pending';
+    }
+    if ($job_status === 'failed' || $readiness_status === 'failed') {
+      $status = 'failed';
+    }
+    elseif ($job_status === 'running') {
+      $status = 'running';
+    }
+    elseif ($readiness_status === 'blocked') {
+      $status = 'blocked';
+    }
+    elseif ($job_status === 'ready' && $readiness_status === 'ready') {
+      $status = 'ready';
+    }
+    else {
+      $status = 'pending';
+    }
+    $receipt_ref = trim((string) ($row['receipt_ref'] ?? ''));
+    $last_error = trim((string) ($row['last_error'] ?? ''));
+    $updated = $row['updated'] ?? NULL;
+    $attempts = $row['attempts'] ?? 0;
+    return [
+      'campaign_id' => (string) ((int) $campaign_id),
+      'world_id' => $world_id,
+      'level_id' => (int) $level_id,
+      'h3_r10' => $h3_r10,
+      'status' => $status,
+      'job_status' => $job_status,
+      'readiness_status' => $readiness_status,
+      'ready' => $status === 'ready',
+      'retryable' => $status === 'failed',
+      'receipt_ref' => $receipt_ref !== '' ? $receipt_ref : NULL,
+      'attempts' => is_numeric($attempts) ? max(0, (int) $attempts) : 0,
+      'last_error' => $last_error !== '' ? $last_error : NULL,
+      'updated' => is_numeric($updated) ? (int) $updated : NULL,
+    ];
+  }
+
+  /**
+   * Loads read-only district job rows for the world-map readiness projection.
+   *
+   * @return array<int, array<string, mixed>>
+   *   Read-only district job rows.
+   */
+  protected function loadDistrictJobReadinessRows(): array {
+    if (!$this->database instanceof Connection
+      || !$this->database->schema()->tableExists('dungeoncrawler_content_district_jobs')) {
+      return [];
+    }
+    return $this->database->select('dungeoncrawler_content_district_jobs', 'j')
+      ->fields('j', [
+        'campaign_id',
+        'world_id',
+        'level_id',
+        'h3_r10',
+        'status',
+        'readiness_status',
+        'receipt_ref',
+        'last_error',
+        'attempts',
+        'updated',
+      ])
+      ->orderBy('world_id')
+      ->orderBy('level_id')
+      ->orderBy('h3_r10')
+      ->orderBy('campaign_id')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+  }
+
+  /**
+   * Loads resolved h8 region rows for world-map resolution 8.
+   *
+   * @return array<int, array<string, mixed>>
+   *   Resolved region rows keyed by canonical H8 index.
+   */
+  protected function loadResolution8RegionRows(): array {
+    return (new GeographicRegionResolver($this->database))->resolveH8Regions();
+  }
+
+  /**
+   * Returns district metadata that is safe and useful for world-map editors.
+   */
+  private function nonSystemDistrictMetadata(array $metadata): array {
+    $system_keys = [
+      'h3_origin' => TRUE,
+      'world_id' => TRUE,
+      'level_id' => TRUE,
+      'map_context_id' => TRUE,
+      'compiled_surface' => TRUE,
+      'provenance' => TRUE,
+    ];
+    $result = [];
+    foreach ($metadata as $key => $value) {
+      if (!is_string($key) || isset($system_keys[$key])) {
+        continue;
+      }
+      $result[$key] = $value;
+    }
+    return $result;
+  }
+
+  /**
+   * Returns the next publication version for a world-map district move.
+   */
+  private function nextDistrictPublicationVersion(string $published_version_id): string {
+    $version = '';
+    if ($published_version_id !== '') {
+      $version = (string) ($this->database->select('dungeoncrawler_content_dungeon_versions', 'v')
+        ->fields('v', ['version'])
+        ->condition('version_id', $published_version_id)
+        ->range(0, 1)
+        ->execute()
+        ->fetchField() ?: '');
+    }
+    if (preg_match('/^(\d+)\.(\d+)\.(\d+)$/', $version, $match)) {
+      return sprintf('%d.%d.%d', (int) $match[1], (int) $match[2], (int) $match[3] + 1);
+    }
+    return '1.0.1';
   }
 
   /**

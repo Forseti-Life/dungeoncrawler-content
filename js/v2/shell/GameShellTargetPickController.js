@@ -481,7 +481,7 @@ export class GameShellTargetPickController {
     const resolvedQ = q ?? Number(last?.target_hex?.q);
     const resolvedR = r ?? Number(last?.target_hex?.r);
     this.applyLegacySelectionDataset(button, selected[0] || null);
-    button.dataset.targetsJson = JSON.stringify(selected);
+    button.dataset.targetsJson = JSON.stringify(session.selectedTargets || []);
     if (Number.isFinite(Number(resolvedQ))) {
       button.dataset.targetQ = String(resolvedQ);
     }

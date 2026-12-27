@@ -273,7 +273,14 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
     $account = $this->createMock(AccountInterface::class);
     [$service, $database, $decisions, , $realization] = $this->configureApplyFixture('npc_guide', NULL, $account);
     $realization->expects($this->once())->method('realizeStorylineNpcs')
-      ->with(1, $this->anything(), [], $this->anything(), NULL, $this->identicalTo($account))
+      ->with(
+        1,
+        $this->anything(),
+        [],
+        ['story-room' => 'story-placement'],
+        NULL,
+        $this->identicalTo($account),
+      )
       ->willReturn([]);
     $previous = $this->installApplyContainer($database);
     try {

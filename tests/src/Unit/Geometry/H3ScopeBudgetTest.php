@@ -17,8 +17,19 @@ final class H3ScopeBudgetTest extends TestCase {
    */
   public function testCumulativeLimits(): void {
     $budget = new H3ScopeBudget();
-    $budget->reserve(4096, 4096, 2097152, 1048576);
-    $budget->reserve(4096, 4096, 2097152, 1048576);
+    $half = static fn(int $limit): int => intdiv($limit, 2);
+    $budget->reserve(
+      $half(H3ScopeBudget::MAX_GEOMETRIES),
+      $half(H3ScopeBudget::MAX_BINDINGS),
+      $half(H3ScopeBudget::MAX_GEOMETRY_BYTES),
+      $half(H3ScopeBudget::MAX_OUTPUT_BYTES),
+    );
+    $budget->reserve(...[
+      H3ScopeBudget::MAX_GEOMETRIES - $half(H3ScopeBudget::MAX_GEOMETRIES),
+      H3ScopeBudget::MAX_BINDINGS - $half(H3ScopeBudget::MAX_BINDINGS),
+      H3ScopeBudget::MAX_GEOMETRY_BYTES - $half(H3ScopeBudget::MAX_GEOMETRY_BYTES),
+      H3ScopeBudget::MAX_OUTPUT_BYTES - $half(H3ScopeBudget::MAX_OUTPUT_BYTES),
+    ]);
     foreach ([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]] as $work) {
       try {
         $budget->reserve(...$work);
@@ -36,7 +47,7 @@ final class H3ScopeBudgetTest extends TestCase {
   public function testFailedReservationsAreAtomic(): void {
     $budget = new H3ScopeBudget();
     foreach ([
-      [1, 8193, 0, 0],
+      [1, H3ScopeBudget::MAX_BINDINGS + 1, 0, 0],
       [1, 0, -1, 0],
       [1, 0, 0, PHP_INT_MAX],
     ] as $work) {
@@ -48,7 +59,12 @@ final class H3ScopeBudgetTest extends TestCase {
         $this->assertStringContainsString('H3 spatial scope', $exception->getMessage());
       }
     }
-    $budget->reserve(8192, 8192, 4194304, 2097152);
+    $budget->reserve(
+      H3ScopeBudget::MAX_GEOMETRIES,
+      H3ScopeBudget::MAX_BINDINGS,
+      H3ScopeBudget::MAX_GEOMETRY_BYTES,
+      H3ScopeBudget::MAX_OUTPUT_BYTES,
+    );
     $this->addToAssertionCount(1);
   }
 

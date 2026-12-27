@@ -8,6 +8,7 @@ This directory contains JSON Schema definitions for all data structures used in 
 - [Quick Reference](#quick-reference)
 - [Schema Categories](#schema-categories)
   - [Character Schemas](#character-schemas)
+  - [Geographic and District Generation Contracts](#geographic-and-district-generation-contracts)
   - [Dungeon Schemas](#dungeon-schemas)
 - [Schema Standards](#schema-standards)
 - [Usage](#usage)
@@ -38,22 +39,27 @@ This schema directory primarily defines JSON payload contracts used in **Fact** 
 
 ## Quick Reference
 
-| Schema File | Purpose | Versioned | Lines | Primary Use |
-|-------------|---------|-----------|-------|-------------|
-| `character.schema.json` | Complete PF2e character | ✓ | 564 | `dc_campaign_characters.character_data` |
-| `character_options_step[1-8].json` | Character creation wizard | Partial | 298-525 | Character creation UI |
-| `campaign.schema.json` | Campaign state & progress | ✓ | 137 | `dc_campaigns.campaign_data` |
-| `dungeon_level.schema.json` | Complete dungeon floor | ✓ | 329 | Level generation |
-| `encounter.schema.json` | Combat & initiative | ✓ | 568 | Combat engine |
-| `entity_instance.schema.json` | Placed entities (runtime) | ✓ | 289 | Runtime entity management |
-| `hazard.schema.json` | Environmental hazards | ✓ | 476 | PF2e hazards |
-| `hexmap.schema.json` | Hex-based dungeon map | ✓ | 247 | Map structure |
-| `item.schema.json` | Equipment & loot | ✓ | 531 | Inventory system |
-| `obstacle.schema.json` | Map obstacles | ✓ | 231 | Traversal blockers |
-| `obstacle_object_catalog.schema.json` | Reusable obstacle definitions | ✓ | 224 | Obstacle templates |
-| `party.schema.json` | Adventuring party | ✓ | 441 | Party management |
-| `room.schema.json` | Individual dungeon rooms | ✓ | 471 | Room generation |
-| `trap.schema.json` | Mechanical & magical traps | ✓ | 440 | Trap mechanics |
+This is a selected entry-point list, not a complete schema inventory. Schema
+files are the contract source; this README explains the main groups and
+recently added district contracts.
+
+| Schema file | Contract | Primary use |
+|---|---|---|
+| `character.schema.json` | Complete character data | `dc_campaign_characters.character_data` |
+| `character_options_step[1-8].json` | Character creation step options | Character creation UI |
+| `canonical_actor.schema.json` | Canonical actor definition | Actor/content catalogs |
+| `campaign.schema.json` | Campaign state and progress | `dc_campaigns.campaign_data` |
+| `district_profile.schema.json` | District generation profile | Profile/theme selection |
+| `geographic_region.schema.json` | Resolved H8 region metadata | Geographic lookup and map projection |
+| `district_generation_receipt.schema.json` | District generation provenance and readiness | Job receipts and publication tracking |
+| `dungeon_level.schema.json` | Dungeon floor and entities | Dungeon generation |
+| `encounter.schema.json` | Combat encounter state | Combat engine |
+| `entity_instance.schema.json` | Placed runtime entity | Runtime entity management |
+| `item.schema.json` | Equipment and loot | Inventory and placement |
+| `room.schema.json` | Individual room | Room generation and authoring |
+
+The schema directory also contains command, editor, quest, movement, combat,
+chat, and other runtime contracts; see the filenames in `config/schemas/`.
 
 ## Schema Categories
 
@@ -89,6 +95,28 @@ Character creation wizard options and validation rules for each of the 8 steps:
 - Help text and examples
 - Navigation rules
 - Error messages
+
+### Geographic and District Generation Contracts
+
+#### `district_profile.schema.json`
+Defines canonical district profiles, themes, layout algorithms, aliases and
+allowed terrain options. The contract mirrors `DistrictProfileRegistry`; profile
+selection is not a publication operation.
+
+#### `geographic_region.schema.json`
+Defines the resolved geographic metadata for one H3 resolution 8 cell,
+including source dataset/priority, region and biome labels, environment type and
+map color. `GeographicRegionResolver` applies canonical overlay, ecoregion,
+then legacy Köppen fallback precedence.
+
+#### `district_generation_receipt.schema.json`
+Defines the immutable generation receipt: H8/H10 identity, seed domains,
+source versions, elevation state, child artifacts, validation findings and
+readiness. Receipt readiness is distinct from generation preview and final
+publication.
+
+Focused schema contract coverage lives in
+`tests/src/Unit/Schema/DistrictGenerationContractsSchemaTest.php`.
 
 ### Dungeon Schemas
 
@@ -685,7 +713,7 @@ if (!$validator->isValid()) {
 - [Drupal Field Types](https://www.drupal.org/docs/drupal-apis/entity-api/fieldtypes-fieldwidgets-and-fieldformatters)
 - [justinrainbow/json-schema (PHP)](https://github.com/justinrainbow/json-schema)
 - [Ajv JSON Schema Validator (JavaScript)](https://ajv.js.org/)
-- [Module Documentation](../README.md)
+- [Module Documentation](../../README.md)
 - [SchemaLoader Service](../../src/Service/SchemaLoader.php)
 
 ## Contributing

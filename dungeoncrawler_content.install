@@ -4382,6 +4382,8 @@ function dungeoncrawler_content_schema() {
       'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
       'level_id' => ['type' => 'int', 'not null' => FALSE],
       'map_context_id' => ['type' => 'varchar', 'length' => 191, 'not null' => FALSE],
+      'district_h3' => ['type' => 'varchar', 'length' => 15, 'not null' => FALSE],
+      'h3_resolution' => ['type' => 'int', 'not null' => FALSE],
       'published_at' => ['type' => 'int', 'not null' => TRUE],
     ],
     'primary key' => ['id'],
@@ -4391,12 +4393,16 @@ function dungeoncrawler_content_schema() {
     'indexes' => [
       'dungeon_id' => ['dungeon_id'],
       'world_level_context' => ['world_id', 'level_id', 'map_context_id'],
+      'published_identity' => ['world_id', 'level_id', 'district_h3', 'h3_resolution'],
       'published_at' => ['published_at'],
     ],
   ];
   $schema['dc_forest_cave_district_jobs'] = _dungeoncrawler_content_forest_cave_district_jobs_schema();
   $schema['dc_forest_cave_district_sources'] = _dungeoncrawler_content_forest_cave_district_sources_schema();
   $schema['dc_forest_cave_population'] = _dungeoncrawler_content_forest_cave_population_schema();
+  $schema['dungeoncrawler_content_elevation_jobs'] = _dungeoncrawler_content_elevation_jobs_schema();
+  $schema['dungeoncrawler_content_district_generation_receipts'] = _dungeoncrawler_content_district_generation_receipts_schema();
+  $schema['dungeoncrawler_content_district_jobs'] = _dungeoncrawler_content_district_jobs_schema();
   $schema['dungeoncrawler_content_dungeon_editor_drafts'] = [
     'description' => 'Mutable dungeon editor drafts.',
     'fields' => [
@@ -4585,6 +4591,15 @@ function dungeoncrawler_content_schema() {
   $schema['dungeoncrawler_content_dungeons']['indexes'] += [
     'published_version_id' => ['published_version_id'],
     'publication_status' => ['publication_status'],
+  ];
+  $schema['dungeoncrawler_content_dungeons']['fields'] += [
+    'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE, 'description' => 'Canonical world identity of a published district.'],
+    'level_id' => ['type' => 'int', 'not null' => FALSE, 'description' => 'Canonical level identity of a published district.'],
+    'district_h3' => ['type' => 'varchar_ascii', 'length' => 15, 'not null' => FALSE, 'description' => 'Canonical resolution 10 district H3 identity of a published district.'],
+    'h3_resolution' => ['type' => 'int', 'size' => 'tiny', 'unsigned' => TRUE, 'not null' => FALSE, 'description' => 'H3 resolution of district_h3.'],
+  ];
+  $schema['dungeoncrawler_content_dungeons']['unique keys'] += [
+    'published_identity' => ['world_id', 'level_id', 'district_h3', 'h3_resolution'],
   ];
 
   $schema['dungeoncrawler_content_definition_quarantine'] = [
@@ -5102,6 +5117,7 @@ function dungeoncrawler_content_update_10289(): string {
       ->condition('revision', (int) $row['revision'], '<>')
       ->execute();
   }
+
   return 'Reduced storyline draft history to one active snapshot; publication remains the permanent version boundary.';
 }
 
@@ -9556,4 +9572,555 @@ function dungeoncrawler_content_update_10299(): string {
       ->execute();
   }
   return 'Separated sight, hearing, scent, and barrier perception keys.';
+}
+
+/**
+ * Installs local normalized H3 h8 ecoregion reference tables and lookup view.
+ */
+function dungeoncrawler_content_update_10300(): string {
+  $schema = \Drupal::database()->schema();
+  $created = [];
+  $table_definitions = [
+    'dungeoncrawler_content_ecoregion_regions' => [
+      'fields' => [
+        'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+        'source_dataset' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => ''],
+        'region_code' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE, 'default' => ''],
+        'region_name' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+        'biome_name' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+        'realm_name' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+        'environment_type' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+        'attributes_json' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+        'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+        'updated' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      ],
+      'primary key' => ['id'],
+      'unique keys' => [
+        'dataset_region' => ['source_dataset', 'region_code'],
+      ],
+      'indexes' => [
+        'region_name' => ['region_name'],
+      ],
+    ],
+    'dungeoncrawler_content_ecoregion_h8_lookup' => [
+      'fields' => [
+        'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+        'h3_index_h8' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+        'source_dataset' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => ''],
+        'source_priority' => ['type' => 'int', 'size' => 'tiny', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+        'region_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+        'selected' => ['type' => 'int', 'size' => 'tiny', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+        'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+        'updated' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      ],
+      'primary key' => ['id'],
+      'unique keys' => [
+        'h8_dataset_region' => ['h3_index_h8', 'source_dataset', 'region_id'],
+      ],
+      'indexes' => [
+        'h8_selected' => ['h3_index_h8', 'selected'],
+        'region_id' => ['region_id'],
+        'dataset_priority' => ['source_dataset', 'source_priority'],
+      ],
+    ],
+  ];
+
+  foreach ($table_definitions as $table => $definition) {
+    if (!$schema->tableExists($table)) {
+      $schema->createTable($table, $definition);
+      $created[] = $table;
+    }
+  }
+
+  try {
+    \Drupal::database()->query(
+      'CREATE OR REPLACE VIEW {dungeoncrawler_content_ecoregion_h8_selected_v} AS
+       SELECT l.h3_index_h8, l.source_dataset, l.source_priority, r.region_code,
+              r.region_name, r.biome_name, r.realm_name, r.environment_type
+       FROM {dungeoncrawler_content_ecoregion_h8_lookup} l
+       INNER JOIN {dungeoncrawler_content_ecoregion_regions} r ON r.id = l.region_id
+       WHERE l.selected = 1'
+    );
+  }
+  catch (\Throwable $e) {
+    throw new \RuntimeException('Failed creating ecoregion h8 selected view: ' . $e->getMessage(), 0, $e);
+  }
+
+  return $created === []
+    ? 'Ecoregion h8 reference tables already present; refreshed selected lookup view.'
+    : 'Installed ecoregion h8 reference tables and selected lookup view: ' . implode(', ', $created) . '.';
+}
+
+/**
+ * Installs local Koppen-Geiger r8 climate lookup table and selected view.
+ */
+function dungeoncrawler_content_update_10301(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dungeoncrawler_content_koppen_h8_lookup')) {
+    $schema->createTable('dungeoncrawler_content_koppen_h8_lookup', [
+      'fields' => [
+        'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+        'h3_index_h8' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+        'source_dataset' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE, 'default' => 'koppen_geiger_v1'],
+        'source_resolution' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => '0p083'],
+        'climate_value' => ['type' => 'int', 'size' => 'tiny', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+        'climate_code' => ['type' => 'varchar', 'length' => 8, 'not null' => TRUE, 'default' => 'NODATA'],
+        'climate_label' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => 'No climate data'],
+        'climate_group' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'No data'],
+        'color_rgb' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => '178 178 178'],
+        'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+        'updated' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      ],
+      'primary key' => ['id'],
+      'unique keys' => [
+        'h3_unique' => ['h3_index_h8'],
+      ],
+      'indexes' => [
+        'climate_code' => ['climate_code'],
+        'climate_group' => ['climate_group'],
+      ],
+    ]);
+  }
+
+  try {
+    \Drupal::database()->query(
+      'CREATE OR REPLACE VIEW {dungeoncrawler_content_koppen_h8_selected_v} AS
+       SELECT h3_index_h8, source_dataset, source_resolution, climate_value,
+              climate_code, climate_label, climate_group, color_rgb
+       FROM {dungeoncrawler_content_koppen_h8_lookup}'
+    );
+  }
+  catch (\Throwable $e) {
+    throw new \RuntimeException('Failed creating koppen h8 selected view: ' . $e->getMessage(), 0, $e);
+  }
+
+  return 'Installed/verified Koppen-Geiger r8 climate lookup table and selected view.';
+}
+
+/**
+ * Installs persistent elevation cache for canonical R14 district cells.
+ */
+function dungeoncrawler_content_update_10302(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dungeoncrawler_content_elevation_r14_lookup')) {
+    $schema->createTable('dungeoncrawler_content_elevation_r14_lookup', [
+      'fields' => [
+        'h3_index_r14' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+        'elevation_meters' => ['type' => 'float', 'not null' => TRUE],
+        'dataset' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'mapzen'],
+        'resolution_meters' => ['type' => 'float', 'not null' => TRUE, 'default' => 30.0],
+        'vertical_datum' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'provider-native'],
+        'fetched_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      ],
+      'primary key' => ['h3_index_r14'],
+      'indexes' => [
+        'dataset' => ['dataset'],
+        'fetched_at' => ['fetched_at'],
+      ],
+    ]);
+  }
+
+  return 'Installed R14 elevation lookup cache.';
+}
+
+/**
+ * Installs the canonical geographic-region r8 overlay table and selected view.
+ */
+function dungeoncrawler_content_update_10303(): string {
+  $schema = \Drupal::database()->schema();
+  $table = 'dungeoncrawler_content_geographic_region_h8_overlay';
+  if (!$schema->tableExists($table)) {
+    $schema->createTable($table, [
+      'fields' => [
+        'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+        'h3_index_h8' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+        'source_dataset' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE, 'default' => 'canonical_geographic_region'],
+        'source_resolution' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => 'h8'],
+        'source_priority' => ['type' => 'int', 'size' => 'tiny', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+        'region_code' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE, 'default' => ''],
+        'region_name' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+        'biome_name' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+        'realm_name' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+        'environment_type' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+        'attributes_json' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
+        'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+        'updated' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      ],
+      'primary key' => ['id'],
+      'unique keys' => [
+        'h3_unique' => ['h3_index_h8'],
+      ],
+      'indexes' => [
+        'region_code' => ['region_code'],
+        'source_priority' => ['source_priority'],
+      ],
+    ]);
+  }
+
+  try {
+    \Drupal::database()->query(
+      'CREATE OR REPLACE VIEW {dungeoncrawler_content_geographic_region_h8_selected_v} AS
+       SELECT h3_index_h8, source_dataset, source_resolution, source_priority,
+              region_code, region_name, biome_name, realm_name, environment_type
+       FROM {dungeoncrawler_content_geographic_region_h8_overlay}'
+    );
+  }
+  catch (\Throwable $e) {
+    throw new \RuntimeException('Failed creating canonical geographic region h8 selected view: ' . $e->getMessage(), 0, $e);
+  }
+
+  return 'Installed/verified canonical geographic region r8 overlay table and selected view.';
+}
+
+/**
+ * Schema for durable elevation job state.
+ */
+function _dungeoncrawler_content_elevation_jobs_schema(): array {
+  return [
+    'description' => 'Durable elevation job state keyed by immutable request hash.',
+    'fields' => [
+      'job_key' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'level_id' => ['type' => 'int', 'not null' => TRUE],
+      'district_h3' => ['type' => 'varchar_ascii', 'length' => 15, 'not null' => TRUE],
+      'request_hash' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'request_json' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'status' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => 'pending'],
+      'result_ref' => ['type' => 'varchar', 'length' => 100, 'not null' => FALSE],
+      'last_error' => ['type' => 'varchar', 'length' => 1000, 'not null' => FALSE],
+      'attempts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'updated' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['job_key'],
+    'indexes' => [
+      'status' => ['status', 'updated'],
+      'identity' => ['campaign_id', 'world_id', 'level_id', 'district_h3'],
+    ],
+  ];
+}
+
+/**
+ * Installs durable elevation job ledger storage.
+ */
+function dungeoncrawler_content_update_10304(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dungeoncrawler_content_elevation_jobs')) {
+    $schema->createTable('dungeoncrawler_content_elevation_jobs', _dungeoncrawler_content_elevation_jobs_schema());
+  }
+  return 'Installed/verified durable elevation job ledger storage.';
+}
+
+/**
+ * Schema for durable district generation receipts keyed by immutable request hash.
+ */
+function _dungeoncrawler_content_district_generation_receipts_schema(): array {
+  return [
+    'description' => 'Durable district generation receipts keyed by immutable request hash.',
+    'fields' => [
+      'receipt_key' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'varchar', 'length' => 255, 'not null' => FALSE],
+      'world_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+      'level_id' => ['type' => 'int', 'not null' => TRUE],
+      'district_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+      'profile_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+      'h3_r8' => ['type' => 'varchar_ascii', 'length' => 15, 'not null' => TRUE],
+      'h3_r10' => ['type' => 'varchar_ascii', 'length' => 15, 'not null' => TRUE],
+      'request_hash' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'request_json' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'receipt_hash' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'receipt_json' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'readiness_status' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => 'pending'],
+      'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'updated' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['receipt_key'],
+    'indexes' => [
+      'identity' => ['campaign_id', 'world_id', 'level_id', 'h3_r10'],
+      'readiness_status' => ['readiness_status', 'updated'],
+    ],
+  ];
+}
+
+/**
+ * Installs durable district generation receipt storage.
+ */
+function dungeoncrawler_content_update_10305(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dungeoncrawler_content_district_generation_receipts')) {
+    $schema->createTable('dungeoncrawler_content_district_generation_receipts', _dungeoncrawler_content_district_generation_receipts_schema());
+  }
+  return 'Installed/verified durable district generation receipt storage.';
+}
+
+/**
+ * Schema for profile-neutral durable district generation job state.
+ */
+function _dungeoncrawler_content_district_jobs_schema(): array {
+  return [
+    'description' => 'Profile-neutral durable district generation job state.',
+    'fields' => [
+      'job_key' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'world_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+      'level_id' => ['type' => 'int', 'not null' => TRUE],
+      'h3_r8' => ['type' => 'varchar_ascii', 'length' => 15, 'not null' => TRUE],
+      'h3_r10' => ['type' => 'varchar_ascii', 'length' => 15, 'not null' => TRUE],
+      'profile_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+      'source_kind' => ['type' => 'varchar_ascii', 'length' => 32, 'not null' => TRUE],
+      'seed' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'urgency' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => 'normal'],
+      'request_hash' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'request_json' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'status' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => 'pending'],
+      'readiness_status' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => 'pending'],
+      'stage' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => 'queued'],
+      'receipt_ref' => ['type' => 'varchar', 'length' => 100, 'not null' => FALSE],
+      'last_error' => ['type' => 'varchar', 'length' => 1000, 'not null' => FALSE],
+      'attempts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'updated' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['job_key'],
+    'indexes' => [
+      'status' => ['status', 'updated'],
+      'identity' => ['campaign_id', 'world_id', 'level_id', 'h3_r10'],
+      'urgency' => ['urgency', 'status'],
+      'readiness_status' => ['readiness_status', 'updated'],
+    ],
+  ];
+}
+
+/**
+ * Installs profile-neutral durable district generation job storage.
+ */
+function dungeoncrawler_content_update_10306(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dungeoncrawler_content_district_jobs')) {
+    $schema->createTable('dungeoncrawler_content_district_jobs', _dungeoncrawler_content_district_jobs_schema());
+  }
+  return 'Installed/verified profile-neutral district job storage.';
+}
+
+/**
+ * Promotes canonical district H3 identity into first-class dungeon columns.
+ *
+ * Backfills only collision-free published district rows. Conflicting rows are
+ * left untouched and the hook hard-fails with the exact conflicts rather than
+ * choosing owners.
+ */
+function dungeoncrawler_content_update_10308(): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $table = 'dungeoncrawler_content_dungeons';
+  if (!$schema->tableExists($table)) {
+    throw new \RuntimeException('dungeoncrawler_content_dungeons is required for district identity backfill.');
+  }
+  $definition = dungeoncrawler_content_schema()[$table];
+  foreach (['world_id', 'level_id', 'district_h3', 'h3_resolution'] as $field) {
+    if (!$schema->fieldExists($table, $field)) {
+      $schema->addField($table, $field, $definition['fields'][$field]);
+    }
+  }
+  if (!$schema->indexExists($table, 'published_identity')) {
+    $schema->addUniqueKey($table, 'published_identity', $definition['unique keys']['published_identity']);
+  }
+
+  $rows = $database->select($table, 'd')
+    ->fields('d', ['dungeon_id', 'published_version_id', 'publication_status', 'dungeon_data'])
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+
+  $owners = [];
+  $invalid = [];
+  foreach ($rows as $row) {
+    if (trim((string) ($row['published_version_id'] ?? '')) === ''
+      || (string) ($row['publication_status'] ?? '') !== 'published') {
+      continue;
+    }
+    $dungeon_id = (string) $row['dungeon_id'];
+    $payload = json_decode((string) ($row['dungeon_data'] ?? ''), TRUE, 512);
+    if (!is_array($payload)) {
+      throw new \RuntimeException(sprintf('dungeoncrawler_content_update_10308: published dungeon %s has an undecodable dungeon_data payload.', $dungeon_id));
+    }
+    if (($payload['kind'] ?? 'dungeon') !== 'district') {
+      continue;
+    }
+    $identity = _dungeoncrawler_content_district_identity_from_aggregate($payload);
+    if ($identity === NULL) {
+      $invalid[] = $dungeon_id;
+      continue;
+    }
+    $key = $identity['world_id'] . "\0" . $identity['level_id'] . "\0" . $identity['district_h3'] . "\0" . $identity['h3_resolution'];
+    $owners[$key][$dungeon_id] = $identity;
+  }
+
+  $conflicts = [];
+  $backfilled = 0;
+  foreach ($owners as $key => $by_dungeon) {
+    if (count($by_dungeon) > 1) {
+      $identity = reset($by_dungeon);
+      $conflicts[] = sprintf(
+        'world_id=%s level_id=%d district_h3=%s h3_resolution=%d owners=[%s]',
+        $identity['world_id'],
+        $identity['level_id'],
+        $identity['district_h3'],
+        $identity['h3_resolution'],
+        implode(', ', array_keys($by_dungeon)),
+      );
+      continue;
+    }
+    $dungeon_id = (string) key($by_dungeon);
+    $identity = reset($by_dungeon);
+    $database->update($table)
+      ->fields($identity)
+      ->condition('dungeon_id', $dungeon_id)
+      ->execute();
+    $backfilled++;
+  }
+  foreach ($invalid as $dungeon_id) {
+    $conflicts[] = sprintf('invalid_identity owners=[%s]', $dungeon_id);
+  }
+  if ($conflicts !== []) {
+    sort($conflicts);
+    throw new \RuntimeException(
+      'dungeoncrawler_content_update_10308: published district identity conflicts: ' . implode('; ', $conflicts),
+    );
+  }
+  return sprintf('Backfilled canonical district H3 identity for %d collision-free published district(s).', $backfilled);
+}
+
+/**
+ * Derives canonical district H3 identity from an aggregate payload, or NULL.
+ *
+ * @return array{world_id:string,level_id:int,district_h3:string,h3_resolution:int}|NULL
+ */
+function _dungeoncrawler_content_district_identity_from_aggregate(array $aggregate): ?array {
+  if (($aggregate['kind'] ?? 'dungeon') !== 'district') {
+    return NULL;
+  }
+  $metadata = is_array($aggregate['metadata'] ?? NULL) ? $aggregate['metadata'] : [];
+  $world_id = $metadata['world_id'] ?? NULL;
+  $level_id = $metadata['level_id'] ?? NULL;
+  $has_context = array_key_exists('map_context_id', $metadata);
+  $context = $metadata['map_context_id'] ?? NULL;
+  if (!is_string($world_id) || $world_id === '' || trim($world_id) !== $world_id
+    || !is_int($level_id)
+    || ($has_context && (!is_string($context) || trim($context) !== $context))) {
+    return NULL;
+  }
+  try {
+    $origin = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::districtOrigin($aggregate);
+    if ($origin === NULL) {
+      return NULL;
+    }
+    $anchor = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::latLngToH3Index(
+      (float) $origin['latitude'],
+      (float) $origin['longitude'],
+      \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    $district_h3 = strtolower(\Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellParent(
+      $anchor,
+      \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::DISTRICT_RESOLUTION,
+    ));
+  }
+  catch (\Throwable) {
+    return NULL;
+  }
+  if (!preg_match('/^[0-9a-f]{15}$/D', $district_h3)) {
+    return NULL;
+  }
+  return [
+    'world_id' => $world_id,
+    'level_id' => $level_id,
+    'district_h3' => $district_h3,
+    'h3_resolution' => \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::DISTRICT_RESOLUTION,
+  ];
+}
+
+/**
+ * Adds durable materialization stage tracking to district job storage.
+ */
+function dungeoncrawler_content_update_10309(): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $table = 'dungeoncrawler_content_district_jobs';
+  if (!$schema->tableExists($table)) {
+    return 'District job storage does not exist.';
+  }
+  if (!$schema->fieldExists($table, 'stage')) {
+    $schema->addField($table, 'stage', [
+      'type' => 'varchar_ascii',
+      'length' => 16,
+      'not null' => TRUE,
+      'default' => 'queued',
+    ]);
+  }
+  $database->update($table)
+    ->fields(['stage' => 'ready'])
+    ->condition('status', 'ready')
+    ->execute();
+  return 'Added durable district job stage tracking.';
+}
+
+
+/**
+ * Adds canonical R10 district identity columns to district copy packages.
+ */
+function dungeoncrawler_content_update_10310(): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $table = 'dungeoncrawler_content_district_copy_packages';
+  if (!$schema->tableExists($table)) {
+    return 'District copy package storage does not exist.';
+  }
+  $definition = dungeoncrawler_content_schema()[$table];
+  foreach (['district_h3', 'h3_resolution'] as $field) {
+    if (!$schema->fieldExists($table, $field)) {
+      $schema->addField($table, $field, $definition['fields'][$field]);
+    }
+  }
+  if (!$schema->indexExists($table, 'published_identity')) {
+    $schema->addIndex(
+      $table,
+      'published_identity',
+      $definition['indexes']['published_identity'],
+      $definition,
+    );
+  }
+
+  $rows = $database->select($table, 'p')
+    ->fields('p', ['id', 'version_id', 'dungeon_id', 'package_payload', 'world_id', 'level_id'])
+    ->condition('district_h3', NULL, 'IS NULL')
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+  $backfilled = 0;
+  foreach ($rows as $row) {
+    $payload = json_decode((string) ($row['package_payload'] ?? ''), TRUE, 512);
+    if (!is_array($payload)) {
+      throw new \RuntimeException(sprintf('dungeoncrawler_content_update_10310: copy package %s has an undecodable payload.', (string) $row['version_id']));
+    }
+    $world_id = $row['world_id'] ?? ($payload['world_id'] ?? NULL);
+    $level_id = $row['level_id'] ?? ($payload['level_id'] ?? NULL);
+    $identity = _dungeoncrawler_content_district_identity_from_aggregate($payload + [
+      'kind' => $payload['kind'] ?? 'district',
+      'metadata' => array_replace(
+        is_array($payload['metadata'] ?? NULL) ? $payload['metadata'] : [],
+        ['world_id' => $world_id, 'level_id' => $level_id === NULL ? NULL : (int) $level_id],
+      ),
+    ]);
+    if ($identity === NULL) {
+      throw new \RuntimeException(sprintf('dungeoncrawler_content_update_10310: copy package %s has no valid R10 district identity.', (string) $row['version_id']));
+    }
+    $database->update($table)
+      ->fields([
+        'district_h3' => $identity['district_h3'],
+        'h3_resolution' => $identity['h3_resolution'],
+      ])
+      ->condition('id', $row['id'])
+      ->execute();
+    $backfilled++;
+  }
+  return sprintf('Added district copy package R10 identity columns; backfilled %d packages.', $backfilled);
 }

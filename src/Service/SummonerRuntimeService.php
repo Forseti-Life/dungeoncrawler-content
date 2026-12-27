@@ -214,18 +214,30 @@ final class SummonerRuntimeService {
   ) {}
 
   /**
+   * Resolve the canonical eidolon type from any stored shape.
+   *
+   * @param array<string, mixed> $character_data
+   */
+  public static function resolveEidolonType(array $character_data): string {
+    return strtolower(trim((string) (
+      $character_data['som_state']['eidolon']['type']
+      ?? $character_data['eidolon_type']
+      ?? $character_data['class_data']['eidolon_type']
+      ?? $character_data['class_data']['subtype']
+      ?? $character_data['subclass']
+      ?? $character_data['basicInfo']['subclass']
+      ?? $character_data['eidolon']['type']
+      ?? ''
+    )));
+  }
+
+  /**
    * @param array<string, mixed> $character_data
    *
    * @return array<string, mixed>
    */
   public function initialize(array $character_data): array {
-    $type = strtolower(trim((string) (
-      $character_data['som_state']['eidolon']['type']
-      ?? $character_data['eidolon_type']
-      ?? $character_data['subclass']
-      ?? $character_data['basicInfo']['subclass']
-      ?? ''
-    )));
+    $type = self::resolveEidolonType($character_data);
     if ($type !== '' && !isset(self::EIDOLONS['types'][$type])) {
       throw new \RuntimeException("Unsupported Summoner eidolon '{$type}'.");
     }
@@ -240,6 +252,9 @@ final class SummonerRuntimeService {
       'name' => $type !== ''
         ? (string) self::EIDOLONS['types'][$type]['name']
         : 'Eidolon',
+      'size' => $type !== ''
+        ? (string) (self::EIDOLONS['types'][$type]['size'] ?? '')
+        : '',
       'manifested' => TRUE,
       'dismissed' => FALSE,
       'melded' => FALSE,
@@ -284,8 +299,7 @@ final class SummonerRuntimeService {
     $restriction = strtolower((string) (
       $template['alignment_restriction'] ?? ''
     ));
-    if ($restriction !== '' && $alignment !== ''
-      && !str_contains($alignment, $restriction)) {
+    if ($restriction !== '' && !str_contains($alignment, $restriction)) {
       throw new \RuntimeException(
         "Eidolon '{$type}' requires a {$restriction} alignment."
       );
@@ -295,6 +309,7 @@ final class SummonerRuntimeService {
       [
         'type' => $type,
         'name' => (string) $template['name'],
+        'size' => (string) ($template['size'] ?? ''),
         'base_stats' => (array) ($template['base_stats'] ?? []),
         'movement' => (array) ($template['movement'] ?? []),
         'attacks' => (array) ($template['attacks'] ?? []),

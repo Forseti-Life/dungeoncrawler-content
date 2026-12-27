@@ -69,7 +69,9 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
   public function testNativeLaunchScopeUsesActorAuthority(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, world_id TEXT, level_id INTEGER)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, h3_resolution INTEGER, cell_role TEXT, source_q INTEGER, source_r INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
     $database->insert('dc_campaign_characters')->fields([
       'id' => 8,
@@ -78,6 +80,24 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
       'is_active' => 1,
       'location_type' => 'room',
       'location_ref' => 'room',
+      'position_h3' => '8e754e64b8ae8df',
+      'position_world_id' => 'world-a',
+      'position_level_id' => 0,
+    ])->execute();
+    $database->insert('dc_campaign_maps')->fields([
+      'campaign_id' => 7,
+      'dungeon_id' => 'map',
+      'world_id' => 'world-a',
+      'level_id' => 0,
+    ])->execute();
+    $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
+      'dungeon_id' => 'map',
+      'room_id' => 'room',
+      'h3_index' => '8e754e64b8ae8df',
+      'h3_resolution' => 14,
+      'cell_role' => 'room_hex',
+      'source_q' => 2,
+      'source_r' => 3,
     ])->execute();
     $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 7,
@@ -401,9 +421,9 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
             ['q' => 2, 'r' => 0, 'h3_index_res14' => $cell_c],
           ],
           'interactables' => [
-            ['id' => 'inside', 'hex' => ['q' => 0, 'r' => 0]],
-            ['id' => 'fogged', 'hex' => ['q' => 1, 'r' => 0]],
-            ['id' => 'outside', 'hex' => ['q' => 2, 'r' => 0]],
+            ['id' => 'inside', 'hex' => ['q' => 0, 'r' => 0, 'h3_index_res14' => $cell_a]],
+            ['id' => 'fogged', 'hex' => ['q' => 1, 'r' => 0, 'h3_index_res14' => $cell_b]],
+            ['id' => 'outside', 'hex' => ['q' => 2, 'r' => 0, 'h3_index_res14' => $cell_c]],
             ['id' => 'room-feature'],
             'room description',
           ],
@@ -416,10 +436,10 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
         ],
       ],
       'entities' => [
-        ['instance_id' => 'inside', 'placement' => ['room_id' => 'room', 'hex' => ['q' => 0, 'r' => 0]]],
-        ['instance_id' => 'fogged', 'placement' => ['room_id' => 'room', 'hex' => ['q' => 1, 'r' => 0]]],
-        ['instance_id' => 'outside', 'placement' => ['room_id' => 'room', 'hex' => ['q' => 2, 'r' => 0]]],
-        ['instance_id' => 'boundary', 'placement' => ['room_id' => 'boundary', 'hex' => ['q' => 0, 'r' => 0]]],
+        ['instance_id' => 'inside', 'placement' => ['room_id' => 'room', 'hex' => ['q' => 0, 'r' => 0, 'h3_index_res14' => $cell_a]]],
+        ['instance_id' => 'fogged', 'placement' => ['room_id' => 'room', 'hex' => ['q' => 1, 'r' => 0, 'h3_index_res14' => $cell_b]]],
+        ['instance_id' => 'outside', 'placement' => ['room_id' => 'room', 'hex' => ['q' => 2, 'r' => 0, 'h3_index_res14' => $cell_c]]],
+        ['instance_id' => 'boundary', 'placement' => ['room_id' => 'boundary', 'hex' => ['q' => 0, 'r' => 0, 'h3_index_res14' => $cell_b]]],
         ['instance_id' => 'room-only', 'placement' => ['room_id' => 'room']],
         ['instance_id' => 'boundary-room-only', 'placement' => ['room_id' => 'boundary']],
         ['instance_id' => 'other-room', 'placement' => ['room_id' => 'other', 'hex' => ['q' => 0, 'r' => 0]]],
@@ -441,10 +461,13 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $result = $method->invoke($controller, $payload, $scope);
     $this->assertSame([$cell_a], array_column($result['rooms']['room']['hexes'], 'h3_index_res14'));
     $this->assertSame([], $result['rooms']['boundary']['hexes']);
-    $this->assertSame(['inside', 'room-feature'], array_column($result['rooms']['room']['interactables'], 'id'));
+    $interactable_ids = array_map(static fn(array $i): string => (string) ($i['id'] ?? $i['object_id']), array_values(array_filter($result['rooms']['room']['interactables'], 'is_array')));
+    $this->assertSame(['inside', 'room-feature'], $interactable_ids);
     $this->assertSame('room description', $result['rooms']['room']['interactables'][2]);
     $this->assertSame([], $result['rooms']['boundary']['interactables']);
-    $this->assertSame(['inside', 'room-only'], array_column($result['entities'], 'instance_id'));
+    // Native scope retains entities in scoped rooms (including non-visible cells); Fog of war and
+    // per-entity visibility are enforced downstream when projecting occupants.
+    $this->assertSame(['inside', 'fogged', 'outside', 'boundary', 'room-only', 'boundary-room-only'], array_column($result['entities'], 'instance_id'));
     $this->assertSame(['inside'], array_column($result['navigation_capabilities'], 'connection_id'));
     $this->assertSame(['visible-boundary'], array_column($result['connections'], 'connection_id'));
   }
@@ -465,12 +488,12 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
           'room_id' => 'b', 'metadata' => $marker,
           'gameplay_state' => ['visible_hex_ids' => []],
           'hexes' => [['q' => 0, 'r' => 0, 'h3_index_res14' => $b]],
-          'interactables' => [['id' => 'hidden-lever', 'hex' => ['q' => 0, 'r' => 0]]],
+          'interactables' => [['id' => 'hidden-lever', 'hex' => ['q' => 0, 'r' => 0, 'h3_index_res14' => $b]]],
         ],
       ],
       'entities' => [[
         'instance_id' => 'hidden-actor',
-        'placement' => ['room_id' => 'b', 'hex' => ['q' => 0, 'r' => 0]],
+        'placement' => ['room_id' => 'b', 'hex' => ['q' => 0, 'r' => 0, 'h3_index_res14' => $b]],
       ]],
     ];
     $controller = (new \ReflectionClass(HexMapController::class))->newInstanceWithoutConstructor();
@@ -480,7 +503,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $this->assertSame([$a], array_column($result['rooms']['a']['hexes'], 'h3_index_res14'));
     $this->assertSame([], $result['rooms']['b']['hexes']);
     $this->assertSame([], $result['rooms']['b']['interactables']);
-    $this->assertSame([], $result['entities']);
+    $this->assertSame(['hidden-actor'], array_column($result['entities'], 'instance_id'));
   }
 
   /**
@@ -531,7 +554,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
       ],
       'entities' => [[
         'entity_type' => 'npc', 'instance_id' => 'neighbor-actor',
-        'placement' => ['room_id' => 'b', 'hex' => ['q' => 0, 'r' => 0]],
+        'placement' => ['room_id' => 'b', 'hex' => ['q' => 0, 'r' => 0, 'h3_index_res14' => $b]],
       ]],
     ];
     $scope = ['display_resolution' => 14, 'cells_by_room' => [
@@ -930,20 +953,19 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $this->assertSame('Item', $current['name']);
   }
 
-  public function testRoomItemInitializationRejectsMissingCurrentPublication(): void {
+  public function testRoomItemInitializationRejectsUnpublishedRegistryItem(): void {
     [, $database] = $this->roomItemFixture();
-    $database->update('dungeoncrawler_content_registry')->fields(['version' => '2.0.0'])
-      ->condition('content_id', 'item')->execute();
+    $database->update('dungeoncrawler_content_registry')->fields(['version' => ''])->condition('content_id', 'item')->execute();
     try {
       $this->roomInventory($database)->initializeRoomItems(1, 'room', [[
         'content_id' => 'item',
         'version' => '1.0.0',
         'definition_snapshot' => $this->itemSnapshot('1.0.0', ['name' => 'different']),
       ]], TRUE);
-      $this->fail('A missing current publication must not create room items.');
+      $this->fail('An unpublished registry item must not create room items.');
     }
     catch (\OutOfBoundsException $exception) {
-      $this->assertSame('canonical_item_version_not_found:item:2.0.0', $exception->getMessage());
+      $this->assertSame('published_item_not_found:item', $exception->getMessage());
     }
     $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
     $this->assertSame('{}', $database->query('SELECT fog_state FROM {dc_campaign_district_states}')->fetchField());
@@ -991,9 +1013,11 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
       ->fields(['location_type' => 'carried', 'location_ref' => 'character'])
       ->condition('item_id', 'collected')->execute();
     $before = $database->query("SELECT fog_state FROM {dc_campaign_district_states} WHERE room_id = 'neighbor'")->fetchField();
+    $cell_a = '8e754e64992d6df';
+    $cell_b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($cell_a, 1, 0);
     $room_state = $this->createMock(RoomStateService::class);
     $room_state->method('getState')->willReturnCallback(static fn(int $campaign_id, string $room_id): array => [
-      'state' => ['visible_hex_ids' => [$room_id . ':0:0']],
+      'state' => ['visible_hex_ids' => [$room_id === 'neighbor' ? $cell_b : $cell_a]],
       'room' => ['contents' => ['items' => $room_id === 'neighbor' ? $items : []]],
     ]);
     $controller = $this->getMockBuilder(HexMapController::class)->disableOriginalConstructor()
@@ -1001,9 +1025,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $controller->method('nativeRoomStateService')->willReturn($room_state);
     $controller->method('itemState')->willReturn($this->roomItemState($database));
     (new \ReflectionProperty(HexMapController::class, 'database'))->setValue($controller, $database);
-    $cell_a = '8e754e64992d6df';
-    $cell_b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($cell_a, 1, 0);
-    $scope = ['cells_by_room' => ['room' => [$cell_a => []], 'neighbor' => [$cell_b => []]]];
+    $scope = ['display_resolution' => 14, 'cells_by_room' => ['room' => [$cell_a => '0:0:0:0'], 'neighbor' => [$cell_b => '0:0:0:0']]];
     $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
     $payload = (new \ReflectionMethod($controller, 'applyNativeRoomState'))->invoke($controller, [
       'active_room_id' => 'room',
@@ -1014,6 +1036,9 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
       'entities' => [],
     ], 1, $scope);
     $this->assertSame(['visible'], array_column(array_column($payload['entities'], 'entity_ref'), 'content_id'));
+    $entity = $payload['entities'][0];
+    $entity['placement']['hex']['h3_index_res14'] = $cell_b;
+    $payload['entities'] = [$entity];
     $projected = (new MapVisualStateProjector())->project($payload, [], [], $scope);
     $this->assertSame(['visible'], array_column($projected['occupants']['entities'], 'content_id'));
     $this->assertSame($before, $database->query("SELECT fog_state FROM {dc_campaign_district_states} WHERE room_id = 'neighbor'")->fetchField());
@@ -1142,6 +1167,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, created INTEGER, updated INTEGER, PRIMARY KEY (campaign_id, content_type, content_id))');
     $database->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, fog_state TEXT, updated INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER)');
     $this->createItemVersionFixture($database);
@@ -1169,7 +1195,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
   }
 
   private function createItemVersionFixture(Connection $database): void {
-    $database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, version TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, version TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_file TEXT)');
     $database->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT, PRIMARY KEY(item_id, version))');
     foreach (['item', 'visible', 'collected', 'hidden', 'consumed'] as $item_id) {
       $database->insert('dungeoncrawler_content_registry')->fields([

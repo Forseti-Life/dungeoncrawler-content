@@ -841,7 +841,7 @@ class ActorCommandProcessor {
         $this->lastPreparedReceipt = $receipt;
         return $receipt;
       }
-      $this->recordCanonicalVersion($row);
+      $this->recordCanonicalVersion($row, $fields);
       $before = $this->converter->convertRow($row, self::decode($row['character_data']) ?? [], self::decode($row['state_data']) ?? []);
       $now = (int) ($this->time->getRequestTime() ?? time());
       $new_revision = $expected_revision + 1;
@@ -1462,13 +1462,26 @@ class ActorCommandProcessor {
     ])->execute();
   }
 
-  private function recordCanonicalVersion(array $row): void {
+  private function recordCanonicalVersion(array $row, ?array $next_fields = NULL): void {
     if ((int) ($row['campaign_id'] ?? -1) !== 0 || ($row['lifecycle_state'] ?? NULL) !== 'canonical_template') {
       return;
     }
     $character = json_decode((string) ($row['character_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
     if (!is_array($character) || !isset($character['canonical_actor_version'])) {
       return;
+    }
+    if (is_array($next_fields) && isset($next_fields['character_data'])) {
+      $next_character = json_decode(
+        (string) $next_fields['character_data'],
+        TRUE,
+        512,
+        JSON_THROW_ON_ERROR
+      );
+      if (is_array($next_character)
+        && isset($next_character['canonical_actor_version'])
+        && (string) $next_character['canonical_actor_version'] !== (string) $character['canonical_actor_version']) {
+        return;
+      }
     }
     (new CanonicalActorVersionStorage($this->database))->record($row);
   }

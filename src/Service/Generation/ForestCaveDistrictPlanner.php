@@ -90,33 +90,61 @@ final class ForestCaveDistrictPlanner {
       }
     }
 
-    $result_cells = [];
     $blocked = [];
+    if ($level === 0) {
+      $wall_target = max(0, (int) round(count($cells) * 0.20));
+      $wall_candidates = array_values(array_filter(
+        $cells,
+        static fn(string $cell): bool => !isset($protected[$cell]),
+      ));
+      usort($wall_candidates, static fn(string $left, string $right): int =>
+        strcmp(hash('sha256', $seed . ':forest-wall:' . $left), hash('sha256', $seed . ':forest-wall:' . $right))
+      );
+      $types = ['old_growth_tree', 'fallen_log', 'thorn_thicket', 'mossy_boulder'];
+      foreach ($wall_candidates as $cell) {
+        if (count($blocked) >= $wall_target) {
+          break;
+        }
+        $candidate_blocked = $blocked + [$cell => TRUE];
+        if (!self::isConnected($neighbors, $entrance_cell, $candidate_blocked)) {
+          continue;
+        }
+        $blocked = $candidate_blocked;
+        $type = $types[self::bucket('forest-obstacle-type', [$seed, $cell], count($types))];
+        $obstacles[] = [
+          'h3_index' => $cell,
+          'family' => 'obstacle',
+          'category' => 'custom',
+          'type' => $type,
+          'description' => match ($type) {
+            'old_growth_tree' => 'A broad old tree rises above the forest floor.',
+            'fallen_log' => 'A fallen trunk lies across the mossy ground.',
+            'thorn_thicket' => 'Dense thorny undergrowth blocks this patch of forest.',
+            'mossy_boulder' => 'A weathered boulder is covered in damp moss.',
+          },
+          'passable' => FALSE,
+        ];
+      }
+      $open_cells = array_values(array_filter($cells, static fn(string $cell): bool => !isset($blocked[$cell])));
+      usort($open_cells, static fn(string $left, string $right): int =>
+        strcmp(hash('sha256', $seed . ':forest-grass:' . $left), hash('sha256', $seed . ':forest-grass:' . $right))
+      );
+      $grass_target = min(count($open_cells), (int) round(count($cells) * 0.40));
+      $grass = array_fill_keys(array_slice($open_cells, 0, $grass_target), TRUE);
+    }
+
+    $result_cells = [];
     foreach ($cells as $cell) {
       if ($level === 0) {
-        $result_cells[] = ['h3_index' => $cell, 'terrain_type' => 'dirt', 'passable' => TRUE, 'role' => 'ground'];
-        if (!isset($protected[$cell]) && self::bucket('forest-obstacle', [$seed, $cell], 5) === 0) {
-          $types = ['old_growth_tree', 'fallen_log', 'thorn_thicket', 'mossy_boulder'];
-          $type = $types[self::bucket('forest-obstacle-type', [$seed, $cell], count($types))];
-          $candidate_blocked = $blocked + [$cell => TRUE];
-          if (!self::isConnected($neighbors, $entrance_cell, $candidate_blocked)) {
-            continue;
-          }
-          $blocked = $candidate_blocked;
-          $obstacles[] = [
-            'h3_index' => $cell,
-            'family' => 'obstacle',
-            'category' => 'custom',
-            'type' => $type,
-            'description' => match ($type) {
-              'old_growth_tree' => 'A broad old tree rises above the forest floor.',
-              'fallen_log' => 'A fallen trunk lies across the mossy ground.',
-              'thorn_thicket' => 'Dense thorny undergrowth blocks this patch of forest.',
-              'mossy_boulder' => 'A weathered boulder is covered in damp moss.',
-            },
-            'passable' => FALSE,
-          ];
-        }
+        $terrain = isset($blocked[$cell])
+          ? 'wall'
+          : (isset($grass[$cell]) ? 'grass' : 'dirt');
+        $result_cells[] = [
+          'h3_index' => $cell,
+          'terrain_type' => $terrain,
+          'passable' => !isset($blocked[$cell]),
+          'role' => 'ground',
+        ];
       }
       else {
         $role = isset($chambers[$cell]) ? 'chamber' : (isset($protected[$cell]) ? 'corridor' : 'wall');

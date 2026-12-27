@@ -2,21 +2,25 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictProfileRegistry;
+
 /**
  * Resolves dungeon type/layout profile contracts for generation context.
+ *
+ * Compatibility facade over DistrictProfileRegistry.
  */
 class DungeonLayoutProfileResolver {
 
-  public const PLACEMENT_ALGORITHM_VERSION = 'minimum_hex_gap_v2';
-  public const CITY_PLACEMENT_ALGORITHM_VERSION = 'city_center_cluster_v1';
+  public const PLACEMENT_ALGORITHM_VERSION = DistrictProfileRegistry::ALGORITHM_MINIMUM_HEX_GAP;
+  public const CITY_PLACEMENT_ALGORITHM_VERSION = DistrictProfileRegistry::ALGORITHM_CITY_CENTER_CLUSTER;
 
-  public const DUNGEON_TYPE_GENERIC = 'generic';
-  public const DUNGEON_TYPE_CITY = 'city';
-  public const DUNGEON_TYPE_CAVERN = 'cavern';
-  public const DUNGEON_TYPE_FORTRESS = 'fortress';
-  public const DUNGEON_TYPE_UNDERWORLD = 'underworld';
-  public const DUNGEON_TYPE_RUINS = 'ruins';
-  public const DUNGEON_TYPE_OUTPOST = 'outpost';
+  public const DUNGEON_TYPE_GENERIC = DistrictProfileRegistry::DUNGEON_TYPE_GENERIC;
+  public const DUNGEON_TYPE_CITY = DistrictProfileRegistry::DUNGEON_TYPE_CITY;
+  public const DUNGEON_TYPE_CAVERN = DistrictProfileRegistry::DUNGEON_TYPE_CAVERN;
+  public const DUNGEON_TYPE_FORTRESS = DistrictProfileRegistry::DUNGEON_TYPE_FORTRESS;
+  public const DUNGEON_TYPE_UNDERWORLD = DistrictProfileRegistry::DUNGEON_TYPE_UNDERWORLD;
+  public const DUNGEON_TYPE_RUINS = DistrictProfileRegistry::DUNGEON_TYPE_RUINS;
+  public const DUNGEON_TYPE_OUTPOST = DistrictProfileRegistry::DUNGEON_TYPE_OUTPOST;
 
   public const SUPPORTED_DUNGEON_TYPES = [
     self::DUNGEON_TYPE_GENERIC,
@@ -28,34 +32,9 @@ class DungeonLayoutProfileResolver {
     self::DUNGEON_TYPE_OUTPOST,
   ];
 
-  public const DUNGEON_LAYOUT_ALGORITHM_BY_TYPE = [
-    self::DUNGEON_TYPE_GENERIC => self::PLACEMENT_ALGORITHM_VERSION,
-    self::DUNGEON_TYPE_CITY => self::CITY_PLACEMENT_ALGORITHM_VERSION,
-    self::DUNGEON_TYPE_CAVERN => self::PLACEMENT_ALGORITHM_VERSION,
-    self::DUNGEON_TYPE_FORTRESS => self::PLACEMENT_ALGORITHM_VERSION,
-    self::DUNGEON_TYPE_UNDERWORLD => self::PLACEMENT_ALGORITHM_VERSION,
-    self::DUNGEON_TYPE_RUINS => self::PLACEMENT_ALGORITHM_VERSION,
-    self::DUNGEON_TYPE_OUTPOST => self::PLACEMENT_ALGORITHM_VERSION,
-  ];
+  public const DUNGEON_LAYOUT_ALGORITHM_BY_TYPE = DistrictProfileRegistry::LAYOUT_ALGORITHM_BY_DUNGEON_TYPE;
 
-  public const DUNGEON_TYPE_BY_THEME = [
-    'urban' => self::DUNGEON_TYPE_CITY,
-    'city' => self::DUNGEON_TYPE_CITY,
-    'metropolis' => self::DUNGEON_TYPE_CITY,
-    'settlement' => self::DUNGEON_TYPE_CITY,
-    'cave' => self::DUNGEON_TYPE_CAVERN,
-    'underground' => self::DUNGEON_TYPE_CAVERN,
-    'crypt' => self::DUNGEON_TYPE_UNDERWORLD,
-    'underdark' => self::DUNGEON_TYPE_UNDERWORLD,
-    'demonic' => self::DUNGEON_TYPE_UNDERWORLD,
-    'ruins' => self::DUNGEON_TYPE_RUINS,
-    'fortress' => self::DUNGEON_TYPE_FORTRESS,
-    'outpost' => self::DUNGEON_TYPE_OUTPOST,
-    'mine' => self::DUNGEON_TYPE_CAVERN,
-    'sewer' => self::DUNGEON_TYPE_UNDERWORLD,
-    'forest' => self::DUNGEON_TYPE_GENERIC,
-    'dungeon' => self::DUNGEON_TYPE_GENERIC,
-  ];
+  public const DUNGEON_TYPE_BY_THEME = DistrictProfileRegistry::DUNGEON_TYPE_BY_THEME;
 
   /**
    * Validate optional layout context keys.
@@ -73,11 +52,11 @@ class DungeonLayoutProfileResolver {
       ));
     }
 
-    if ($dungeon_type === '' && $theme_key !== '' && !array_key_exists($theme_key, self::DUNGEON_TYPE_BY_THEME)) {
+    if ($dungeon_type === '' && $theme_key !== '' && !DistrictProfileRegistry::has($theme_key)) {
       throw new \InvalidArgumentException(sprintf(
         "theme '%s' is unsupported for dungeon-type resolution; allowed values: %s",
         $theme_key,
-        implode(', ', array_keys(self::DUNGEON_TYPE_BY_THEME))
+        implode(', ', array_keys(DistrictProfileRegistry::DUNGEON_TYPE_BY_THEME))
       ));
     }
 
@@ -115,15 +94,16 @@ class DungeonLayoutProfileResolver {
       if ($theme_key === '') {
         $requested_dungeon_type = self::DUNGEON_TYPE_GENERIC;
       }
-      elseif (!array_key_exists($theme_key, self::DUNGEON_TYPE_BY_THEME)) {
+      elseif (!DistrictProfileRegistry::has($theme_key)) {
         throw new \InvalidArgumentException(sprintf(
           "theme '%s' is unsupported for dungeon-type resolution; allowed values: %s",
           $theme_key,
-          implode(', ', array_keys(self::DUNGEON_TYPE_BY_THEME))
+          implode(', ', array_keys(DistrictProfileRegistry::DUNGEON_TYPE_BY_THEME))
         ));
       }
       else {
-        $requested_dungeon_type = self::DUNGEON_TYPE_BY_THEME[$theme_key];
+        $profile = DistrictProfileRegistry::profileForTheme($theme_key);
+        $requested_dungeon_type = $profile['dungeon_type'];
       }
     }
     if (!in_array($requested_dungeon_type, self::SUPPORTED_DUNGEON_TYPES, TRUE)) {
@@ -165,7 +145,7 @@ class DungeonLayoutProfileResolver {
    * Resolve the required algorithm for one dungeon type.
    */
   protected function expectedLayoutAlgorithmForDungeonType(string $dungeon_type): string {
-    $layout_algorithm = self::DUNGEON_LAYOUT_ALGORITHM_BY_TYPE[$dungeon_type] ?? '';
+    $layout_algorithm = DistrictProfileRegistry::LAYOUT_ALGORITHM_BY_DUNGEON_TYPE[$dungeon_type] ?? '';
     if ($layout_algorithm === '') {
       throw new \InvalidArgumentException(sprintf(
         "No layout_algorithm mapping defined for dungeon_type '%s'.",
@@ -182,7 +162,7 @@ class DungeonLayoutProfileResolver {
    *   Allowed algorithms.
    */
   protected function allowedLayoutAlgorithms(): array {
-    return array_values(array_unique(array_values(self::DUNGEON_LAYOUT_ALGORITHM_BY_TYPE)));
+    return DistrictProfileRegistry::allowedLayoutAlgorithms();
   }
 
 }

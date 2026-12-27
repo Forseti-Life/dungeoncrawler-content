@@ -23,6 +23,9 @@ export class SpriteService {
     /** @type {Object<string, Promise<string|null>>} In-flight single lookups. */
     this._pendingLookups = {};
 
+    /** @type {Object<string, Promise<PIXI.Texture>>} In-flight image decodes. */
+    this._pendingTextureLoads = {};
+
     /** @type {Set<string>} Sprite ids the server reported as not existing. */
     this._missing = new Set();
 
@@ -212,6 +215,40 @@ export class SpriteService {
   // Texture loading and ECS sprite replacement
   // ---------------------------------------------------------------------------
 
+  _applyLoadedTexture(entity, texture, spriteId, renderSystem) {
+    const currentRender = entity.getComponent('RenderComponent');
+    if (currentRender && !currentRender._generatedSpriteApplied) {
+      if (currentRender.sprite) {
+        renderSystem?.replaceEntitySprite?.(entity, texture);
+      }
+      currentRender._generatedSpriteApplied = true;
+      console.log(`SpriteService: applied texture for ${spriteId}`);
+    }
+  }
+
+  _textureResourceForImage(img, url) {
+    if (!/\.svg(?:[?#]|$)/i.test(String(url || ''))) {
+      return img;
+    }
+    if (typeof document === 'undefined') {
+      throw new Error(`Cannot rasterize SVG texture outside a browser: ${url}`);
+    }
+    const width = Number(img.naturalWidth || img.width || 0);
+    const height = Number(img.naturalHeight || img.height || 0);
+    if (width <= 0 || height <= 0) {
+      throw new Error(`SVG texture has no intrinsic dimensions: ${url}`);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      throw new Error(`Unable to create SVG texture canvas: ${url}`);
+    }
+    context.drawImage(img, 0, 0, width, height);
+    return canvas;
+  }
+
   /**
    * Load a texture from URL and replace the entity's placeholder sprite.
    *
@@ -226,45 +263,68 @@ export class SpriteService {
 
     // Check PixiJS texture cache first (instant swap).
     const cacheKey = 'gen_' + spriteId;
-    if (PIXI.utils.TextureCache[cacheKey]) {
-      PIXI.utils.TextureCache[spriteId] = PIXI.utils.TextureCache[cacheKey];
-      renderSystem?.replaceEntitySprite?.(entity, PIXI.utils.TextureCache[cacheKey]);
-      render._generatedSpriteApplied = true;
-      this._notifyTextureReady(spriteId, PIXI.utils.TextureCache[cacheKey]);
+    const cachedTexture = PIXI.utils.TextureCache[cacheKey];
+    const baseTexture = cachedTexture?.baseTexture;
+    const source = cachedTexture?.source || baseTexture?.resource?.source || null;
+    if (cachedTexture
+      && !cachedTexture.destroyed
+      && cachedTexture.valid !== false
+      && !baseTexture?.destroyed
+      && baseTexture?.valid !== false
+      && !source?.destroyed
+      && source?.valid !== false) {
+      PIXI.utils.TextureCache[spriteId] = cachedTexture;
+      this._applyLoadedTexture(entity, cachedTexture, spriteId, renderSystem);
+      this._notifyTextureReady(spriteId, cachedTexture);
+      return;
+    }
+    if (cachedTexture) {
+      delete PIXI.utils.TextureCache[cacheKey];
+      delete PIXI.utils.TextureCache[spriteId];
+    }
+
+    const pendingTexture = this._pendingTextureLoads[spriteId];
+    if (pendingTexture) {
+      pendingTexture.then((texture) => {
+        this._applyLoadedTexture(entity, texture, spriteId, renderSystem);
+      }).catch((error) => {
+        console.warn(`SpriteService: texture creation failed for ${spriteId}:`, error);
+      });
       return;
     }
 
-    // Async image load.
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const baseTexture = new PIXI.BaseTexture(img);
-        const texture = new PIXI.Texture(baseTexture);
-        PIXI.utils.TextureCache[cacheKey] = texture;
-        PIXI.utils.TextureCache[spriteId] = texture;
-
-        // Verify entity still exists and hasn't been cleared.
-        const currentRender = entity.getComponent('RenderComponent');
-        if (currentRender && !currentRender._generatedSpriteApplied) {
-          if (currentRender.sprite) {
-            renderSystem?.replaceEntitySprite?.(entity, texture);
-          }
-          currentRender._generatedSpriteApplied = true;
-          console.log(`SpriteService: applied texture for ${spriteId}`);
+    const textureLoad = new Promise((resolve, reject) => {
+      img.onload = () => {
+        try {
+          const resource = this._textureResourceForImage(img, url);
+          const baseTexture = new PIXI.BaseTexture(resource);
+          const texture = new PIXI.Texture(baseTexture);
+          PIXI.utils.TextureCache[cacheKey] = texture;
+          PIXI.utils.TextureCache[spriteId] = texture;
+          this._notifyTextureReady(spriteId, texture);
+          resolve(texture);
         }
-        // Always announce availability: renderers that read the texture cache
-        // directly must be able to re-render even when this entity had no
-        // legacy placeholder sprite to replace.
-        this._notifyTextureReady(spriteId, texture);
-      } catch (err) {
-        console.warn(`SpriteService: texture creation failed for ${spriteId}:`, err);
+        catch (error) {
+          reject(error);
+        }
+      };
+      img.onerror = () => {
+        reject(new Error(`Sprite image load failed: ${url}`));
+      };
+      img.src = url;
+    });
+    this._pendingTextureLoads[spriteId] = textureLoad;
+    textureLoad.then((texture) => {
+      this._applyLoadedTexture(entity, texture, spriteId, renderSystem);
+    }).catch((error) => {
+      console.warn(`SpriteService: texture creation failed for ${spriteId}:`, error);
+    }).finally(() => {
+      if (this._pendingTextureLoads[spriteId] === textureLoad) {
+        delete this._pendingTextureLoads[spriteId];
       }
-    };
-    img.onerror = () => {
-      console.warn(`SpriteService: image load failed for ${spriteId}: ${url}`);
-    };
-    img.src = url;
+    });
   }
 
   /**

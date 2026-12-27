@@ -1765,9 +1765,7 @@ class GameCoordinatorService {
     }
 
     $needs_room_framework = ($game_state['phase'] ?? self::DEFAULT_ACTIVE_PHASE) !== self::DEFAULT_ACTIVE_PHASE
-      || (string) ($game_state['encounter_context']['room_id'] ?? '') !== $room_id
-      || empty($game_state['turn'])
-      || !is_array($game_state['initiative_order'] ?? NULL);
+      || (string) ($game_state['encounter_context']['room_id'] ?? '') !== $room_id;
 
     if ($needs_room_framework && !$force_hostile_start) {
       $room_result = $handler->enterRoomFramework(NULL, $room_id, [], $game_state, $dungeon_data, $campaign_id);

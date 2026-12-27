@@ -33,24 +33,12 @@ final class GenerationVocabulary {
   /**
    * Theme choices exposed by the dungeon and district generation flows.
    *
-   * Union of runtime terrain themes, canonical dungeon-layout profiles
-   * (city aliases collapsed), and the forest/cave district profiles.
+   * Compatibility projection of DistrictProfileRegistry::PROFILE_IDS.
+   * Canonical district profiles: 'dungeon', 'cave', 'underground', 'crypt',
+   * 'underdark', 'demonic', 'ruins', 'mine', 'sewer', 'city', 'fortress',
+   * 'outpost', 'forest'.
    */
-  public const GENERATION_THEMES = [
-    'dungeon',
-    'cave',
-    'underground',
-    'crypt',
-    'underdark',
-    'demonic',
-    'ruins',
-    'mine',
-    'sewer',
-    'city',
-    'fortress',
-    'outpost',
-    'forest',
-  ];
+  public const GENERATION_THEMES = DistrictProfileRegistry::PROFILE_IDS;
 
   /**
    * Normalize an optional generation theme against the shared list.
@@ -62,8 +50,8 @@ final class GenerationVocabulary {
     if (!is_string($theme)) {
       return $default;
     }
-    $normalized = strtolower(trim($theme));
-    return in_array($normalized, self::GENERATION_THEMES, TRUE) ? $normalized : $default;
+    $profile = DistrictProfileRegistry::profileForTheme($theme);
+    return $profile === NULL ? $default : $profile['profile_id'];
   }
 
   public const LINK_STATES = ['open', 'closed', 'locked', 'barred', 'trapped', 'triggered', 'destroyed'];
@@ -88,19 +76,8 @@ final class GenerationVocabulary {
    * @return string[]
    */
   public static function runtimeTerrainOptionsForTheme(string $theme): array {
-    $theme_terrains = [
-      'dungeon' => ['stone_floor', 'cobblestone', 'flagstone'],
-      'cave' => ['dirt', 'stone_rough', 'gravel'],
-      'crypt' => ['stone_floor', 'flagstone', 'marble'],
-      'ruins' => ['stone_rough', 'cobblestone', 'rubble', 'overgrown'],
-      'underground' => ['dirt', 'stone_rough', 'mud'],
-      'demonic' => ['obsidian', 'lava_rock', 'sulfur'],
-      'underdark' => ['stone_rough', 'crystal', 'fungal'],
-      'sewer' => ['mud', 'water_shallow', 'slime'],
-      'mine' => ['stone_rough', 'gravel', 'ore_deposits'],
-    ];
-
-    return $theme_terrains[$theme] ?? ['stone_floor'];
+    $profile = DistrictProfileRegistry::profileForTheme($theme);
+    return $profile === NULL ? ['stone_floor'] : $profile['terrain_options'];
   }
 
 }

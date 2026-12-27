@@ -106,6 +106,14 @@ class StorylineAuthoringDraftController extends ControllerBase {
     try {
       $body = $this->decodeBody($request);
       $expected_revision = is_int($body['expected_revision'] ?? NULL) ? (int) $body['expected_revision'] : 0;
+      if (is_array($body['deferred_check_ids'] ?? NULL)) {
+        $saved = $this->drafts->deferProgressChecks(
+          $draft_id,
+          $expected_revision,
+          $body['deferred_check_ids'],
+        );
+        return new JsonResponse(['data' => $saved]);
+      }
       if (!is_array($body['payload'] ?? NULL)) {
         throw new \InvalidArgumentException('storyline_draft_payload_required');
       }

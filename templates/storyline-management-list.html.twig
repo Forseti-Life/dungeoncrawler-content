@@ -72,6 +72,10 @@
               <div class="dc-character-card__info">
                 <h3 class="dc-character-card__name">{{ storyline.name }}</h3>
                 {% if storyline.goal %}<p class="dc-character-card__meta">{{ storyline.goal }}</p>{% endif %}
+                <div class="dc-character-card__meta storyline-card__counts">
+                  <span><strong>{{ storyline.actor_count|default(0) }}</strong> actors</span>
+                  <span><strong>{{ storyline.district_count|default(0) }}</strong> districts</span>
+                </div>
                 <div class="dc-character-card__meta">
                   {% if storyline.latest_revision %}<span>Draft revision: {{ storyline.latest_revision }}</span>{% endif %}
                   {% if storyline.updated_by_name %}<span>Updated by {{ storyline.updated_by_name }}</span>{% endif %}

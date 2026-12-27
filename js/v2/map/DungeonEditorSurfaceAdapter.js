@@ -311,9 +311,9 @@ export class DungeonEditorSurfaceAdapter extends MapSurfaceAdapter {
       }
       assetKinds.set(assetKey, kind);
     };
-    const addCell = (q, r, rawTerrain) => {
+    const addCell = (q, r, rawTerrain, overwrite = false) => {
       const cellKey = MapGeometry.axialCellKey(q, r);
-      if (cells.has(cellKey)) {
+      if (cells.has(cellKey) && !overwrite) {
         return;
       }
       const terrainText = typeof rawTerrain === 'string' ? rawTerrain.trim() : '';
@@ -378,6 +378,8 @@ export class DungeonEditorSurfaceAdapter extends MapSurfaceAdapter {
         origin: { q: phpIntCast(rawOrigin.q), r: phpIntCast(rawOrigin.r) },
         rotation_steps: phpIntCast(rawSteps),
       };
+      const replacesBaseTerrain = room.room_type === 'street'
+        || room.size_category === 'district';
 
       for (const [, hex] of entriesOf(room.hexes)) {
         if (!isArrayLike(hex) || !hasOwn(hex, 'q') || !hasOwn(hex, 'r')) {
@@ -388,7 +390,7 @@ export class DungeonEditorSurfaceAdapter extends MapSurfaceAdapter {
           { q: phpIntCast(hex.q), r: phpIntCast(hex.r) },
           transform,
         );
-        addCell(level.q, level.r, hex.terrain_type ?? null);
+        addCell(level.q, level.r, hex.terrain_type ?? null, replacesBaseTerrain);
       }
 
       for (const [index, port] of entriesOf(room.ports)) {

@@ -44,6 +44,7 @@ class NativeHexMovementService {
     if ($campaign_id <= 0 || $actor_id === '' || $target_h3 === '') {
       throw new \InvalidArgumentException('Native hex movement requires campaign, actor and target identities.');
     }
+    $target_h3 = strtolower(trim($target_h3));
     if (!isset(
       $actor_position['id'],
       $actor_position['instance_id'],
@@ -74,6 +75,7 @@ class NativeHexMovementService {
     $native_scope = $this->scopes->forResolvedActor(
       $campaign_id,
       $scope_actor,
+      additional_h3_cells: [$target_h3],
     );
     $mark('native_scope');
     if ($native_scope === NULL) {
@@ -114,7 +116,73 @@ class NativeHexMovementService {
     }
     $mark('indexed_position_lookup');
     if ($target === NULL) {
-      return ['error' => 'The destination hex is not loaded.'];
+      $district = $this->classifyTargetDistrict($campaign_id, $native_scope, $authoritative_position, $target_h3);
+      $status = (string) ($district['status'] ?? '');
+      if ($status === 'not_applicable') {
+        $vertical = !empty($district['vertical']);
+        return [
+          'error' => (string) ($district['message'] ?? 'The destination is outside the active neighborhood.'),
+          'code' => $vertical ? 'district_not_applicable_vertical' : 'district_not_applicable',
+          'retryable' => FALSE,
+          'retryAfter' => NULL,
+          'district' => $district,
+        ];
+      }
+      if ($status !== '' && $status !== 'ready') {
+        return $this->districtStatusFailure($district);
+      }
+      $actor_level = (int) (($native_scope['level_id'] ?? 0));
+      $reload = TRUE;
+      try {
+        $this->scopes->materializeTargetDistrict(
+          $campaign_id,
+          (string) ($authoritative_position['world_id'] ?? ''),
+          $actor_level,
+          $target_h3,
+        );
+      }
+      catch (\Throwable $materialize_error) {
+        return $this->districtStatusFailure([
+          'status' => 'failed',
+          'retryable' => TRUE,
+          'retryAfter' => NULL,
+          'message' => $materialize_error->getMessage(),
+        ]);
+      }
+    }
+    else {
+      $reload = FALSE;
+    }
+    if (!empty($reload)) {
+      $reloaded_scope = $this->scopes->forResolvedActor(
+        $campaign_id,
+        $scope_actor,
+        additional_h3_cells: [$target_h3],
+      );
+      if ($reloaded_scope === NULL) {
+        throw new \RuntimeException('Native movement scope does not match the actor hex.');
+      }
+      $room_ids = array_keys($reloaded_scope['cells_by_room']);
+      sort($room_ids, SORT_STRING);
+      $rooms = $room_ids === [] ? [] : $this->loadDistrictRooms($campaign_id, $room_ids, $reloaded_scope);
+      $scope = $this->movement->buildNativeH3MovementScope($reloaded_scope, array_values($rooms), TRUE);
+      if ($participant !== NULL) {
+        $scope['participant'] = $participant;
+      }
+      $positions_by_h3 = [];
+      foreach ($scope['indexed_owners'] as $key => $owner) {
+        if (!isset($needed_cells[$owner['h3_index_res14']])) {
+          continue;
+        }
+        [$q, $r] = array_map('intval', explode(':', $key, 2));
+        $positions_by_h3[$owner['h3_index_res14']] = ['q' => $q, 'r' => $r];
+        if ($owner['h3_index_res14'] === $target_h3) {
+          $target = ['q' => $q, 'r' => $r];
+        }
+      }
+      if ($target === NULL) {
+        return ['error' => 'The destination hex is not loaded.'];
+      }
     }
     $target_owner = $scope['indexed_owners'][$target['q'] . ':' . $target['r']] ?? NULL;
     $occupied = [];
@@ -181,13 +249,14 @@ class NativeHexMovementService {
       $destination = $this->resolveElevationLayerTransition($campaign_id, $target_h3, $destination, $scope, $native_scope);
       $mark('elevation_transition');
     }
-    if (($destination['level_id'] ?? NULL) !== ($native_scope['level_id'] ?? NULL)) {
-      $blocked = $this->database->select('dc_campaign_characters', 'c')
-        ->condition('campaign_id', $campaign_id)->condition('id', (int) $actor_position['id'], '<>')
-        ->condition('is_active', 1)->condition('position_world_id', $destination['world_id'])
-        ->condition('position_level_id', $destination['level_id'])
-        ->condition('position_h3', $destination['h3_index_res14'])->countQuery()->execute()->fetchField();
-      if ((int) $blocked > 0) {
+    $blocked_rows = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['position_h3'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('id', (int) $actor_position['id'], '<>')
+      ->condition('is_active', 1)
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    foreach ($blocked_rows as $blocked_row) {
+      if (strtolower(trim((string) ($blocked_row['position_h3'] ?? ''))) === $destination['h3_index_res14']) {
         return ['error' => 'The destination hex is occupied.'];
       }
     }
@@ -219,6 +288,84 @@ class NativeHexMovementService {
       'destination' => $destination,
       'stage_timings_ms' => $stage_timings,
     ];
+  }
+
+  /**
+   * Resolve the target district against actor anchor scope and loader state.
+   *
+   * Unlike an anchor's own-request scope, movement trusts actor position and
+   * accepts targets outside render scope only when inside the active
+   * neighborhood (R10 + six same-level neighbors, reachable vertical ±1).
+   *
+   * @return array<string, mixed>
+   */
+  private function classifyTargetDistrict(
+    int $campaign_id,
+    array $native_scope,
+    array $authoritative_position,
+    string $target_h3,
+  ): array {
+    $actor_level = (int) ($native_scope['level_id'] ?? 0);
+    $actor_world = (string) ($native_scope['world_id'] ?? '');
+    $actor_h3 = strtolower((string) ($authoritative_position['h3_index'] ?? ''));
+    if ($actor_h3 === '' || !preg_match('/^[0-9a-f]{1,16}$/', $actor_h3)) {
+      return ['status' => 'ready'];
+    }
+    if (!preg_match('/^[0-9a-f]{1,16}$/', $target_h3)) {
+      return ['status' => 'ready'];
+    }
+    $target_r10 = H3SpatialHelper::h3CellParent($target_h3, 10);
+    $vertical_level = NULL;
+    foreach ((array) ($native_scope['adjacent_dungeon_districts'] ?? []) as $level_id => $districts) {
+      if ((int) $level_id !== $actor_level
+        && in_array($target_r10, array_map('strval', (array) $districts), TRUE)) {
+        $vertical_level = (int) $level_id;
+        break;
+      }
+    }
+    if ($vertical_level !== NULL) {
+      return $this->scopes->resolveVerticalTargetH3DistrictForActor(
+        $campaign_id, $actor_world, $actor_level, $vertical_level, $target_h3, $actor_h3,
+      );
+    }
+    return $this->scopes->resolveTargetH3DistrictForActor(
+      $campaign_id, $actor_world, $actor_level, $target_h3, $actor_h3,
+    );
+  }
+
+  /**
+   * Shape an explicit loader/ledger district failure for the movement planner.
+   *
+   * @return array<string, mixed>
+   */
+  private function districtStatusFailure(array $district): array {
+    $status = (string) ($district['status'] ?? 'missing');
+    $code_by_status = [
+      'loading' => 'district_loading',
+      'queued' => 'district_queued',
+      'failed' => 'district_failed',
+      'blocked' => 'district_blocked',
+      'missing' => 'district_missing',
+    ];
+    $default_messages = [
+      'loading' => 'The destination district is loading. Try this move again shortly.',
+      'queued' => 'The destination district is queued. Try this move again shortly.',
+      'failed' => 'The destination district failed to generate.',
+      'blocked' => 'The destination district is blocked.',
+      'missing' => 'No canonical district package exists for the destination.',
+    ];
+    $retryable = (bool) ($district['retryable'] ?? in_array($status, ['loading', 'queued', 'failed'], TRUE));
+    $failure = [
+      'error' => (string) ($district['message'] ?? ($default_messages[$status] ?? 'The destination district is unavailable.')),
+      'code' => $code_by_status[$status] ?? 'invalid_route',
+      'retryable' => $retryable,
+      'retryAfter' => $district['retryAfter'] ?? NULL,
+      'district' => $district,
+    ];
+    if (array_key_exists('retryCursor', $district)) {
+      $failure['retryCursor'] = $district['retryCursor'];
+    }
+    return $failure;
   }
 
   private function expandNativeH3MemoryBudget(): void {
@@ -517,6 +664,21 @@ class NativeHexMovementService {
     $room_dungeons = [];
     $district_positions = [];
     $district_r10 = (string) ($native_scope['district_r10'] ?? '');
+    // Trusted graph: the adjacent layer's rooms are loaded for every active
+    // vertical district at the actor's R10, not only the target's district.
+    $vertical_districts = [];
+    if ($district_r10 !== '') {
+      $reachable = $this->scopes->reachableVerticalDistricts(
+        $district_r10,
+        (string) ($native_scope['world_id'] ?? ''),
+        (int) ($native_scope['level_id'] ?? 0),
+      );
+      foreach (array_merge($reachable['up_districts'], $reachable['down_districts']) as $district_id => $district_level) {
+        if (is_string($district_id) && (int) $district_level === $target_level) {
+          $vertical_districts[$district_id] = TRUE;
+        }
+      }
+    }
     while (($row = $rows->fetchAssoc()) !== FALSE) {
       $mapped_room = (string) $row['room_id'];
       $mapped_dungeon = (string) $row['dungeon_id'];
@@ -525,6 +687,7 @@ class NativeHexMovementService {
         continue;
       }
       if (!empty($native_scope['full_district']) && $district_r10 !== ''
+        && !isset($vertical_districts[H3SpatialHelper::h3CellParent($mapped_cell, 10)])
         && H3SpatialHelper::h3CellParent($mapped_cell, 10) !== $district_r10) {
         continue;
       }

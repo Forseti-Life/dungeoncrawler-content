@@ -1304,7 +1304,7 @@ final class CharacterRulesCatalog {
         'reflex'          => 'Trained',
         'will'            => 'Expert',
         'divine_spells'   => 'Trained',
-        'divine_spell_dc' => 'Trained (Charisma)',
+        'divine_spell_dc' => 'Trained',
         'class_dc'        => 'Trained',
         'simple_weapons'  => 'Trained',
         'martial_weapons' => 'Trained',

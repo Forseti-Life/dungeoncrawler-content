@@ -136,7 +136,13 @@ async function run() {
     const originalInfo = console.info;
     console.info = () => {};
     try {
-      const { shell, calls } = makeShell();
+      const { shell, calls } = makeShell({
+        loadRuntimeStateBundle: async (query) => {
+          calls.push(query);
+          // The accepted authoritative bundle applies the scope and reopens it.
+          shell._setNativeScopeRefreshPending(false);
+        },
+      });
       await methods.refreshNativeScopeAfterMovement.call(shell);
       assert(calls.length === 1, 'level change bypasses same-chunk early return');
       assert(

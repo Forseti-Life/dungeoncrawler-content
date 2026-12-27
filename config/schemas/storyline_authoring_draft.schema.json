@@ -68,6 +68,47 @@
     "ending": {
       "type": "string"
     },
+    "launch_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "world_id",
+        "district_h3",
+        "seed",
+        "party_level",
+        "population_rule",
+        "vertical_rule"
+      ],
+      "properties": {
+        "kind": {
+          "const": "forest_cave"
+        },
+        "world_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "district_h3": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{15}$"
+        },
+        "seed": {
+          "type": "string",
+          "minLength": 1
+        },
+        "party_level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "population_rule": {
+          "const": "party_level_1_5_seeded_0_75_to_5"
+        },
+        "vertical_rule": {
+          "const": "paired_below"
+        }
+      }
+    },
     "process_flow": {
       "type": "object",
       "required": [
@@ -562,6 +603,11 @@
         "chapter_id": {
           "type": "string",
           "minLength": 1
+        },
+        "controlled_actor_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Canonical actor controlled by the human for this chapter."
         },
         "order": {
           "type": "integer",

@@ -29,7 +29,7 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261225-gate7-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261225-hover-lifecycle-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261222-blank-district-publication-1';
 import {
@@ -56,7 +56,7 @@ import {
 } from './terrainTypes.js?v=20261225-gate7-1';
 import { MapAssetClient } from '../map/MapAssetClient.js?v=20261225-gate7-1';
 import { MapController } from '../map/MapController.js?v=20261225-gate7-1';
-import { DungeonEditorSurfaceAdapter } from '../map/DungeonEditorSurfaceAdapter.js?v=20261225-gate7-1';
+import { DungeonEditorSurfaceAdapter } from '../map/DungeonEditorSurfaceAdapter.js?v=20261227-ground-precedence-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -427,7 +427,6 @@ export class DungeonEditorShell {
     if (!this.model || this._busy) {
       return null;
     }
-    this._setBusy(true);
     try {
       if (!await this._ensureMutableDraft()) return null;
       const command = {
@@ -682,11 +681,14 @@ export class DungeonEditorShell {
       roomListEmpty: q('[data-dungeon-editor-room-list-empty]'),
       generatePrompt: q('[data-dungeon-editor-generation-prompt]'),
       generateTheme: q('[data-dungeon-editor-generation-theme]'),
+      generateProfile: q('[data-dungeon-editor-generation-profile]'),
+      generateReadiness: q('[data-dungeon-editor-generation-readiness]'),
       generateRoomCount: q('[data-dungeon-editor-generation-room-count]'),
       generateSeed: q('[data-dungeon-editor-generation-seed]'),
       generateOpenAbove: q('[data-dungeon-editor-generation-open-above]'),
       generateOpenBelow: q('[data-dungeon-editor-generation-open-below]'),
       generateBtn: q('[data-dungeon-editor-action="generate-dungeon-layout"]'),
+      regenerateDistrictBtn: q('[data-dungeon-editor-action="regenerate-district-ground"]'),
       generateStatus: q('[data-dungeon-editor-generation-status]'),
       reviewGeneratedPlanBtn: q('[data-dungeon-editor-action="review-generated-plan"]'),
       placementList: q('[data-dungeon-editor-placement-list]'),
@@ -886,6 +888,7 @@ export class DungeonEditorShell {
       }
     });
     this._dom.placePromote?.addEventListener('click', () => this._promotePlaceImage());
+    this._dom.generateTheme?.addEventListener('change', () => this._renderGenerationReadiness());
     this._dom.dungeonSelect?.addEventListener('change', () => this._syncDungeonLoadState());
     this._dom.historyBtn?.addEventListener('click', () => this._loadHistorySelection());
     this._dom.loadBtn?.addEventListener('click', () => {
@@ -933,6 +936,7 @@ export class DungeonEditorShell {
       this._renderDistrictContext();
       this._loadDistrictContext(key, String(this.model.draft_id));
     });
+    this._renderGenerationReadiness();
   }
 
   _bindAuthorDrawerEvents() {
@@ -1371,6 +1375,7 @@ export class DungeonEditorShell {
     this._dom.gmPreviewPlanBtn?.addEventListener('click', () => this._previewGmPlan());
     this._dom.gmApplyPlanBtn?.addEventListener('click', () => this._applyGmPlan());
     this._dom.generateBtn?.addEventListener('click', () => this._generateDungeonLayout());
+    this._dom.regenerateDistrictBtn?.addEventListener('click', () => this._regenerateDistrictGround());
     this._dom.reviewGeneratedPlanBtn?.addEventListener('click', () => {
       this._dom.gmPlan?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       this._dom.gmPlan?.querySelector('button')?.focus?.({ preventScroll: true });
@@ -2475,15 +2480,28 @@ export class DungeonEditorShell {
     if (this.model.kind === 'district'
       && Array.isArray(this.model.base_hexes)
       && this.model.base_hexes.length) {
-      projection.placements.push({
-        placementId: null,
-        baseLayer: true,
-        label: 'Wall',
-        roomName: 'Wall',
-        displayLabel: 'Wall',
-        tint: 0x475569,
-        hexes: this.model.base_hexes,
-      });
+      const representedHexes = new Set();
+      projection.placements
+        .filter((placement) => placement?.baseLayer)
+        .forEach((placement) => {
+          (placement.hexes || []).forEach((hex) => {
+            representedHexes.add(`${Number(hex.q)}:${Number(hex.r)}`);
+          });
+        });
+      const uncoveredBaseHexes = this.model.base_hexes.filter((hex) => (
+        !representedHexes.has(`${Number(hex.q)}:${Number(hex.r)}`)
+      ));
+      if (uncoveredBaseHexes.length > 0) {
+        projection.placements.push({
+          placementId: null,
+          baseLayer: true,
+          label: 'Wall',
+          roomName: 'Wall',
+          displayLabel: 'Wall',
+          tint: 0x475569,
+          hexes: uncoveredBaseHexes,
+        });
+      }
     }
     const contextLayers = this._visibleDistrictContexts().map((context) => ({
       placementId: `district-context:${context.dungeon_id}`,
@@ -4047,6 +4065,7 @@ export class DungeonEditorShell {
       }
       this._renderGmContext();
       this._renderGmToolset();
+      this._renderGenerationReadiness();
       this._setGmState(`Grounded on revision ${this._gm.context?.draft?.revision ?? '?'}.`);
     } catch (err) {
       if (this.draft?.draft_id !== draftId) return;
@@ -4054,12 +4073,95 @@ export class DungeonEditorShell {
       this._gm.manifest = null;
       this._renderGmContext();
       this._renderGmToolset();
+      this._renderGenerationReadiness();
       this._setGmState(`Context unavailable: ${err?.message || 'unknown error'}${err?.code ? ` (${err.code})` : ''}`, 'error');
     }
   }
 
   _gmProfile() {
     return 'editing';
+  }
+
+  _generationToolAvailable() {
+    const families = this._gm?.manifest?.families;
+    if (!families || typeof families !== 'object') {
+      return null;
+    }
+    return Object.values(families).some((tools) => Array.isArray(tools)
+      && tools.some((tool) => (tool?.name || tool?.tool_name) === 'generate_dungeon_layout'));
+  }
+
+  _generationControlBlocker() {
+    if (!this.urls.gm) {
+      return 'The Dungeon Editor server endpoint is not configured.';
+    }
+    if (this._generationToolAvailable() === false) {
+      return 'The Dungeon Editor server has not advertised the canonical layout-generation tool.';
+    }
+    return '';
+  }
+
+  _regenerationToolAvailable() {
+    const families = this._gm?.manifest?.families;
+    if (!families || typeof families !== 'object') {
+      return null;
+    }
+    return Object.values(families).some((tools) => Array.isArray(tools)
+      && tools.some((tool) => (tool?.name || tool?.tool_name) === 'regenerate_district_ground'));
+  }
+
+  _renderGenerationReadiness() {
+    const select = this._dom?.generateTheme;
+    const profile = String(select?.value || 'dungeon').trim() || 'dungeon';
+    const selectedOption = select?.selectedOptions?.[0];
+    const profileLabel = String(selectedOption?.textContent || profile).trim() || profile;
+    if (this._dom?.generateProfile) {
+      this._dom.generateProfile.textContent = `Selected profile: ${profileLabel}.`;
+    }
+
+    const blocker = this._generationControlBlocker();
+    const status = this._dom?.generateReadiness;
+    if (status) {
+      const providerError = this._lastGmError && /generation_provider/.test(String(this._lastGmError.code || this._lastGmError.message || ''));
+      if (blocker) {
+        status.textContent = `${blocker} The Actor Editor owns actor creation, and canonical generation also requires a configured provider.`;
+        status.dataset.statusLevel = 'error';
+      } else if (this._busy) {
+        status.textContent = 'Generation is temporarily disabled while the Dungeon Editor server processes this request. Actor authoring stays in the Actor Editor; the canonical provider runs server-side.';
+        status.dataset.statusLevel = 'info';
+      } else if (providerError) {
+        status.textContent = 'The server reported a canonical generation provider dependency failure. Check provider configuration before retrying; actors remain owned by the Actor Editor.';
+        status.dataset.statusLevel = 'error';
+      } else {
+        const toolAvailable = this._generationToolAvailable();
+        status.textContent = toolAvailable === true
+          ? 'The Dungeon Editor server advertises the canonical layout generator. Provider readiness is checked when generation runs; actors are managed separately in the Actor Editor.'
+          : 'Server and provider readiness are not verified until generation runs. Actors are managed separately in the Actor Editor.';
+        status.dataset.statusLevel = toolAvailable === true ? 'success' : 'info';
+      }
+    }
+    if (this._dom?.generateBtn) {
+      this._dom.generateBtn.disabled = this._busy || !!blocker;
+      this._dom.generateBtn.title = blocker || (this._busy
+        ? 'Waiting for the Dungeon Editor server to finish the current operation.'
+        : 'Generate a preview using the selected profile and canonical generation provider.');
+    }
+    if (this._dom?.regenerateDistrictBtn) {
+      const toolAvailable = this._regenerationToolAvailable();
+      const isDistrict = String(this.draft?.dungeon?.kind || this.model?.kind || '').trim() === 'district';
+      const hasDistrictIdentity = Boolean(
+        this.draft?.dungeon_id
+        || this.model?.dungeon_id
+        || this.settings?.selectedDungeonId
+      );
+      const regenerationBlocker = !hasDistrictIdentity
+        ? 'Load a district first.'
+        : (!isDistrict ? 'Regeneration is available only for district drafts.' : '')
+          || (toolAvailable === false ? 'The server has not advertised district regeneration.' : '');
+      this._dom.regenerateDistrictBtn.disabled = this._busy || !!regenerationBlocker;
+      this._dom.regenerateDistrictBtn.title = regenerationBlocker
+        || 'Replace the generated district ground and keep authored room placements.';
+    }
   }
 
   _currentStatus() {
@@ -4383,6 +4485,104 @@ export class DungeonEditorShell {
   _clearGmPendingMessage() {
     this._gmPendingMessage?.remove();
     this._gmPendingMessage = null;
+  }
+
+  async _regenerateDistrictGround() {
+    const traceId = globalThis.crypto?.randomUUID?.()
+      || `regenerate-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    if (this._draftLoadPromise) {
+      try {
+        await this._draftLoadPromise;
+      } catch (error) {
+        this._setStatus(`District load failed: ${error?.message || 'unknown error'}`, 'error');
+        return null;
+      }
+    }
+    if (this._busy) {
+      this._setStatus('Wait for the current district operation to finish.', 'info');
+      return null;
+    }
+    if (!window.confirm('Regenerate the district ground now? Existing generated ground will be replaced; authored room placements will be kept.')) {
+      console.info('[DungeonEditor][Regenerate]', { traceId, stage: 'cancelled' });
+      return null;
+    }
+    console.info('[DungeonEditor][Regenerate]', {
+      traceId,
+      stage: 'click',
+      draftId: this.draft?.draft_id || null,
+      dungeonId: this.draft?.dungeon_id || this.model?.dungeon_id || null,
+      revision: this.draft?.revision ?? this.model?.revision ?? null,
+    });
+    try {
+      if (this.draft?.status === 'published' || !this.draft?.draft_id) {
+        console.info('[DungeonEditor][Regenerate]', { traceId, stage: 'create-editable-draft' });
+        const editable = await this._trackDraftLoad(this._ensureMutableDraft());
+        if (!editable?.draft_id) {
+          throw new Error('The district could not be opened as an editable draft.');
+        }
+      }
+      const revision = Number(this.draft?.revision ?? this.model?.revision);
+      if (!Number.isInteger(revision)) {
+        throw new Error('The district draft revision is unavailable.');
+      }
+      this._setGenerationFeedback('Regenerating district ground…', 'info');
+      console.info('[DungeonEditor][Regenerate]', {
+        traceId,
+        stage: 'gm-tool-request',
+        draftId: this.draft.draft_id,
+        revision,
+      });
+      const envelope = await this._invokeGmTool(
+        'regenerate_district_ground',
+        { expected_revision: revision, trace_id: traceId },
+        false,
+      );
+      if (!envelope) {
+        throw this._lastGmError || new Error('District regeneration failed.');
+      }
+      console.info('[DungeonEditor][Regenerate]', {
+        traceId,
+        stage: 'gm-tool-response',
+        revision: envelope.tool_result?.revision ?? null,
+        generationSeed: envelope.tool_result?.generation_seed || null,
+      });
+      await this.refresh();
+      const ground = (this.model?.placements || [])
+        .map((placement) => placement?.room)
+        .find((room) => room?.room_type === 'street');
+      const terrainCounts = (ground?.hexes || []).reduce((counts, hex) => {
+        const terrain = String(hex?.terrain_type || 'unknown');
+        counts[terrain] = (counts[terrain] || 0) + 1;
+        return counts;
+      }, {});
+      console.info('[DungeonEditor][Regenerate]', {
+        traceId,
+        stage: 'refresh-complete',
+        revision: this.model?.revision ?? null,
+        placementVersion: (this.model?.placements || [])[0]?.version_id || null,
+        terrainCounts,
+      });
+      const result = envelope.tool_result || {};
+      const removed = Number(result.removed_ground_placements || 0);
+      const variation = String(result.generation_seed || '').slice(0, 8);
+      const message = `Forest district regenerated at revision ${result.revision ?? '?'}`
+        + `${variation ? ` (variation ${variation})` : ''}.`
+        + ` ${removed} prior generated placement${removed === 1 ? '' : 's'} replaced.`;
+      this._setGenerationFeedback(message, 'success');
+      this._setStatus(message, 'success');
+      return envelope;
+    } catch (error) {
+      const message = error?.message || 'District regeneration failed.';
+      console.error('[DungeonEditor][Regenerate]', {
+        traceId,
+        stage: 'failed',
+        message,
+        code: error?.code || null,
+      });
+      this._setGenerationFeedback(message, 'error');
+      this._setStatus(message, 'error');
+      return null;
+    }
   }
 
   async _generateDungeonLayout() {
@@ -4923,7 +5123,7 @@ export class DungeonEditorShell {
 
   _setBusy(busy) {
     this._busy = busy;
-    [this._dom.loadBtn, this._dom.newBtn, this._dom.dungeonSelect, this._dom.historyBtn, this._dom.historySelect, this._dom.publishButton, this._dom.publishShortcutButton, this._dom.generateBtn, this._dom.gmSend].forEach((el) => {
+    [this._dom.loadBtn, this._dom.newBtn, this._dom.dungeonSelect, this._dom.historyBtn, this._dom.historySelect, this._dom.publishButton, this._dom.publishShortcutButton, this._dom.generateBtn, this._dom.regenerateDistrictBtn, this._dom.gmSend].forEach((el) => {
       if (el) {
         el.disabled = busy;
       }
@@ -4948,6 +5148,7 @@ export class DungeonEditorShell {
     this._updateHistoryButtons();
     this._renderSelectionBar();
     this._renderPublicationReadiness();
+    this._renderGenerationReadiness();
   }
 
   _setStatus(message, level = 'info') {

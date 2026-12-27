@@ -4,6 +4,7 @@ namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
 use Drupal\dungeoncrawler_content\Service\ActorStateService;
@@ -752,6 +753,8 @@ class HexMapController extends ControllerBase {
         'h3_chunk_res11' => TRUE,
         'chunks' => TRUE,
         'display_resolution' => TRUE,
+        'streaming_status' => TRUE,
+        'chunk_status' => TRUE,
       ]);
     }
     return $result;
@@ -1017,6 +1020,12 @@ class HexMapController extends ControllerBase {
         'h3_chunk_res11' => $h3_scope['h3_chunk_res11'],
         'chunks' => $h3_scope['chunks'],
         'display_resolution' => $h3_scope['display_resolution'],
+        'streaming_status' => is_array($h3_scope['streaming_status'] ?? NULL)
+          ? $h3_scope['streaming_status']
+          : [],
+        'chunk_status' => is_array($h3_scope['chunk_status'] ?? NULL)
+          ? $h3_scope['chunk_status']
+          : [],
       ];
     }
     $timings['project_visual_map_state_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
@@ -2261,6 +2270,7 @@ class HexMapController extends ControllerBase {
                 (int) $campaign_id,
                 $decoded,
                 $requested_or_active_room_id,
+                $h3_scope,
               );
             }
             else {
@@ -2376,45 +2386,67 @@ class HexMapController extends ControllerBase {
   /**
    * Load the one pre-copied district surface without graph reconstruction.
    */
-  private function loadTrustedCopyDistrictRoom(int $campaign_id, array $payload, string $room_id): array {
+  private function loadTrustedCopyDistrictRoom(
+    int $campaign_id,
+    array $payload,
+    string $room_id,
+    ?array $scope = NULL,
+  ): array {
     $room_id = trim($room_id);
     if ($room_id === '') {
       throw new \RuntimeException('Trusted copy launch contract violation: active room is required.');
     }
-    $row = $this->database->select('dc_campaign_districts', 'r')
-      ->fields('r', ['room_id', 'name', 'description', 'layout_data', 'contents_data'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('room_id', $room_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-    if (!is_array($row)) {
+    $room_ids = is_array($scope['cells_by_room'] ?? NULL)
+      ? array_values(array_unique(array_map('strval', array_keys($scope['cells_by_room']))))
+      : [$room_id];
+    if (!in_array($room_id, $room_ids, TRUE)) {
       throw new \RuntimeException(sprintf(
-        'Trusted copy launch contract violation: campaign %d room %s is missing.',
-        $campaign_id,
+        'Trusted copy launch contract violation: active room %s is outside the native H3 scope.',
         $room_id,
       ));
     }
-    $layout = json_decode((string) ($row['layout_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
-    $contents = json_decode((string) ($row['contents_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
-    $payload['rooms'] = [[
-      'room_id' => $room_id,
-      'name' => (string) ($row['name'] ?? ''),
-      'description' => (string) ($row['description'] ?? ''),
-      'hexes' => is_array($layout['hexes'] ?? NULL) ? $layout['hexes'] : [],
-      'obstacles' => is_array($contents['obstacles'] ?? NULL) ? $contents['obstacles'] : [],
-      'interactables' => is_array($contents['interactables'] ?? NULL) ? $contents['interactables'] : [],
-      'metadata' => is_array($layout['metadata'] ?? NULL) ? $layout['metadata'] : [],
-      'exits' => is_array($layout['exits'] ?? NULL) ? $layout['exits'] : [],
-      'entry_points' => is_array($layout['entry_points'] ?? NULL) ? $layout['entry_points'] : [],
-      'exit_points' => is_array($layout['exit_points'] ?? NULL) ? $layout['exit_points'] : [],
-      'terrain' => is_array($layout['terrain'] ?? NULL) ? $layout['terrain'] : [],
-      'lighting' => $layout['lighting'] ?? 'normal',
-      'room_type' => (string) ($layout['room_type'] ?? 'unknown'),
-      'size_category' => (string) ($layout['size_category'] ?? 'medium'),
-      'gameplay_state' => [],
-    ]];
-    $payload['room_ids'] = [$room_id];
+    $rows = $this->database->select('dc_campaign_districts', 'r')
+      ->fields('r', ['room_id', 'name', 'description', 'layout_data', 'contents_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_ids, 'IN')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $rows_by_id = [];
+    foreach ($rows as $row) {
+      $rows_by_id[(string) ($row['room_id'] ?? '')] = $row;
+    }
+    $missing = array_values(array_diff($room_ids, array_keys($rows_by_id)));
+    if ($missing !== []) {
+      throw new \RuntimeException(sprintf(
+        'Trusted copy launch contract violation: campaign %d rooms %s are missing.',
+        $campaign_id,
+        implode(', ', $missing),
+      ));
+    }
+    $payload['rooms'] = [];
+    foreach ($room_ids as $scoped_room_id) {
+      $row = $rows_by_id[$scoped_room_id];
+      $layout = json_decode((string) ($row['layout_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+      $contents = json_decode((string) ($row['contents_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+      $payload['rooms'][] = [
+        'room_id' => $scoped_room_id,
+        'name' => (string) ($row['name'] ?? ''),
+        'description' => (string) ($row['description'] ?? ''),
+        'hexes' => is_array($layout['hexes'] ?? NULL) ? $layout['hexes'] : [],
+        'obstacles' => is_array($contents['obstacles'] ?? NULL) ? $contents['obstacles'] : [],
+        'interactables' => is_array($contents['interactables'] ?? NULL) ? $contents['interactables'] : [],
+        'metadata' => is_array($layout['metadata'] ?? NULL) ? $layout['metadata'] : [],
+        'exits' => is_array($layout['exits'] ?? NULL) ? $layout['exits'] : [],
+        'entry_points' => is_array($layout['entry_points'] ?? NULL) ? $layout['entry_points'] : [],
+        'exit_points' => is_array($layout['exit_points'] ?? NULL) ? $layout['exit_points'] : [],
+        'terrain' => is_array($layout['terrain'] ?? NULL) ? $layout['terrain'] : [],
+        'lighting' => $layout['lighting'] ?? 'normal',
+        'room_type' => (string) ($layout['room_type'] ?? 'unknown'),
+        'size_category' => (string) ($layout['size_category'] ?? 'medium'),
+        'gameplay_state' => [],
+      ];
+    }
+    $payload['room_ids'] = $room_ids;
     $payload['active_room_id'] = $room_id;
     $payload['current_room_id'] = $room_id;
     return $payload;
@@ -2997,6 +3029,7 @@ class HexMapController extends ControllerBase {
     if ($campaign_id <= 0 || $room_id === '') {
       return $dungeon_payload;
     }
+    $this->assertCampaignInventoryCompositionReady($campaign_id);
 
     $contents_data = $this->loadRoomContentsData($campaign_id, $room_id, $dungeon_payload, $launch_context);
     if ($contents_data === NULL) {
@@ -3004,6 +3037,17 @@ class HexMapController extends ControllerBase {
     }
     $item_room_id = $this->resolveDbRoomSlug($campaign_id, $room_id, $dungeon_payload) ?? $room_id;
     return $this->injectRoomItemsFromContents($dungeon_payload, $campaign_id, $room_id, $item_room_id, $contents_data);
+  }
+
+  /**
+   * Blocks room item reads and writes while scoped actors are uncomposed.
+   */
+  protected function assertCampaignInventoryCompositionReady(int $campaign_id): void {
+    $database = isset($this->database) && $this->database ? $this->database : \Drupal::database();
+    if (!$database->schema()->tableExists('dc_campaign_characters')) {
+      return;
+    }
+    (new StorylineActorSourceBindingStorage($database))->assertCampaignInventoryCompositionReady($campaign_id);
   }
 
   /**
@@ -5767,6 +5811,7 @@ class HexMapController extends ControllerBase {
    * Retain known room item instances without guessing at empty legacy rooms.
    */
   protected function ensureRoomItemInstancesSeeded(int $campaign_id, string $room_id, array $contents_data): void {
+    $this->assertCampaignInventoryCompositionReady($campaign_id);
     $this->inventoryManagement()->initializeRoomItems(
       $campaign_id,
       $room_id,

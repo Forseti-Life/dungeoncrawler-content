@@ -17,6 +17,8 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\DistrictInstantiationService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ListUnattachedDungeonsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\LoadStoryBriefTool;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationCoordinator;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobRecoveryQueryService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ApplyDungeonCommandsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DescribePublicationReadinessTool;
@@ -26,6 +28,10 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DelegateRoomEdit
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DelegateCharacterEditorTaskTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ExplainDungeonValidationFindingsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\GenerateDungeonLayoutTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\InspectDistrictGenerationTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\PreviewDistrictGenerationTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\RetryDistrictGenerationTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\RegenerateDistrictGroundTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\InspectRoomVersionTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ListPublishedRoomsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\LoadDungeonDraftTool;
@@ -63,9 +69,10 @@ use Drupal\dungeoncrawler_content\Service\EditorSuite\EditorSuiteService;
 /**
  * Dungeon Editor GM surface (20-gm-harness-extension.md §dungeon_editor).
  *
- * Every read and write resolves through DungeonEditorService; definitions
- * resolve through CanonicalDefinitionService. The five definition tools are
- * the same classes the Room Editor surface registers, because that authority
+ * Dungeon draft reads and writes resolve through DungeonEditorService, while
+ * generation previews and job recovery use dedicated authorities. Definitions
+ * resolve through CanonicalDefinitionService. The five definition tools are the
+ * same classes the Room Editor surface registers, because that authority
  * is surface-independent.
  *
  * Publication readiness and publish execute through DungeonEditorService and
@@ -97,6 +104,8 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
     ?EditorSuiteService $suite = NULL,
     ?DistrictInstantiationService $districtInstantiation = NULL,
     ?ConnectorDefinitionService $connectors = NULL,
+    ?DistrictGenerationCoordinator $districtGeneration = NULL,
+    ?DistrictJobRecoveryQueryService $districtJobRecovery = NULL,
   ) {
     $tools = [
       new LoadDungeonDraftTool(),
@@ -127,6 +136,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
       new ApplyDungeonCommandsTool($uuid),
       new PublishDungeonVersionTool(),
       new DecideDungeonWarningsTool(),
+      new RegenerateDistrictGroundTool($dungeonEditor),
     ];
     if ($storylines !== NULL) {
       $tools[] = new ListUnattachedDungeonsTool();
@@ -175,6 +185,13 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
     $tools[] = new EditDistrictHexTool($uuid);
     if ($generation !== NULL) {
       array_splice($tools, 11, 0, [new GenerateDungeonLayoutTool($generation)]);
+    }
+    if ($districtGeneration !== NULL) {
+      $tools[] = new PreviewDistrictGenerationTool($districtGeneration);
+    }
+    if ($districtJobRecovery !== NULL) {
+      $tools[] = new InspectDistrictGenerationTool($districtJobRecovery);
+      $tools[] = new RetryDistrictGenerationTool($districtJobRecovery);
     }
     $this->registry = new EditorGmToolRegistry($tools, self::SUPPORTED_COMMAND_TYPES, DungeonEditorService::COMMAND_SCHEMA_FILE);
     $this->assembler = new DungeonEditorGmContextAssembler($this->registry, $intentParser);

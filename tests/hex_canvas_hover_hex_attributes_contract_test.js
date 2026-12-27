@@ -27,7 +27,7 @@ const source = fs.readFileSync(sourcePath, 'utf8');
 
 console.log('\n=== HexCanvas hover hex attributes contract ===');
 
-assert(source.includes("hex.eventMode = 'static'"), 'Hex graphics use eventMode=static for pointer events');
+assert(source.includes("layer.eventMode = 'static'"), 'Hex graphics use eventMode=static for pointer events');
 assert(source.includes('_showHexHoverInfo'), 'Has _showHexHoverInfo helper');
 assert(source.includes('roomHex?.terrain_type'), 'Hover tooltip references terrain_type');
 assert(source.includes('roomHex?.lighting'), 'Hover tooltip references lighting');

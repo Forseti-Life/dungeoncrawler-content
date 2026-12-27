@@ -116,6 +116,7 @@ console.log('\n=== H3 resolution canvas ===');
 
 {
   const canvas = Object.create(HexCanvas.prototype);
+  canvas._renderedRoomCellPositions = new Map();
   const rendered = [];
   const labels = [];
   const overlays = [];
@@ -227,11 +228,13 @@ console.log('\n=== H3 resolution canvas ===');
 {
   const canvas = Object.create(HexCanvas.prototype);
   let renderedTacticalScope = false;
-  const emptyLayer = { removeChildren: () => [] };
+  const emptyLayer = { removeChildren: () => [], children: [] };
   canvas.hexContainer = emptyLayer;
   canvas.gridContainer = emptyLayer;
   canvas.backgroundContainer = emptyLayer;
   canvas.propsContainer = emptyLayer;
+  canvas._hexVisualOffsets = new Map();
+  canvas._hexFades = new Map();
   canvas.currentMap = null;
   canvas.currentDisplayResolution = 14;
   canvas.currentMapVisualState = { map_meta: { h3_scope: {} } };
@@ -248,6 +251,7 @@ console.log('\n=== H3 resolution canvas ===');
   let clearedChildren = 0;
   let renderedHexes = 0;
   const layer = {
+    children: [],
     removeChildren() {
       clearedChildren += 1;
       return [];
@@ -257,6 +261,8 @@ console.log('\n=== H3 resolution canvas ===');
   canvas.hexContainer = layer;
   canvas.gridContainer = layer;
   canvas.propsContainer = layer;
+  canvas._hexVisualOffsets = new Map();
+  canvas._hexFades = new Map();
   canvas.currentMap = null;
   canvas.currentRoom = { hexes: [{ q: 0, r: 0 }] };
   canvas.currentDisplayResolution = 14;
@@ -320,6 +326,7 @@ console.log('\n=== H3 resolution canvas ===');
   canvas.config = { showCoordinates: false };
   canvas.hexContainer = { addChild() {} };
   canvas.gridContainer = { addChild() {} };
+  canvas._hexVisualOffsets = new Map();
   canvas._beginHexFill = () => {};
   canvas._drawHexShape = () => {};
   canvas._renderHexAttributeIndicators = () => {};
@@ -339,6 +346,7 @@ console.log('\n=== H3 resolution canvas ===');
   canvas.config = { showCoordinates: false };
   canvas.hexContainer = { addChild() {} };
   canvas.gridContainer = { addChild() {} };
+  canvas._hexVisualOffsets = new Map();
   canvas._beginHexFill = () => {};
   canvas._drawHexShape = () => {};
   canvas._renderHexAttributeIndicators = () => {};
@@ -356,6 +364,7 @@ console.log('\n=== H3 resolution canvas ===');
   canvas.config = { showCoordinates: false };
   canvas.hexContainer = { addChild() {} };
   canvas.gridContainer = { addChild() {} };
+  canvas._hexVisualOffsets = new Map();
   canvas._beginHexFill = () => {};
   canvas._drawHexShape = () => {};
   canvas._renderHexAttributeIndicators = () => {};

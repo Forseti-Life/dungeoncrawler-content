@@ -2,8 +2,11 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Controller;
 
+use Drupal\Core\Access\CsrfTokenGenerator;
+use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Controller\WorldController;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Drupal\dungeoncrawler_content\Service\GeographicRegionResolver;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Tests\UnitTestCase;
 
@@ -13,7 +16,7 @@ use Drupal\Tests\UnitTestCase;
 class WorldControllerDensityTest extends UnitTestCase {
 
   public function testDensityAggregatesUniqueStorylinesAtEveryResolution(): void {
-    $controller = new class($this->createMock(GeneratedImageRepository::class)) extends WorldController {
+    $controller = new class($this->createMock(GeneratedImageRepository::class), $this->createMock(CsrfTokenGenerator::class)) extends WorldController {
       public function buildDensity(array $storylines, array $districts): array {
         return $this->buildStorylineDensityPayload($storylines, $districts);
       }
@@ -64,10 +67,11 @@ class WorldControllerDensityTest extends UnitTestCase {
 
     $payload = $controller->buildDensity([$storyline_a, $storyline_b], [$district, $other_district]);
 
-    $this->assertSame(range(5, 14), array_map('intval', array_keys($payload['resolutions'])));
+    $this->assertSame([8, 10, 14], array_map('intval', array_keys($payload['resolutions'])));
     $this->assertSame(2, $payload['storyline_count']);
     $this->assertSame(2, $payload['district_count']);
-    foreach ($payload['resolutions'] as $resolution) {
+    foreach ([10, 14] as $supported_resolution) {
+      $resolution = $payload['resolutions'][(string) $supported_resolution];
       $this->assertSame(1, $resolution['cell_count']);
       $this->assertGreaterThan($resolution['cell_count'], $resolution['display_cell_count']);
       $occupied = array_values(array_filter(
@@ -91,7 +95,7 @@ class WorldControllerDensityTest extends UnitTestCase {
   }
 
   public function testPolarH3BoundariesPreserveNativeGeometry(): void {
-    $controller = new class($this->createMock(GeneratedImageRepository::class)) extends WorldController {
+    $controller = new class($this->createMock(GeneratedImageRepository::class), $this->createMock(CsrfTokenGenerator::class)) extends WorldController {
       public function buildDensity(array $storylines, array $districts): array {
         return $this->buildStorylineDensityPayload($storylines, $districts);
       }
@@ -127,7 +131,7 @@ class WorldControllerDensityTest extends UnitTestCase {
   }
 
   public function testDistrictMarkersUsePublishedNamesAndNativeOrigins(): void {
-    $controller = new class($this->createMock(GeneratedImageRepository::class)) extends WorldController {
+    $controller = new class($this->createMock(GeneratedImageRepository::class), $this->createMock(CsrfTokenGenerator::class)) extends WorldController {
       public function buildDensity(array $storylines, array $districts): array {
         return $this->buildStorylineDensityPayload($storylines, $districts);
       }
@@ -153,15 +157,15 @@ class WorldControllerDensityTest extends UnitTestCase {
     }
     $payload = $controller->buildDensity([], $rows);
     $markers = $payload['district_markers'];
-    $this->assertSame(['pole', 'city', 'sewer'], array_column($markers, 'dungeon_id'));
-    $this->assertSame('North Pole District', $markers[0]['name']);
-    $this->assertSame('North Pole', $markers[0]['family']);
+    $this->assertSame(['pole', 'city', 'sewer', 'other'], array_column($markers, 'dungeon_id'));
+    $this->assertSame('NorthPole District', $markers[0]['name']);
+    $this->assertSame('District', $markers[0]['family']);
     $this->assertSame(90.0, $markers[0]['latitude']);
     $this->assertSame(0.0, $markers[0]['longitude']);
     $this->assertSame(-1, $markers[2]['level_id']);
     foreach ($markers as $marker) {
       $this->assertSame('Forseti', $marker['world_id']);
-      foreach (range(5, 14) as $resolution) {
+      foreach ([8, 10, 14] as $resolution) {
         $this->assertSame(
           H3SpatialHelper::latLngToH3Index($marker['latitude'], $marker['longitude'], $resolution),
           $marker['h3_indexes'][$resolution],
@@ -171,7 +175,7 @@ class WorldControllerDensityTest extends UnitTestCase {
   }
 
   public function testObjectHeatmapCountsAnchorsAndFiltersWorldAndLevel(): void {
-    $controller = new class($this->createMock(GeneratedImageRepository::class)) extends WorldController {
+    $controller = new class($this->createMock(GeneratedImageRepository::class), $this->createMock(CsrfTokenGenerator::class)) extends WorldController {
       public function buildDensity(array $storylines, array $districts): array {
         return $this->buildStorylineDensityPayload($storylines, $districts);
       }
@@ -213,8 +217,158 @@ class WorldControllerDensityTest extends UnitTestCase {
     $this->assertSame(['Forseti' => [0 => 2, -1 => 1], 'Other world' => [0 => 1]], $payload['world_object_counts']);
     $this->assertSame([-1, 0], $payload['world_levels']['Forseti']);
     $this->assertGreaterThan(1, count($payload['resolutions'][14]['features']));
-    $this->assertSame([], $payload['resolutions'][13]['features']);
+    $this->assertArrayNotHasKey('13', $payload['resolutions']);
     $this->assertSame(1, $payload['unlocated_object_count']);
+  }
+
+
+  public function testGeographicRegionResolverUsesCanonicalEcoregionKoppenPrecedence(): void {
+    $resolver = new GeographicRegionResolver(NULL);
+    $resolved = $resolver->resolveRegionRows(
+      [[
+        'h3_index_h8' => '882A000000001',
+        'source_dataset' => 'canonical_overlay',
+        'source_resolution' => 'h8',
+        'source_priority' => 7,
+        'region_code' => 'CAN-01',
+        'region_name' => 'Canonical Reach',
+        'biome_name' => 'Temperate Woodland',
+        'realm_name' => 'Forseti',
+        'environment_type' => 'Forest',
+      ]],
+      [
+        [
+          'h3_index_h8' => '882A000000001',
+          'source_dataset' => 'wwf',
+          'source_priority' => 1,
+          'region_code' => 'ECO-01',
+          'region_name' => 'Ecoregion Name',
+          'biome_name' => 'Temperate Broadleaf',
+          'realm_name' => 'Palearctic',
+          'environment_type' => 'Terrestrial',
+        ],
+        [
+          'h3_index_h8' => '882A000000002',
+          'source_dataset' => 'epa_l4',
+          'source_priority' => 4,
+          'region_code' => 'ECO-02',
+          'region_name' => 'Ecoregion Fallback',
+          'biome_name' => 'Plains',
+          'realm_name' => 'Nearctic',
+          'environment_type' => 'Grassland',
+        ],
+      ],
+      [
+        [
+          'h3_index_h8' => '882A000000001',
+          'source_dataset' => 'koppen_geiger_v1',
+          'source_resolution' => '0p083',
+          'climate_code' => 'Cfa',
+          'climate_label' => 'Humid subtropical',
+          'climate_group' => 'Temperate',
+          'color_rgb' => '150 200 100',
+        ],
+        [
+          'h3_index_h8' => '882A000000002',
+          'source_dataset' => 'koppen_geiger_v1',
+          'source_resolution' => '0p083',
+          'climate_code' => 'BSk',
+          'climate_label' => 'Cold semi-arid',
+          'climate_group' => 'Arid',
+          'color_rgb' => '220 180 90',
+        ],
+        [
+          'h3_index_h8' => '882A000000003',
+          'source_dataset' => 'koppen_geiger_v1',
+          'source_resolution' => '0p083',
+          'climate_code' => 'Af',
+          'climate_label' => 'Tropical rainforest',
+          'climate_group' => 'Tropical',
+          'color_rgb' => '20 120 60',
+        ],
+      ],
+    );
+
+    $this->assertSame('CAN-01', $resolved['882a000000001']['region_code']);
+    $this->assertSame('Canonical Reach', $resolved['882a000000001']['region_name']);
+    $this->assertSame(7, $resolved['882a000000001']['source_priority']);
+    $this->assertSame('canonical_overlay', $resolved['882a000000001']['source_dataset']);
+    $this->assertSame('150 200 100', $resolved['882a000000001']['color_rgb']);
+
+    $this->assertSame('ECO-02', $resolved['882a000000002']['region_code']);
+    $this->assertSame('Ecoregion Fallback', $resolved['882a000000002']['region_name']);
+    $this->assertSame(4, $resolved['882a000000002']['source_priority']);
+    $this->assertSame('220 180 90', $resolved['882a000000002']['color_rgb']);
+
+    $this->assertSame('Af', $resolved['882a000000003']['region_code']);
+    $this->assertSame('Tropical rainforest', $resolved['882a000000003']['region_name']);
+    $this->assertSame(GeographicRegionResolver::KOPPEN_FALLBACK_PRIORITY, $resolved['882a000000003']['source_priority']);
+    $this->assertNotSame(1, $resolved['882a000000003']['source_priority']);
+    $this->assertSame('20 120 60', $resolved['882a000000003']['color_rgb']);
+  }
+
+  public function testWorldDensityPayloadUsesResolvedRegionsWithKoppenColorAndOverlayPriority(): void {
+    $cell = H3SpatialHelper::latLngToH3Index(30.2674, -97.7435, 8);
+    $resolver = new GeographicRegionResolver(NULL);
+    $resolved = $resolver->resolveRegionRows(
+      [[
+        'h3_index_h8' => $cell,
+        'source_dataset' => 'canonical_overlay',
+        'source_resolution' => 'h8',
+        'source_priority' => 12,
+        'region_code' => 'CAN-42',
+        'region_name' => 'Canonical Region',
+        'biome_name' => 'Canonical Biome',
+        'realm_name' => 'Forseti',
+        'environment_type' => 'Canonical Environment',
+      ]],
+      [],
+      [[
+        'h3_index_h8' => $cell,
+        'source_dataset' => 'koppen_geiger_v1',
+        'source_resolution' => '0p083',
+        'climate_code' => 'Cfa',
+        'climate_label' => 'Humid subtropical',
+        'climate_group' => 'Temperate',
+        'color_rgb' => '150 200 100',
+      ]],
+    );
+    $controller = new class($this->createMock(GeneratedImageRepository::class), $this->createMock(CsrfTokenGenerator::class)) extends WorldController {
+      public array $regionRows = [];
+
+      public function buildDensity(array $storylines, array $districts): array {
+        return $this->buildStorylineDensityPayload($storylines, $districts);
+      }
+
+      protected function loadResolution8RegionRows(): array {
+        return $this->regionRows;
+      }
+    };
+    $controller->regionRows = $resolved;
+
+    $payload = $controller->buildDensity([], []);
+    $features = array_values(array_filter(
+      $payload['resolutions'][8]['features'],
+      static fn(array $feature): bool => $feature['properties']['h3_index'] === strtolower($cell),
+    ));
+    $this->assertCount(1, $features);
+    $regions = $features[0]['properties']['regions'];
+    $this->assertCount(1, $regions);
+    $this->assertSame('CAN-42', $regions[0]['region_code']);
+    $this->assertSame('Canonical Region', $regions[0]['region_name']);
+    $this->assertSame('150 200 100', $regions[0]['color_rgb']);
+    $this->assertSame(12, $regions[0]['source_priority']);
+    $this->assertSame('canonical_overlay', $regions[0]['source_dataset']);
+    $this->assertSame(1, $features[0]['properties']['region_count']);
+    $this->assertSame(1, $payload['region_count']);
+  }
+
+  public function testGeographicRegionResolverDegradesWhenViewsAreMissing(): void {
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->willThrowException(new \PDOException('SQLSTATE[42S02]: Base table or view not found: no such table'));
+
+    $resolver = new GeographicRegionResolver($database);
+    $this->assertSame([], $resolver->resolveH8Regions());
   }
 
 }

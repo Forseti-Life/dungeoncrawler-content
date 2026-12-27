@@ -24,18 +24,21 @@ High-value gaps identified during review:
 - Limited API contract assertions for some JSON endpoints (shape + error semantics).
 - Limited negative tests around ownership and invalid payload handling for newer endpoints.
 
-### Inventory Snapshot (2026-07-13)
+### Inventory Snapshot (2026-12-26 working tree)
+
+Counts include files present in the current checkout, including uncommitted
+additions; they are not a release-branch count.
 
 | Metric | Count |
 | --- | ---: |
-| PHPUnit test files (`tests/src/**/*Test.php`) | 191 |
-| Unit test files | 157 |
-| Functional test files | 34 |
+| PHPUnit test files (`tests/src/**/*Test.php`) | 570 |
+| Unit test files | 537 |
+| Functional test files | 33 |
 | Kernel test files | 0 |
-| Top-level drush PHP tests (`tests/*_test.php`) | 14 |
-| Top-level Node tests (`tests/*_test.js`) | 109 |
+| Top-level Drush PHP tests (`tests/*_test.php`) | 38 |
+| Top-level Node tests (`tests/*_test.js`) | 365 |
 | `markTestIncomplete()` occurrences | 9 |
-| `TODO` occurrences in `tests/` | 21 |
+| `TODO` tokens in PHP/JS/Python/shell test sources | 20 |
 
 ## Priority Legend
 

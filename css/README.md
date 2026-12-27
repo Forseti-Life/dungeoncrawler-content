@@ -4,14 +4,34 @@ This directory contains stylesheets for the DungeonCrawler content module.
 
 ## Files
 
-### Stylesheets
-- **character-sheet.css** - Character sheet and character list page styles (903 lines)
-- **character-creation.css** - Character creation wizard styles
-- **character-steps.css** - Individual step styles for character creation
-- **dungeoncrawler-content.css** - Base module styles
-- **game-cards.css** - Card-based UI components
-- **hexmap.css** - Hex map visualization styles
-- **credits.css** - Credits page styles
+Styles are attached per Drupal library in `dungeoncrawler_content.libraries.yml`;
+the presence of a stylesheet here does not mean every page loads it.
+
+### Character and gameplay UI
+- `character-ability-widget.css`, `character-creation.css`,
+  `character-creation-gm-chat.css`, `character-setup-tabs.css`,
+  `character-sheet.css`, `character-step-4-tabs.css`, `character-steps.css`
+- `game-cards.css`, `hexmap.css`, `district-world-map.css`,
+  `world-game-flow.css`, `world-storyline-globe.css`
+
+### Editors, catalogs and authoring
+- `definition-editor.css`, `dungeon-editor.css`, `editor-library.css`,
+  `editor-page.css`, `editor-suite.css`, `editor-warning-review.css`,
+  `gm-storyline-actor-graph.css`, `gm-storyline-builder.css`,
+  `gm-storyline-scene-review.css`, `institution-editor.css`,
+  `item-explorer.css`, `module-explorer.css`, `module-manager.css`,
+  `object-image-panel.css`, `player-setup.css`, `room-editor.css`,
+  `site-guide.css`, `spellcatalogue.css`, `storyline-explorer.css`,
+  `storyline-management.css`, `world-editor.css`
+
+### Shared, admin and reference pages
+- `architecture.css`, `credits.css`, `dungeon-analysis.css`,
+  `dungeoncrawler-content-admin-overview.css`,
+  `dungeoncrawler-content.css`, `roadmap.css`
+
+The active world/storyline views use `district-world-map.css`,
+`world-storyline-globe.css`, `gm-storyline-builder.css` and
+`storyline-management.css` through their corresponding Drupal libraries.
 
 ### Documentation (Character Sheet CSS)
 - **CSS_VARIABLES_GUIDE.md** - Quick reference for CSS custom properties

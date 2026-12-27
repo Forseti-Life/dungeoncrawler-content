@@ -2,6 +2,9 @@
 
 This folder contains active implementation and contract docs used by the module runtime.
 
+For a directory-by-directory README index and subsystem, harness and tool
+entry points, see the [README and subsystem finder](../README_INDEX.md).
+
 ## Current State (2026-06-24)
 
 - Room chat is the authoritative ingress for GM-driven state mutation.

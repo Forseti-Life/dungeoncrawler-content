@@ -118,6 +118,53 @@ class CampaignCreateFormTest extends UnitTestCase {
     $this->assertSame('storyline', $state->getValue('storyline_template_id'));
   }
 
+  public function testForestStorylineLaunchesThroughGeneratedCampaignSource(): void {
+    $launch_source = [
+      'kind' => 'forest_cave',
+      'world_id' => 'Forseti',
+      'district_h3' => '8a2a134d4497fff',
+      'seed' => 'forest-frontier',
+      'party_level' => 1,
+      'population_rule' => 'party_level_1_5_seeded_0_75_to_5',
+      'vertical_rule' => 'paired_below',
+    ];
+    $template = [
+      'template_id' => 'forest-frontier',
+      'name' => 'Forest Frontier',
+      'template_data' => [
+        'template_id' => 'forest-frontier',
+        'name' => 'Forest Frontier',
+        'metadata' => [
+          'generated_outline' => [
+            'entry_point' => ['primary_district_id' => 'existing-forest-district'],
+          ],
+          'launch_source' => $launch_source,
+        ],
+      ],
+    ];
+    $stories = $this->createMock(StorylineManagerService::class);
+    $stories->method('listTemplates')->willReturn([$template]);
+    $stories->method('getTemplate')->willReturn($template);
+    $stories->method('isTemplateArchived')->willReturn(FALSE);
+    $form = new CampaignCreateForm(
+      $this->createMock(Connection::class),
+      $this->createMock(UuidInterface::class),
+      $this->createMock(TimeInterface::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(CampaignClockService::class),
+      $this->createMock(SchemaLoader::class),
+      $this->createMock(CampaignInitializationService::class),
+      $this->createMock(CampaignNameGeneratorService::class),
+      $stories,
+    );
+    $method = new \ReflectionMethod($form, 'campaignSourceForTheme');
+    $source = $method->invoke($form, 'forest-frontier');
+
+    $this->assertSame($launch_source + [
+      'storyline_template_id' => 'forest-frontier',
+    ], $source);
+  }
+
   /**
    * Archived Pickup Rocks storyline is not offered.
    */

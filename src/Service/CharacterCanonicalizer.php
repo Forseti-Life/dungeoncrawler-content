@@ -827,6 +827,21 @@ class CharacterCanonicalizer {
   }
 
   /**
+   * Resolve the canonical class subtype key from any stored shape.
+   */
+  private static function resolveCanonicalSubclass(string $class_key, array $data): string {
+    if ($class_key === 'summoner') {
+      return SummonerRuntimeService::resolveEidolonType($data);
+    }
+    if ($class_key === 'magus') {
+      return MagusRuntimeService::resolveHybridStudy($data);
+    }
+    return strtolower(trim((string) (
+      $data['subclass'] ?? $data['basicInfo']['subclass'] ?? ''
+    )));
+  }
+
+  /**
    * Build canonical spell payload from wizard/runtime sources.
    */
   private function buildCanonicalSpellPayload(array $data, string $class_name): array {
@@ -858,7 +873,7 @@ class CharacterCanonicalizer {
     ];
 
     if (SpellcastingTables::isCaster($class_key)) {
-      $subclass = strtolower(trim((string) ($data['subclass'] ?? '')));
+      $subclass = self::resolveCanonicalSubclass($class_key, $data);
       $slots = SpellcastingTables::slots($class_key, 1, $subclass);
       $payload['slots'] = ['cantrips' => $slots['cantrips'], 'first' => $slots[1]];
       if (SpellcastingTables::forClass($class_key)['known_from'] === 'spellbook') {

@@ -37,10 +37,19 @@
 
 /* global PIXI */
 
+
 const MIN_VISUAL_ELEVATION_FT = -20;
 const MAX_VISUAL_ELEVATION_FT = 20;
 const ELEVATION_SCREEN_PX_PER_FT = 0.75;
 const ELEVATION_Z_ORDER_STRIDE = 10000000;
+
+// Injected renderer distance check. GameShell wires it from the shared
+// h3-scope-status-utils module; without it nothing is evicted.
+const shouldEvictH3District = (districtId, activeDistrictIds, distanceFn, margin) => (
+  typeof globalThis.ForsetiH3ScopeStatusUtils?.shouldEvictH3District === 'function'
+    ? globalThis.ForsetiH3ScopeStatusUtils.shouldEvictH3District(districtId, activeDistrictIds, distanceFn, margin) === true
+    : false
+);
 
 export class HexCanvas {
   /**
@@ -70,6 +79,9 @@ export class HexCanvas {
       interactivePassiveScope: config.interactivePassiveScope ?? false,
       stagePanEnabled: config.stagePanEnabled ?? true,
       wheelZoomEnabled: config.wheelZoomEnabled ?? true,
+      wheelZoomHandler: typeof config.wheelZoomHandler === 'function'
+        ? config.wheelZoomHandler
+        : null,
     };
 
     /** @type {PIXI.Application|null} */
@@ -117,6 +129,14 @@ export class HexCanvas {
     this._rendererPayload = null;
 
     this._unsubs = [];
+    // H3 streaming scope renderer state: district outline layer, ready-scope
+    // districts, post-swap eviction bookkeeping and renderer-only memory.
+    this._h3DistrictLayer = null;
+    this._h3RenderedDistricts = new Map();
+    this._h3EvictedCount = 0;
+    /** Renderer-only cache of evicted district hexes (never persistent state). */
+    this._h3EvictedDistrictMemory = new Map();
+    this._h3DistanceFn = typeof config.h3Distance === 'function' ? config.h3Distance : null;
     this._lastRoomTransitionId = '';
     this._wheelHandler = null;
     this._leaveHandler = null;
@@ -145,7 +165,12 @@ export class HexCanvas {
     }
 
     this._initPixiApp();
+    this._hoverHexOutline = null;
+    this._hoverHexTooltip = null;
+    this._hoverHexTooltipBg = null;
+    this._hoverHexTooltipText = null;
     this._buildSceneLayers();
+    this._bindH3ScopeStatus();
     this._setupPanZoom();
     this._contextMenuHandler = (event) => {
       event.preventDefault();
@@ -175,6 +200,10 @@ export class HexCanvas {
     this._stopHexFades();
     this._unsubs.forEach((fn) => fn());
     this._unsubs = [];
+    this._hoverHexOutline = null;
+    this._hoverHexTooltip = null;
+    this._hoverHexTooltipBg = null;
+    this._hoverHexTooltipText = null;
 
     if (this.app) {
       if (this._wheelHandler) {
@@ -351,6 +380,26 @@ export class HexCanvas {
     }
     this._scene = scene;
     this._rendererPayload = renderer && typeof renderer === 'object' ? renderer : null;
+    this._h3ScopeStatus = null;
+    this.currentMapVisualState = renderer?.mapVisualState
+      && typeof renderer.mapVisualState === 'object'
+      ? renderer.mapVisualState
+      : null;
+    const scopeResolution = Number(this.currentMapVisualState?.map_meta?.h3_scope?.display_resolution || 14);
+    this.currentDisplayResolution = scopeResolution === 9 ? 9 : 14;
+
+    // Snapshot districts currently rendered so the post-swap eviction can
+    // release only leaving renderer memory (never persistent state).
+    const leavingDistricts = new Map();
+    for (const hex of Array.from(this.hexContainer?.children || [])) {
+      const data = hex?.roomHexData || {};
+      const district = data.h3_r10 || data.district_id || data.h3_index_res9;
+      if (!district) continue;
+      const key = String(district);
+      if (!leavingDistricts.has(key)) leavingDistricts.set(key, []);
+      leavingDistricts.get(key).push(hex);
+    }
+    if (leavingDistricts.size > 0) this._h3LeavingDistricts = leavingDistricts;
 
     if (renderer?.geographicCells !== undefined) {
       this.setGeographicCells(renderer.geographicCells);
@@ -360,7 +409,15 @@ export class HexCanvas {
     this.geographicCells = null;
     const getList = (value) => Array.isArray(value) ? value : [];
     const cells = getList(scene.cells);
-    if (cells.length > 0) {
+    if (this.currentMapVisualState?.map_meta?.h3_scope) {
+      this.currentRoom = null;
+      this.currentRoomId = String(
+        this.currentMapVisualState.map_meta.active_room_id
+        || scene.sceneId
+        || scene.scene_id
+        || ''
+      );
+    } else if (cells.length > 0) {
       this.currentRoom = {
         room_id: scene.sceneId || scene.scene_id || null,
         name: scene.sceneId || scene.scene_id || null,
@@ -405,6 +462,9 @@ export class HexCanvas {
     for (const operation of operations) {
       if (operation.op === 'set_camera') {
         this.setViewport(operation.camera);
+        this.bus.emit('canvas:zoom-changed', {
+          scale: Number(operation.camera?.zoom || 1),
+        });
       } else if (operation.op === 'set_asset' && operation.asset?.kind === 'terrain') {
         const key = String(operation.asset.asset_key || '').replace(/^terrain:/, '');
         if (operation.asset.status === 'available' && operation.asset.url) {
@@ -470,6 +530,8 @@ export class HexCanvas {
     }
 
     const mapSerial = ++this._sourceMapSerial;
+    if (this._h3ScopeStatus) this._h3ScopeStatus = null;
+    this._h3RenderedDistricts = new Map();
     this._geographicHoverGraphic = null;
     this.backgroundContainer?.removeChildren().forEach((child) => child.destroy({ children: true }));
     const previousHexes = this.hexContainer.removeChildren();
@@ -479,13 +541,53 @@ export class HexCanvas {
     this._hideHexHoverInfo();
 
     try {
+      if (this.nativeScopeRefreshPending) {
+        // A native scope refresh is streaming in: drop the prior map layers
+        // but keep the old renderer's memory until the new bundle replaces it.
+        this._unloadStaleChunks();
+        return;
+      }
       this._renderHexGrid(mapSerial);
     }
     finally {
       this.hexContainer.sortChildren?.();
       this._crossFadeHexes(previousHexes);
+      this._unloadStaleChunks();
+    }
+    this._syncH3DistrictOverlay();
+    if (!this._h3ScopeStatus && !this.nativeScopeRefreshPending) {
+      this._evictFarH3DistrictsAfterSwap?.();
     }
     this.bus?.emit('canvas:grid-rendered', { mapSerial });
+  }
+
+  /**
+   * Token/effect/interaction layers are hidden while a native scope refresh
+   * is pending so stale actors cannot be interacted with. The map hex layer
+   * and the previous renderer stay in place until the accepted bundle lands.
+   */
+  /**
+   * Hide only non-map overlays while a scope refresh streams in; the current
+   * map hexes stay visible until the authoritative scope bundle swaps in.
+   */
+  setSceneRefreshPending(pending) {
+    const next = Boolean(pending);
+    if (this.nativeScopeRefreshPending === next) return;
+    this.nativeScopeRefreshPending = next;
+    [this.objectContainer, this.fxContainer, this.uiContainer, this.interactionContainer]
+      .forEach((layer) => {
+        if (layer) layer.visible = !this.nativeScopeRefreshPending;
+      });
+    this._syncH3DistrictOverlay();
+  }
+
+  _setNativeScopeRefreshPending(pending) {
+    this.nativeScopeRefreshPending = Boolean(pending);
+    [this.objectContainer, this.fxContainer, this.uiContainer, this.interactionContainer]
+      .forEach((layer) => {
+        if (layer) layer.visible = !this.nativeScopeRefreshPending;
+      });
+    this.generateHexGrid();
   }
 
   _renderHexGrid(mapSerial) {
@@ -627,6 +729,51 @@ export class HexCanvas {
     });
   }
 
+  /**
+   * Unload faded-out hexes whose H3 chunk is no longer part of the rendered
+   * scope as soon as the new scope is committed. Only renderer memory is
+   * released; the server payload and visual state are left untouched.
+   */
+  _unloadStaleChunks() {
+    const container = this._fadeOutContainer;
+    if (!container || !this.currentMapVisualState?.map_meta?.h3_scope) return;
+    const activeChunks = new Set();
+    this.hexContainer?.children?.forEach((hex) => {
+      const chunk = hex?.roomHexData?.h3_chunk_res11;
+      if (chunk) activeChunks.add(String(chunk));
+    });
+    if (activeChunks.size === 0) return;
+    const stale = [];
+    (container.children || []).slice().forEach((hex) => {
+      const chunk = hex?.roomHexData?.h3_chunk_res11;
+      if (!chunk || activeChunks.has(String(chunk))) return;
+      stale.push(hex);
+    });
+    const staleChunks = new Set();
+    const staleDistricts = new Set();
+    stale.forEach((hex) => {
+      const data = hex?.roomHexData || {};
+      if (data.h3_chunk_res11) staleChunks.add(String(data.h3_chunk_res11));
+      const district = data.h3_r10 || data.district_id || data.h3_index_res9;
+      if (district) staleDistricts.add(String(district));
+      this._cancelHexFade(hex);
+      container.removeChild?.(hex);
+      hex.destroy?.({ children: true });
+    });
+    if (stale.length > 0) {
+      this.bus?.emit?.('map:h3-stage-event', {
+        type: 'renderer-unload',
+        cells: stale.length,
+        chunks: Array.from(staleChunks),
+        districts: Array.from(staleDistricts),
+        reason: 'stale_chunk',
+      });
+    }
+    if (container.children?.length === 0 && this._hexFades.size === 0) {
+      this._stopHexFades();
+    }
+  }
+
   _startHexFade(hex, target) {
     this._cancelHexFade(hex);
     const fade = { hex, from: hex.alpha, target, elapsed: 0 };
@@ -735,9 +882,339 @@ export class HexCanvas {
     if (hasNativeScope) {
       this._resolutionSelect.value = String(this.currentDisplayResolution);
       const status = control?.querySelector('[data-status="map-resolution"]');
-      if (status && this.currentDisplayResolution === 14) {
+      const streamingState = status?.dataset?.statusState || '';
+      if (status && this.currentDisplayResolution === 14 && !streamingState) {
         status.textContent = 'Tactical view (r14); neighboring cells are shaded.';
       }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // H3 streaming scope: district overlay, render stats, post-swap eviction
+  // ---------------------------------------------------------------------------
+
+  _bindH3ScopeStatus() {
+    if (!this.bus?.on) return;
+    const off = this.bus.on('map:h3-scope-status', (status) => {
+      const incoming = status && typeof status === 'object' ? { ...status } : null;
+      const state = String(incoming?.status || 'ready').toLowerCase();
+      const alreadyReady = this._h3ScopeStatus === null && state === 'ready';
+      this._h3ScopeStatus = incoming && state !== 'ready' ? incoming : null;
+      // Only redraw the overlay when the status actually changes; emitting
+      // ready during normal rendering must not recurse into a new grid render.
+      if (alreadyReady && !this.nativeScopeRefreshPending) return;
+      this._syncH3DistrictOverlay();
+      if (alreadyReady && !this.nativeScopeRefreshPending) this._evictFarH3DistrictsAfterSwap?.();
+    });
+    if (typeof off === 'function') this._unsubs.push(off);
+  }
+
+  _clearH3DistrictOverlay() {
+    const layer = this._h3DistrictLayer;
+    if (!layer?.removeChildren) return;
+    layer.removeChildren().forEach((child) => child?.destroy?.({ children: true }));
+  }
+
+  /**
+   * Draws district outlines and labels for the ready scope from server-emitted
+   * district metadata only. Hidden while the scope is preparing/pending.
+   */
+  _syncH3DistrictOverlay() {
+    this._clearH3DistrictOverlay();
+    const layer = this._h3DistrictLayer;
+    if (!layer) return;
+    const districts = this._collectRenderedDistrictOverlays();
+    this._h3RenderedDistricts = new Map();
+    if (districts.length > 0) {
+      districts.forEach((district) => {
+        this._h3RenderedDistricts.set(district.id, district.hexes || []);
+      });
+    }
+    const state = String(this._h3ScopeStatus?.status || 'ready').toLowerCase();
+    if (this.nativeScopeRefreshPending || ['discover', 'queued', 'loading', 'copying', 'indexed', 'connectorizing'].includes(state)) {
+      layer.visible = false;
+      return;
+    }
+    if (districts.length === 0) {
+      // No rendered districts; draw the server-emitted per-district outlines.
+      this._renderH3StatusDistrictOverlays(layer);
+      return;
+    }
+    layer.visible = true;
+    const hexSize = Number(this.config?.hexSize || 30);
+    const scale = hexSize / 30;
+    districts.forEach((district) => {
+      const color = this._h3DistrictStatusColor(district.status);
+      const bounds = district.bounds;
+      const outline = new PIXI.Graphics();
+      outline.eventMode = 'none';
+      outline.lineStyle(2 * scale, color, 0.9);
+      if (bounds && bounds.width > 0 && bounds.height > 0) {
+        outline.drawRoundedRect(bounds.x, bounds.y, bounds.width, bounds.height, 6 * scale);
+      }
+      layer.addChild(outline);
+      const label = new PIXI.Text(`District ${district.id}${district.status ? ` - ${this._h3DistrictStatusLabel(district.status)}` : ''}`, {
+        fontFamily: 'Arial',
+        fontSize: Math.max(9, 9 * Math.min(scale, 1.4)),
+        fill: color,
+        align: 'center',
+        stroke: 0x111827,
+        strokeThickness: 3,
+      });
+      label.anchor?.set?.(0.5, 0);
+      label.x = bounds ? bounds.x + bounds.width / 2 : 0;
+      label.y = bounds ? bounds.y + 4 : 0;
+      label.eventMode = 'none';
+      layer.addChild(label);
+    });
+  }
+
+  _collectRenderedDistrictOverlays() {
+    const hexes = Array.isArray(this.hexContainer?.children) ? this.hexContainer.children : [];
+    const byDistrict = new Map();
+    hexes.forEach((hex) => {
+      const data = hex?.roomHexData || {};
+      const district = data.h3_r10 || data.district_id || data.h3_index_res9;
+      if (!district) return;
+      const key = String(district);
+      const entry = byDistrict.get(key) || { id: key, status: 'ready', hexes: [], bounds: null };
+      entry.hexes.push(hex);
+      const x = Number(hex?.position?.x || 0);
+      const y = Number(hex?.position?.y || 0);
+      const size = Number(hex?.hexSize || this.config?.hexSize || 30);
+      if (!entry.bounds) entry.bounds = { x: x - size, y: y - size, width: size * 2, height: size * 2 };
+      entry.bounds.x = Math.min(entry.bounds.x, x - size);
+      entry.bounds.y = Math.min(entry.bounds.y, y - size);
+      entry.bounds.width = Math.max(entry.bounds.x + entry.bounds.width, x + size) - entry.bounds.x;
+      entry.bounds.height = Math.max(entry.bounds.y + entry.bounds.height, y + size) - entry.bounds.y;
+      byDistrict.set(key, entry);
+    });
+    return Array.from(byDistrict.values());
+  }
+
+  _renderH3StatusDistrictOverlays(layer) {
+    const status = this._h3ScopeStatus;
+    const state = String(status?.status || 'ready').toLowerCase();
+    const preparing = ['discover', 'queued', 'loading', 'copying', 'indexed', 'connectorizing'].includes(state);
+    layer.visible = !this.nativeScopeRefreshPending && !preparing;
+    if (!layer.visible) return;
+    const districts = Array.isArray(status?.districtStates) ? status.districtStates : [];
+    if (districts.length === 0) {
+      layer.visible = false;
+      return;
+    }
+    const hexSize = Number(this.config?.hexSize || 30);
+    const scale = hexSize / 30;
+    districts.forEach((district) => {
+      if (!district || district.status === 'ready' || district.status === 'not_applicable') return;
+      const q = Number(district.q ?? district.point?.q);
+      const r = Number(district.r ?? district.point?.r);
+      const id = String(district.district || district.h3_r10 || '').trim();
+      if (!id) return;
+      const pos = Number.isFinite(q) && Number.isFinite(r) ? this.axialToPixel(q, r, hexSize) : null;
+      const color = this._h3DistrictStatusColor(district.status);
+      const outline = new PIXI.Graphics();
+      outline.eventMode = 'none';
+      outline.lineStyle(2 * scale, color, 0.9);
+      if (pos) {
+        this._drawHexPath(outline, pos.x, pos.y, hexSize * 0.92);
+      } else {
+        outline.drawRoundedRect(-10 * scale, -10 * scale, 20 * scale, 20 * scale, 4 * scale);
+      }
+      layer.addChild(outline);
+      if (!pos) return;
+      const labelText = `District ${id} - ${this._h3DistrictStatusLabel(district.status)}`;
+      const label = new PIXI.Text(labelText, {
+        fontFamily: 'Arial',
+        fontSize: Math.max(9, 9 * Math.min(scale, 1.4)),
+        fill: color,
+        align: 'center',
+        stroke: 0x111827,
+        strokeThickness: 3,
+      });
+      label.anchor?.set?.(0.5, 1);
+      label.x = pos.x;
+      label.y = pos.y - hexSize * 0.72;
+      label.eventMode = 'none';
+      layer.addChild(label);
+    });
+  }
+
+  _h3DistrictStatusColor(status) {
+    switch (String(status || '').toLowerCase()) {
+      case 'discover':
+      case 'queued':
+      case 'loading':
+      case 'copying':
+      case 'indexed':
+      case 'connectorizing': return 0xd69e2e;
+      case 'failed':
+      case 'blocked': return 0xdc2626;
+      case 'missing': return 0xb45309;
+      default: return 0x64748b;
+    }
+  }
+
+  _h3DistrictStatusLabel(status) {
+    const state = String(status || '').toLowerCase();
+    if (state === 'not_applicable') return 'N/A';
+    if (!state) return 'Unknown';
+    return state.charAt(0).toUpperCase() + state.slice(1);
+  }
+
+  /** Renderer-owned counts for the currently visible H3 scope. */
+  getRenderStats() {
+    const hexes = Array.isArray(this.hexContainer?.children) ? this.hexContainer.children : [];
+    const chunks = new Set();
+    const districts = new Set();
+    const roomIds = new Set();
+    let missingRoomId = false;
+    const renderedByDistrict = new Map();
+    hexes.forEach((hex) => {
+      const data = hex?.roomHexData || {};
+      const chunk = data.h3_chunk_res11;
+      if (chunk) chunks.add(String(chunk));
+      const district = data.h3_r10 || data.district_id || data.h3_index_res9;
+      if (district) {
+        const key = String(district);
+        districts.add(key);
+        const counts = renderedByDistrict.get(key) || { cellCount: 0, roomIds: new Set(), missingRoomId: false };
+        counts.cellCount += 1;
+        if (data.room_id !== undefined && data.room_id !== null && String(data.room_id) !== '') {
+          counts.roomIds.add(String(data.room_id));
+          roomIds.add(String(data.room_id));
+        } else {
+          counts.missingRoomId = true;
+          missingRoomId = true;
+        }
+        renderedByDistrict.set(key, counts);
+      }
+    });
+    const status = this._h3ScopeStatus || {};
+    const districtStates = Array.isArray(status.districtStates) ? status.districtStates : [];
+    const stateDistricts = districtStates
+      .filter((entry) => entry && (entry.status === 'ready' || !entry.status))
+      .map((entry) => String(entry.district || entry.h3_r10 || ''))
+      .filter(Boolean);
+    const scope = this.currentMapVisualState?.map_meta?.h3_scope || {};
+    const renderedByDistrictObject = {};
+    renderedByDistrict.forEach((counts, district) => {
+      renderedByDistrictObject[district] = {
+        cellCount: counts.cellCount,
+        roomCount: counts.missingRoomId ? null : counts.roomIds.size,
+      };
+    });
+    return {
+      hexCount: hexes.length,
+      chunkCount: chunks.size,
+      districtCount: districts.size + stateDistricts.filter((id) => !districts.has(id)).length,
+      renderedRoomCount: missingRoomId ? null : roomIds.size,
+      renderedDistricts: Array.from(districts),
+      renderedByDistrict: renderedByDistrictObject,
+      scopeR10: scope.h3_r10 || scope.district_r10 || null,
+      scopeChunk: scope.h3_chunk_res11 || null,
+      source: status.source ?? scope.source_id ?? scope.source ?? null,
+      version: status.version ?? scope.source_version_id ?? null,
+      job: status.job ?? scope.job_key ?? null,
+      evictedCount: Number(this._h3EvictedCount || 0),
+      evictedDistrictCount: Number(this._h3EvictedCount || 0),
+      evictedDistricts: Array.from(this._h3EvictedDistrictMemory?.keys?.() || []),
+    };
+  }
+
+  _setH3DistanceFn(fn) {
+    this._h3DistanceFn = typeof fn === 'function' ? fn : null;
+  }
+
+  /**
+   * Post-swap renderer memory release: districts visible before the scope
+   * swapped are evicted only when they are farther than R10 + 2 rings from
+   * every currently active district. Persistent state is never touched; only
+   * renderer-held hexes are dropped from memory.
+   */
+  _evictFarH3DistrictsAfterSwap() {
+    const rendered = this._h3LeavingDistricts instanceof Map && this._h3LeavingDistricts.size > 0
+      ? new Map(this._h3LeavingDistricts)
+      : (this._h3RenderedDistricts instanceof Map ? new Map(this._h3RenderedDistricts) : new Map());
+    this._h3LeavingDistricts = null;
+    const activeHexes = Array.isArray(this.hexContainer?.children) ? this.hexContainer.children : [];
+    const activeDistricts = new Map();
+    activeHexes.forEach((hex) => {
+      const data = hex?.roomHexData || {};
+      const district = data.h3_r10 || data.district_id || data.h3_index_res9;
+      if (!district) return;
+      const key = String(district);
+      const list = activeDistricts.get(key) || [];
+      list.push(hex);
+      activeDistricts.set(key, list);
+    });
+    const scope = this.currentMapVisualState?.map_meta?.h3_scope || {};
+    const scopeR10 = scope.h3_r10 || scope.district_r10 || null;
+    if (scopeR10) {
+      const key = String(scopeR10);
+      if (!activeDistricts.has(key)) activeDistricts.set(key, []);
+    }
+    const activeCenter = String(
+      scopeR10
+      || scope.district_id
+      || scope.h3_chunk_res11
+      || this.currentRoomId
+      || ''
+    );
+
+    // Anything leaving the fade container that is beyond R10+2 from the
+    // active scope center is released from renderer memory after the swap.
+    const leaving = rendered.size > 0
+      ? rendered
+      : (this._h3EvictedDistrictMemory instanceof Map ? new Map() : new Map());
+    let evictedCount = 0;
+    let evictedCells = 0;
+    const evictedDistricts = new Set();
+    const activeKeys = new Set(Array.from(activeDistricts.keys()).map((key) => String(key)));
+    const evict = (districtId, hexes) => {
+      const districtKey = String(districtId || '');
+      if (!districtKey || activeKeys.has(districtKey) || !activeCenter) return;
+      if (!shouldEvictH3District(districtKey, [String(activeCenter)], this._h3DistanceFn)) return;
+      let released = 0;
+      (hexes || []).forEach((hex) => {
+        if (activeHexes.includes(hex)) return;
+        this._cancelHexFade?.(hex);
+        hex?.parent?.removeChild?.(hex);
+        hex?.destroy?.({ children: true });
+        released += 1;
+      });
+      this._h3EvictedDistrictMemory.set(districtKey, released);
+      if (released > 0) {
+        evictedDistricts.add(districtKey);
+        evictedCells += released;
+        evictedCount += 1;
+      }
+    };
+    leaving.forEach((hexes, districtId) => evict(String(districtId || ''), hexes));
+    // Faded hexes still in the fade container belong to leaving districts.
+    const fadeChildren = Array.from(this._fadeOutContainer?.children || []);
+    if (fadeChildren.length > 0) {
+      const byDistrict = new Map();
+      fadeChildren.forEach((hex) => {
+        const data = hex?.roomHexData || {};
+        const district = data.h3_r10 || data.district_id || data.h3_index_res9;
+        if (!district) return;
+        const key = String(district);
+        const list = byDistrict.get(key) || [];
+        list.push(hex);
+        byDistrict.set(key, list);
+      });
+      byDistrict.forEach((hexes, districtId) => evict(districtId, hexes));
+    }
+    if (evictedCount > 0) {
+      this._h3EvictedCount = Number(this._h3EvictedCount || 0) + evictedCount;
+      this.bus?.emit?.('map:h3-stage-event', {
+        type: 'renderer-unload',
+        cells: evictedCells,
+        chunks: [],
+        districts: Array.from(evictedDistricts),
+        reason: 'r10_plus_2_eviction',
+      });
     }
   }
 
@@ -1014,21 +1491,38 @@ export class HexCanvas {
     const roomPayloads = Array.isArray(presentationRooms)
       ? presentationRooms
       : (Array.isArray(mapVisualState?.rooms) ? mapVisualState.rooms : []);
-    roomPayloads.forEach((room) => {
+    const topologyRooms = mapVisualState?.topology?.rooms;
+    const topologyPayloads = Array.isArray(topologyRooms)
+      ? topologyRooms
+      : (topologyRooms && typeof topologyRooms === 'object'
+        ? Object.entries(topologyRooms).map(([roomId, room]) => (
+          room && typeof room === 'object' ? { ...room, room_id: room.room_id || room.id || roomId } : null
+        ))
+        : []);
+    [...roomPayloads, ...topologyPayloads].forEach((room) => {
       if (!room || !Array.isArray(room.hexes)) return;
       const roomId = String(room.room_id || room.id || '').trim();
+      const axial = room.source_map?.alignment?.level_origin || null;
       room.hexes.forEach((hex) => {
         if (!hex) return;
-        roomHexByAxial.set(`${roomId}:${Number(hex.q)}:${Number(hex.r)}`, {
-          ...hex,
-          room_id: roomId,
+        const nativeQ = Number(hex.q);
+        const nativeR = Number(hex.r);
+        const coordinatePairs = [[nativeQ, nativeR]];
+        if (axial && Number.isFinite(Number(axial.q)) && Number.isFinite(Number(axial.r))) {
+          coordinatePairs.push([nativeQ + Number(axial.q), nativeR + Number(axial.r)]);
+        }
+        coordinatePairs.forEach(([q, r]) => {
+          if (!Number.isFinite(q) || !Number.isFinite(r)) return;
+          roomHexByAxial.set(`${roomId}:${q}:${r}`, {
+            ...hex,
+            room_id: roomId,
+          });
         });
       });
     });
 
     const overlay = new PIXI.Graphics();
     overlay.eventMode = 'none';
-    overlay.lineStyle(4, 0xef4444, 0.95);
 
     const offsets = [
       [1, 0],
@@ -1059,8 +1553,10 @@ export class HexCanvas {
         }
         const from = this.axialToPixel(q, r, hexSize);
         const to = this.axialToPixel(q + dq, r + dr, hexSize);
-        from.y += this.elevationVisualOffset(fromElevation);
-        to.y += this.elevationVisualOffset(neighborElevation);
+        const fromOffsetY = Number(this.elevationVisualOffset?.(fromElevation)) || 0;
+        const toOffsetY = Number(this.elevationVisualOffset?.(neighborElevation)) || 0;
+        from.y += fromOffsetY;
+        to.y += toOffsetY;
         const deltaX = to.x - from.x;
         const deltaY = to.y - from.y;
         const distance = Math.hypot(deltaX, deltaY);
@@ -1069,6 +1565,7 @@ export class HexCanvas {
         const midpointY = (from.y + to.y) / 2;
         const perpendicularX = -deltaY / distance;
         const perpendicularY = deltaX / distance;
+        overlay.lineStyle(4, 0xef4444, 0.95);
         overlay.moveTo(
           midpointX + perpendicularX * (hexSize / 2),
           midpointY + perpendicularY * (hexSize / 2)
@@ -1079,6 +1576,9 @@ export class HexCanvas {
         );
       });
     });
+    if (!(overlay.commands || []).some((cmd) => Array.isArray(cmd) && cmd[0] === 'lineTo')) {
+      return;
+    }
     overlay.zIndex = Number.MAX_SAFE_INTEGER;
     this.hexContainer.addChild(overlay);
   }
@@ -2024,6 +2524,7 @@ export class HexCanvas {
     this.backgroundContainer = makeLayer(5);
     this._fadeOutContainer   = makeLayer(9);
     this.hexContainer        = makeLayer(10);
+    this._h3DistrictLayer    = makeLayer(12);
     this.gridContainer       = makeLayer(20);
     this.propsContainer      = makeLayer(25);
     this.objectContainer     = makeLayer(30);
@@ -2071,12 +2572,26 @@ export class HexCanvas {
     if (cfg.wheelZoomEnabled !== false) {
       this._wheelHandler = (e) => {
         e.preventDefault();
-        const delta = e.deltaY < 0 ? 1.1 : 0.9;
-        const newScale = this.hexContainer.scale.x * delta;
-        if (newScale >= cfg.minZoom && newScale <= cfg.maxZoom) {
-          this.setWorldScale(newScale);
-          bus.emit('canvas:zoom-changed', { scale: newScale });
+        const rect = this.app.view.getBoundingClientRect();
+        if (cfg.wheelZoomHandler?.({
+          point: {
+            x: e.clientX - rect.left,
+            y: e.clientY - rect.top,
+          },
+          deltaY: e.deltaY,
+          event: e,
+        }) === true) {
+          return;
         }
+        const delta = e.deltaY < 0 ? 1.1 : 0.9;
+        const currentScale = this.hexContainer.scale.x;
+        const newScale = Math.min(
+          cfg.maxZoom,
+          Math.max(cfg.minZoom, currentScale * delta),
+        );
+        if (newScale === currentScale) return;
+        this.setWorldScale(newScale);
+        bus.emit('canvas:zoom-changed', { scale: newScale });
       };
       this.app.view.addEventListener('wheel', this._wheelHandler, { passive: false });
     }
@@ -2176,7 +2691,7 @@ export class HexCanvas {
       && Array.isArray(roomHex?.objects)
       && roomHex.objects.some((object) => object?.category === 'door');
     const interactive = !passiveScopeHex || visibleDoor
-      || (this.config.interactivePassiveScope && roomHex?.is_visible !== false);
+      || Boolean(this.config?.interactivePassiveScope && roomHex?.is_visible !== false);
     hex.eventMode = interactive ? 'static' : 'none';
     hex.cursor = interactive ? 'pointer' : 'default';
     hex.interactive = interactive;
@@ -2237,6 +2752,15 @@ export class HexCanvas {
         const originalEvent = event?.data?.originalEvent || null;
         const clientX = Number(originalEvent?.clientX);
         const clientY = Number(originalEvent?.clientY);
+        console.info('[HexCanvas] click movement trace', {
+          stage: 'pointerdown',
+          q,
+          r,
+          h3: roomHex?.hex_id || roomHex?.h3_index_res14 || roomHex?.h3_index || null,
+          passive: roomHex?.h3_scope_passive === true,
+          visible: roomHex?.is_visible !== false,
+          button: event.data?.button ?? 0,
+        });
         this.spawnClickRadiation(
           Number.isFinite(clientX) ? clientX : null,
           Number.isFinite(clientY) ? clientY : null,
@@ -2338,11 +2862,12 @@ export class HexCanvas {
   }
 
   _beginHexFill(graphics, style, size) {
-    if (style.texture) {
+    const texture = style?.texture;
+    if (texture?.baseTexture?.valid && texture.width > 0 && texture.height > 0) {
       graphics.beginTextureFill({
-        texture: style.texture,
+        texture,
         alpha: style.fillAlpha,
-        matrix: new PIXI.Matrix().scale((size * 2) / style.texture.width, (size * 2) / style.texture.height),
+        matrix: new PIXI.Matrix().scale((size * 2) / texture.width, (size * 2) / texture.height),
       });
       return;
     }
@@ -2505,7 +3030,11 @@ export class HexCanvas {
       return;
     }
 
-    if (!this._hoverHexOutline || !this._hoverHexTooltip || !this._hoverHexTooltipBg || !this._hoverHexTooltipText) {
+    const liveOutline = this._hoverHexOutline
+      && !this._hoverHexOutline.destroyed
+      && this._hoverHexOutline.parent === this.uiContainer;
+    if (!liveOutline) {
+      this._hoverHexOutline = null;
       const outline = new PIXI.Graphics();
       outline.name = 'hoverHexOutline';
       outline.visible = false;
@@ -2514,7 +3043,17 @@ export class HexCanvas {
       this._hoverHexOutline = outline;
     }
 
-    if (!this._hoverHexTooltip) {
+    const liveTooltip = this._hoverHexTooltip
+      && !this._hoverHexTooltip.destroyed
+      && this._hoverHexTooltip.parent === this.uiContainer
+      && this._hoverHexTooltipBg
+      && !this._hoverHexTooltipBg.destroyed
+      && this._hoverHexTooltipText
+      && !this._hoverHexTooltipText.destroyed;
+    if (!liveTooltip) {
+      this._hoverHexTooltip = null;
+      this._hoverHexTooltipBg = null;
+      this._hoverHexTooltipText = null;
       const tooltip = new PIXI.Container();
       tooltip.name = 'hoverHexTooltip';
       tooltip.visible = false;
@@ -2624,12 +3163,24 @@ export class HexCanvas {
   }
 
   _hideHexHoverInfo() {
-    if (this._hoverHexOutline) {
+    if (this._hoverHexOutline
+      && !this._hoverHexOutline.destroyed
+      && this._hoverHexOutline.parent === this.uiContainer) {
       this._hoverHexOutline.visible = false;
       this._hoverHexOutline.clear();
     }
-    if (this._hoverHexTooltip) {
+    else {
+      this._hoverHexOutline = null;
+    }
+    if (this._hoverHexTooltip
+      && !this._hoverHexTooltip.destroyed
+      && this._hoverHexTooltip.parent === this.uiContainer) {
       this._hoverHexTooltip.visible = false;
+    }
+    else {
+      this._hoverHexTooltip = null;
+      this._hoverHexTooltipBg = null;
+      this._hoverHexTooltipText = null;
     }
   }
 
@@ -2674,6 +3225,7 @@ export class HexCanvas {
       this.backgroundContainer,
       this._fadeOutContainer,
       this.hexContainer,
+      this._h3DistrictLayer,
       this.gridContainer,
       this.propsContainer,
       this.objectContainer,

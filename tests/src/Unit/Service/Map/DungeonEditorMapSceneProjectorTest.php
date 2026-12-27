@@ -98,6 +98,25 @@ class DungeonEditorMapSceneProjectorTest extends UnitTestCase {
     $this->assertSame('grass', $scene['cells'][0]['terrain_type']);
   }
 
+  public function testDistrictGroundTerrainOverridesFallbackWalls(): void {
+    $scene = $this->projector()->project([
+      'dungeon_id' => 'dungeon-1',
+      'base_hexes' => [['q' => 0, 'r' => 0, 'terrain_type' => 'wall']],
+      'placements' => [[
+        'placement_id' => 'ground',
+        'origin' => ['q' => 0, 'r' => 0],
+        'room' => [
+          'room_type' => 'street',
+          'size_category' => 'district',
+          'hexes' => [['q' => 0, 'r' => 0, 'terrain_type' => 'dirt']],
+        ],
+      ]],
+    ]);
+
+    $this->assertCount(1, $scene['cells']);
+    $this->assertSame('dirt', $scene['cells'][0]['terrain_type']);
+  }
+
   public function testMissingContextFailsLoudly(): void {
     $this->expectException(\UnexpectedValueException::class);
     $this->expectExceptionMessage('dungeon_editor_projection_context_missing');

@@ -425,4 +425,236 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     $this->assertArrayHasKey('error', $service->planMove(43, 'actor', $cells[4], 30, $actor_position));
   }
 
+
+  private function classificationService(NativeH3ScopeService $scopes, array $scope): NativeHexMovementService {
+    $options = ['database' => ':memory:'];
+    $database = new Connection(Connection::open($options), $options);
+    $database->query("CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT DEFAULT '{}', updated INTEGER)");
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
+    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, is_active INTEGER)");
+    $a = $scope['h3_index_res14'];
+    $metadata = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $database->insert('dc_campaign_districts')->fields([
+      'campaign_id' => 44,
+      'room_id' => 'origin',
+      'layout_data' => json_encode(['metadata' => $metadata, 'hexes' => [[
+        'q' => 0, 'r' => 0, 'h3_index_res14' => $a, 'terrain_type' => 'stone_floor', 'objects' => [],
+      ]]], JSON_THROW_ON_ERROR),
+      'contents_data' => '{"obstacles":[]}',
+    ])->execute();
+    $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
+      'dungeon_id' => 'origin', 'room_id' => 'origin', 'h3_index' => $a,
+      'cell_role' => 'room_hex', 'h3_resolution' => 14, 'source_q' => 0, 'source_r' => 0,
+    ])->execute();
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 1, 'campaign_id' => 44, 'instance_id' => 'actor',
+      'position_h3' => $a, 'position_world_id' => 'world', 'position_level_id' => 0, 'is_active' => 1,
+    ])->execute();
+    $positions = $this->createMock(NativeRoomPositionResolver::class);
+    $service = new NativeHexMovementService(
+      $database,
+      $positions,
+      $scopes,
+      new MovementResolverService(new HexUtilityService()),
+    );
+    return $service;
+  }
+
+  /**
+   * Targets outside render scope map to explicit district states, not generic 422s.
+   */
+  public function testUnloadedTargetMapsToExplicitDistrictState(): void {
+    $a = '8e754e64992d6df';
+    $a_r10 = strtolower(H3SpatialHelper::h3CellParent($a, 10));
+    $vertical_r10 = strtolower(H3SpatialHelper::h3CellParent(H3SpatialHelper::h3CellAtOffset($a_r10, 9, 9), 10));
+    $target = H3SpatialHelper::h3CellAtOffset($a, 12, 12);
+    while (H3SpatialHelper::h3CellResolution($target) > 14) {
+      $target = H3SpatialHelper::h3CellParent($target, 14);
+    }
+    $this->assertNotSame($a_r10, strtolower(H3SpatialHelper::h3CellParent($target, 10)));
+    $scope = [
+      'h3_index_res14' => $a,
+      'level_q' => 0,
+      'level_r' => 0,
+      'display_resolution' => 14,
+      'world_id' => 'world',
+      'level_id' => 0,
+      'dungeon_ids' => ['origin'],
+      'adjacent_dungeon_ids' => [],
+      'adjacent_dungeon_districts' => [-1 => [$vertical_r10]],
+      'room_dungeons' => ['origin' => 'origin'],
+      'cells_by_room' => ['origin' => [$a => '0:0:0:0']],
+    ];
+    $captured = [];
+    $loading = ['status' => 'loading', 'retryAfter' => 7, 'retryCursor' => '2026-01-01T00:00:00Z', 'district_id' => 'd1'];
+    $scopes = $this->createMock(NativeH3ScopeService::class);
+    $scopes->method('forResolvedActor')->willReturnCallback(static function (int $campaign, array $actor, int $display_resolution = 14, mixed $budget = NULL, bool $full_district = FALSE, array $additional_h3_cells = []) use (&$scope, &$captured): array {
+      $captured['additional'] = $additional_h3_cells;
+      $captured['actor_instance'] = $actor['instance_id'] ?? NULL;
+      return $scope;
+    });
+    $calls = [];
+    $scopes->method('resolveTargetH3DistrictForActor')->willReturnCallback(static function (int $campaign, string $world, int $level, string $h3, string $actor_h3) use (&$calls): array {
+      $calls[] = ['method' => 'same', 'world' => $world, 'level' => $level, 'h3' => $h3, 'actor_h3' => $actor_h3];
+      return ['status' => 'loading', 'retryAfter' => 7, 'retryCursor' => 'cursor-1', 'district' => ['district_id' => 'd1']];
+    });
+    $scopes->method('resolveVerticalTargetH3DistrictForActor')->willReturnCallback(static function (int $campaign, string $world, int $from_level, int $to_level, string $h3, string $actor_h3) use (&$calls): array {
+      $calls[] = ['method' => 'vertical', 'from' => $from_level, 'to' => $to_level, 'h3' => $h3, 'actor_h3' => $actor_h3];
+      return ['status' => 'not_applicable', 'vertical' => TRUE, 'is_vertical' => TRUE, 'message' => 'Not reachable vertically.'];
+    });
+    $service = $this->classificationService($scopes, $scope);
+    $actor_position = [
+      'id' => 1, 'instance_id' => 'actor', 'h3_index' => $a, 'dungeon_id' => 'origin',
+      'world_id' => 'world', 'level_id' => 0, 'level_q' => 0, 'level_r' => 0,
+    ];
+
+    // Same-level target outside render scope uses the actor-anchored resolver.
+    $result = $service->planMove(44, 'actor', $target, 20, $actor_position);
+    $this->assertSame('district_loading', $result['code']);
+    $this->assertTrue($result['retryable']);
+    $this->assertSame(7, $result['retryAfter']);
+    $this->assertSame('cursor-1', $result['retryCursor']);
+    $this->assertSame('loading', $result['district']['status']);
+    $this->assertSame('d1', $result['district']['district']['district_id']);
+    $this->assertSame([$target], $captured['additional']);
+    $this->assertSame('same', $calls[0]['method']);
+    $this->assertSame($a, $calls[0]['actor_h3']);
+    $this->assertSame($target, $calls[0]['h3']);
+
+    // A non-sibling R10 at another level is not treated as vertical.
+    $scope['adjacent_dungeon_districts'] = [-1 => [strtolower(H3SpatialHelper::h3CellParent($a, 10))]];
+    $calls = [];
+    $service->planMove(44, 'actor', $target, 20, $actor_position);
+    $this->assertSame('same', $calls[0]['method']);
+
+    // A target R10 advertised at an adjacent level routes to the vertical resolver.
+    $scope['adjacent_dungeon_districts'] = [-1 => [strtolower(H3SpatialHelper::h3CellParent($target, 10))]];
+    $calls = [];
+    $result = $service->planMove(44, 'actor', $target, 20, $actor_position);
+    $this->assertSame('vertical', $calls[0]['method']);
+    $this->assertSame(-1, $calls[0]['to']);
+    $this->assertSame('district_not_applicable_vertical', $result['code']);
+    $this->assertFalse($result['retryable']);
+    $this->assertNull($result['retryAfter']);
+  }
+
+  /**
+   * Every loader state maps to its stable code and retry metadata.
+   */
+  public function testDistrictFailureStatesMapToStableCodes(): void {
+    $a = '8e754e64992d6df';
+    $target = H3SpatialHelper::h3CellAtOffset($a, 12, 12);
+    while (H3SpatialHelper::h3CellResolution($target) > 14) {
+      $target = H3SpatialHelper::h3CellParent($target, 14);
+    }
+    $this->assertNotSame(strtolower(H3SpatialHelper::h3CellParent($a, 10)), strtolower(H3SpatialHelper::h3CellParent($target, 10)));
+    $scope = [
+      'h3_index_res14' => $a,
+      'level_q' => 0, 'level_r' => 0, 'display_resolution' => 14,
+      'world_id' => 'world', 'level_id' => 0,
+      'dungeon_ids' => ['origin'], 'adjacent_dungeon_ids' => [],
+      'adjacent_dungeon_districts' => [],
+      'room_dungeons' => ['origin' => 'origin'],
+      'cells_by_room' => ['origin' => [$a => '0:0:0:0']],
+    ];
+    $envelope = ['status' => 'loading'];
+    $scopes = $this->createMock(NativeH3ScopeService::class);
+    $scopes->method('forResolvedActor')->willReturn($scope);
+    $scopes->method('resolveTargetH3DistrictForActor')->willReturnCallback(static function () use (&$envelope): array {
+      return $envelope;
+    });
+    $captured = [];
+    $service = $this->classificationService($scopes, $scope);
+    $actor_position = [
+      'id' => 1, 'instance_id' => 'actor', 'h3_index' => $a, 'dungeon_id' => 'origin',
+      'world_id' => 'world', 'level_id' => 0, 'level_q' => 0, 'level_r' => 0,
+    ];
+    $cases = [
+      ['status' => 'loading', 'retryAfter' => 3, 'retryCursor' => 'c', 'retryable' => TRUE],
+      ['status' => 'queued', 'retryable' => TRUE],
+      ['status' => 'failed', 'retryAfter' => 5, 'retryable' => TRUE],
+      ['status' => 'blocked', 'retryable' => FALSE],
+      ['status' => 'missing', 'retryable' => FALSE],
+      ['status' => 'not_applicable', 'retryable' => FALSE],
+    ];
+    $expected = [
+      'district_loading', 'district_queued', 'district_failed', 'district_blocked', 'district_missing', 'district_not_applicable',
+    ];
+    foreach ($cases as $index => $case) {
+      $envelope = $case;
+      $result = $service->planMove(44, 'actor', $target, 20, $actor_position);
+      $this->assertSame($expected[$index], $result['code'], 'missing expected code for status ' . $case['status']);
+      $this->assertSame($case['retryable'], $result['retryable']);
+      $this->assertSame($case['retryAfter'] ?? NULL, $result['retryAfter']);
+      $this->assertArrayHasKey('district', $result);
+      if (isset($case['retryCursor'])) {
+        $this->assertSame('c', $result['retryCursor']);
+      }
+    }
+    $envelope = ['status' => 'ready'];
+    $result = $service->planMove(44, 'actor', $target, 20, $actor_position);
+    $this->assertSame('The destination hex is not loaded.', $result['error']);
+    $this->assertArrayNotHasKey('code', $result);
+  }
+
+  /**
+   * Active actors on other levels still block the destination hex.
+   */
+  public function testOccupantOnAnotherLevelBlocksDestination(): void {
+    $a = '8e754e64992d6df';
+    $c = H3SpatialHelper::h3CellAtOffset($a, 2, 0);
+    $scope = [
+      'h3_index_res14' => $a,
+      'level_q' => 0, 'level_r' => 0, 'display_resolution' => 14,
+      'world_id' => 'world', 'level_id' => 0,
+      'dungeon_ids' => ['origin'], 'adjacent_dungeon_ids' => [],
+      'adjacent_dungeon_districts' => [],
+      'room_dungeons' => ['origin' => 'origin'],
+      'cells_by_room' => ['origin' => [
+        $a => '0:0:0:0',
+        H3SpatialHelper::h3CellAtOffset($a, 1, 0) => '1:0:1:0',
+        $c => '2:0:2:0',
+      ]],
+    ];
+    $metadata = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $hex = static fn(int $q, string $cell): array => [
+      'q' => $q, 'r' => 0, 'h3_index_res14' => $cell, 'terrain_type' => 'stone_floor', 'objects' => [],
+    ];
+    $options = ['database' => ':memory:'];
+    $database = new Connection(Connection::open($options), $options);
+    $database->query("CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT DEFAULT '{}', updated INTEGER)");
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
+    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, is_active INTEGER)");
+    $database->insert('dc_campaign_districts')->fields([
+      'campaign_id' => 45, 'room_id' => 'origin',
+      'layout_data' => json_encode(['metadata' => $metadata, 'hexes' => [
+        $hex(0, $a), $hex(1, H3SpatialHelper::h3CellAtOffset($a, 1, 0)), $hex(2, $c),
+      ]], JSON_THROW_ON_ERROR),
+      'contents_data' => '{"obstacles":[]}',
+    ])->execute();
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 1, 'campaign_id' => 45, 'instance_id' => 'actor', 'position_h3' => $a,
+      'position_world_id' => 'world', 'position_level_id' => 0, 'is_active' => 1,
+    ])->execute();
+    // Occupant is at the same hex on a different level.
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 2, 'campaign_id' => 45, 'instance_id' => 'other', 'position_h3' => $c,
+      'position_world_id' => 'world', 'position_level_id' => 1, 'is_active' => 1,
+    ])->execute();
+    $scopes = $this->createMock(NativeH3ScopeService::class);
+    $scopes->method('forResolvedActor')->willReturn($scope);
+    $service = new NativeHexMovementService(
+      $database,
+      $this->createMock(NativeRoomPositionResolver::class),
+      $scopes,
+      new MovementResolverService(new HexUtilityService()),
+    );
+    $actor_position = [
+      'id' => 1, 'instance_id' => 'actor', 'h3_index' => $a, 'dungeon_id' => 'origin',
+      'world_id' => 'world', 'level_id' => 0, 'level_q' => 0, 'level_r' => 0,
+    ];
+    $result = $service->planMove(45, 'actor', $c, 20, $actor_position);
+    $this->assertSame('The destination hex is occupied.', $result['error']);
+  }
+
 }

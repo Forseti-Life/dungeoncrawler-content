@@ -8,7 +8,7 @@
  */
 
 import { GameEventBus } from './v2/GameEventBus.js';
-import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261225-gate7-1';
+import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261225-hover-lifecycle-1';
 import {
   ANALYSIS_DEFAULT_HEX_SIZE,
   ANALYSIS_DEFAULT_VIEWPORT,

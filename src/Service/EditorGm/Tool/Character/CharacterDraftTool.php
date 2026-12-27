@@ -28,7 +28,7 @@ final class CharacterDraftTool implements EditorGmToolInterface {
     $autofill = $this->operation === 'autofill_character_draft';
     $arguments = [];
     if ($autofill) {
-      $arguments[] = EditorGmToolDefinition::argument('preferences', 'object', FALSE, 'Character field patch holding everything the player asked for plus the free-text fields you write for them (name, concept, appearance, personality, backstory, age, gender, deity). Same fields and native IDs as plan_character_draft_updates. Omit rules choices the player left to you: they are filled from the native options.');
+      $arguments[] = EditorGmToolDefinition::argument('preferences', 'object', FALSE, 'Character field patch holding everything the player asked for plus the free-text fields you write for them (name, concept, appearance, personality, backstory, age, gender, deity). Age is at most 10 characters and gender is at most 50. Same fields and native IDs as plan_character_draft_updates. Omit rules choices the player left to you: they are filled from the native options.');
     }
     if ($this->operation === 'get_character_creation_reference') {
       $arguments[] = EditorGmToolDefinition::argument('updates', 'object', FALSE, 'Read-only candidate ancestry/background/class patch. Returns native conditional choices for that proposed object without saving or approving it.');

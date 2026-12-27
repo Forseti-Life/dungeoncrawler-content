@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" role="img" aria-labelledby="title desc">
+  <title id="title">Blackmire Ooze portrait</title>
+  <desc id="desc">An original silhouette of a glossy black ooze rising from a dark laboratory floor.</desc>
+  <defs>
+    <radialGradient id="background" cx="50%" cy="32%" r="70%">
+      <stop offset="0" stop-color="#344b4b"/>
+      <stop offset="1" stop-color="#101919"/>
+    </radialGradient>
+    <radialGradient id="ooze" cx="38%" cy="28%" r="68%">
+      <stop offset="0" stop-color="#66817b"/>
+      <stop offset=".22" stop-color="#253c39"/>
+      <stop offset=".72" stop-color="#07110f"/>
+      <stop offset="1" stop-color="#020605"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+  <rect width="600" height="800" fill="url(#background)"/>
+  <path d="M0 610L600 530V800H0Z" fill="#151f1e"/>
+  <path d="M76 702C96 598 159 544 226 520C237 454 244 371 292 322C343 270 416 322 430 401C444 477 492 522 541 570C584 612 558 704 472 728C365 760 159 765 76 702Z" fill="#000" opacity=".6" filter="url(#shadow)"/>
+  <path d="M88 691C110 590 167 548 229 526C234 466 246 397 287 356C320 315 368 307 401 345C437 385 435 465 486 526C531 579 563 634 518 685C450 761 171 760 88 691Z" fill="url(#ooze)"/>
+  <path d="M213 419C255 383 309 357 362 374" fill="none" stroke="#8db2aa" stroke-width="11" stroke-linecap="round" opacity=".45"/>
+  <ellipse cx="322" cy="337" rx="82" ry="24" fill="#9bbdb5" opacity=".18"/>
+  <ellipse cx="211" cy="575" rx="18" ry="10" fill="#b5d2cc" opacity=".22"/>
+  <ellipse cx="438" cy="556" rx="29" ry="13" fill="#9fbcb5" opacity=".18"/>
+</svg>

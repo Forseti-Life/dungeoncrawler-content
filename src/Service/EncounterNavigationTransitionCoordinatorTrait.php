@@ -1019,7 +1019,17 @@ trait EncounterNavigationTransitionCoordinatorTrait {
   ): array {
     $game_state =& $mutation_context->gameState;
     $dungeon_data =& $mutation_context->dungeonData;
-    return $this->onEnter($context, $game_state, $dungeon_data, $campaign_id);
+    $pre_slice_fingerprints = $this->computeRuntimeSliceFingerprints($dungeon_data);
+    $result = $this->onEnter($context, $game_state, $dungeon_data, $campaign_id);
+    if (is_array($result['mutation_envelope'] ?? NULL)) {
+      $result['mutation_envelope'] = $this->ensureMutationEnvelopeIncludesChangedSlices(
+        $result['mutation_envelope'],
+        $pre_slice_fingerprints,
+        $dungeon_data,
+        is_array($result['mutations'] ?? NULL) ? $result['mutations'] : []
+      );
+    }
+    return $result;
   }
 
   /**

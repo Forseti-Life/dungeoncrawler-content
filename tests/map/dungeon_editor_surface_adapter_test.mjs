@@ -189,6 +189,28 @@ test('DungeonEditorSurfaceAdapter emits first-wins base and room cells with seed
   assert.equal(raw.assets.find((a) => a.asset_key === 'object:item:torch').kind, 'object');
 });
 
+test('DungeonEditorSurfaceAdapter lets district ground override fallback walls', () => {
+  const payload = dungeonPayload();
+  payload.base_hexes = [{ q: 0, r: 0, terrain_type: 'wall' }];
+  payload.placements = [{
+    placement_id: 'ground',
+    origin: { q: 0, r: 0 },
+    rotation_steps: 0,
+    room: {
+      room_id: 'district-ground',
+      room_type: 'street',
+      size_category: 'district',
+      hexes: [{ q: 0, r: 0, terrain_type: 'dirt' }],
+      ports: [],
+      objects: [],
+    },
+  }];
+  const raw = buildScene({ canvasDungeon: payload });
+
+  assert.equal(raw.cells.length, 1);
+  assert.equal(raw.cells[0].terrain_type, 'dirt');
+});
+
 test('DungeonEditorSurfaceAdapter transforms placements and skips actors and empty story items', () => {
   const raw = buildScene({ canvasDungeon: dungeonPayload() });
 

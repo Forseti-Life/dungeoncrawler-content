@@ -346,8 +346,6 @@ class DungeonEditorStatusTest extends TestCase {
   }
 
   public function testDistrictHexOverridesProjectBackIntoSingleAndBatchSelections(): void {
-    $service = $this->service([]);
-    $method = new \ReflectionMethod(DungeonEditorService::class, 'applyDistrictHexOverrides');
     $room = [
       'hexes' => [
         ['q' => 0, 'r' => 0, 'terrain_type' => 'wall', 'elevation_ft' => 0, 'lighting' => 'bright_light'],
@@ -365,7 +363,7 @@ class DungeonEditorStatusTest extends TestCase {
       ],
     ];
 
-    $projected = $method->invoke($service, $dungeon, 'placement-1', $room);
+    $projected = \Drupal\dungeoncrawler_content\Service\Generation\DistrictSurfaceCompiler::applyHexOverrides($dungeon, ['placement-1' => $room])['placement-1'];
     $this->assertSame('stone_floor', $projected['hexes'][0]['terrain_type']);
     $this->assertSame('dirt', $projected['hexes'][1]['terrain_type']);
     $this->assertSame(-3, $projected['hexes'][1]['elevation_ft']);
@@ -1062,6 +1060,68 @@ class DungeonEditorStatusTest extends TestCase {
       'kind' => 'district',
       'metadata' => ['map_context_id' => 'northpole'],
     ]);
+  }
+
+  public function testDistrictCatalogPrefersPublishedIdentityColumnsOverPayloadMetadata(): void {
+    $service = new class(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      new Php(),
+      new DefinitionSchemaValidator(),
+      $this->createMock(CanonicalDefinitionService::class),
+      dirname(__DIR__, 4) . '/config/schemas',
+    ) extends DungeonEditorService {
+
+      public function listDungeons(): array {
+        return [
+          [
+            'dungeon_id' => 'canonicalized',
+            'name' => 'Canonicalized',
+            'kind' => 'district',
+            'published_version_id' => 'published',
+            'world_id' => 'Forseti',
+            'level_id' => 3,
+            'district_h3' => '8a2a1340a9b7fff',
+            'h3_resolution' => 10,
+            'metadata' => [
+              'h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0],
+              'map_context_id' => 'world',
+              'world_id' => 'LegacyWorld',
+              'level_id' => 99,
+            ],
+          ],
+        ];
+      }
+
+      public function listDrafts(?int $created_by = NULL): array {
+        return [];
+      }
+
+    };
+    $catalog = $service->districtLocationCatalog();
+    $this->assertCount(1, $catalog);
+    $this->assertSame('Forseti', $catalog[0]['world_id']);
+    $this->assertSame(3, $catalog[0]['level_id']);
+    $this->assertSame('8a2a1340a9b7fff', $catalog[0]['h3_cell']);
+  }
+
+  public function testDistrictPublicationIdentityDerivesCanonicalColumns(): void {
+    $method = new \ReflectionMethod(DungeonEditorService::class, 'districtPublicationIdentity');
+    $identity = $method->invoke($this->service([]), [
+      'kind' => 'district',
+      'metadata' => [
+        'world_id' => 'Forseti',
+        'level_id' => 0,
+        'h3_origin' => ['latitude' => 40.0, 'longitude' => -75.0],
+      ],
+    ]);
+    $expected = strtolower(H3SpatialHelper::h3CellParent(H3SpatialHelper::latLngToH3Index(40.0, -75.0, 14), 10));
+    $this->assertSame([
+      'world_id' => 'Forseti',
+      'level_id' => 0,
+      'district_h3' => $expected,
+      'h3_resolution' => 10,
+    ], $identity);
   }
 
   public function testStorylineEntranceCanDifferFromDungeonDefaultButMustBePlaced(): void {
@@ -2471,11 +2531,8 @@ class DungeonEditorStatusTest extends TestCase {
       self::uuid(1) => ['892a107289bffff' => ['terrain_type' => 'water']],
     ];
     $this->assertNotSame($baseline, $method->invoke($service, $geometry));
-    $override_method = new \ReflectionMethod($service, 'applyDistrictHexOverrides');
-    $override_method->setAccessible(TRUE);
     $placement_id = self::uuid(1);
-    $projected_fence = $override_method->invoke(
-      $service,
+    $projected_fence = \Drupal\dungeoncrawler_content\Service\Generation\DistrictSurfaceCompiler::applyHexOverrides(
       [
         'metadata' => [
           'district_hex_overrides' => [
@@ -2485,9 +2542,8 @@ class DungeonEditorStatusTest extends TestCase {
           ],
         ],
       ],
-      $placement_id,
-      ['hexes' => [['q' => 0, 'r' => 0, 'terrain_type' => 'dirt']]],
-    );
+      [$placement_id => ['hexes' => [['q' => 0, 'r' => 0, 'terrain_type' => 'dirt']]]],
+    )[$placement_id];
     $this->assertSame('fence', $projected_fence['hexes'][0]['terrain_type']);
   }
 

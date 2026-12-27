@@ -10,7 +10,7 @@ use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorFindingsInterface;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DistrictInstantiationService;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
-use Drupal\dungeoncrawler_content\Service\Generation\GenerationVocabulary;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictProfileRegistry;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -146,7 +146,7 @@ class DungeonEditorController extends ControllerBase {
       '#cache' => ['max-age' => 0],
       '#dungeons' => $dungeons,
       '#selected_dungeon_id' => $dungeon_id,
-      '#generation_themes' => GenerationVocabulary::GENERATION_THEMES,
+      '#generation_profiles' => DistrictProfileRegistry::profiles(),
       '#story_scoped' => $active_storyline_draft_id !== '',
       '#back_url' => $back_url,
       '#back_label' => $back_label,

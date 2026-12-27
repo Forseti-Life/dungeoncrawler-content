@@ -29,6 +29,13 @@ export class HexInputHandler {
         this.bus.emit('hex:out', { q, r });
       }),
       this.bus.on('canvas:hex-clicked', ({ q, r, button = 0, clientX = null, clientY = null, roomHex = null } = {}) => {
+        console.info('[HexInputHandler] click movement trace', {
+          stage: 'canvas-event',
+          q,
+          r,
+          h3: roomHex?.hex_id || roomHex?.h3_index_res14 || roomHex?.h3_index || null,
+          passive: roomHex?.h3_scope_passive === true,
+        });
         if (roomHex?.h3_scope_passive && Array.isArray(roomHex.objects)
           && roomHex.objects.some((object) => object?.category === 'door')) {
           this.bus.emit('hex:door-clicked', { button, roomHex });
@@ -36,6 +43,13 @@ export class HexInputHandler {
         }
         const entities = this._getEntitiesAtHex(q, r);
         const top = this._pickTopEntity(entities);
+        console.info('[HexInputHandler] click movement trace', {
+          stage: 'shell-event',
+          q,
+          r,
+          occupant: top?.id || null,
+          entityCount: top ? 1 : 0,
+        });
         this.bus.emit('hex:clicked', {
           q,
           r,

@@ -135,10 +135,12 @@ export class HexFogOfWar {
    * @private
    */
   _clearFog() {
-    if (this._fogOverlay) {
-      this._fogOverlay.parent?.removeChild(this._fogOverlay);
-      this._fogOverlay.destroy();
-      this._fogOverlay = null;
+    const overlay = this._fogOverlay;
+    this._fogOverlay = null;
+    if (!overlay) return;
+    if (!overlay.destroyed) {
+      overlay.parent?.removeChild(overlay);
+      overlay.destroy();
     }
   }
 

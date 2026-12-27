@@ -575,15 +575,26 @@ export class EncounterSystem {
         return;
       }
 
-      const result = await this._sendCoordinatorActionWithResync(coordinator, actionType, actorRef, {
-        target_h3: targetH3,
-      });
+      const shell = context.hexmap || null;
+      const actor = selectedIsControllable
+        ? selectedEntity
+        : (shell?.findLaunchPlayerEntity?.() || null);
+      const q = Number(button?.dataset?.targetQ ?? selectedHex?.q);
+      const r = Number(button?.dataset?.targetR ?? selectedHex?.r);
+      const result = actor && Number.isSafeInteger(q) && Number.isSafeInteger(r)
+        && typeof shell?.performCombatAction === 'function'
+        ? await shell.performCombatAction({
+          actionType,
+          actorId: actor.id,
+          characterId: shell.getEntityCharacterId?.(actor) || null,
+          actionCost: 1,
+          targetHex: { q, r, h3_index_res14: targetH3 },
+        })
+        : null;
       if (!result?.success) {
         this._appendChatLine('System', result?.error || result?.result?.error || `Unable to resolve ${actionType}.`, 'system');
         return;
       }
-
-      coordinator.applyAuthoritativeUpdate?.(result);
       this.announceGameState(result?.game_state);
       this._refreshActionRail();
     } finally {

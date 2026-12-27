@@ -15,6 +15,7 @@ use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\EncounterActionExecutor;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationException;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictProvisionerInterface;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
@@ -40,7 +41,7 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
     parent::setUp();
     $options = ['database' => ':memory:'];
     $this->database = new Connection(Connection::open($options), $options);
-    $this->database->query('CREATE TABLE {dc_forest_cave_district_jobs} (job_key TEXT PRIMARY KEY, campaign_id INTEGER NOT NULL, world_id TEXT NOT NULL, level_id INTEGER NOT NULL, district_h3 TEXT NOT NULL, seed TEXT NOT NULL, party_level INTEGER NOT NULL, population_rule TEXT NOT NULL, status TEXT NOT NULL, runtime_district_id TEXT, last_error TEXT, updated INTEGER NOT NULL)');
+    $this->database->query('CREATE TABLE {dungeoncrawler_content_district_jobs} (job_key TEXT PRIMARY KEY, campaign_id INTEGER NOT NULL, world_id TEXT NOT NULL, level_id INTEGER NOT NULL, h3_r8 TEXT NOT NULL, h3_r10 TEXT NOT NULL, profile_id TEXT NOT NULL, source_kind TEXT NOT NULL, seed INTEGER NOT NULL, urgency TEXT NOT NULL, request_hash TEXT NOT NULL, request_json TEXT NOT NULL, status TEXT NOT NULL, readiness_status TEXT NOT NULL, stage TEXT, receipt_ref TEXT, last_error TEXT, attempts INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL)');
     $this->database->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
     $queue = $this->createMock(QueueInterface::class);
     $queue->method('createItem')->willReturnCallback(function ($item): int {
@@ -80,6 +81,14 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
       $this->assertSame('world', $item['request']['world_id']);
       $this->assertSame(0, $item['request']['level_id']);
     }
+  }
+
+  public function testApprovedPickupDistrictDoesNotAutoGenerateNeighborsOnEntry(): void {
+    $this->provisioner->method('provision')->willReturn('runtime-district');
+    $this->service->enqueueInitial(1, 'world', $this->district, 'pickup-rocks:world', 1, ForestCaveDistrictQueue::POPULATION_RULE);
+    $this->service->process($this->items[0]);
+    self::assertSame(0, $this->service->confirmedPlayerMovement(1, 'world', 0, [$this->entry]));
+    self::assertCount(1, $this->items);
   }
 
   public function testPopulationFailureIsNotReadyOrExpanded(): void {
@@ -205,7 +214,7 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
   public function testStalePendingJobIsRequeuedOnce(): void {
     $this->service->enqueueInitial(4, 'world', $this->district, 'seed', 2, ForestCaveDistrictQueue::POPULATION_RULE);
     $this->assertSame(0, $this->service->requeueStalePending());
-    $this->database->update('dc_forest_cave_district_jobs')->fields(['updated' => time() - 901])->execute();
+    $this->database->update('dungeoncrawler_content_district_jobs')->fields(['updated' => time() - 901])->execute();
     $this->assertSame(1, $this->service->requeueStalePending());
     $this->assertSame(0, $this->service->requeueStalePending());
     $this->assertCount(2, $this->items);
@@ -278,6 +287,32 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
     $this->assertSame('ready', $this->service->status($campaign, 'world', 0, $this->district)['status']);
   }
 
+  public function testExplicitPairedBelowRuleOverridesPlannerSelection(): void {
+    $campaign = 901;
+    $this->database->insert('dc_campaigns')->fields(['id' => $campaign])->execute();
+    $levels = [];
+    $this->provisioner->expects($this->exactly(2))->method('provision')
+      ->willReturnCallback(function (array $request) use (&$levels): string {
+        $levels[] = $request['level_id'];
+        return 'runtime:' . $request['level_id'];
+      });
+    $this->provisioner->expects($this->exactly(2))->method('populate');
+    $this->provisioner->expects($this->once())->method('linkStairs');
+
+    $this->service->enqueueInitial(
+      $campaign,
+      'world',
+      $this->district,
+      'seed',
+      1,
+      ForestCaveDistrictQueue::POPULATION_RULE,
+      ForestCaveDistrictQueue::VERTICAL_RULE_PAIRED_BELOW,
+    );
+    $this->service->process($this->items[0]);
+
+    $this->assertSame([0, -1], $levels);
+  }
+
   public function testDownwardVerticalPairIsProvisionedLinkedAndOrdered(): void {
     $campaign = $this->findCampaign(fn(int $c): bool => $this->selected($c, 0) && !$this->selected($c, 1) && !$this->selected($c, -1));
     $requests = [];
@@ -313,13 +348,24 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
       'party_level' => 2,
       'population_rule' => ForestCaveDistrictQueue::POPULATION_RULE,
     ];
-    $this->database->insert('dc_forest_cave_district_jobs')->fields($request + [
-      'job_key' => hash('sha256', json_encode([$campaign, 'world', 1, $this->district], JSON_THROW_ON_ERROR)),
-      'status' => 'pending',
-      'runtime_district_id' => NULL,
-      'last_error' => NULL,
-      'updated' => time(),
-    ])->execute();
+    $ledger_lock = $this->createMock(LockBackendInterface::class);
+    $ledger_lock->method('acquire')->willReturn(TRUE);
+    $ledger = new DistrictJobLedger($this->database, $ledger_lock);
+    $this->database->query('CREATE TABLE IF NOT EXISTS {dc_campaigns} (id INTEGER PRIMARY KEY)');
+    $this->database->insert('dc_campaigns')->fields(['id' => $campaign])->execute();
+    $ledger->enqueue([
+      'campaign_id' => $campaign,
+      'world_id' => 'world',
+      'level_id' => 1,
+      'profile_id' => 'forest_cave_private',
+      'source_kind' => DistrictJobLedger::SOURCE_KIND_CAMPAIGN_PRIVATE,
+      'h3_r10' => $this->district,
+      'private_policy' => [
+        'seed_text' => 'seed',
+        'party_level' => 2,
+        'population_rule' => ForestCaveDistrictQueue::POPULATION_RULE,
+      ],
+    ]);
     $requests = [];
     $linked = [];
     $this->provisioner->expects($this->exactly(2))->method('provision')->willReturnCallback(function (array $layer) use (&$requests): string {

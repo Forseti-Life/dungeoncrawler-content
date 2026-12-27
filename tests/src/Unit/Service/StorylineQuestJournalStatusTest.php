@@ -53,6 +53,28 @@ class StorylineQuestJournalStatusTest extends UnitTestCase {
     self::assertSame([], $summary['active']);
   }
 
+  public function testPublishedOfferedQuestKeepsOfferedInitialStatus(): void {
+    $manager = (new \ReflectionClass(StorylineManagerService::class))
+      ->newInstanceWithoutConstructor();
+    $resolve_status = new \ReflectionMethod(
+      $manager,
+      'resolvePublishedStorylineQuestInitialStatus',
+    );
+    $resolve_status->setAccessible(TRUE);
+
+    self::assertSame(
+      'offered',
+      $resolve_status->invoke($manager, [
+        'questline' => [
+          'quest_nodes' => [[
+            'quest_id' => 'r7-evidence-sluice-warnings-r7-briefing-48631ec7',
+            'status' => 'offered',
+          ]],
+        ],
+      ], 'r7-evidence-sluice-warnings-r7-briefing-48631ec7'),
+    );
+  }
+
   public function testUnlistedPublishedQuestRemainsLocked(): void {
     $manager = (new \ReflectionClass(StorylineManagerService::class))
       ->newInstanceWithoutConstructor();

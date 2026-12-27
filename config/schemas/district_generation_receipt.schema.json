@@ -1,0 +1,398 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://dungeoncrawler.forseti.life/schemas/district_generation_receipt.schema.json",
+  "title": "District Generation Receipt Contract",
+  "description": "Immutable receipt for a district generation attempt. Identifies seed domains, source versions, H3 R8/R10 cells, level, elevation state, child artifacts, validation, and readiness.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "district_id",
+    "world_id",
+    "level_id",
+    "profile_id",
+    "h3_r8",
+    "h3_r10",
+    "seed_domains",
+    "source_versions",
+    "elevation_state",
+    "child_artifacts",
+    "validation",
+    "readiness",
+    "metadata"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "district-generation-receipt-v1"
+    },
+    "receipt_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "district_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S(?:.*\\S)?$"
+    },
+    "campaign_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "world_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S(?:.*\\S)?$"
+    },
+    "level_id": {
+      "type": "integer"
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S(?:.*\\S)?$"
+    },
+    "h3_r8": {
+      "type": "string",
+      "pattern": "^88[0-9a-f]{13}$",
+      "description": "Lowercase H3 resolution 8 region cell."
+    },
+    "h3_r10": {
+      "type": "string",
+      "pattern": "^8a[0-9a-f]{13}$",
+      "description": "Lowercase H3 resolution 10 district cell."
+    },
+    "seed_domains": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "description": "Derived seed material keyed by seed domain (for example district, layout, terrain, elevation, population)."
+    },
+    "source_versions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "description": "Source dataset or artifact version keyed by source identifier."
+    },
+    "elevation_state": {
+      "$ref": "#/definitions/elevation_state"
+    },
+    "child_artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/child_artifact"
+      }
+    },
+    "validation": {
+      "$ref": "#/definitions/validation"
+    },
+    "readiness": {
+      "$ref": "#/definitions/readiness"
+    },
+    "metadata": {
+      "$ref": "#/definitions/metadata"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "readiness": {
+            "properties": {
+              "ready": {
+                "const": true
+              }
+            },
+            "required": [
+              "ready"
+            ]
+          }
+        },
+        "required": [
+          "readiness"
+        ]
+      },
+      "then": {
+        "properties": {
+          "readiness": {
+            "properties": {
+              "blockers": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "elevation_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "partial",
+            "ready",
+            "failed"
+          ]
+        },
+        "source_dataset": {
+          "type": "string"
+        },
+        "source_version": {
+          "type": "string"
+        },
+        "resolution_meters": {
+          "type": "number",
+          "minimum": 0
+        },
+        "vertical_datum": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "baseline_meters": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "prefilled_cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "child_artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "artifact_type",
+        "artifact_version",
+        "status"
+      ],
+      "properties": {
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "artifact_type": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Child artifact kind, for example canonical_dungeon, room_version, population_plan, or publication."
+        },
+        "artifact_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "ready",
+            "failed"
+          ]
+        },
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "checksum": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "valid",
+        "errors",
+        "warnings"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "passed",
+            "failed"
+          ]
+        },
+        "valid": {
+          "type": "boolean"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "validator_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "checked_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "readiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "ready",
+        "blockers"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "blocked",
+            "ready",
+            "failed"
+          ]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "next_action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "completed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "tags",
+        "provenance",
+        "catalog_version"
+      ],
+      "properties": {
+        "tags": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 50,
+          "items": {
+            "type": "string"
+          }
+        },
+        "provenance": {
+          "type": "object"
+        },
+        "catalog_version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "map_context_id": {
+          "type": "string",
+          "description": "Geographic map-context identity; distinct from the canonical world_id."
+        },
+        "world_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S(?:.*\\S)?$",
+          "default": "Forseti",
+          "description": "Canonical world identity. Distinct from map_context_id, which identifies a geographic map context."
+        },
+        "level_id": {
+          "type": "integer",
+          "default": 0,
+          "description": "Signed integer level identity within the canonical world."
+        },
+        "ceiling_height_ft": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Level ceiling height in feet. Subzero levels allow 1–20 ft; positive levels allow 2–20 ft; level 0 allows 2 ft or more with no theoretical upper bound. Nonzero levels default to 15 ft and level 0 defaults to 1000 ft."
+        },
+        "h3_origin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "properties": {
+            "latitude": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "longitude": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -608,12 +608,21 @@ class ConnectorDefinitionService {
       || $upper['request']['level_id'] - 1 !== $lower['request']['level_id']
       || $upper['request']['seed'] !== $lower['request']['seed']
       || $upper['request']['party_level'] !== $lower['request']['party_level']
-      || $upper['request']['population_rule'] !== $lower['request']['population_rule']) {
+      || $upper['request']['population_rule'] !== $lower['request']['population_rule']
+      || ($upper['request']['vertical_rule'] ?? 'planner') !== ($lower['request']['vertical_rule'] ?? 'planner')) {
       throw new \RuntimeException('campaign_canonical_stairs_pair_identity_invalid');
     }
-    if (!ForestCaveDistrictPlanner::proposesDownward(
-      (string) $campaign_id, $upper['request']['world_id'], $upper['request']['district_h3'], $upper['request']['level_id']
-    )) {
+    $paired_below = ($upper['request']['vertical_rule'] ?? 'planner') === 'paired_below'
+      && (int) $upper['request']['level_id'] === 0;
+    if (
+      !$paired_below
+      && !ForestCaveDistrictPlanner::proposesDownward(
+        (string) $campaign_id,
+        $upper['request']['world_id'],
+        $upper['request']['district_h3'],
+        $upper['request']['level_id'],
+      )
+    ) {
       throw new \RuntimeException('campaign_canonical_stairs_not_selected');
     }
     $path = $upper['snapshot']['proposal']['stairs']['down'] ?? NULL;

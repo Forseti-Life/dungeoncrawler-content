@@ -1,15 +1,42 @@
 <!-- REVIEWED: 2026-07-14 -->
-# JavaScript Files - Character Creation
+# JavaScript Client Directory
 
 ## Overview
 
-JavaScript files supporting character creation and gameplay in the Dungeon Crawler module.
+JavaScript files support the DungeonCrawler game runtime, character workflows,
+content editors, world maps and read-only site navigation. Drupal library
+declarations in `dungeoncrawler_content.libraries.yml` determine which assets
+are attached to each page.
 
-## Files
+## Active subsystem map
+
+- **Game runtime:** `hexmap-v2.js` is the Drupal entry point for the v2 shell;
+  `v2/` coordinates map rendering, panels, navigation, combat and quest UI.
+- **Shared ECS:** `ecs/` defines client entities, components and systems used
+  by game rendering. See [the ECS guide](ecs/README.md).
+- **Coordinator bridge:** `game-coordinator/` sends player intents to
+  server-authoritative gameplay APIs and projects returned state.
+- **World and district views:** `world-storyline-globe.js`,
+  `district-world-map.js`, `world-management.js` and `world-game-flow.js`
+  present world, district readiness and navigation surfaces.
+- **GM and authoring tools:** `gm-storyline-builder.js`,
+  `world-gm-agent.js`, `dungeon-editor.js`, `room-editor.js`,
+  `definition-editor.js`, `editor-suite.js` and `storyline-management.js`.
+- **Character workflows:** `character-creation*.js`, `character-step-*.js`,
+  `character-sheet.js` and `character-setup-tabs.js`.
+- **Supporting surfaces:** `site-guide.js`, `module-manager.js`,
+  `module-explorer.js`, `item-explorer.js`, `institution-editor.js`,
+  `object-image-panel.js` and `game-cards.js`.
+
+`character-creation-schema.js` is included by the character-creation library,
+but remains inactive: the current PHP form does not populate
+`drupalSettings.characterCreation`.
+
+## Character creation files
 
 ### character-creation-schema.js
 
-**Status**: Currently NOT IN USE (see below)
+**Status**: Included in the library, but not used to build the current form.
 
 Schema-driven character creation form builder that dynamically generates form fields based on JSON schema loaded from `drupalSettings.characterCreation`.
 
@@ -82,6 +109,9 @@ All character step JavaScript files depend on `character-step-base` library whic
 - jQuery, Drupal, once.js
 
 See `dungeoncrawler_content.libraries.yml` for complete library definitions.
+The `hexmap-v2` library versions its entry point and the `js/v2/**` imports
+carry their own `?v=` cache keys; update the relevant import version when
+changing an imported module so browsers do not retain stale code.
 
 ## Testing
 

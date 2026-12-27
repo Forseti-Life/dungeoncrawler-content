@@ -41,6 +41,36 @@ class StorylineAuthoringDraftControllerTest extends UnitTestCase {
     $this->assertSame(['data' => $view], json_decode($response->getContent(), TRUE));
   }
 
+  public function testSaveDefersChecksWithoutAcceptingAFullPayload(): void {
+    $view = [
+      'draft_id' => 'story',
+      'revision' => 2,
+      'payload' => ['process_flow' => ['narrative_architecture' => [
+        'deferred_checks' => ['content_conflicts'],
+      ]]],
+    ];
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $drafts->expects($this->once())->method('deferProgressChecks')
+      ->with('story', 1, ['content_conflicts'])
+      ->willReturn($view);
+    $drafts->expects($this->never())->method('saveDraft');
+    $csrf = $this->createMock(CsrfTokenGenerator::class);
+    $csrf->method('validate')->willReturn(TRUE);
+    $controller = new StorylineAuthoringDraftController($drafts, $csrf);
+    $request = Request::create('/save', 'POST', [], [], [], [
+      'CONTENT_TYPE' => 'application/json',
+      'HTTP_X_CSRF_TOKEN' => 'token',
+    ], json_encode([
+      'expected_revision' => 1,
+      'deferred_check_ids' => ['content_conflicts'],
+    ]));
+
+    $response = $controller->saveDraft('story', $request);
+
+    $this->assertSame(200, $response->getStatusCode());
+    $this->assertSame(['data' => $view], json_decode($response->getContent(), TRUE));
+  }
+
   public function testRenameIdentityReturnsServiceResult(): void {
     $result = [
       'draft' => ['draft_id' => 'story', 'revision' => 3],

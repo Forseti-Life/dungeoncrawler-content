@@ -4277,16 +4277,45 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       'spellstrike',
     ];
     if ($feat_id_normalized === 'act-together') {
+      if (!is_array($character_state)) {
+        throw new \RuntimeException(
+          'Act Together requires canonical Summoner state.'
+        );
+      }
+      $class_abort = $this->validateRouteFeatClass(
+        $character_state,
+        'summoner',
+        'Act Together'
+      );
+      if ($class_abort !== NULL) {
+        return $class_abort;
+      }
+      $eidolon_abort = $this->validateRouteFeatEidolon(
+        $character_state,
+        'Act Together'
+      );
+      if ($eidolon_abort !== NULL) {
+        return $eidolon_abort;
+      }
+      $summoner_action = $this->normalizeRouteActTogetherAction(
+        $params['summoner_action'] ?? NULL
+      );
+      $eidolon_action = $this->normalizeRouteActTogetherAction(
+        $params['eidolon_action'] ?? NULL
+      );
+      if ($summoner_action === NULL || $eidolon_action === NULL) {
+        return $this->buildRouteFeatValidationAbort(
+          'summoner_action and eidolon_action are both required.'
+        );
+      }
       $runtime = new SummonerRuntimeService();
+      $packet = $runtime->actTogether($summoner_action, $eidolon_action);
       $game_state['turn']['actions_remaining'] = max(
         0,
         (int) ($game_state['turn']['actions_remaining'] ?? 0) - 1
       );
       return [
-        'result' => $runtime->actTogether(
-          (array) ($params['summoner_action'] ?? []),
-          (array) ($params['eidolon_action'] ?? [])
-        ),
+        'result' => $packet,
         'events' => [],
       ];
     }
@@ -4340,6 +4369,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
           'Extend Boost requires canonical Summoner state.'
         );
       }
+      $class_abort = $this->validateRouteFeatClass(
+        $character_state,
+        'summoner',
+        'Extend Boost'
+      );
+      if ($class_abort !== NULL) {
+        return $class_abort;
+      }
+      $eidolon_abort = $this->validateRouteFeatEidolon(
+        $character_state,
+        'Extend Boost'
+      );
+      if ($eidolon_abort !== NULL) {
+        return $eidolon_abort;
+      }
       $character_state = (new FocusSpellRuntimeService())->spend(
         $character_state,
         'extend-boost'
@@ -4349,6 +4393,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         $actor_entity,
         $campaign_id,
         $character_state
+      );
+      $game_state['turn']['actions_remaining'] = max(
+        0,
+        (int) ($game_state['turn']['actions_remaining'] ?? 0) - 1
       );
       return [
         'result' => ['extend_next_link' => TRUE],
@@ -4360,6 +4408,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         throw new \RuntimeException(
           'Unfetter Eidolon requires canonical Summoner state.'
         );
+      }
+      $class_abort = $this->validateRouteFeatClass(
+        $character_state,
+        'summoner',
+        'Unfetter Eidolon'
+      );
+      if ($class_abort !== NULL) {
+        return $class_abort;
+      }
+      $eidolon_abort = $this->validateRouteFeatEidolon(
+        $character_state,
+        'Unfetter Eidolon'
+      );
+      if ($eidolon_abort !== NULL) {
+        return $eidolon_abort;
       }
       $character_state = (new FocusSpellRuntimeService())->spend(
         $character_state,
@@ -4391,6 +4454,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
           'Meld into Eidolon requires canonical Summoner state.'
         );
       }
+      $class_abort = $this->validateRouteFeatClass(
+        $character_state,
+        'summoner',
+        'Meld into Eidolon'
+      );
+      if ($class_abort !== NULL) {
+        return $class_abort;
+      }
+      $eidolon_abort = $this->validateRouteFeatEidolon(
+        $character_state,
+        'Meld into Eidolon'
+      );
+      if ($eidolon_abort !== NULL) {
+        return $eidolon_abort;
+      }
       $character_state = (new SummonerRuntimeService())->manifest(
         $character_state,
         TRUE
@@ -4419,6 +4497,14 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
           'Recharge Spellstrike requires canonical Magus state.'
         );
       }
+      $class_abort = $this->validateRouteFeatClass(
+        $character_state,
+        'magus',
+        'Recharge Spellstrike'
+      );
+      if ($class_abort !== NULL) {
+        return $class_abort;
+      }
       $character_state = (new MagusRuntimeService())->rechargeSpellstrike(
         $character_state,
         (string) ($params['spell_id'] ?? ''),
@@ -4446,6 +4532,14 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
           'Arcane Cascade requires canonical Magus state.'
         );
       }
+      $class_abort = $this->validateRouteFeatClass(
+        $character_state,
+        'magus',
+        'Arcane Cascade'
+      );
+      if ($class_abort !== NULL) {
+        return $class_abort;
+      }
       $runtime = new MagusRuntimeService();
       $character_state = !empty($params['exit'])
         ? $runtime->exitArcaneCascade($character_state)
@@ -4457,6 +4551,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         $actor_entity,
         $campaign_id,
         $character_state
+      );
+      $game_state['turn']['actions_remaining'] = max(
+        0,
+        (int) ($game_state['turn']['actions_remaining'] ?? 0) - 1
       );
       return [
         'result' => [
@@ -4470,6 +4568,14 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         throw new \RuntimeException(
           'Spellstrike requires canonical Magus state.'
         );
+      }
+      $class_abort = $this->validateRouteFeatClass(
+        $character_state,
+        'magus',
+        'Spellstrike'
+      );
+      if ($class_abort !== NULL) {
+        return $class_abort;
       }
       $spellstrike = (new MagusRuntimeService())->useSpellstrike(
         $character_state
@@ -7525,6 +7631,93 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         ]),
       ],
     ];
+  }
+
+  /**
+   * Build a standard validation abort for a route feat intent.
+   */
+  protected function buildRouteFeatValidationAbort(string $message): array {
+    return [
+      'abort_response' => [
+        'success' => FALSE,
+        'result' => ['error' => $message],
+        'mutations' => [],
+        'events' => [],
+        'phase_transition' => NULL,
+        'narration' => NULL,
+      ],
+    ];
+  }
+
+  /**
+   * Reject a class feat intent when the character has a different class.
+   */
+  protected function validateRouteFeatClass(
+    array $character_state,
+    string $expected_class,
+    string $feat_label
+  ): ?array {
+    $class = strtolower(trim((string) (
+      $character_state['basicInfo']['class']
+      ?? $character_state['class']
+      ?? ''
+    )));
+    if ($class === $expected_class) {
+      return NULL;
+    }
+    return $this->buildRouteFeatValidationAbort(sprintf(
+      '%s is only available to the %s class.',
+      $feat_label,
+      ucfirst($expected_class)
+    ));
+  }
+
+  /**
+   * Require a typed, manifested, non-dismissed eidolon before a summoner action.
+   */
+  protected function validateRouteFeatEidolon(
+    array $character_state,
+    string $feat_label
+  ): ?array {
+    if (SummonerRuntimeService::resolveEidolonType($character_state) === '') {
+      return $this->buildRouteFeatValidationAbort(
+        'Eidolon type is not set for this character.'
+      );
+    }
+    $eidolon = $character_state['som_state']['eidolon'] ?? NULL;
+    if (!is_array($eidolon)) {
+      return $this->buildRouteFeatValidationAbort(sprintf(
+        '%s requires a bound eidolon.',
+        $feat_label
+      ));
+    }
+    if (!empty($eidolon['dismissed'])) {
+      return $this->buildRouteFeatValidationAbort(sprintf(
+        'Eidolon is dismissed. Return the eidolon before using %s.',
+        $feat_label
+      ));
+    }
+    if (empty($eidolon['manifested'])) {
+      return $this->buildRouteFeatValidationAbort(sprintf(
+        'Eidolon is not manifested. Manifest the eidolon before using %s.',
+        $feat_label
+      ));
+    }
+    return NULL;
+  }
+
+  /**
+   * Normalize an Act Together action argument to a descriptor array.
+   */
+  protected function normalizeRouteActTogetherAction(mixed $action): ?array {
+    if (is_string($action)) {
+      $action = trim($action);
+      return $action === '' ? NULL : ['description' => $action];
+    }
+    if (is_array($action) && $action !== []) {
+      return $action;
+    }
+    return NULL;
   }
 
   /**

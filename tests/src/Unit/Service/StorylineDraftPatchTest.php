@@ -559,6 +559,51 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ]]));
   }
 
+  public function testProgressDeferralLabelsNormalizeToCanonicalCheckIds(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'normalizeProgressDeferralOperations');
+    $operations = [[
+      'type' => 'set',
+      'path' => '/process_flow/narrative_architecture/deferred_checks',
+      'value' => [
+        'At least one conflict',
+        'Inciting incident',
+        'Mentor or guide',
+        'At least one conflict',
+      ],
+    ]];
+
+    $normalized = $method->invoke(NULL, $operations);
+
+    $this->assertSame([
+      'content_conflicts',
+      'narrative_beat_inciting_incident',
+      'adventure_requirement_mentor_guide',
+    ], $normalized[0]['value']);
+  }
+
+  public function testGeneratedLaunchSourcePersistsInCanonicalStorylineMetadata(): void {
+    [$service, $draft] = $this->fixture();
+    $draft['payload']['launch_source'] = [
+      'kind' => 'forest_cave',
+      'world_id' => 'Forseti',
+      'district_h3' => '8a2a134d4497fff',
+      'seed' => 'forest-frontier',
+      'party_level' => 1,
+      'population_rule' => 'party_level_1_5_seeded_0_75_to_5',
+      'vertical_rule' => 'paired_below',
+    ];
+
+    $validate = new \ReflectionMethod($service, 'assertDraftPayloadValid');
+    $validate->invoke($service, $draft['payload']);
+    $build = new \ReflectionMethod($service, 'buildTemplateDefinitionFromDraftPayload');
+    $template = $build->invoke($service, $draft['payload']);
+
+    $this->assertSame(
+      $draft['payload']['launch_source'],
+      $template['metadata']['launch_source'],
+    );
+  }
+
   public function testCleanDraftObjectsArePendingPublicationNotWarnings(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'draftPendingPublication');
     $item_warning = '[entity_type_contracts:item] asset_references[1] (new-item): referenced item is missing from canonical registry.';
@@ -1952,6 +1997,70 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('campaign_npc', $contact['relationship_state']['runtime_materialization']['registry_entity_type']);
     $this->assertSame('actor-first', $contact['relationship_state']['runtime_materialization']['canonical_actor_id']);
     $this->assertSame('village-square', $contact['relationship_state']['runtime_materialization']['canonical_location_id']);
+  }
+
+  public function testControlledActorChaptersProjectCampaignPerspectiveOutline(): void {
+    [$service, $draft] = $this->fixture();
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('resolveAuthoredRoomDungeonBindings')->willReturnCallback(
+      static fn(array $rooms): array => ['rooms' => $rooms],
+    );
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))->setValue($service, $manager);
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->method('libraryRow')->willReturn(NULL);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'actorMirror'))->setValue($service, $mirror);
+    $payload = $draft['payload'];
+    $payload['process_flow']['chapters'] = [
+      ['chapter_id' => 'chapter-i', 'title' => 'I', 'order' => 1, 'controlled_actor_id' => 'uther'],
+      ['chapter_id' => 'chapter-ii', 'title' => 'II', 'order' => 2, 'controlled_actor_id' => 'uther'],
+      ['chapter_id' => 'chapter-iii', 'title' => 'III', 'order' => 3, 'controlled_actor_id' => 'arthur'],
+    ];
+    $payload['process_flow']['scenes'] = [
+      ['scene_id' => 'uther-court', 'chapter_id' => 'chapter-i', 'title' => 'Court', 'order' => 1],
+      ['scene_id' => 'arthur-begins', 'chapter_id' => 'chapter-iii', 'title' => 'Begins', 'order' => 1],
+    ];
+    $payload['process_flow']['tasks'] = [[
+      'task_id' => 'sword',
+      'chapter_id' => 'chapter-iii',
+      'scene_id' => 'arthur-begins',
+    ]];
+    $payload['objects']['actors']['generation_specs'] = [[
+      'actor_id' => 'uther',
+      'contact_id' => 'uther-contact',
+      'display_name' => 'Uther',
+      'scene_id' => 'uther-court',
+      'location_id' => 'royal-court',
+    ]];
+    $payload['objects']['rooms']['generation_specs'] = [
+      ['room_id' => 'royal-court', 'chapter_id' => 'chapter-i', 'scene_id' => 'uther-court'],
+      ['room_id' => 'ector-estate', 'chapter_id' => 'chapter-iii', 'scene_id' => 'arthur-begins'],
+    ];
+    $build = new \ReflectionMethod($service, 'buildTemplateDefinitionFromDraftPayload');
+    $definition = $build->invoke($service, $payload);
+    $outline = $definition['metadata']['generated_outline'];
+
+    $this->assertSame([
+      'controlled_actor_id' => 'uther',
+      'chapter_id' => 'chapter-i',
+      'scene_id' => 'uther-court',
+      'location_id' => 'royal-court',
+    ], $outline['campaign_entry']);
+    $this->assertSame(['uther', 'arthur'], array_column($outline['player_perspectives'], 'controlled_actor_id'));
+    $this->assertSame('chapter-ii', $outline['player_perspectives'][0]['end_chapter_id']);
+    $this->assertFalse($outline['player_perspectives'][0]['canonical_tasks']);
+    $this->assertTrue($outline['player_perspectives'][1]['canonical_tasks']);
+    $this->assertSame('ector-estate', $outline['perspective_handoff']['to_location_id']);
+    $this->assertSame('chapter-iii', $outline['perspective_handoff']['to_chapter_id']);
+
+    unset(
+      $definition['metadata']['generated_outline']['campaign_entry'],
+      $definition['metadata']['generated_outline']['player_perspectives'],
+      $definition['metadata']['generated_outline']['perspective_handoff'],
+    );
+    $payload['canonical_template'] = $definition;
+    $rebuilt = $build->invoke($service, $payload);
+    $this->assertSame('uther', $rebuilt['metadata']['generated_outline']['campaign_entry']['controlled_actor_id']);
+    $this->assertSame('arthur', $rebuilt['metadata']['generated_outline']['perspective_handoff']['to_actor_id']);
   }
 
   /**
@@ -4440,6 +4549,61 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertNull($row['publication_receipt']);
   }
 
+  public function testStandaloneQuestPublishRejectsInvalidTaskBindingsAndContractsBeforeWrites(): void {
+    $cases = [
+      'completion criteria' => static function (object $payload): void {
+        $payload->payload['process_flow']['objectives'][0]['completion_criteria'] = [
+          'kind' => 'count', 'metric' => '', 'description' => '', 'target_count' => 0,
+        ];
+      },
+      'destination' => static function (object $payload): void {
+        $payload->payload['process_flow']['objectives'][] = [
+          'task_id' => 'report-in', 'objective_id' => 'escort', 'type' => 'escort',
+          'destination' => 'missing-room', 'description' => 'Escort the captain.',
+        ];
+      },
+      'dependency' => static function (object $payload): void {
+        $payload->payload['process_flow']['tasks'][0]['unlocks_after'] = ['missing-task'];
+      },
+      'prerequisite' => static function (object $payload): void {
+        $payload->payload['process_flow']['tasks'][0]['quest_metadata'] = [
+          'prerequisites' => ['items' => [['item_id' => 'missing-item', 'quantity' => 1]]],
+        ];
+      },
+      'giver' => static function (object $payload): void {
+        $payload->payload['entry_actor_id'] = 'missing-giver';
+      },
+      'entry destination' => static function (object $payload): void {
+        $payload->payload['entry_location_id'] = 'missing-room';
+      },
+      'reward' => static function (object $payload): void {
+        $payload->payload['process_flow']['quest_defaults'] = [
+          'rewards' => ['items' => [['item_id' => 'missing-item', 'quantity' => 1]]],
+        ];
+      },
+    ];
+
+    foreach ($cases as $contract => $mutate) {
+      [$service, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+      $mutate($payload);
+      $failed = FALSE;
+      try {
+        $service->publishDraftQuestTemplates('draft-1', 1, ['report-in']);
+      }
+      catch (\DomainException | \InvalidArgumentException | \UnexpectedValueException) {
+        $failed = TRUE;
+      }
+      $this->assertTrue($failed, sprintf('The invalid %s contract must abort publication.', $contract));
+
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField(), $contract);
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField(), $contract);
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField(), $contract);
+      $row = $database->query('SELECT status, publication_receipt FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchAssoc();
+      $this->assertSame('editing', $row['status'], $contract);
+      $this->assertNull($row['publication_receipt'], $contract);
+    }
+  }
+
   public function testPublicationCapturesRealTransactionalQuestSource(): void {
     [$service, $database] = $this->publicationReceiptFixture([], TRUE);
     $result = $service->publishDraft('draft-1', 1);
@@ -5598,6 +5762,12 @@ class StorylineDraftPatchTest extends UnitTestCase {
     }
     $payload_state = (object) ['payload' => [
       'storyline_id' => 'story', 'title' => 'Original story',
+      'objects' => [
+        'actors' => ['generation_specs' => [['actor_id' => 'captain']]],
+        'dungeons' => ['generation_specs' => []],
+        'rooms' => ['generation_specs' => []],
+        'items' => ['generation_specs' => []],
+      ],
       'process_flow' => [
         'tasks' => [['task_id' => 'report-in', 'goal_text' => 'Speak with the captain']],
         'objectives' => [[

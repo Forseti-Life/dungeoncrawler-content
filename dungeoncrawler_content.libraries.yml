@@ -36,7 +36,7 @@ character-sheet:
     - core/once
 
 storyline-management:
-  version: 20261224-storyline-title-filter-1
+  version: 20261225-storyline-card-counts-1
   css:
     theme:
       css/storyline-management.css: {}
@@ -143,7 +143,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261223-validation-guidance-1
+  version: 20261227-safe-deferral-1
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:
@@ -173,7 +173,7 @@ institution-editor:
     - dungeoncrawler_content/object-image-panel
 
 district-world-map:
-  version: 20261225-gate7-1
+  version: 20261225-hover-lifecycle-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
   css:
@@ -181,7 +181,7 @@ district-world-map:
       css/district-world-map.css: {}
 
 world-management:
-  version: 20261225-gate7-1
+  version: 20261225-hover-lifecycle-1
   js:
     js/world-management.js: { attributes: { type: module } }
   css:
@@ -271,7 +271,7 @@ character-step-8:
 # All js/v2/** modules are imported inside hexmap-v2.js (ES module imports);
 # only the entry point is listed here.
 hexmap-v2:
-  version: 20261225-gate7-1
+  version: 20261227-runtime-recovery-1
   js:
     # PixiJS CDN (version locked — same as hexmap library)
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
@@ -289,7 +289,7 @@ hexmap-v2:
     - core/once
 
 room-editor:
-  version: 20261225-gate7-1
+  version: 20261227-runtime-recovery-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/room-editor.js: { attributes: { type: module } }
@@ -362,7 +362,7 @@ module-explorer:
     - core/once
 
 dungeon-editor:
-  version: 20261225-gate7-1
+  version: 20261227-forest-regeneration-5
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/dungeon-editor.js: { attributes: { type: module } }
@@ -447,7 +447,7 @@ globe-gl:
     https://unpkg.com/globe.gl@2.41.0/dist/globe.gl.min.js: { type: external, minified: true }
 
 world-storyline-globe:
-  version: 20261213-world-globe-12
+  version: 20261225-world-globe-24
   css:
     theme:
       css/world-storyline-globe.css: {}
@@ -455,6 +455,16 @@ world-storyline-globe:
     js/world-storyline-globe.js: {}
   dependencies:
     - dungeoncrawler_content/globe-gl
+    - core/drupal
+    - core/drupalSettings
+    - core/once
+
+world-gm-agent:
+  version: 20261225-world-gm-3
+  js:
+    js/world-gm-agent.js: { attributes: { type: module } }
+  dependencies:
+    - dungeoncrawler_content/editor-gm-chat-style
     - core/drupal
     - core/drupalSettings
     - core/once
@@ -467,6 +477,7 @@ dungeoncrawler_roadmap:
     - core/drupal
 
 dungeon-analysis:
+  version: 20261225-hover-lifecycle-1
   css:
     theme:
       css/dungeon-analysis.css: {}
@@ -474,7 +485,7 @@ dungeon-analysis:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/hexmap-render-contract.js: {}
     js/dungeon-analysis.js: {}
-    js/dungeon-analysis-v2-bridge.js?v=20261225-gate7-1: { attributes: { type: module } }
+    js/dungeon-analysis-v2-bridge.js?v=20261225-hover-lifecycle-1: { attributes: { type: module } }
   dependencies:
     - dungeoncrawler_content/diagram-framework
     - core/drupal

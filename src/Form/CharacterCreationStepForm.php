@@ -731,25 +731,21 @@ class CharacterCreationStepForm extends FormBase {
     $step = (int) $form_state->get('step');
     $data = array_replace($this->loadCharacterData($character_id), $form_state->getValues());
     $report = $this->characterCreationGm->validateData($data, (int) $form_state->get('campaign_id'));
+    if ($step === 8) {
+      $form_state->set('wizard_readiness_report', $report);
+      return;
+    }
     foreach ($report['errors'] as $issue) {
-      if ($step === 8 || $issue['step'] === $step) {
-        $form_state->setErrorByName($step === 8 ? 'wizard_readiness_' . $issue['step'] . '_' . $issue['field'] : $issue['field'], $issue['message']);
+      if ($issue['step'] === $step) {
+        $form_state->setErrorByName($issue['field'], $issue['message']);
       }
     }
     foreach ($report['warnings'] as $issue) {
-      if ($step === 8 || $issue['step'] === $step) {
-        if ($step === 8) {
-          $form_state->setErrorByName(
-            'wizard_readiness_' . $issue['step'] . '_' . $issue['field'],
-            $issue['message']
-          );
-        }
-        else {
-          $this->messenger()->addWarning($this->t('@field: @message', [
-            '@field' => ucfirst(str_replace('_', ' ', (string) $issue['field'])),
-            '@message' => (string) $issue['message'],
-          ]));
-        }
+      if ($issue['step'] === $step) {
+        $this->messenger()->addWarning($this->t('@field: @message', [
+          '@field' => ucfirst(str_replace('_', ' ', (string) $issue['field'])),
+          '@message' => (string) $issue['message'],
+        ]));
       }
     }
   }
@@ -1649,6 +1645,36 @@ class CharacterCreationStepForm extends FormBase {
         }
         else {
           $this->redirectAfterSave($form_state, 'dungeoncrawler_content.character_step', ['step' => 8], ['query' => $redirect_query]);
+        }
+        return;
+      }
+      if (!$readiness['ready']) {
+        $next_incomplete_step = max(1, min(8, (int) ($readiness['next_step'] ?? 1)));
+        $this->messenger()->addWarning($this->t(
+          'Your final details were saved as a draft. Complete Step @step before creating the character.',
+          ['@step' => $next_incomplete_step]
+        ));
+        $redirect_query = ['character_id' => $character_id];
+        if ($campaign_id) {
+          $redirect_query['campaign_id'] = $campaign_id;
+        }
+        $redirect_query = $this->preserveShellQueryFlags($redirect_query);
+        if ($setup_shell) {
+          $redirect_query['step'] = $next_incomplete_step;
+          $this->redirectAfterSave(
+            $form_state,
+            'dungeoncrawler_content.character_setup',
+            [],
+            ['query' => $redirect_query]
+          );
+        }
+        else {
+          $this->redirectAfterSave(
+            $form_state,
+            'dungeoncrawler_content.character_step',
+            ['step' => $next_incomplete_step],
+            ['query' => $redirect_query]
+          );
         }
         return;
       }

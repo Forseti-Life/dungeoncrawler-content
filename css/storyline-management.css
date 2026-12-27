@@ -105,3 +105,10 @@
   font-size: 0.85rem;
   color: rgba(255, 248, 230, 0.82);
 }
+.storyline-card__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  margin-top: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}

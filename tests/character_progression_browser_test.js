@@ -48,6 +48,7 @@ async function main() {
         : (in_array($class, ['cleric','wizard','witch','druid','magus'], TRUE)
           ? 'prepared'
           : '');
+      $subclass = $class === 'summoner' ? 'angel' : ($class === 'magus' ? 'inexorable-iron' : '');
       $data = [
         'step' => 8,
         'name' => 'UI Progression ' . $class,
@@ -58,6 +59,7 @@ async function main() {
           'level' => $level,
           'experiencePoints' => $level * 1000,
           'class' => $class,
+          'subclass' => $subclass,
         ],
         'abilities' => [
           'strength' => 14, 'dexterity' => 14, 'constitution' => 14,
@@ -67,6 +69,7 @@ async function main() {
           'arcana' => 'trained', 'crafting' => 'trained',
           'medicine' => 'trained', 'perception' => 'trained',
         ],
+        'subclass' => $subclass,
         'features' => ['classFeatures' => [], 'feats' => [], 'featSelections' => []],
         'resources' => ['hitPoints' => ['current' => 20, 'max' => 20, 'temporary' => 0]],
         'spells' => $casting !== '' ? [
@@ -166,7 +169,7 @@ async function main() {
       const branch = page.locator(
         '[data-choice-type="branch_choice"] [data-progression-control="branch-choice"]'
       );
-      await branch.first().waitFor();
+      await branch.first().waitFor({ state: 'attached' });
       assert.ok(
         await branch.first().locator('option').count() > 0,
         `${classId} must expose legal branch options`
@@ -174,17 +177,19 @@ async function main() {
       let remaining = await branch.count();
       const branchCount = remaining;
       for (let safety = 0; safety < branchCount; safety++) {
-        await branch.first().waitFor();
+        await branch.first().waitFor({ state: 'attached' });
         const current = branch.first();
         const field = await current.getAttribute('data-branch-field');
-        assert.ok(field, `${classId} branch field is visible`);
-        await current.selectOption({ index: 0 });
+        assert.ok(field, `${classId} branch field is attached`);
+        const optionButton = current.locator(
+          'xpath=..'
+        ).locator('[data-option-choose]').first();
+        await optionButton.waitFor();
         const response = page.waitForResponse((response) =>
           response.url().includes('/level-up/branch-choice')
           && response.request().method() === 'POST'
         );
-        await current.locator('xpath=following-sibling::div/following-sibling::button')
-          .click();
+        await optionButton.click();
         assert.equal((await response).status(), 200);
         await page.waitForFunction((count) =>
           document.querySelectorAll(

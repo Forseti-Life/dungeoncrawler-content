@@ -42,12 +42,7 @@ final class MagusRuntimeService {
    * @return array<string, mixed>
    */
   public function initialize(array $character_data): array {
-    $study = strtolower(trim((string) (
-      $character_data['magus_state']['hybrid_study']
-      ?? $character_data['subclass']
-      ?? $character_data['basicInfo']['subclass']
-      ?? ''
-    )));
+    $study = self::resolveHybridStudy($character_data);
     if ($study !== '' && !in_array($study, self::HYBRID_STUDIES, TRUE)) {
       throw new \RuntimeException(
         "Unsupported Magus hybrid study '{$study}'."
@@ -67,6 +62,23 @@ final class MagusRuntimeService {
       ? $character_data['magus_state']
       : []);
     return $character_data;
+  }
+
+  /**
+   * Resolve the canonical hybrid study from any stored shape.
+   *
+   * @param array<string, mixed> $character_data
+   */
+  public static function resolveHybridStudy(array $character_data): string {
+    return strtolower(trim((string) (
+      $character_data['magus_state']['hybrid_study']
+      ?? $character_data['hybrid_study']
+      ?? $character_data['class_data']['hybrid_study']
+      ?? $character_data['class_data']['subtype']
+      ?? $character_data['subclass']
+      ?? $character_data['basicInfo']['subclass']
+      ?? ''
+    )));
   }
 
   /**

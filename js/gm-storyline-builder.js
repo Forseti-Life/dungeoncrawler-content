@@ -1549,6 +1549,32 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           item_entries: 'item_id',
         };
 
+        function dedupeCollectionRows(collection, rows) {
+          if (!Array.isArray(rows) || rows.length === 0) {
+            return [];
+          }
+          const signatureFields = collection === 'dungeon_entries'
+            ? ['dungeon_id', 'chapter_id', 'purpose', 'entrance_room']
+            : collection === 'room_entries'
+              ? ['dungeon_id', 'chapter_id', 'scene_id', 'room_id', 'narrative']
+              : null;
+          if (!signatureFields) {
+            return rows;
+          }
+          const seen = new Set();
+          return rows.filter((row) => {
+            if (!row || typeof row !== 'object') {
+              return false;
+            }
+            const signature = JSON.stringify(signatureFields.map((field) => String(row[field] ?? '').trim()));
+            if (seen.has(signature)) {
+              return false;
+            }
+            seen.add(signature);
+            return true;
+          });
+        }
+
         let activeStep = 1;
         let csrfToken = '';
         let draftId = '';
@@ -4160,7 +4186,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               scene_id: actor.scene_id || primarySceneId,
             };
           });
-          const dungeonDraftRows = listFromCollection('dungeon_entries', collections.dungeon_entries);
+          const dungeonDraftRows = dedupeCollectionRows(
+            'dungeon_entries',
+            listFromCollection('dungeon_entries', collections.dungeon_entries),
+          );
           const dungeonIdFor = createIdentifierAllocator(dungeonDraftRows.map((dungeon) => dungeon.dungeon_id));
           const dungeons = dungeonDraftRows.map((dungeon, index) => {
             const dungeon_id = dungeon.dungeon_id || dungeonIdFor(dungeon.purpose || `dungeon-${index + 1}`, `${storylineId}-dungeon`);
@@ -4172,7 +4201,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             };
           });
           const primaryDungeonId = dungeons[0]?.dungeon_id || '';
-          const roomDraftRows = listFromCollection('room_entries', collections.room_entries);
+          const roomDraftRows = dedupeCollectionRows(
+            'room_entries',
+            listFromCollection('room_entries', collections.room_entries),
+          );
           const roomIdFor = createIdentifierAllocator(roomDraftRows.map((room) => room.room_id));
           const roomById = new Map();
           roomDraftRows.forEach((room, index) => {
@@ -4702,6 +4734,46 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           });
           if (removed > 0) {
             refreshCollectionHeadlines(roomRows, 'room_entries');
+            markDraftDirty();
+            refreshObjectEditorLinks();
+            if (activeStep === maxStep) {
+              refreshPreview();
+            }
+          }
+          return removed;
+        }
+
+        function unlinkStorylineDistrict(districtId) {
+          let removed = 0;
+          const dungeonRows = wizard.querySelector('[data-rows="dungeon_entries"]');
+          if (dungeonRows) {
+            Array.from(dungeonRows.querySelectorAll('.gm-storyline-wizard__row')).forEach((row) => {
+              const rowDistrict = String(row.querySelector('[data-col-field="dungeon_id"]')?.value || '').trim();
+              if (rowDistrict === districtId) {
+                row.remove();
+                removed += 1;
+              }
+            });
+            if (removed > 0) {
+              refreshCollectionHeadlines(dungeonRows, 'dungeon_entries');
+            }
+          }
+          const roomRows = wizard.querySelector('[data-rows="room_entries"]');
+          if (roomRows) {
+            let roomRemoved = 0;
+            Array.from(roomRows.querySelectorAll('.gm-storyline-wizard__row')).forEach((row) => {
+              const rowDistrict = String(row.querySelector('[data-col-field="dungeon_id"]')?.value || '').trim();
+              if (rowDistrict === districtId) {
+                row.remove();
+                roomRemoved += 1;
+              }
+            });
+            if (roomRemoved > 0) {
+              refreshCollectionHeadlines(roomRows, 'room_entries');
+              removed += roomRemoved;
+            }
+          }
+          if (removed > 0) {
             markDraftDirty();
             refreshObjectEditorLinks();
             if (activeStep === maxStep) {
@@ -5256,6 +5328,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           const unique = new Map();
           objects.forEach((object) => {
             if (!object.id) return;
+            if (object.kind === 'dungeon') {
+              unique.set(`${object.kind}:${object.id}`, object);
+              return;
+            }
             if (objectEditorTemplates[object.kind]) {
               unique.set(`${object.kind}:${object.id}`, object);
               return;
@@ -5270,12 +5346,14 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             unique.forEach((object) => {
               if (object.kind !== 'dungeon') return;
               const item = document.createElement('li');
-              const link = document.createElement('a');
-              link.href = dungeonEditorHref(objectEditorTemplates.dungeon, object.id);
+              const href = dungeonEditorHref(objectEditorTemplates.dungeon, object.id);
+              const link = document.createElement(href ? 'a' : 'span');
+              if (href) link.href = href;
               link.textContent = `${object.primary ? 'Primary district' : 'Optional district'}: ${object.label}`;
               item.appendChild(link);
               districtLinks.appendChild(item);
             });
+            const districtCount = districtLinks.children.length;
             if (!districtLinks.children.length) {
               const empty = document.createElement('li');
               empty.textContent = 'No districts or sites linked to this storyline.';
@@ -5284,16 +5362,10 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             const addItem = document.createElement('li');
             addItem.className = 'gm-storyline-wizard__district-link-add';
             const addLink = document.createElement('a');
-            const worldSource = wizard.querySelector('[data-storyline-world-link] a');
-            if (worldSource?.href) {
-              const worldUrl = new URL(worldSource.href, window.location.href);
-              if (draftId) worldUrl.searchParams.set('storyline_draft_id', draftId);
-              addLink.href = worldUrl.toString();
-            } else {
-              addLink.href = '/dungeoncrawler/world-editor';
-              if (draftId) addLink.href += `?storyline_draft_id=${encodeURIComponent(draftId)}`;
-            }
-            addLink.textContent = districtLinks.children.length
+            const worldUrl = new URL(addDistrictLink.href, window.location.href);
+            if (draftId) worldUrl.searchParams.set('storyline_draft_id', draftId);
+            addLink.href = worldUrl.toString();
+            addLink.textContent = districtCount > 0
               ? 'Add another district'
               : 'Add a district';
             addLink.addEventListener('click', (event) => {
@@ -5305,11 +5377,6 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 destination.searchParams.set('storyline_draft_id', draftId);
                 window.location.assign(destination.toString());
               }).catch((error) => setDraftStatus(`Cannot open district selector: ${error.message}`));
-              showRow(row);
-              const firstField = row.querySelector('[data-col-field="purpose"], [data-col-field="dungeon_id"]');
-              if (firstField instanceof HTMLElement && !(firstField instanceof HTMLInputElement && firstField.type === 'hidden')) {
-                firstField.focus();
-              }
             });
             addItem.appendChild(addLink);
             districtLinks.appendChild(addItem);
@@ -5457,19 +5524,15 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 return;
               }
             }
-            const link = document.createElement('a');
             const href = object.kind === 'dungeon'
               ? dungeonEditorHref(objectEditorTemplates[object.kind], object.id)
               : object.kind === 'item'
                 ? itemEditHref(object.id, itemRow || object)
               : String(objectEditorTemplates[object.kind]).replace('{object_id}', encodeURIComponent(object.id));
-            link.href = href;
-            link.target = '_blank';
-            link.rel = 'noopener';
-            link.textContent = object.kind === 'dungeon'
+            const linkLabel = object.kind === 'dungeon'
               ? `${object.primary ? 'Primary district' : 'Optional district'}: ${object.label}`
               : `Item: ${object.label}`;
-            link.title = object.kind === 'dungeon'
+            const linkTitle = object.kind === 'dungeon'
               ? object.primary
                 ? `Open the required primary district, ${object.id}, in the District Editor.`
                 : `Open optional district ${object.id}; adjacent district links are not required by the storyline.`
@@ -5482,6 +5545,16 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                   ? `Edit item ${object.id} for this storyline placement (${context}) in the Item Editor.`
                   : `Edit item ${object.id} in the Item Editor.`;
               })();
+            const link = href
+              ? document.createElement('a')
+              : document.createElement('span');
+            if (href) {
+              link.href = href;
+              link.target = '_blank';
+              link.rel = 'noopener';
+            }
+            link.textContent = linkLabel;
+            link.title = linkTitle;
             link.dataset.editorShortcut = `${object.kind}:${object.id}`;
             item.appendChild(link);
             if (object.kind === 'dungeon') {
@@ -5535,7 +5608,39 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               }
               link.className = 'gm-storyline-step__district-link';
               roomsDetails.append(districtHeading, rooms);
-              item.replaceChildren(link, progress, roomsDetails);
+              const usage = (draftsSettings.districtUsage?.[object.id] || [])
+                .filter((story) => String(story?.draft_id || '') !== String(draftId || ''));
+              const districtActions = document.createElement('div');
+              districtActions.className = 'gm-storyline-step__district-actions';
+              if (usage.length) {
+                const names = [...new Set(usage.map((story) => String(story?.title || 'Untitled storyline').trim()).filter(Boolean))];
+                const shared = document.createElement('small');
+                shared.className = 'gm-storyline-wizard__district-share';
+                shared.textContent = `Shared with: ${names.join(', ')}`;
+                districtActions.appendChild(shared);
+              }
+              const unlink = document.createElement('button');
+              unlink.type = 'button';
+              unlink.className = 'btn btn-secondary btn-sm';
+              unlink.textContent = 'Unlink district';
+              unlink.disabled = !draftCanEdit || assistantBusy;
+              unlink.addEventListener('click', () => {
+                if (!draftCanEdit) {
+                  setDraftStatus('Open an editable working draft before unlinking districts.');
+                  return;
+                }
+                if (!window.confirm(`Unlink district "${object.label}" from this storyline?`)) {
+                  return;
+                }
+                const removed = unlinkStorylineDistrict(object.id);
+                if (removed > 0) {
+                  setDraftStatus(`Unlinked district ${object.label} and its linked bindings (${removed} row(s)). Unsaved changes.`);
+                } else {
+                  setDraftStatus(`No editable district bindings found for ${object.label}.`);
+                }
+              });
+              districtActions.appendChild(unlink);
+              item.replaceChildren(link, progress, roomsDetails, districtActions);
             } else if (object.kind === 'item') {
               item.className = 'editor-page__linked-entity';
               item.append(itemValidationBadge(object.id), itemImageBadge(object.id, object.label));
@@ -5805,8 +5910,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           ];
           map.forEach(([collection, rows]) => {
             clearCollection(collection);
-            if (Array.isArray(rows) && rows.length > 0) {
-              rows.forEach((row) => addCollectionRow(collection, row && typeof row === 'object' ? row : {}));
+            const normalizedRows = collection === 'dungeon_entries' || collection === 'room_entries'
+              ? dedupeCollectionRows(collection, Array.isArray(rows) ? rows : [])
+              : (Array.isArray(rows) ? rows : []);
+            if (normalizedRows.length > 0) {
+              normalizedRows.forEach((row) => addCollectionRow(collection, row && typeof row === 'object' ? row : {}));
             } else if (collection !== 'approach_entries') {
               addCollectionRow(collection, {});
             }
@@ -7122,7 +7230,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 csrfToken = await fetchCsrfToken();
               }
 
-              const savePayload = async (payload, expectedRevision) => fetch(saveUrl, {
+              const saveDeferrals = async (checkIds, expectedRevision) => fetch(saveUrl, {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: {
@@ -7131,20 +7239,11 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 },
                 body: JSON.stringify({
                   expected_revision: expectedRevision,
-                  payload,
+                  deferred_check_ids: checkIds,
                 }),
               });
 
-              let payload = buildBlueprint();
-              let deferred = (Array.isArray(payload.process_flow?.narrative_architecture?.deferred_checks)
-                ? payload.process_flow.narrative_architecture.deferred_checks
-                : []);
-              deferIds.forEach((id) => {
-                if (!deferred.includes(id)) deferred.push(id);
-              });
-              payload.process_flow.narrative_architecture.deferred_checks = deferred;
-
-              const response = await savePayload(payload, draftRevision);
+              const response = await saveDeferrals(Array.from(deferIds), draftRevision);
               const result = await response.json().catch(() => ({}));
               if (!response.ok) {
                 throw new Error(result?.error?.message || result?.error?.code || `defer_${response.status}`);
@@ -7506,6 +7605,23 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             event.preventDefault();
             const row = removeRow.closest('.gm-storyline-wizard__row');
             const container = row?.parentElement;
+            if (container?.getAttribute('data-rows') === 'dungeon_entries') {
+              const districtId = String(row?.querySelector('[data-col-field="dungeon_id"]')?.value || '').trim();
+              if (districtId) {
+                if (!draftCanEdit) {
+                  setDraftStatus('Open an editable working draft before unlinking districts.');
+                  return;
+                }
+                if (!window.confirm(`Unlink district "${humanizeOutlineLabel(districtId, districtId)}" from this storyline?`)) {
+                  return;
+                }
+                const removed = unlinkStorylineDistrict(districtId);
+                if (removed > 0) {
+                  setDraftStatus(`Unlinked district ${districtId} and its linked bindings (${removed} row(s)). Unsaved changes.`);
+                }
+                return;
+              }
+            }
             row?.remove();
             if (container) {
               refreshCollectionHeadlines(container, container.getAttribute('data-rows'));

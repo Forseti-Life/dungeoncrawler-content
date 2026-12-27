@@ -33,4 +33,19 @@ assert(visible.has('0_0'), 'origin is always visible');
 assert(visible.has('1_0'), 'canonical H3 or q:r sight key reveals a hex');
 assert(!visible.has('2_0'), 'uncanonical hex remains fogged');
 
+let removeCount = 0;
+let destroyCount = 0;
+fog._fogOverlay = {
+  destroyed: false,
+  parent: { removeChild: () => { removeCount++; } },
+  destroy() {
+    destroyCount++;
+    this.destroyed = true;
+  },
+};
+fog._clearFog();
+fog._clearFog();
+assert.strictEqual(removeCount, 1, 'fog overlay is detached exactly once');
+assert.strictEqual(destroyCount, 1, 'fog overlay is destroyed exactly once');
+
 console.log('Hex fog canonical sight-key authority passed.');

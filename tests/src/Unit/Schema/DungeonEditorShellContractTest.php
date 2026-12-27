@@ -682,6 +682,18 @@ class DungeonEditorShellContractTest extends TestCase {
     $this->assertMatchesRegularExpression("/import \\{ HexCanvas \\} from '\\.\\.\\/canvas\\/HexCanvas\\.js(?:\\?v=[^']+)?'/", $shell);
   }
 
+  public function testDungeonEditorPassesCanonicalGenerationProfiles(): void {
+    $controller = $this->source('src/Controller/DungeonEditorController.php');
+    $template = $this->source('templates/dungeon-editor-author-tools.html.twig');
+
+    $this->assertStringContainsString("'#generation_profiles' => DistrictProfileRegistry::profiles()", $controller);
+    $profiles = \Drupal\dungeoncrawler_content\Service\Generation\DistrictProfileRegistry::profiles();
+    $this->assertSame(\Drupal\dungeoncrawler_content\Service\Generation\GenerationVocabulary::GENERATION_THEMES, array_keys($profiles));
+    $this->assertStringContainsString('data-dungeon-editor-generation-profile', $template);
+    $this->assertStringContainsString('{% for profile_id in generation_profiles|keys %}', $template);
+    $this->assertStringContainsString("'Selected profile: Dungeon.'", $template);
+  }
+
   public function testDungeonBackLinkAndRoomLinksCarryParentContext(): void {
     $controller = $this->source('src/Controller/DungeonEditorController.php');
     $template = $this->source('templates/dungeon-editor.html.twig');

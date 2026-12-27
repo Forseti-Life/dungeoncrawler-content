@@ -33,8 +33,24 @@ final class DistrictGround {
       throw new \DomainException(sprintf('placement_unresolved:%s', $street['placement_id']));
     }
     $room ??= $context->roomVersion((string) $street['version_id']);
+    $room_hexes = $room['hexes'] ?? NULL;
+    if (!is_array($room_hexes)) {
+      $mapped_hexes = array_values($room);
+      $room_hexes = count($mapped_hexes) > 0
+        && count(array_filter(
+          $mapped_hexes,
+          static fn(mixed $hex): bool => is_array($hex)
+            && is_int($hex['q'] ?? NULL)
+            && is_int($hex['r'] ?? NULL),
+        )) === count($mapped_hexes)
+        ? $mapped_hexes
+        : [];
+      if ($room_hexes === []) {
+        throw new \DomainException('district_ground_hexes_missing');
+      }
+    }
     $ground = [];
-    foreach ($room['hexes'] as $hex) {
+    foreach ($room_hexes as $hex) {
       $ground[RoomPlacementTransformer::hexKey($hex)] = TRUE;
     }
     $occupancy = (array) ($context->model()['occupancy'] ?? []);

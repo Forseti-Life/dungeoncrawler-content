@@ -1931,10 +1931,16 @@ class CharacterProgressionRegistry {
     $caster = SpellcastingTables::forClass($class_id);
     $subclass = strtolower(trim((string) ($character_data['subclass'] ?? $character_data['basicInfo']['subclass'] ?? '')));
     $tradition = (string) ($caster['tradition'] ?? '');
-    if ($class_id === 'summoner' && $subclass !== '') {
+    if ($class_id === 'summoner') {
+      $subclass = SummonerRuntimeService::resolveEidolonType($character_data);
       $tradition = (string) (
         SummonerRuntimeService::EIDOLONS['types'][$subclass]['tradition'] ?? ''
       );
+      if ($tradition === '') {
+        throw new \RuntimeException(
+          'Summoner spellcasting requires a valid eidolon type.'
+        );
+      }
     }
     if ($class_id === 'sorcerer' && $subclass !== '') {
       $tradition = (string) (

@@ -105,6 +105,7 @@ class StorylineManagementController extends ControllerBase {
           $listed_draft_ids[$latest_draft['draft_id']] = TRUE;
         }
         $history_draft_id = (string) ($template['template_data']['metadata']['storyline_consolidation']['history_draft_id'] ?? '');
+        $counts = $this->storylineCardCounts(is_array($template['template_data'] ?? NULL) ? $template['template_data'] : []);
         $record = [
           'template_id' => $template_id,
           'name' => (string) ($template['name'] ?? $template_id),
@@ -114,6 +115,8 @@ class StorylineManagementController extends ControllerBase {
           'source' => (string) ($template['source'] ?? ''),
           'based_on' => (string) ($template_names[$template['template_data']['metadata']['source_template_id'] ?? ''] ?? ''),
           'goal' => (string) ($template['synopsis'] ?? ''),
+          'actor_count' => $counts['actor_count'],
+          'district_count' => $counts['district_count'],
           'cover_url' => $cover_url,
           'updated' => !empty($latest_draft['updated_at'])
             ? date('M j, Y g:i a', (int) $latest_draft['updated_at'])
@@ -179,6 +182,8 @@ class StorylineManagementController extends ControllerBase {
         if ($draft_id === '') {
           continue;
         }
+        $draft_payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+        $counts = $this->storylineCardCounts($draft_payload);
         $record = [
           'draft_id' => $draft_id,
           'title' => (string) ($draft['title'] ?? 'Untitled storyline'),
@@ -190,6 +195,9 @@ class StorylineManagementController extends ControllerBase {
           'revision' => (int) ($draft['revision'] ?? 0),
           'revision_count' => (int) ($draft['revision_count'] ?? 1),
           'status' => (string) ($draft['status'] ?? 'editing'),
+          'payload' => is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [],
+          'actor_count' => $counts['actor_count'],
+          'district_count' => $counts['district_count'],
           'updated' => !empty($draft['updated_at']) ? date('M j, Y g:i a', (int) $draft['updated_at']) : '',
           'cover_url' => (string) (($this->objectImages?->versions('storyline', $draft_id)[0]['url'] ?? '') ?: ''),
           'current_state' => is_array($draft['current_state'] ?? NULL) ? $draft['current_state'] : NULL,
@@ -228,12 +236,17 @@ class StorylineManagementController extends ControllerBase {
       $completeness = is_array($draft['current_state'] ?? NULL)
         ? $this->completenessFromDraftStatus($draft['current_state'])
         : NULL;
+      $counts = $this->storylineCardCounts(
+        is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [],
+      );
       $storylines[] = [
         'name' => $draft['title'],
         'status' => 'draft',
         'draft_status' => $draft['status'],
         'template_id' => '',
         'goal' => '',
+        'actor_count' => $counts['actor_count'],
+        'district_count' => $counts['district_count'],
         'cover_url' => $draft['cover_url'],
         'source' => '',
         'based_on' => $draft['based_on'],
@@ -279,6 +292,7 @@ class StorylineManagementController extends ControllerBase {
     $can_edit_storylines = $this->currentUser()->hasPermission('edit canonical dungeoncrawler storylines');
     $can_admin_storylines = $this->currentUser()->hasPermission('administer dungeoncrawler content')
       || $this->currentUser()->hasPermission('publish canonical dungeoncrawler storylines');
+    $can_delete_archived = $uid > 0 && $this->currentUser()->hasPermission('administer dungeoncrawler content');
     $archived_destination = Url::fromRoute('dungeoncrawler_content.storylines_archived')->toString();
 
     $archived_storylines = [];
@@ -306,11 +320,11 @@ class StorylineManagementController extends ControllerBase {
           ], [
             'query' => ['destination' => $archived_destination],
           ])->toString(),
-          'delete_url' => Url::fromRoute('dungeoncrawler_content.storyline_template_delete', [
+          'delete_url' => $can_delete_archived ? Url::fromRoute('dungeoncrawler_content.storyline_template_delete', [
             'template_id' => $template_id,
           ], [
             'query' => ['destination' => $archived_destination],
-          ])->toString(),
+          ])->toString() : NULL,
         ];
       }
     }
@@ -321,9 +335,9 @@ class StorylineManagementController extends ControllerBase {
     }
 
     $archived_drafts = [];
-    if ($can_edit_storylines) {
+    if ($can_edit_storylines || $can_delete_archived) {
       try {
-        foreach ($this->drafts->listArchivedDrafts() as $draft) {
+        foreach ($this->drafts->listArchivedDrafts($can_delete_archived) as $draft) {
           $draft_id = (string) ($draft['draft_id'] ?? '');
           if ($draft_id === '') {
             continue;
@@ -336,16 +350,16 @@ class StorylineManagementController extends ControllerBase {
             'revision_count' => (int) ($draft['revision_count'] ?? 1),
             'created' => !empty($draft['created_at']) ? date('M j, Y', (int) $draft['created_at']) : '',
             'archived_at' => $archived_ts > 0 ? date('M j, Y', $archived_ts) : '',
-            'unarchive_url' => Url::fromRoute('dungeoncrawler_content.storyline_draft_unarchive', [
+            'unarchive_url' => !empty($draft['is_owner']) ? Url::fromRoute('dungeoncrawler_content.storyline_draft_unarchive', [
               'draft_id' => $draft_id,
             ], [
               'query' => ['destination' => $archived_destination],
-            ])->toString(),
-            'delete_url' => Url::fromRoute('dungeoncrawler_content.storyline_draft_delete', [
+            ])->toString() : NULL,
+            'delete_url' => $can_delete_archived ? Url::fromRoute('dungeoncrawler_content.storyline_draft_delete', [
               'draft_id' => $draft_id,
             ], [
               'query' => ['destination' => $archived_destination],
-            ])->toString(),
+            ])->toString() : NULL,
           ];
         }
       }
@@ -361,9 +375,10 @@ class StorylineManagementController extends ControllerBase {
       '#storylines' => $archived_storylines,
       '#drafts' => $archived_drafts,
       '#back_url' => Url::fromRoute('dungeoncrawler_content.storyline_management')->toString(),
-      '#delete_all_url' => Url::fromRoute('dungeoncrawler_content.storylines_archived_delete_all', [], [
+      '#delete_all_url' => $can_delete_archived ? Url::fromRoute('dungeoncrawler_content.storylines_archived_delete_all', [], [
         'query' => ['destination' => $archived_destination],
-      ])->toString(),
+      ])->toString() : NULL,
+      '#can_delete_archived' => $can_delete_archived,
       '#attached' => [
         'library' => [
           'dungeoncrawler_content/character-sheet',
@@ -426,14 +441,19 @@ class StorylineManagementController extends ControllerBase {
    * Permanently delete a canonical storyline template.
    */
   public function deleteTemplate(string $template_id): RedirectResponse {
+    $this->assertCanDeleteArchived();
     $template = $this->storylineManager->getTemplate($template_id);
     if ($template === NULL) {
       throw new NotFoundHttpException();
     }
-    $this->assertCanManageTemplate($template);
+    if (!$this->storylineManager->isTemplateArchived($template)) {
+      throw new AccessDeniedHttpException('Only archived storylines can be permanently deleted.');
+    }
 
     $name = (string) ($template['name'] ?? $template_id);
-    $this->storylineManager->deleteTemplate($template_id);
+    if (!$this->storylineManager->deleteTemplate($template_id)) {
+      throw new \RuntimeException('storyline_archived_template_delete_failed:' . $template_id);
+    }
     $this->messenger()->addStatus($this->t('%name has been permanently deleted.', ['%name' => $name]));
 
     return $this->redirectToDestinationOrRoute('dungeoncrawler_content.storylines_archived');
@@ -496,10 +516,14 @@ class StorylineManagementController extends ControllerBase {
    * Permanently delete an owner-bound storyline draft from a page action.
    */
   public function deleteDraftPage(string $draft_id): RedirectResponse {
+    $this->assertCanDeleteArchived();
     try {
       $draft = $this->drafts->getDraft($draft_id);
-      $title = (string) ($draft['payload']['title'] ?? $draft_id);
-      $this->drafts->deleteDraft($draft_id);
+      if ((string) ($draft['status'] ?? '') !== 'archived') {
+        throw new AccessDeniedHttpException('Only archived drafts can be permanently deleted.');
+      }
+      $result = $this->drafts->deleteDraft($draft_id);
+      $title = (string) ($result['title'] ?? $draft_id);
       $this->messenger()->addStatus($this->t('Draft %title has been permanently deleted.', ['%title' => $title]));
     }
     catch (\OutOfBoundsException) {
@@ -513,13 +537,10 @@ class StorylineManagementController extends ControllerBase {
   }
 
   /**
-   * Permanently delete all archived storylines and drafts owned/manageable by the current user.
+   * Permanently deletes every archived storyline and archived draft.
    */
   public function deleteAllArchivedStorylines(): RedirectResponse {
-    $uid = (int) $this->currentUser()->id();
-    $can_edit_storylines = $this->currentUser()->hasPermission('edit canonical dungeoncrawler storylines');
-    $can_admin_storylines = $this->currentUser()->hasPermission('administer dungeoncrawler content')
-      || $this->currentUser()->hasPermission('publish canonical dungeoncrawler storylines');
+    $this->assertCanDeleteArchived();
 
     $deleted_templates = 0;
     foreach ($this->storylineManager->listArchivedTemplates() as $template) {
@@ -527,29 +548,20 @@ class StorylineManagementController extends ControllerBase {
       if ($template_id === '') {
         continue;
       }
-      if (!$this->isTemplateAuthoredByCurrentUser($template, $uid) && !$can_admin_storylines) {
-        continue;
+      if (!$this->storylineManager->deleteTemplate($template_id)) {
+        throw new \RuntimeException('storyline_archived_template_delete_failed:' . $template_id);
       }
-      if ($this->storylineManager->deleteTemplate($template_id)) {
-        $deleted_templates++;
-      }
+      $deleted_templates++;
     }
 
     $deleted_drafts = 0;
-    if ($can_edit_storylines) {
-      foreach ($this->drafts->listArchivedDrafts() as $draft) {
-        $draft_id = (string) ($draft['draft_id'] ?? '');
-        if ($draft_id === '') {
-          continue;
-        }
-        try {
-          $this->drafts->deleteDraft($draft_id);
-          $deleted_drafts++;
-        }
-        catch (\Throwable) {
-          // Skip drafts that cannot be deleted by current user.
-        }
+    foreach ($this->drafts->listArchivedDrafts(TRUE) as $draft) {
+      $draft_id = (string) ($draft['draft_id'] ?? '');
+      if ($draft_id === '') {
+        continue;
       }
+      $this->drafts->deleteDraft($draft_id);
+      $deleted_drafts++;
     }
 
     if ($deleted_templates === 0 && $deleted_drafts === 0) {
@@ -563,6 +575,16 @@ class StorylineManagementController extends ControllerBase {
     }
 
     return $this->redirectToDestinationOrRoute('dungeoncrawler_content.storylines_archived');
+  }
+
+  /**
+   * Only content administrators may permanently delete archived content.
+   */
+  private function assertCanDeleteArchived(): void {
+    if ((int) $this->currentUser()->id() <= 0
+      || !$this->currentUser()->hasPermission('administer dungeoncrawler content')) {
+      throw new AccessDeniedHttpException('Only administrators can permanently delete archived storylines.');
+    }
   }
 
   /**
@@ -614,6 +636,84 @@ class StorylineManagementController extends ControllerBase {
     // Runtime-generated canonical templates are authored in-system by the
     // current user flow when explicit author metadata is absent.
     return strtolower(trim((string) ($template['source'] ?? ''))) === 'runtime_generated';
+  }
+
+  /**
+   * Count unique actors and districts represented by a storyline payload.
+   */
+  private function storylineCardCounts(array $payload): array {
+    $actors = [];
+    $districts = [];
+
+    foreach ((array) ($payload['contacts'] ?? []) as $contact) {
+      if (!is_array($contact)) {
+        continue;
+      }
+      $entity_type = strtolower(trim((string) ($contact['entity_type'] ?? '')));
+      if (!in_array($entity_type, ['campaign_npc', 'npc_template', 'npc'], TRUE)) {
+        continue;
+      }
+      $id = trim((string) (
+        $contact['entity_id']
+        ?? $contact['canonical_actor_id']
+        ?? $contact['actor_id']
+        ?? ''
+      ));
+      if ($id !== '') {
+        $actors[$id] = TRUE;
+      }
+    }
+
+    $objects = is_array($payload['objects'] ?? NULL) ? $payload['objects'] : [];
+    $actor_rows = is_array($objects['actors']['generation_specs'] ?? NULL)
+      ? $objects['actors']['generation_specs']
+      : (is_array($objects['actors'] ?? NULL) ? $objects['actors'] : []);
+    foreach ($actor_rows as $key => $row) {
+      $id = is_array($row)
+        ? trim((string) ($row['entity_ref'] ?? $row['actor_id'] ?? $row['canonical_actor_id'] ?? $key))
+        : trim((string) $row);
+      if ($id !== '' && !is_int($key)) {
+        $actors[$id] = TRUE;
+      }
+      elseif ($id !== '') {
+        $actors[$id] = TRUE;
+      }
+    }
+
+    $district_rows = is_array($objects['dungeons']['generation_specs'] ?? NULL)
+      ? $objects['dungeons']['generation_specs']
+      : (is_array($objects['dungeons'] ?? NULL) ? $objects['dungeons'] : []);
+    foreach ($district_rows as $key => $row) {
+      $id = is_array($row)
+        ? trim((string) ($row['dungeon_id'] ?? $row['district_id'] ?? $key))
+        : trim((string) $row);
+      if ($id !== '') {
+        $districts[$id] = TRUE;
+      }
+    }
+
+    $walk_references = function (mixed $node) use (&$walk_references, &$actors, &$districts): void {
+      if (!is_array($node)) {
+        return;
+      }
+      $asset_type = strtolower(trim((string) ($node['asset_type'] ?? '')));
+      $asset_id = trim((string) ($node['asset_id'] ?? ''));
+      if ($asset_id !== '' && in_array($asset_type, ['campaign_npc', 'npc_template', 'npc', 'actor'], TRUE)) {
+        $actors[$asset_id] = TRUE;
+      }
+      if ($asset_id !== '' && in_array($asset_type, ['dungeon', 'district'], TRUE)) {
+        $districts[$asset_id] = TRUE;
+      }
+      foreach ($node as $child) {
+        $walk_references($child);
+      }
+    };
+    $walk_references($payload['asset_references'] ?? []);
+
+    return [
+      'actor_count' => count($actors),
+      'district_count' => count($districts),
+    ];
   }
 
   /**

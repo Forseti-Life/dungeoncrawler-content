@@ -56,12 +56,22 @@ final class DungeonEditorMapSceneProjector {
       if (!isset($transform['origin']['q'], $transform['origin']['r'])) {
         throw new \UnexpectedValueException('dungeon_editor_projection_origin_missing:' . $placement_id);
       }
+      $replaces_base_terrain = ($room['room_type'] ?? NULL) === 'street'
+        || ($room['size_category'] ?? NULL) === 'district';
       foreach ((array) ($room['hexes'] ?? []) as $hex) {
         if (!is_array($hex) || !array_key_exists('q', $hex) || !array_key_exists('r', $hex)) {
           throw new \UnexpectedValueException('dungeon_editor_projection_hex_invalid:' . $placement_id);
         }
         $level = RoomPlacementTransformer::toLevel($hex, $transform);
-        $this->addCell((int) $level['q'], (int) $level['r'], $hex['terrain_type'] ?? NULL, $cells, $assets, $allowed);
+        $this->addCell(
+          (int) $level['q'],
+          (int) $level['r'],
+          $hex['terrain_type'] ?? NULL,
+          $cells,
+          $assets,
+          $allowed,
+          $replaces_base_terrain,
+        );
       }
       foreach ((array) ($room['ports'] ?? []) as $index => $port) {
         if (!is_array($port) || !isset($port['q'], $port['r'])) {
@@ -148,9 +158,17 @@ final class DungeonEditorMapSceneProjector {
     ]);
   }
 
-  private function addCell(int $q, int $r, mixed $terrain_value, array &$cells, array &$assets, bool $allowed): void {
+  private function addCell(
+    int $q,
+    int $r,
+    mixed $terrain_value,
+    array &$cells,
+    array &$assets,
+    bool $allowed,
+    bool $overwrite = FALSE,
+  ): void {
     $cell_key = 'axial:' . $q . ',' . $r;
-    if (isset($cells[$cell_key])) {
+    if (isset($cells[$cell_key]) && !$overwrite) {
       return;
     }
     $terrain_type = is_string($terrain_value) && trim($terrain_value) !== '' ? MapAssetCatalog::normalizeTerrainType($terrain_value) : NULL;

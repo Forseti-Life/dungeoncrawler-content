@@ -57,6 +57,48 @@ function makeShell() {
   return shell;
 }
 
+function testGenerationReadinessUsesExistingProfileAndServerManifest() {
+  const shell = makeShell();
+  shell.urls.gm = '/api/editor/gm';
+  shell._dom.generateTheme.selectedOptions = [{ textContent: 'Crypt' }];
+  shell._dom.generateProfile = { textContent: '' };
+  shell._dom.generateReadiness = { textContent: '', dataset: {} };
+  shell._dom.generateBtn = { disabled: false, title: '' };
+  shell._gm.manifest = { families: { planning: [{ name: 'generate_dungeon_layout' }] } };
+
+  shell._renderGenerationReadiness();
+
+  assert.equal(shell._dom.generateProfile.textContent, 'Selected profile: Crypt.');
+  assert.equal(shell._dom.generateBtn.disabled, false);
+  assert.match(shell._dom.generateReadiness.textContent, /server advertises/);
+  assert.match(shell._dom.generateReadiness.textContent, /Provider readiness/);
+  assert.match(shell._dom.generateReadiness.textContent, /Actor Editor/);
+
+  shell._gm.manifest = { families: {} };
+  shell._renderGenerationReadiness();
+  assert.equal(shell._dom.generateBtn.disabled, true);
+  assert.match(shell._dom.generateReadiness.textContent, /Dungeon Editor server/);
+  assert.match(shell._dom.generateReadiness.textContent, /Actor Editor/);
+  assert.match(shell._dom.generateReadiness.textContent, /provider/);
+
+  shell._gm.manifest = { families: { planning: [{ name: 'generate_dungeon_layout' }] } };
+  shell.urls.gm = '';
+  shell._renderGenerationReadiness();
+  assert.equal(shell._dom.generateBtn.disabled, true);
+  assert.match(shell._dom.generateReadiness.textContent, /server endpoint is not configured/);
+  assert.match(shell._dom.generateReadiness.textContent, /Actor Editor/);
+  shell.urls.gm = '/api/editor/gm';
+  shell._busy = true;
+  shell._renderGenerationReadiness();
+  assert.equal(shell._dom.generateBtn.disabled, true);
+  assert.match(shell._dom.generateReadiness.textContent, /temporarily disabled/);
+  shell._busy = false;
+  shell._lastGmError = Object.assign(new Error('provider unavailable'), { code: 'generation_provider_unavailable' });
+  shell._renderGenerationReadiness();
+  assert.equal(shell._dom.generateBtn.disabled, false, 'provider failures remain retryable');
+  assert.match(shell._dom.generateReadiness.textContent, /provider dependency failure/);
+}
+
 async function testWaitsForLoadAndStartsEditableDraft() {
   let finishLoad;
   const pendingLoad = new Promise((resolve) => {
@@ -436,6 +478,7 @@ async function testStorylineGenerationSurfacesToolFailure() {
 }
 
 async function run() {
+  testGenerationReadinessUsesExistingProfileAndServerManifest();
   await testWaitsForLoadAndStartsEditableDraft();
   await testBusyRejectsWithoutClobberingLock();
   await testFallbackLoadsSelectedDungeonThenStartsDraft();

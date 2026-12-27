@@ -595,6 +595,18 @@ class StorylineManagerService {
       if ($expected_version === NULL) {
         $version = $row === FALSE ? ($generated ? (string) $fields['version'] : '1.0.0') : (string) $row['version'];
         if ($row !== FALSE) {
+          $candidate = $definition;
+          $candidate['metadata']['version'] = $version;
+          if (array_key_exists('version', $candidate)) {
+            $candidate['version'] = $version;
+          }
+          $existing = $this->hydrateTemplateRow($row)['template_data'];
+          if ($existing === $candidate) {
+            $saved = $this->getTemplate($template_id);
+            $saved['publication_id'] = (new StorylinePublicationStorage($this->database))
+              ->recordPublished($template_id, $existing);
+            return $saved;
+          }
           if (!preg_match('/^(\d+)\.(\d+)\.(\d+)$/', $version, $parts)) {
             throw new \UnexpectedValueException('storyline_publication_version_invalid:' . $template_id . ':' . $version);
           }
@@ -5657,6 +5669,9 @@ class StorylineManagerService {
       $scenes = $this->normalizeSceneDefinitions($chapter['scenes'] ?? [], $chapter_id);
       $normalized[] = [
         'chapter_id' => $chapter_id,
+        ...(isset($chapter['controlled_actor_id'])
+          ? ['controlled_actor_id' => trim((string) $chapter['controlled_actor_id'])]
+          : []),
         'name' => $chapter_name,
         'summary' => trim((string) ($chapter['summary'] ?? $chapter['description'] ?? '')),
         'order' => $chapter_index,
@@ -6514,12 +6529,16 @@ class StorylineManagerService {
 
     $scene_ids = [];
     foreach (array_values(array_filter(is_array($storyline_data['chapters'] ?? NULL) ? $storyline_data['chapters'] : [], 'is_array')) as $chapter) {
+      $chapter_quest_ids = array_values(array_filter(
+        array_map('strval', is_array($chapter['quest_ids'] ?? NULL) ? $chapter['quest_ids'] : []),
+        static fn(string $id): bool => trim($id) !== '',
+      ));
       foreach (array_values(array_filter(is_array($chapter['scenes'] ?? NULL) ? $chapter['scenes'] : [], 'is_array')) as $scene) {
         $scene_id = trim((string) ($scene['scene_id'] ?? ''));
         if ($scene_id !== '') {
           $scene_ids[$scene_id] = TRUE;
           $scene_quest_ids = array_values(array_filter(array_map('strval', is_array($scene['quest_ids'] ?? NULL) ? $scene['quest_ids'] : []), static fn(string $id): bool => trim($id) !== ''));
-          if ($scene_quest_ids === []) {
+          if ($chapter_quest_ids !== [] && $scene_quest_ids === []) {
             $errors[] = "Scene '{$scene_id}' is missing a quest/task progression gate in quest_ids.";
           }
           foreach ($scene_quest_ids as $scene_quest_id) {
@@ -7439,8 +7458,12 @@ class StorylineManagerService {
       }
 
       try {
+        $quest_version_pins = $this->collectStorylineQuestVersionPins($storyline_data);
+        $pinned_version = $quest_version_pins[$quest_id] ?? NULL;
         $template_objectives = $generated_quest_phases === NULL
-          ? $this->loadQuestTemplateObjectivePhases($quest_id)
+          ? ($pinned_version === NULL
+            ? $this->loadQuestTemplateObjectivePhases($quest_id)
+            : $this->loadQuestTemplateObjectivePhasesAtVersion($quest_id, $pinned_version))
           : ($generated_quest_phases[$quest_id] ?? NULL);
       }
       catch (\Throwable $exception) {
@@ -8300,7 +8323,11 @@ class StorylineManagerService {
     }
     $builder = $storyline_data['metadata']['storyline_builder'] ?? NULL;
     if (!is_array($builder) || (!array_key_exists('objectives', $builder) && !array_key_exists('objective_completion_criteria', $builder))) {
-      return $this->loadQuestTemplateObjectivePhases($quest_id);
+      $pins = $this->collectStorylineQuestVersionPins($storyline_data);
+      $version = $pins[$quest_id] ?? NULL;
+      return $version === NULL
+        ? $this->loadQuestTemplateObjectivePhases($quest_id)
+        : $this->loadQuestTemplateObjectivePhasesAtVersion($quest_id, $version);
     }
     $rows = StorylineQuestRecordBuilder::rowsByTask(array_values(array_filter((array) ($builder['objectives'] ?? $builder['objective_completion_criteria'] ?? []), 'is_array')))[$quest_id] ?? [];
     $rows = array_values(array_filter($rows, [StorylineQuestRecordBuilder::class, 'hasExpressibleType']));
@@ -8320,6 +8347,10 @@ class StorylineManagerService {
    *   Objective phase payload or NULL when template is missing.
    */
   protected function loadQuestTemplateObjectivePhases(string $template_id): ?array {
+    return $this->loadQuestTemplateObjectivePhasesAtVersion($template_id, NULL);
+  }
+
+  protected function loadQuestTemplateObjectivePhasesAtVersion(string $template_id, ?string $version): ?array {
     $template_id = trim($template_id);
     if ($template_id === '') {
       return NULL;
@@ -8337,12 +8368,13 @@ class StorylineManagerService {
       );
     }
 
-    $row = $this->database->select('dc_canonical_quests', 't')
+    $query = $this->database->select('dc_canonical_quests', 't')
       ->fields('t', ['objectives_schema'])
-      ->condition('template_id', $template_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
+      ->condition('template_id', $template_id);
+    if ($version !== NULL && trim($version) !== '') {
+      $query->condition('version', trim($version));
+    }
+    $row = $query->range(0, 1)->execute()->fetchAssoc();
     if (!is_array($row)) {
       return NULL;
     }
@@ -8563,7 +8595,7 @@ class StorylineManagerService {
     string $quest_id,
   ): string {
     $status = strtolower(trim($status));
-    if (in_array($status, ['available', 'active', 'locked'], TRUE)) {
+    if (in_array($status, ['available', 'active', 'locked', 'offered', 'lead'], TRUE)) {
       return $status;
     }
     throw new \RuntimeException(sprintf(
@@ -8905,7 +8937,11 @@ class StorylineManagerService {
           }
 
           $scene_quest_ids = array_values(array_filter(array_map('strval', is_array($scene['quest_ids'] ?? NULL) ? $scene['quest_ids'] : []), static fn(string $id): bool => trim($id) !== ''));
-          if ($has_quests && $scene_quest_ids === []) {
+          $chapter_quest_ids = array_values(array_filter(
+            array_map('strval', is_array($chapter['quest_ids'] ?? NULL) ? $chapter['quest_ids'] : []),
+            static fn(string $id): bool => trim($id) !== '',
+          ));
+          if ($has_quests && $chapter_quest_ids !== [] && $scene_quest_ids === []) {
             $errors[] = "Scene '{$scene_id}' is missing quest_ids progression gate.";
           }
         }
@@ -9507,7 +9543,7 @@ class StorylineManagerService {
     }
 
     $rows = $this->database->select('dc_canonical_quests', 'q')
-      ->fields('q', ['template_id', 'storyline_template_id', 'story_impact'])
+      ->fields('q', ['template_id', 'version', 'storyline_template_id', 'story_impact'])
       ->condition('template_id', array_keys($quest_template_ids), 'IN')
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
@@ -9518,6 +9554,10 @@ class StorylineManagerService {
         continue;
       }
       $template_id = trim((string) ($row['template_id'] ?? ''));
+      $pinned_version = trim((string) ($quest_version_pins[$template_id] ?? ''));
+      if ($pinned_version !== '' && (string) ($row['version'] ?? '') !== $pinned_version) {
+        continue;
+      }
       if ($template_id !== '') {
         $row_map[$template_id] = $row;
       }

@@ -20,7 +20,7 @@ use Drupal\node\NodeInterface;
  * Implements hook_cron().
  */
 function dungeoncrawler_content_cron(): void {
-  if (\Drupal::database()->schema()->tableExists('dc_forest_cave_district_jobs')
+  if (\Drupal::database()->schema()->tableExists('dungeoncrawler_content_district_jobs')
     && \Drupal::hasService('dungeoncrawler_content.forest_cave_district_queue')) {
     \Drupal::service('dungeoncrawler_content.forest_cave_district_queue')->requeueStalePending();
   }

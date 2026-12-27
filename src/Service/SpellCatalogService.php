@@ -62,10 +62,9 @@ class SpellCatalogService {
 
     // Summoner: resolve via eidolon type.
     if ($class === 'summoner') {
-      $eidolon_type = $character_data['eidolon_type']
-        ?? $character_data['subclass']
-        ?? $character_data['eidolon']['type']
-        ?? '';
+      $eidolon_type = SummonerRuntimeService::resolveEidolonType(
+        $character_data
+      );
       return SummonerRuntimeService::EIDOLONS['types'][$eidolon_type]['tradition'] ?? NULL;
     }
 

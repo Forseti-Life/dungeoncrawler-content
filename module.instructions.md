@@ -21,6 +21,7 @@
 | Character creation validation, missing/invalid wizard choices, GM next steps | Shared state validation | `StateValidationService::validateCharacterDraft()`, `src/Service/CharacterCreationValidationService.php` |
 | Any actor/character/NPC/creature write, new actor table access, actor schema or rules change | Actor authority reconciliation (writer set is frozen) | `docs/ACTOR_AUTHORITY.md`, `tools/actor-authority/writer-register.json`, `tests/src/Unit/Service/ActorWriteAuthorityGuardTest.php` |
 | Campaign start/state, room transitions, dungeon state | Campaign and world state | `src/Service/Campaign*`, `src/Service/Room*`, `src/Service/Dungeon*` |
+| District profiles, geographic context, elevation, generation readiness/jobs | Geographic district generation | `src/Service/Generation/DistrictGenerationCoordinator.php`, `src/Service/GeographicRegionResolver.php`, `src/Service/DistrictElevationService.php`, `src/Controller/WorldController.php` |
 | Quest generation/progress/rewards/objectives | Generation pipeline | `src/Service/Quest*`, `src/Controller/QuestTrackerController.php` |
 | NPC behavior, institution modeling, relationship state | NPC and institutions | `src/Service/Npc*`, `src/Service/Institution*`, `src/Service/RelationshipManagerService.php` |
 | Encounter AI, narrator output, GM orchestration | AI and narration integration | `src/Service/EncounterAiIntegrationService.php`, `src/Service/NarrationEngine.php` |
@@ -48,17 +49,20 @@
 | Media generation | Handle portrait/terrain generation plus generated-image persistence and TTS integration | `src/Service/GeminiImageGenerationService.php`, `src/Service/VertexImageGenerationService.php`, `src/Service/GeneratedImageRepository.php`, `src/Service/TextToSpeechIntegrationService.php` |
 | Chat and turn logging | Persist chat sessions, room chat events, and explicit round/turn logging contracts | `src/Controller/RoomChatController.php`, `src/Service/ChatSessionManager.php`, `src/Service/RoomChatService.php`, `src/Service/GameEventLogger.php` |
 | Canonical Content Authoring | Own canonical room drafts, commands, validation, immutable publication, and normalized placeable catalog reads without mutating campaign state | `src/Controller/RoomEditorController.php`, `src/Service/RoomEditorService.php`, `config/schemas/*room_editor*` |
+| Geographic district generation | Coordinate district profiles, generation receipts/jobs and publication through the canonical dungeon editor | `src/Service/Generation/DistrictGenerationCoordinator.php`, `src/Service/Generation/`, `src/Controller/WorldController.php` |
+| Geographic regions and elevation | Resolve H8 geographic context and provide cached R14 elevation inputs/jobs | `src/Service/GeographicRegionResolver.php`, `src/Service/DistrictElevationService.php`, `src/Service/Elevation/` |
 
 ### Client-side subsystems
 
 | Subsystem | Responsibility | Primary entry points |
 |---|---|---|
-| Hexmap shell and rendering | Render map/room/actor visual state and handle map-level interactions | `js/hexmap-v2.js`, `js/hexmap.deprecated.js`, `js/v2/GameShell.js`, `js/v2/canvas/` |
+| Hexmap shell and rendering | Render map/room/actor visual state and handle map-level interactions | `js/hexmap-v2.js`, `js/v2/GameShell.js`, `js/v2/canvas/` |
 | Action rail and panel interaction | Drive action bar tabs/buttons/panels and context-sensitive action UX | `js/v2/panels/`, `js/v2/systems/EncounterSystem.js`, `js/v2/contracts/` |
 | Coordinator client bridge | Translate UI actions into server-authoritative coordinator/action API calls | `js/game-coordinator/GameCoordinator.js`, `js/game-coordinator/GameCoordinatorApi.js`, `js/v2/systems/` |
 | Client state and event bus | Maintain client runtime state and propagate game UI events consistently | `js/v2/GameEventBus.js`, `js/StateManager.js`, `js/v2/services/`, `js/v2/utils/` |
 | Chat/panel UX and sync | Render chat/combat panel state and keep UI synchronized with encounter updates | `js/v2/panels/ChatPanel.js`, `js/v2/panels/`, `js/game-coordinator/NarrationOverlay.js` |
 | Room Editor shell | Compose shared Hexmap canvas primitives with canonical content-authoring tools, catalog, inspector, and validation UI | `js/room-editor.js`, `js/v2/editor/RoomEditorShell.js`, `templates/room-editor.html.twig` |
+| World and district views | Render world/storyline and district maps and expose district readiness surfaces | `js/world-storyline-globe.js`, `js/district-world-map.js`, `js/world-management.js` |
 
 ## Update rule
 When subsystem boundaries change, update this file in the same change set so routing remains accurate.

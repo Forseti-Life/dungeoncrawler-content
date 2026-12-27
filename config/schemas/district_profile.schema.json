@@ -1,0 +1,235 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://dungeoncrawler.forseti.life/schemas/district_profile.schema.json",
+  "title": "District Generation Profile Contract",
+  "description": "Canonical district generation profile matching DistrictProfileRegistry. Metadata, when present, reuses the canonical aggregate metadata shape.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile_id",
+    "canonical_theme",
+    "dungeon_type",
+    "layout_algorithm",
+    "aliases",
+    "terrain_options"
+  ],
+  "properties": {
+    "profile_id": {
+      "type": "string",
+      "enum": [
+        "dungeon",
+        "cave",
+        "underground",
+        "crypt",
+        "underdark",
+        "demonic",
+        "ruins",
+        "mine",
+        "sewer",
+        "city",
+        "fortress",
+        "outpost",
+        "forest"
+      ]
+    },
+    "canonical_theme": {
+      "type": "string",
+      "enum": [
+        "dungeon",
+        "cave",
+        "underground",
+        "crypt",
+        "underdark",
+        "demonic",
+        "ruins",
+        "mine",
+        "sewer",
+        "city",
+        "fortress",
+        "outpost",
+        "forest"
+      ]
+    },
+    "dungeon_type": {
+      "type": "string",
+      "enum": [
+        "generic",
+        "city",
+        "cavern",
+        "fortress",
+        "underworld",
+        "ruins",
+        "outpost"
+      ]
+    },
+    "layout_algorithm": {
+      "type": "string",
+      "enum": [
+        "minimum_hex_gap_v2",
+        "city_center_cluster_v1"
+      ]
+    },
+    "aliases": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "enum": [
+          "urban",
+          "metropolis",
+          "settlement"
+        ]
+      }
+    },
+    "terrain_options": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "stone_floor",
+          "cobblestone",
+          "flagstone",
+          "dirt",
+          "stone_rough",
+          "gravel",
+          "mud",
+          "marble",
+          "crystal",
+          "fungal",
+          "obsidian",
+          "lava_rock",
+          "sulfur",
+          "rubble",
+          "overgrown",
+          "ore_deposits",
+          "water_shallow",
+          "slime"
+        ]
+      }
+    },
+    "metadata": {
+      "$ref": "#/definitions/metadata"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "dungeon_type": {
+            "const": "city"
+          }
+        },
+        "required": [
+          "dungeon_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "layout_algorithm": {
+            "const": "city_center_cluster_v1"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "layout_algorithm": {
+            "const": "minimum_hex_gap_v2"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "profile_id": {
+            "not": {
+              "const": "city"
+            }
+          }
+        },
+        "required": [
+          "profile_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "aliases": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "tags",
+        "provenance",
+        "catalog_version"
+      ],
+      "properties": {
+        "tags": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 50,
+          "items": {
+            "type": "string"
+          }
+        },
+        "provenance": {
+          "type": "object"
+        },
+        "catalog_version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "map_context_id": {
+          "type": "string",
+          "description": "Geographic map-context identity; distinct from the canonical world_id."
+        },
+        "world_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S(?:.*\\S)?$",
+          "default": "Forseti",
+          "description": "Canonical world identity. Distinct from map_context_id, which identifies a geographic map context."
+        },
+        "level_id": {
+          "type": "integer",
+          "default": 0,
+          "description": "Signed integer level identity within the canonical world."
+        },
+        "ceiling_height_ft": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Level ceiling height in feet. Subzero levels allow 1–20 ft; positive levels allow 2–20 ft; level 0 allows 2 ft or more with no theoretical upper bound. Nonzero levels default to 15 ft and level 0 defaults to 1000 ft."
+        },
+        "h3_origin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "properties": {
+            "latitude": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "longitude": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          }
+        }
+      }
+    }
+  }
+}

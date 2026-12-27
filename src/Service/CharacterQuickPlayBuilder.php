@@ -394,6 +394,10 @@ final class CharacterQuickPlayBuilder {
       'sorcerer' => array_key_first(CharacterRulesCatalog::SORCERER_BLOODLINES) ?? '',
       'witch' => array_key_first(CharacterRulesCatalog::WITCH_PATRONS) ?? '',
       'wizard' => array_key_first(CharacterRulesCatalog::ARCANE_SCHOOLS) ?? '',
+      'summoner', 'magus' => (string) (
+        CharacterRulesCatalog::CLASSES[$class_id]['subclass']['options'][0]['id']
+        ?? ''
+      ),
       default => '',
     };
   }

@@ -8,6 +8,8 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\Queue\QueueFactory;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorFindingsInterface;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobExecutorDispatcher;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -22,27 +24,73 @@ final class ForestCaveDistrictQueue {
   public const ITEM_KIND = 'forest_cave_district_v1';
   public const QUEUE_ID = 'dungeoncrawler_content.forest_cave_district';
   public const POPULATION_RULE = 'party_level_1_5_seeded_0_75_to_5';
-  private const TABLE = 'dc_forest_cave_district_jobs';
+  public const VERTICAL_RULE_PLANNER = 'planner';
+  public const VERTICAL_RULE_PAIRED_BELOW = 'paired_below';
+  private const PROFILE_ID = 'forest_cave_private';
+
+  private readonly DistrictJobLedger $ledger;
+  private readonly DistrictJobExecutorDispatcher $dispatcher;
 
   public function __construct(
     private readonly Connection $database,
     private readonly QueueFactory $queues,
     private readonly LockBackendInterface $lock,
     private readonly ForestCaveDistrictProvisionerInterface $provisioner,
-  ) {}
+    ?DistrictJobLedger $ledger = NULL,
+    ?DistrictJobExecutorDispatcher $dispatcher = NULL,
+  ) {
+    $this->ledger = $ledger ?? new DistrictJobLedger($database, $lock);
+    $this->dispatcher = $dispatcher ?? new DistrictJobExecutorDispatcher(
+      $this->ledger,
+      $router = new DistrictSourceScopeRouter(new DistrictPromotionCopyPolicy()),
+      new DistrictCopyExecutorAdapter($router, NULL, $provisioner),
+    );
+  }
 
   /**
    * Schedule the first district with an explicit, immutable population policy.
    */
-  public function enqueueInitial(int $campaign_id, string $world_id, string $district_h3, string $seed, int $party_level, string $population_rule): bool {
-    return $this->enqueue($this->initialRequest($campaign_id, $world_id, $district_h3, $seed, $party_level, $population_rule));
+  public function enqueueInitial(
+    int $campaign_id,
+    string $world_id,
+    string $district_h3,
+    string $seed,
+    int $party_level,
+    string $population_rule,
+    string $vertical_rule = self::VERTICAL_RULE_PLANNER,
+  ): bool {
+    return $this->enqueue($this->initialRequest(
+      $campaign_id,
+      $world_id,
+      $district_h3,
+      $seed,
+      $party_level,
+      $population_rule,
+      $vertical_rule,
+    ));
   }
 
   /**
    * Provision the launch district synchronously, including actor population.
    */
-  public function provisionInitial(int $campaign_id, string $world_id, string $district_h3, string $seed, int $party_level, string $population_rule): array {
-    $request = $this->initialRequest($campaign_id, $world_id, $district_h3, $seed, $party_level, $population_rule);
+  public function provisionInitial(
+    int $campaign_id,
+    string $world_id,
+    string $district_h3,
+    string $seed,
+    int $party_level,
+    string $population_rule,
+    string $vertical_rule = self::VERTICAL_RULE_PLANNER,
+  ): array {
+    $request = $this->initialRequest(
+      $campaign_id,
+      $world_id,
+      $district_h3,
+      $seed,
+      $party_level,
+      $population_rule,
+      $vertical_rule,
+    );
     $this->enqueue($request);
     $this->process(['kind' => self::ITEM_KIND, 'request' => $request]);
     $status = $this->loadRequest($request);
@@ -52,7 +100,15 @@ final class ForestCaveDistrictQueue {
     return $status;
   }
 
-  private function initialRequest(int $campaign_id, string $world_id, string $district_h3, string $seed, int $party_level, string $population_rule): array {
+  private function initialRequest(
+    int $campaign_id,
+    string $world_id,
+    string $district_h3,
+    string $seed,
+    int $party_level,
+    string $population_rule,
+    string $vertical_rule,
+  ): array {
     $request = [
       'campaign_id' => $campaign_id,
       'world_id' => $world_id,
@@ -61,6 +117,7 @@ final class ForestCaveDistrictQueue {
       'seed' => $seed,
       'party_level' => $party_level,
       'population_rule' => $population_rule,
+      'vertical_rule' => $vertical_rule,
     ];
     $this->validateRequest($request);
     return $request;
@@ -116,7 +173,7 @@ final class ForestCaveDistrictQueue {
       }
       $visited[$district] = TRUE;
       $status = $this->load($campaign_id, $world_id, $level_id, $district);
-      if ($status !== NULL) {
+      if ($status !== NULL && !str_starts_with((string) ($status['seed'] ?? ''), 'pickup-rocks:')) {
         $queued += $this->enqueueNeighbors($campaign_id, $world_id, $level_id, $cell);
       }
     }
@@ -125,22 +182,22 @@ final class ForestCaveDistrictQueue {
 
   /**
    * Process one item without recursively expanding the generated district.
+   *
+   * The district job ledger owns job state; this queue only sequences the
+   * vertical component and provisions each part through the shared copy
+   * executor. A job becomes ready only after provisioning, population, and
+   * stair linking all verify inside the component transaction.
    */
   public function process(array $item): void {
     if (($item['kind'] ?? NULL) !== self::ITEM_KIND || !is_array($item['request'] ?? NULL)) {
       throw new \InvalidArgumentException('forest_cave_queue_item_invalid');
     }
-    $request = $item['request'];
+    $request = $this->normalizeRequest($item['request']);
     $this->validateRequest($request);
-    $name = $this->lockName($request);
-    if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('forest_cave_district_busy');
-    }
     $vertical_lock = 'forest_cave.vertical.' . hash('sha256', json_encode([
       $request['campaign_id'], $request['world_id'], $request['district_h3'],
     ], JSON_THROW_ON_ERROR));
     if (!$this->lock->acquire($vertical_lock, 900.0)) {
-      $this->lock->release($name);
       throw new \RuntimeException('forest_cave_district_busy');
     }
     try {
@@ -157,34 +214,36 @@ final class ForestCaveDistrictQueue {
       if ($this->requestFromRow($row) !== $request) {
         throw new \RuntimeException('forest_cave_queue_request_mismatch');
       }
-      if ($row['status'] === 'ready' || $row['status'] === 'failed') {
+      if (in_array($row['status'], ['ready', 'failed', 'running'], TRUE)) {
         return;
       }
       if ($row['status'] !== 'pending') {
         throw new \RuntimeException('forest_cave_queue_status_invalid');
       }
+      $component = $this->verticalComponent($request);
+      $created = [];
+      foreach ($component as $part) {
+        if ($this->claimPart($part)) {
+          $created[$part['level_id']] = $part;
+        }
+      }
       $transaction = $this->database->startTransaction();
       try {
-        $component = $this->verticalComponent($request);
         $runtime_ids = [];
         foreach ($component as $part) {
-          $existing = $this->loadRequest($part);
-          if ($existing === NULL) {
-            $this->database->insert(self::TABLE)->fields($part + [
-              'job_key' => $this->jobKey($part['campaign_id'], $part['world_id'], $part['level_id'], $part['district_h3']),
-              'status' => 'pending', 'runtime_district_id' => NULL, 'last_error' => NULL, 'updated' => time(),
-            ])->execute();
+          $ledger_request = $this->ledgerRequest($part);
+          $dispatch = $this->dispatcher->dispatch($ledger_request, [], [
+            'defer_ready' => TRUE,
+            'already_running' => TRUE,
+            'throw_on_failure' => TRUE,
+          ]);
+          if (($dispatch['status'] ?? NULL) !== DistrictJobLedger::STATUS_READY) {
+            $error = trim((string) ($dispatch['error'] ?? ''));
+            throw new \RuntimeException($error !== '' ? $error : 'district_job_failed');
           }
-          elseif ($this->requestFromRow($existing) !== $part || !in_array($existing['status'], ['pending', 'ready'], TRUE)) {
-            throw new \RuntimeException('forest_cave_stair_companion_conflict');
-          }
-          $runtime_id = $this->provisioner->provision($part);
-          if ($runtime_id === '' || trim($runtime_id) !== $runtime_id) {
+          $runtime_id = trim((string) ($dispatch['receipt_ref'] ?? ''));
+          if ($runtime_id === '') {
             throw new \RuntimeException('forest_cave_runtime_district_missing');
-          }
-          if ($existing !== NULL && $existing['status'] === 'ready'
-            && ($existing['runtime_district_id'] ?? NULL) !== $runtime_id) {
-            throw new \RuntimeException('forest_cave_stair_companion_conflict');
           }
           $runtime_ids[] = $runtime_id;
         }
@@ -195,27 +254,103 @@ final class ForestCaveDistrictQueue {
           $this->provisioner->linkStairs($request['campaign_id'], $runtime_ids[$i], $runtime_ids[$i + 1]);
         }
         foreach ($component as $index => $part) {
-          $this->updateJobStatus($part, [
-            'status' => 'ready', 'runtime_district_id' => $runtime_ids[$index],
-            'last_error' => NULL, 'updated' => time(),
-          ]);
+          $this->ledger->markReady($this->ledgerRequest($part), $runtime_ids[$index]);
         }
       }
       catch (\Throwable $exception) {
         $transaction->rollBack();
-        $this->updateJobStatus($request, [
-          'status' => 'failed',
-          'runtime_district_id' => NULL,
-          'last_error' => $this->failureDiagnostic($exception),
-          'updated' => time(),
-        ]);
+        foreach ($created as $part) {
+          $this->discardCreatedPart($part, $request);
+        }
+        foreach ($component as $part) {
+          $this->failPart($part, $exception);
+        }
         throw $exception;
       }
       unset($transaction);
     }
     finally {
       $this->lock->release($vertical_lock);
-      $this->lock->release($name);
+    }
+  }
+
+  /**
+   * Moves a pending ledger job to running, creating the companion if needed.
+   *
+   * @return bool
+   *   TRUE when this call created the ledger row.
+   */
+  private function claimPart(array $part): bool {
+    $ledger_request = $this->ledgerRequest($part);
+    $status = $this->ledger->status($part['campaign_id'], $part['world_id'], $part['level_id'], $part['district_h3']);
+    if ($status !== NULL) {
+      $existing = $this->rowFromLedger($status);
+      if ($existing === NULL || $this->requestFromRow($existing) !== $part) {
+        throw new \RuntimeException('forest_cave_stair_companion_conflict');
+      }
+      if ($status['status'] === DistrictJobLedger::STATUS_READY) {
+        return FALSE;
+      }
+      if ($status['status'] !== DistrictJobLedger::STATUS_PENDING) {
+        throw new \RuntimeException('forest_cave_stair_companion_conflict');
+      }
+      try {
+        $this->ledger->markRunning($ledger_request);
+      }
+      catch (\RuntimeException $exception) {
+        throw new \RuntimeException($exception->getMessage() === 'district_job_transition_invalid'
+          ? 'forest_cave_stair_companion_conflict'
+          : $exception->getMessage());
+      }
+      return FALSE;
+    }
+    try {
+      $this->ledger->enqueue($ledger_request);
+      $this->ledger->markRunning($ledger_request);
+    }
+    catch (\InvalidArgumentException | \RuntimeException $exception) {
+      throw new \RuntimeException($exception->getMessage() === 'district_job_request_conflict'
+        ? 'forest_cave_stair_companion_conflict'
+        : $exception->getMessage());
+    }
+    return TRUE;
+  }
+
+  /**
+   * Restores the requested-only failure contract for newly claimed companions.
+   *
+   * A companion row created solely for this attempt is removed so a failed
+   * vertical component leaves only the explicitly requested job recorded.
+   */
+  private function discardCreatedPart(array $part, array $requested): void {
+    if ($part['level_id'] === $requested['level_id']) {
+      return;
+    }
+    try {
+      if ($this->ledger->deleteClaimed($this->ledgerRequest($part))) {
+        return;
+      }
+    }
+    catch (\Throwable) {
+      // Fall through to explicit failure recording.
+    }
+    $this->failPart($part, new \RuntimeException('forest_cave_component_rolled_back'));
+  }
+
+  /**
+   * Records the failure diagnostic on a claimed part without masking the error.
+   */
+  private function failPart(array $part, \Throwable $exception): void {
+    $ledger_request = $this->ledgerRequest($part);
+    try {
+      $status = $this->ledger->status($part['campaign_id'], $part['world_id'], $part['level_id'], $part['district_h3']);
+      if ($status === NULL || $status['status'] !== DistrictJobLedger::STATUS_RUNNING) {
+        return;
+      }
+      $this->ledger->markFailed($ledger_request, $this->failureDiagnostic($exception));
+    }
+    catch (\Throwable) {
+      // The original failure is the diagnostic of record.
     }
   }
 
@@ -226,9 +361,11 @@ final class ForestCaveDistrictQueue {
     $campaign_id = (string) $request['campaign_id'];
     $world_id = $request['world_id'];
     $district_h3 = $request['district_h3'];
-    $selected = static fn(int $upper_level): bool => ForestCaveDistrictPlanner::proposesDownward(
-      $campaign_id, $world_id, $district_h3, $upper_level
-    );
+    $selected = $request['vertical_rule'] === self::VERTICAL_RULE_PAIRED_BELOW
+      ? static fn(int $upper_level): bool => $upper_level === 0
+      : static fn(int $upper_level): bool => ForestCaveDistrictPlanner::proposesDownward(
+        $campaign_id, $world_id, $district_h3, $upper_level
+      );
     $requested_level = $request['level_id'];
     $upper = $requested_level;
     while ($upper < PHP_INT_MAX && $selected($upper + 1)) {
@@ -269,33 +406,23 @@ final class ForestCaveDistrictQueue {
     }
     $request = $this->requestFromRow($row);
     $this->validateRequest($request);
-    $name = $this->lockName($request);
-    if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('forest_cave_district_busy');
+    $current = $this->ledger->status($campaign_id, $world_id, $level_id, $district_h3);
+    if ($current === NULL || $current['status'] !== DistrictJobLedger::STATUS_FAILED) {
+      throw new \RuntimeException('forest_cave_retry_requires_failed_status');
     }
+    $this->ledger->retryFailed($this->ledgerRequest($request));
     try {
-      $current = $this->loadRequest($request);
-      if ($current === NULL || $current['status'] !== 'failed') {
-        throw new \RuntimeException('forest_cave_retry_requires_failed_status');
-      }
-      $transaction = $this->database->startTransaction();
-      try {
-        $this->updateJobStatus($request, [
-          'status' => 'pending', 'runtime_district_id' => NULL, 'last_error' => NULL, 'updated' => time(),
-        ]);
-        if (!$this->queues->get(self::QUEUE_ID)->createItem(['kind' => self::ITEM_KIND, 'request' => $request])) {
-          throw new \RuntimeException('forest_cave_queue_insert_failed');
-        }
-      }
-      catch (\Throwable $exception) {
-        $transaction->rollBack();
-        throw $exception;
-      }
-      return TRUE;
+      $queued = $this->queues->get(self::QUEUE_ID)->createItem(['kind' => self::ITEM_KIND, 'request' => $request]);
     }
-    finally {
-      $this->lock->release($name);
+    catch (\Throwable $exception) {
+      $this->ledger->markFailed($this->ledgerRequest($request), substr($exception->getMessage(), 0, 1000));
+      throw $exception;
     }
+    if (!$queued) {
+      $this->ledger->markFailed($this->ledgerRequest($request), 'forest_cave_queue_insert_failed');
+      throw new \RuntimeException('forest_cave_queue_insert_failed');
+    }
+    return TRUE;
   }
 
   private function failureDiagnostic(\Throwable $exception): string {
@@ -340,21 +467,20 @@ final class ForestCaveDistrictQueue {
    * Recover pending jobs stranded between ledger insertion and queue insertion.
    */
   public function requeueStalePending(): int {
-    $cutoff = time() - 900;
-    $rows = $this->database->select(self::TABLE, 'j')->fields('j')
-      ->condition('status', 'pending')->condition('updated', $cutoff, '<=')
-      ->orderBy('updated')->range(0, 100)->execute()->fetchAll(\PDO::FETCH_ASSOC);
     $queued = 0;
-    foreach ($rows as $row) {
-      $request = $this->requestFromRow($row);
-      $this->validateRequest($request);
+    foreach ($this->ledger->staleJobs() as $row) {
+      $request = $this->requestFromLedgerRow($row);
+      if ($request === NULL) {
+        continue;
+      }
       $name = $this->lockName($request);
       if (!$this->lock->acquire($name, 900.0)) {
         continue;
       }
       try {
-        $current = $this->loadRequest($request);
-        if ($current === NULL || $current['status'] !== 'pending' || (int) $current['updated'] > $cutoff) {
+        $current = $this->ledger->status($request['campaign_id'], $request['world_id'], $request['level_id'], $request['district_h3']);
+        if ($current === NULL || $current['status'] !== DistrictJobLedger::STATUS_PENDING
+          || (int) $current['updated'] > time() - DistrictJobLedger::STALE_AFTER_SECONDS) {
           continue;
         }
         try {
@@ -362,13 +488,11 @@ final class ForestCaveDistrictQueue {
             ->createItem(['kind' => self::ITEM_KIND, 'request' => $request])) {
             throw new \RuntimeException('forest_cave_queue_insert_failed');
           }
-          $this->updateJobStatus($request, ['updated' => time()]);
+          $this->ledger->requeuedStalePending($this->ledgerRequest($request));
           $queued++;
         }
         catch (\Throwable $exception) {
-          $this->updateJobStatus($request, [
-            'status' => 'failed', 'last_error' => substr($exception->getMessage(), 0, 1000), 'updated' => time(),
-          ]);
+          $this->ledger->failStalePending((string) $row['job_key'], substr($exception->getMessage(), 0, 1000));
           throw $exception;
         }
       }
@@ -380,50 +504,40 @@ final class ForestCaveDistrictQueue {
   }
 
   private function enqueue(array $request): bool {
+    $request = $this->normalizeRequest($request);
     $this->validateRequest($request);
-    $name = $this->lockName($request);
-    if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('forest_cave_district_busy');
+    $ledger_request = $this->ledgerRequest($request);
+    $existing = $this->ledger->status($request['campaign_id'], $request['world_id'], $request['level_id'], $request['district_h3']);
+    if ($existing !== NULL) {
+      if ($this->rowFromLedger($existing) === NULL || $this->requestFromLedgerRow($existing) !== $request) {
+        throw new \RuntimeException('forest_cave_district_policy_conflict');
+      }
+      return FALSE;
     }
     try {
-      $row = $this->loadRequest($request);
-      if ($row !== NULL) {
-        if ($this->requestFromRow($row) !== $request) {
-          throw new \RuntimeException('forest_cave_district_policy_conflict');
-        }
-        return FALSE;
-      }
-      $this->database->insert(self::TABLE)->fields($request + [
-        'job_key' => $this->jobKey($request['campaign_id'], $request['world_id'], $request['level_id'], $request['district_h3']),
-        'status' => 'pending',
-        'runtime_district_id' => NULL,
-        'last_error' => NULL,
-        'updated' => time(),
-      ])->execute();
-      try {
-        $queued = $this->queues->get(self::QUEUE_ID)
-          ->createItem(['kind' => self::ITEM_KIND, 'request' => $request]);
-        if (!$queued) {
-          throw new \RuntimeException('forest_cave_queue_insert_failed');
-        }
-      }
-      catch (\Throwable $exception) {
-        $this->updateJobStatus($request, [
-          'status' => 'failed',
-          'last_error' => substr($exception->getMessage(), 0, 1000),
-          'updated' => time(),
-        ]);
-        throw $exception;
-      }
-      return TRUE;
+      $this->ledger->enqueue($ledger_request);
     }
-    finally {
-      $this->lock->release($name);
+    catch (\RuntimeException $exception) {
+      throw new \RuntimeException($exception->getMessage() === 'district_job_request_conflict'
+        ? 'forest_cave_district_policy_conflict'
+        : $exception->getMessage());
     }
+    try {
+      $queued = $this->queues->get(self::QUEUE_ID)
+        ->createItem(['kind' => self::ITEM_KIND, 'request' => $request]);
+      if (!$queued) {
+        throw new \RuntimeException('forest_cave_queue_insert_failed');
+      }
+    }
+    catch (\Throwable $exception) {
+      $this->ledger->markFailed($ledger_request, substr($exception->getMessage(), 0, 1000));
+      throw $exception;
+    }
+    return TRUE;
   }
 
   private function validateRequest(array $request): void {
-    if (array_keys($request) !== ['campaign_id', 'world_id', 'level_id', 'district_h3', 'seed', 'party_level', 'population_rule']
+    if (array_keys($request) !== ['campaign_id', 'world_id', 'level_id', 'district_h3', 'seed', 'party_level', 'population_rule', 'vertical_rule']
       || !is_int($request['campaign_id']) || $request['campaign_id'] <= 0
       || !is_string($request['world_id']) || $request['world_id'] === '' || trim($request['world_id']) !== $request['world_id'] || strlen($request['world_id']) > 128
       || !is_int($request['level_id'])
@@ -431,21 +545,95 @@ final class ForestCaveDistrictQueue {
       || H3SpatialHelper::h3CellResolution($request['district_h3']) !== 10
       || !is_string($request['seed']) || $request['seed'] === '' || trim($request['seed']) !== $request['seed'] || strlen($request['seed']) > 256
       || !is_int($request['party_level']) || $request['party_level'] < 1 || $request['party_level'] > 30
-      || $request['population_rule'] !== self::POPULATION_RULE) {
+      || $request['population_rule'] !== self::POPULATION_RULE
+      || !in_array($request['vertical_rule'], [self::VERTICAL_RULE_PLANNER, self::VERTICAL_RULE_PAIRED_BELOW], TRUE)) {
       throw new \InvalidArgumentException('forest_cave_district_request_invalid');
     }
   }
 
-  private function requestFromRow(array $row): array {
+  private function normalizeRequest(array $request): array {
+    if (!array_key_exists('vertical_rule', $request)) {
+      $request['vertical_rule'] = self::VERTICAL_RULE_PLANNER;
+    }
+    return $request;
+  }
+
+  /**
+   * Builds the canonical ledger request for a queue request.
+   */
+  private function ledgerRequest(array $request): array {
     return [
-      'campaign_id' => (int) $row['campaign_id'],
-      'world_id' => (string) $row['world_id'],
-      'level_id' => (int) $row['level_id'],
-      'district_h3' => (string) $row['district_h3'],
-      'seed' => (string) $row['seed'],
-      'party_level' => (int) $row['party_level'],
-      'population_rule' => (string) $row['population_rule'],
+      'campaign_id' => $request['campaign_id'],
+      'world_id' => $request['world_id'],
+      'level_id' => $request['level_id'],
+      'profile_id' => self::PROFILE_ID,
+      'source_kind' => DistrictJobLedger::SOURCE_KIND_CAMPAIGN_PRIVATE,
+      'h3_r10' => $request['district_h3'],
+      'private_policy' => [
+        'seed_text' => $request['seed'],
+        'party_level' => $request['party_level'],
+        'population_rule' => $request['population_rule'],
+        'vertical_rule' => $request['vertical_rule'],
+      ],
     ];
+  }
+
+  /**
+   * Maps a ledger row to the queue status shape.
+   */
+  private function rowFromLedger(array $row): ?array {
+    $status = $this->statusFromLedger($row);
+    if ($status === []) {
+      return NULL;
+    }
+    return $this->requestFromLedgerRow($row) + $status;
+  }
+
+  /**
+   * Returns only the request fields for a ledger row.
+   */
+  private function requestFromLedgerRow(array $row): array {
+    $decoded = json_decode((string) ($row['request_json'] ?? ''), TRUE);
+    $policy = is_array($decoded['private_policy'] ?? NULL) ? $decoded['private_policy'] : [];
+    return [
+      'campaign_id' => (int) ($row['campaign_id'] ?? 0),
+      'world_id' => (string) ($row['world_id'] ?? ''),
+      'level_id' => (int) ($row['level_id'] ?? 0),
+      'district_h3' => (string) ($row['h3_r10'] ?? ''),
+      'seed' => (string) ($policy['seed_text'] ?? ''),
+      'party_level' => (int) ($policy['party_level'] ?? 0),
+      'population_rule' => (string) ($policy['population_rule'] ?? ''),
+      'vertical_rule' => (string) ($policy['vertical_rule'] ?? self::VERTICAL_RULE_PLANNER),
+    ];
+  }
+
+  /**
+   * Maps a ledger row to the queue status fields.
+   */
+  private function statusFromLedger(array $row): array {
+    $status = match ($row['status'] ?? NULL) {
+      DistrictJobLedger::STATUS_PENDING => 'pending',
+      DistrictJobLedger::STATUS_RUNNING => 'running',
+      DistrictJobLedger::STATUS_READY => 'ready',
+      DistrictJobLedger::STATUS_FAILED => 'failed',
+      default => NULL,
+    };
+    if ($status === NULL) {
+      return [];
+    }
+    return [
+      'status' => $status,
+      'runtime_district_id' => $row['receipt_ref'] ?? NULL,
+      'last_error' => $row['last_error'] ?? NULL,
+      'job_key' => (string) $row['job_key'],
+      'updated' => (int) $row['updated'],
+    ];
+  }
+
+  private function requestFromRow(array $row): array {
+    return array_intersect_key($row, array_flip([
+      'campaign_id', 'world_id', 'level_id', 'district_h3', 'seed', 'party_level', 'population_rule', 'vertical_rule',
+    ]));
   }
 
   private function lockName(array $request): string {
@@ -461,15 +649,8 @@ final class ForestCaveDistrictQueue {
   }
 
   private function load(int $campaign_id, string $world_id, int $level_id, string $district_h3): ?array {
-    $row = $this->database->select(self::TABLE, 'j')->fields('j')
-      ->condition('job_key', $this->jobKey($campaign_id, $world_id, $level_id, $district_h3))
-      ->execute()->fetchAssoc();
-    return $row === FALSE ? NULL : $row;
-  }
-
-  private function updateJobStatus(array $request, array $fields): void {
-    $this->database->update(self::TABLE)->fields($fields)
-      ->condition('job_key', $this->jobKey($request['campaign_id'], $request['world_id'], $request['level_id'], $request['district_h3']))->execute();
+    $status = $this->ledger->status($campaign_id, $world_id, $level_id, $district_h3);
+    return $status === NULL ? NULL : $this->rowFromLedger($status);
   }
 
 }

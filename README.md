@@ -9,6 +9,8 @@ This module is the game runtime for DungeonCrawler: campaign orchestration, room
 
 For the repository inventory, deployed stack, agent boundaries, gaps, and
 cleanup candidates, see the [architecture review](ARCHITECTURE_REVIEW.md).
+For a fast directory and subsystem lookup, use the
+[README and subsystem finder](README_INDEX.md).
 
 ### Forest/cave greenfield generation
 
@@ -364,6 +366,8 @@ Rules:
 | Combat & Encounter Engine | `CombatEngine`, `ActionProcessor`, `RulesEngine`, `HPManager`, `ConditionManager`, `ReactionHandler`, `CombatApiController` | PF2e encounter lifecycle, action resolution, conditions, initiative, combat state |
 | Chat, Session & Narration | `RoomChatService`, `ChatSessionManager`, `ChatChannelManager`, `NarrationEngine`, `AiGmService`, `RoomChatController`, `ChatSessionController` | Room dialogue, session hierarchy, narration/event feed |
 | Content Generation | `CampaignInitializationService`, `DungeonGeneratorService`, `RoomGeneratorService`, `MapGeneratorService`, `EntityPlacerService`, `EncounterGeneratorService` | Dungeon/room/entity generation and campaign materialization |
+| Geographic District Generation | `DistrictGenerationCoordinator`, `DistrictProfileRegistry`, `DistrictJobLedger`, `DistrictSurfaceCompiler`, `DistrictGenerationPublishAdapter` | Read-only generation preview/readiness, durable job receipts, profile-scoped district compilation and publication through the dungeon editor authority |
+| Geographic Region and Elevation | `GeographicRegionResolver`, `DistrictElevationService`, `ElevationJobProcessor`, `DistrictElevationQueueWorker` | H8 region metadata resolution; cached R14 elevation sampling, jobs and readiness inputs for district generation |
 | Quest & Storyline | `StorylineQuestLifecycleService`, `QuestGeneratorService`, `QuestTrackerService`, `QuestValidatorService`, `QuestTouchpointService`, `StorylineGenerationService`, `StorylineRealizationService`, `StorylineManagerService` | Quest lifecycle, storyline creation/activation/journals, contract validation |
 | Character & Progression | `CharacterManager`, `CharacterStateService`, `CharacterLevelingService`, `CharacterCreationGmService`, character controllers/forms | Character creation, progression, runtime character state |
 | Inventory & Equipment | `InventoryManagementService`, `ContainerManagementService`, `GameObjectInventoryService`, `EquipmentCatalogService`, inventory APIs | Item/container management and equipment interactions |
@@ -379,6 +383,7 @@ Use this as the canonical pairing when touching generation code.
 |---|---|---|
 | `StorylineGenerationService` | `StorylineManagerService::validateStorylineEndToEndContract()` + generated-bundle contract stages | Also enforces objective/task/entity/generated-outline checks before persistence. |
 | `QuestGeneratorService` | `QuestDestinationValidatorService` + `ObjectiveTypeService::assertObjectivePhases()` + `StateValidationService::validateQuestSummary()` | Quest template/runtime contract enforcement. |
+| District surface generation | `DistrictSurfaceCompiler` checks plus `DistrictGenerationCoordinator` readiness/preview | `DistrictCompileValidationService` exists in this checkout but is not registered or referenced by callers; do not treat it as an active generation gate. Publication remains delegated through `DistrictGenerationPublishAdapter`. |
 | `DungeonGeneratorService` | Internal `validateContext()` + `DungeonLayoutProfileResolver::validateContext()` + downstream room/schema validations | Delegates room-level structural validation to `RoomGeneratorService`. |
 | `RoomGeneratorService` | `SchemaLoader::validate('room', ...)` | Room payload schema validation (warning-path today). |
 | `MapGeneratorService` | `StateValidationService::validateNavigationReceipt()` + connector parity assertions | Navigation persistence contract enforcement. |
@@ -398,7 +403,7 @@ Use this as the canonical pairing when touching generation code.
 
 The actor psychology subsystem is invoked in two canonical gameplay lanes:
 
-- **Dialogue lane** (room chat + NPC replies): `HexMapController` and `MapGeneratorService` bootstrap room NPC profiles, while `RoomChatService` builds NPC prompt context from `NpcPsychologyService::buildUnifiedActorContext()` (via `buildNpcContextForPrompt()`), injects canonical actor action-availability envelope context, and records post-dialogue state shifts via `recordInnerMonologue()`.
+- **Dialogue lane** (room chat + NPC replies): `ExplorationPhaseHandler` (room entry) and `MapGeneratorService` bootstrap room NPC profiles, while `RoomChatService` builds NPC prompt context from `NpcPsychologyService::buildUnifiedActorContext()` (via `buildNpcContextForPrompt()`), injects canonical actor action-availability envelope context, and records post-dialogue state shifts via `recordInnerMonologue()`.
 - **Next-action lane** (encounter AI decisions): `EncounterActorContextBuilder` consumes the same `NpcPsychologyService::buildUnifiedActorContext()` path to inject `current_actor_profile` + `npc_psychology` into action context, with `EncounterPhaseHandler` retaining compatibility wrappers.
 - **Unified decision envelope convergence (2026-07-23):** action decisions now emit `actor_decision_v1` (`tool=action`) from `EncounterAiIntegrationService` using `ActorDecisionContractService`, and chat dialogue payloads emit `actor_decision_v1` (`tool=chat`) through `RoomChatService` contract assembly.
 - **Conformance refresh (2026-07-08):** recent RoomChatController facade decomposition and stream/result boundary extraction did not change actor-psychology invocation authority; invocation remains service-owned (`RoomChatService`, `EncounterActorContextBuilder` via `EncounterPhaseHandler`) and server-authoritative.
@@ -407,7 +412,7 @@ The actor psychology subsystem is invoked in two canonical gameplay lanes:
 
 | Component | Primary responsibility | Key implementation surface |
 |---|---|---|
-| Room-entry bootstrap | Ensure active-room NPCs have runtime psychology profiles before first dialogue turn | `HexMapController::ensureRoomNpcPsychologyProfiles()` → `RoomChatService::ensureNpcProfiles()` |
+| Room-entry bootstrap | Ensure active-room NPCs have runtime psychology profiles before first dialogue turn (Hexmap launch itself does not bootstrap; `ensure_npc_psychology_ms` stays 0) | `ExplorationPhaseHandler` room entry → `RoomChatService::ensureNpcProfiles()` |
 | Generation-time bootstrap | Ensure newly generated room NPCs are psychology-backed at creation time | `MapGeneratorService` Step 10b (`ensureRoomNpcProfiles`) |
 | Profile authority + persistence | Own canonical profile lifecycle, attitude history, and inner-monologue persistence | `NpcPsychologyService`, `dc_psychology` |
 | Dialogue context assembly | Build bounded prompt-ready NPC psychology + sheet context from the canonical unified actor context envelope plus canonical action-availability envelope | `NpcPsychologyService::buildUnifiedActorContext()` / `buildNpcContextForPrompt()`, `ActorActionAvailabilityService::resolveEncounterAvailability()` |
@@ -791,6 +796,7 @@ The routing surface is organized around these domains:
 - Game coordinator APIs (canonical gameplay loop)
 - Combat support APIs (encounter-scoped support + legacy endpoints)
 - Dungeon/room generation APIs
+- World/district readiness and job recovery APIs, including `/api/world/district-jobs/inspect` and `/api/world/district-jobs/retry`
 - Quest/storyline/reward/touchpoint APIs
 - Spell/feat/content catalog APIs
 - Play session and subsystem management APIs
@@ -803,10 +809,14 @@ Top-level module code lives in:
 
 - `src/Controller/` — route handlers and API/page controllers
 - `src/Service/` — core game/runtime services
+- `src/Service/Generation/` — canonical generation plus district planning, compilation, job dispatch, receipts and publication adapters
+- `src/Service/Elevation/` — elevation provider, cache and job state components
 - `src/Form/` — Drupal forms and admin workflows
 - `src/Access/` — access checkers
 - `src/Commands/` — Drush command surfaces
 - `src/EventSubscriber/` — event-driven quest/runtime hooks
+- `data/` — environmental reference inputs used to populate geographic lookup tables
+- `scripts/` — module maintenance, content-generation, data-refresh and QA entry points; see `scripts/README.md`
 
 ### RoomChat source-of-truth policy
 
@@ -834,15 +844,26 @@ Canonical architecture references in this repository:
 - `HEXMAP_UI_API_CONFORMANCE_IMPLEMENTATION_PLAN.md` — validation and remediation plan for Hexmap UI/API conformance
 - `DETERMINISTIC_GM_ORCHESTRATION_ARCHITECTURE.md` — deterministic GM orchestration direction
 - `docs/README.md` — docs index for implementation/contract documents
+- `README_INDEX.md` — directory README and subsystem finder
+- `src/Service/Generation/README.md` — district/content generation boundaries
+- `src/Service/Elevation/README.md` — elevation provider, cache and queue contracts
+- `data/README.md` — geographic dataset provenance and scope
+- `scripts/README.md` — module-specific operational and QA scripts
 
 ## Site Guide and MCP boundary
 
-`site_guide` is the fourth registered agent harness. It supplies the
-homepage navigator and permission-filtered MCP discovery endpoint at
-`/api/site-guide/mcp`. The guide may describe routes, resources, personas,
-agent scopes, and handoff receipts; it does not publish or mutate product
-objects. Runtime and editor targets must receive an explicit authorized scope
-and revalidate all mutation authority.
+The current checkout wires these agent IDs into
+`dungeoncrawler_content.agent_harness_registry`: `editor_gm`,
+`runtime_gm_actor`, `player_automation_actor`, `site_guide`, and `foundry_gm`.
+`AgentHarnessRegistry::agentIds()` and the service wiring are the source of
+truth; this working-tree list is not a claim about deployed registration.
+
+`site_guide` supplies the homepage navigator and permission-filtered MCP
+discovery endpoint at `/api/site-guide/mcp`. It may describe routes, resources,
+personas, agent scopes and handoff receipts; it does not publish or mutate
+product objects. Runtime and editor targets must receive an explicit
+authorized scope and revalidate mutation authority. The Burasco LangGraph
+runner is QA automation outside this registry, not a production actor harness.
 
 ## 7. Development Notes
 
@@ -854,11 +875,16 @@ and revalidate all mutation authority.
 - Use targeted PHPUnit/Node contract tests for changed subsystem surfaces.
 - Prefer updating subsystem-specific architecture docs together with behavior changes.
 
-## 8. LangGraph Actor Harness (Burasco) — In Progress
+## 8. Burasco QA Actor-Harness Runner
 
-The repository now includes a LangGraph-driven actor harness runner that uses existing Drupal runtime surfaces as tools.
+The LangGraph runner is a QA scenario driver over existing Drupal runtime
+surfaces. Burasco is its test character; this runner is not a separate
+production actor harness. Normal gameplay continues through the registered
+runtime harnesses and canonical game-action path. See the
+[README and subsystem finder](README_INDEX.md#find-a-subsystem-an-agent-or-tool)
+for the harness and tool sources of truth.
 
-### Drush tool commands added
+### Drush commands used by the QA runner
 
 - `dc:actor-harness-bootstrap`
   - Creates a campaign, attaches a ready character by name, starts a starter quest, and returns bootstrap JSON:

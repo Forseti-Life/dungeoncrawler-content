@@ -189,6 +189,7 @@
         "properties": {
           "chapter_id": {"type": "string"},
           "name": {"type": "string"},
+          "controlled_actor_id": {"type": "string", "description": "Canonical actor controlled by the human for this chapter."},
           "summary": {"type": "string"},
           "order": {"type": "integer"},
           "quest_ids": {"type": "array", "items": {"type": "string"}},

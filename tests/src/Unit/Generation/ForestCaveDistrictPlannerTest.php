@@ -25,8 +25,13 @@ final class ForestCaveDistrictPlannerTest extends TestCase {
     $this->assertSame('forest', $plan['profile']);
     $this->assertCount(count($footprint), $plan['cells']);
     $this->assertNotEmpty($plan['obstacles']);
+    $terrain_counts = array_count_values(array_column($plan['cells'], 'terrain_type'));
+    $this->assertSame((int) round(count($footprint) * 0.20), $terrain_counts['wall'] ?? 0);
+    $this->assertSame((int) round(count($footprint) * 0.40), $terrain_counts['grass'] ?? 0);
     foreach ($plan['cells'] as $cell) {
-      $this->assertSame(['terrain_type' => 'dirt', 'passable' => TRUE, 'role' => 'ground'], array_diff_key($cell, ['h3_index' => TRUE]));
+      $this->assertContains($cell['terrain_type'], ['grass', 'dirt', 'wall']);
+      $this->assertSame($cell['terrain_type'] !== 'wall', $cell['passable']);
+      $this->assertSame('ground', $cell['role']);
     }
     $blocked = array_fill_keys(array_column($plan['obstacles'], 'h3_index'), TRUE);
     $this->assertSame([], array_values(array_intersect(array_keys($blocked), $plan['protected_cells'])));

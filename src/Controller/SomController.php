@@ -9,6 +9,7 @@ use Drupal\dungeoncrawler_content\Service\CharacterCanonicalizer;
 use Drupal\dungeoncrawler_content\Service\CharacterRepository;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Drupal\dungeoncrawler_content\Service\FollowerSubsystemService;
+use Drupal\dungeoncrawler_content\Service\MagusRuntimeService;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\StanceRuntimeService;
 use Drupal\dungeoncrawler_content\Service\SummonerRuntimeService;
@@ -41,6 +42,8 @@ class SomController extends ControllerBase {
   protected NumberGenerationService $numberGeneration;
   protected StanceRuntimeService $stanceRuntimeService;
   protected ActorContextProjectionService $actorContextProjectionService;
+  protected MagusRuntimeService $magusRuntimeService;
+  protected SummonerRuntimeService $summonerRuntimeService;
 
   public function __construct(
     CharacterRepository $character_repository,
@@ -49,7 +52,9 @@ class SomController extends ControllerBase {
     FollowerSubsystemService $follower_subsystem,
     NumberGenerationService $number_generation,
     StanceRuntimeService $stance_runtime_service,
-    ActorContextProjectionService $actor_context_projection_service
+    ActorContextProjectionService $actor_context_projection_service,
+    MagusRuntimeService $magus_runtime_service,
+    SummonerRuntimeService $summoner_runtime_service
   ) {
     $this->characterRepository = $character_repository;
     $this->characterCanonicalizer = $character_canonicalizer;
@@ -58,6 +63,8 @@ class SomController extends ControllerBase {
     $this->numberGeneration = $number_generation;
     $this->stanceRuntimeService = $stance_runtime_service;
     $this->actorContextProjectionService = $actor_context_projection_service;
+    $this->magusRuntimeService = $magus_runtime_service;
+    $this->summonerRuntimeService = $summoner_runtime_service;
   }
 
   /**
@@ -71,7 +78,9 @@ class SomController extends ControllerBase {
       $container->get('dungeoncrawler_content.follower_subsystem'),
       $container->get('dungeoncrawler_content.number_generation'),
       $container->get('dungeoncrawler_content.stance_runtime_service'),
-      $container->get('dungeoncrawler_content.actor_context_projection_service')
+      $container->get('dungeoncrawler_content.actor_context_projection_service'),
+      $container->get('dungeoncrawler_content.magus_runtime'),
+      $container->get('dungeoncrawler_content.summoner_runtime')
     );
   }
 
@@ -114,6 +123,40 @@ class SomController extends ControllerBase {
     return ($receipt['committed'] ?? FALSE) === TRUE;
   }
 
+  /**
+   * Decode a JSON request body without masking malformed input.
+   *
+   * @return array<string, mixed>|JsonResponse
+   */
+  private function decodeJsonBody(Request $request): array|JsonResponse {
+    $content = trim($request->getContent());
+    if ($content === '') {
+      return [];
+    }
+    try {
+      $body = json_decode($content, TRUE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException) {
+      return $this->jsonError('Malformed JSON request body.');
+    }
+    if (!is_array($body)) {
+      return $this->jsonError('JSON request body must be an object.');
+    }
+    return $body;
+  }
+
+  /**
+   * @param array<string, mixed> $data
+   */
+  private function resolveCharacterClass(array $data): string {
+    return strtolower(trim((string) (
+      $data['class_data']['class']
+      ?? $data['class']
+      ?? $data['basicInfo']['class']
+      ?? ''
+    )));
+  }
+
   private function isValidHybridStudy(string $value): bool {
     $valid = array_column(
       CharacterRulesCatalog::CLASSES['magus']['subclass']['options'] ?? [],
@@ -141,18 +184,42 @@ class SomController extends ControllerBase {
     }
     [, $data] = $result;
 
-    $body       = json_decode($request->getContent(), TRUE) ?? [];
-    $subtypeKey = $body['subtype_key'] ?? '';
-    $value      = $body['value'] ?? '';
+    $body = $this->decodeJsonBody($request);
+    if ($body instanceof JsonResponse) {
+      return $body;
+    }
+    $subtypeKey = (string) ($body['subtype_key'] ?? '');
+    $value      = strtolower(trim((string) ($body['value'] ?? '')));
+    $class      = $this->resolveCharacterClass($data);
 
     if ($subtypeKey === 'hybrid_study') {
+      if ($class !== 'magus') {
+        return $this->jsonError('hybrid_study selection is only available to the Magus class.', 403);
+      }
       if (!$this->isValidHybridStudy($value)) {
         return $this->jsonError('Invalid hybrid_study value. Valid: inexorable-iron, laughing-shadow, sparkling-targe, starlit-span, twisting-tree.');
       }
+      try {
+        $data = $this->magusRuntimeService->selectStudy($data, $value);
+      }
+      catch (\RuntimeException $e) {
+        $status = str_contains($e->getMessage(), 'permanent') ? 409 : 400;
+        return $this->jsonError($e->getMessage(), $status);
+      }
     }
     elseif ($subtypeKey === 'eidolon_type') {
+      if ($class !== 'summoner') {
+        return $this->jsonError('eidolon_type selection is only available to the Summoner class.', 403);
+      }
       if (!$this->isValidEidolonType($value)) {
         return $this->jsonError('Invalid eidolon_type value. Valid: angel, demon, dragon, fey, plant, undead.');
+      }
+      try {
+        $data = $this->summonerRuntimeService->selectEidolon($data, $value);
+      }
+      catch (\RuntimeException $e) {
+        $status = str_contains($e->getMessage(), 'permanent') ? 409 : 400;
+        return $this->jsonError($e->getMessage(), $status);
       }
     }
     else {
@@ -160,7 +227,9 @@ class SomController extends ControllerBase {
     }
 
     $data['class_data'][$subtypeKey] = $value;
-    $this->saveData($character_id, $data);
+    if (!$this->saveData($character_id, $data)) {
+      return $this->jsonError('Failed to save character data.', 500);
+    }
 
     return $this->jsonOk([
       'character_id' => $character_id,
@@ -192,17 +261,29 @@ class SomController extends ControllerBase {
     }
     [, $data] = $result;
 
-    $class = $data['class_data']['class'] ?? $data['class'] ?? '';
-    if ($class !== 'magus') {
+    if ($this->resolveCharacterClass($data) !== 'magus') {
       return $this->jsonError('Spellstrike is only available to the Magus class.', 403);
     }
 
-    $body      = json_decode($request->getContent(), TRUE) ?? [];
-    $spellId   = $body['spell_id'] ?? '';
+    $body = $this->decodeJsonBody($request);
+    if ($body instanceof JsonResponse) {
+      return $body;
+    }
+    $spellId   = strtolower(trim((string) ($body['spell_id'] ?? '')));
     $spellRank = (int) ($body['spell_rank'] ?? 0);
 
-    if (empty($spellId) || $spellRank < 1 || $spellRank > 10) {
+    if ($spellId === '' || $spellRank < 1 || $spellRank > 10) {
       return $this->jsonError('spell_id and spell_rank (1–10) are required.');
+    }
+
+    try {
+      $data = $this->magusRuntimeService->initialize($data);
+    }
+    catch (\RuntimeException $e) {
+      return $this->jsonError($e->getMessage());
+    }
+    if (!empty($data['magus_state']['spellstrike']['charged'])) {
+      return $this->jsonError('Spellstrike is already charged.', 409);
     }
 
     // Validate and consume a spell slot.
@@ -214,10 +295,12 @@ class SomController extends ControllerBase {
     }
     $data['spell_slots'][$rankKey]['remaining'] = $available - 1;
 
-    // Stage the spellstrike.
-    $data['som_state']['spellstrike_charged']   = TRUE;
-    $data['som_state']['spellstrike_spell_id']  = $spellId;
-    $data['som_state']['spellstrike_spell_rank'] = $spellRank;
+    try {
+      $data = $this->magusRuntimeService->rechargeSpellstrike($data, $spellId, $spellRank);
+    }
+    catch (\InvalidArgumentException $e) {
+      return $this->jsonError($e->getMessage());
+    }
 
     // Optional immediate resolution.
     $resolved = FALSE;
@@ -229,7 +312,7 @@ class SomController extends ControllerBase {
       $targetAc    = (int) $body['target_ac'];
       $hit         = ($total >= $targetAc);
       if ($hit) {
-        $data['som_state']['spellstrike_charged'] = FALSE;
+        $data = $this->magusRuntimeService->useSpellstrike($data)['character_data'];
       }
       $resolved   = TRUE;
       $resolution = [
@@ -240,11 +323,13 @@ class SomController extends ControllerBase {
       ];
     }
 
-    $this->saveData($character_id, $data);
+    if (!$this->saveData($character_id, $data)) {
+      return $this->jsonError('Failed to save character data.', 500);
+    }
 
     $response = [
       'character_id'        => $character_id,
-      'spellstrike_charged' => $data['som_state']['spellstrike_charged'],
+      'spellstrike_charged' => !empty($data['magus_state']['spellstrike']['charged']),
       'spell_id'            => $spellId,
       'spell_rank'          => $spellRank,
     ];
@@ -267,27 +352,49 @@ class SomController extends ControllerBase {
     }
     [, $data] = $result;
 
-    $class = $data['class_data']['class'] ?? $data['class'] ?? '';
-    if ($class !== 'magus') {
+    if ($this->resolveCharacterClass($data) !== 'magus') {
       return $this->jsonError('Spellstrike recharge is only available to the Magus class.', 403);
     }
 
-    if (!empty($data['som_state']['spellstrike_charged'])) {
-      return $this->jsonError('Spellstrike is already charged.');
+    $body = $this->decodeJsonBody($request);
+    if ($body instanceof JsonResponse) {
+      return $body;
     }
-
-    $body   = json_decode($request->getContent(), TRUE) ?? [];
-    $method = $body['method'] ?? '';
+    $method    = (string) ($body['method'] ?? '');
+    $spellId   = strtolower(trim((string) ($body['spell_id'] ?? '')));
+    $spellRank = (int) ($body['spell_rank'] ?? 0);
     if (!in_array($method, ['cast_a_spell', 'conflux_spell'], TRUE)) {
       return $this->jsonError('method must be "cast_a_spell" or "conflux_spell".');
     }
+    if ($spellId === '' || $spellRank < 1 || $spellRank > 10) {
+      return $this->jsonError('spell_id and spell_rank (1–10) are required to recharge Spellstrike.');
+    }
 
-    $data['som_state']['spellstrike_charged'] = TRUE;
-    $this->saveData($character_id, $data);
+    try {
+      $data = $this->magusRuntimeService->initialize($data);
+    }
+    catch (\RuntimeException $e) {
+      return $this->jsonError($e->getMessage());
+    }
+    if (!empty($data['magus_state']['spellstrike']['charged'])) {
+      return $this->jsonError('Spellstrike is already charged.', 409);
+    }
+
+    try {
+      $data = $this->magusRuntimeService->rechargeSpellstrike($data, $spellId, $spellRank);
+    }
+    catch (\InvalidArgumentException $e) {
+      return $this->jsonError($e->getMessage());
+    }
+    if (!$this->saveData($character_id, $data)) {
+      return $this->jsonError('Failed to save character data.', 500);
+    }
 
     return $this->jsonOk([
       'character_id'        => $character_id,
       'spellstrike_charged' => TRUE,
+      'spell_id'            => $spellId,
+      'spell_rank'          => $spellRank,
       'recharge_method'     => $method,
     ]);
   }
@@ -309,15 +416,33 @@ class SomController extends ControllerBase {
     $campaign_id = (int) ($record->campaign_id ?? 0);
     $entity_ref = trim((string) ($record->instance_id ?? $character_id));
 
-    $class = $data['class_data']['class'] ?? $data['class'] ?? '';
-    if ($class !== 'magus') {
+    if ($this->resolveCharacterClass($data) !== 'magus') {
       return $this->jsonError('Arcane Cascade is only available to the Magus class.', 403);
     }
 
-    $body   = json_decode($request->getContent(), TRUE) ?? [];
-    $action = $body['action'] ?? '';
+    $body = $this->decodeJsonBody($request);
+    if ($body instanceof JsonResponse) {
+      return $body;
+    }
+    $action = (string) ($body['action'] ?? '');
     if (!in_array($action, ['enter', 'exit'], TRUE)) {
       return $this->jsonError('action must be "enter" or "exit".');
+    }
+
+    try {
+      if ($action === 'enter') {
+        $damageType = strtolower(trim((string) ($body['damage_type'] ?? '')));
+        if ($damageType === '') {
+          return $this->jsonError('damage_type is required to enter Arcane Cascade.');
+        }
+        $data = $this->magusRuntimeService->enterArcaneCascade($data, $damageType);
+      }
+      else {
+        $data = $this->magusRuntimeService->exitArcaneCascade($data);
+      }
+    }
+    catch (\RuntimeException $e) {
+      return $this->jsonError($e->getMessage());
     }
 
     if ($action === 'enter') {
@@ -326,7 +451,9 @@ class SomController extends ControllerBase {
     else {
       $data = $this->stanceRuntimeService->exitStance($data, 'arcane_cascade', [], $campaign_id, $entity_ref);
     }
-    $this->saveData($character_id, $data);
+    if (!$this->saveData($character_id, $data)) {
+      return $this->jsonError('Failed to save character data.', 500);
+    }
     $stance_summary = $this->actorContextProjectionService->buildStanceSummary($data, $campaign_id, $entity_ref);
 
     return $this->jsonOk([
@@ -357,39 +484,51 @@ class SomController extends ControllerBase {
     }
     [, $data] = $result;
 
-    $class = $data['class_data']['class'] ?? $data['class'] ?? '';
-    if ($class !== 'summoner') {
+    if ($this->resolveCharacterClass($data) !== 'summoner') {
       return $this->jsonError('Eidolons are only available to the Summoner class.', 403);
     }
 
-    $body        = json_decode($request->getContent(), TRUE) ?? [];
-    $eidolonType = $body['eidolon_type'] ?? '';
+    $body = $this->decodeJsonBody($request);
+    if ($body instanceof JsonResponse) {
+      return $body;
+    }
+    $existingType = SummonerRuntimeService::resolveEidolonType($data);
+    $requestedType = strtolower(trim((string) ($body['eidolon_type'] ?? '')));
+    $eidolonType = $requestedType !== '' ? $requestedType : $existingType;
     if (!$this->isValidEidolonType($eidolonType)) {
       return $this->jsonError('Invalid eidolon_type. Valid: angel, demon, dragon, fey, plant, undead.');
     }
 
+    $existingName = trim((string) ($data['som_state']['eidolon']['name'] ?? ''));
+    $requestedName = trim((string) ($body['name'] ?? ''));
     $template = SummonerRuntimeService::EIDOLONS['types'][$eidolonType];
+
+    try {
+      $data = $this->summonerRuntimeService->initialize($data);
+      if ($existingType === '' || $requestedType !== '') {
+        $data = $this->summonerRuntimeService->selectEidolon($data, $eidolonType);
+      }
+      $data = $this->summonerRuntimeService->manifest($data, FALSE);
+    }
+    catch (\RuntimeException $e) {
+      $status = str_contains($e->getMessage(), 'permanent') ? 409 : 400;
+      return $this->jsonError($e->getMessage(), $status);
+    }
+
     $bond_contract = FollowerSubsystemService::buildCreationBondContract(
       FollowerSubsystemService::FOLLOWER_KIND_EIDOLON,
       $character_id
     );
+    $name = $requestedName !== ''
+      ? $requestedName
+      : ($existingName !== '' ? $existingName : (string) $template['name']);
+    $data['som_state']['eidolon']['owner_id'] = $character_id;
+    $data['som_state']['eidolon']['name'] = $name;
+    $data['som_state']['eidolon']['bond_contract'] = $bond_contract;
+    $data['som_state']['eidolon']['loyalty_profile'] = (string) ($bond_contract['loyalty_profile'] ?? '');
+    $data['som_state']['eidolon']['motivation_profile'] = (string) ($bond_contract['motivation_profile'] ?? '');
+    $data['som_state']['eidolon']['psychology_defaults'] = is_array($bond_contract['psychology_defaults'] ?? NULL) ? $bond_contract['psychology_defaults'] : [];
 
-    $data['som_state']['eidolon'] = [
-      'type'       => $eidolonType,
-      'name'       => $body['name'] ?? $template['name'],
-      'owner_id'   => $character_id,
-      'dismissed'  => FALSE,
-      'base_stats' => $template['base_stats'],
-      'size'       => $template['size'],
-      'senses'     => $template['senses'],
-      'movement'   => $template['movement'],
-      'attacks'    => $template['attacks'],
-      'evolutions' => [],
-      'bond_contract' => $bond_contract,
-      'loyalty_profile' => (string) ($bond_contract['loyalty_profile'] ?? ''),
-      'motivation_profile' => (string) ($bond_contract['motivation_profile'] ?? ''),
-      'psychology_defaults' => is_array($bond_contract['psychology_defaults'] ?? NULL) ? $bond_contract['psychology_defaults'] : [],
-    ];
     $actor_record = $this->followerSubsystem->resolveFollowerActorRecord(
       $this->characterCanonicalizer->canonicalizeCharacterData($data),
       (string) $character_id,
@@ -400,7 +539,6 @@ class SomController extends ControllerBase {
       FollowerSubsystemService::FOLLOWER_KIND_EIDOLON,
       $actor_record
     );
-
     if (!$this->saveData($character_id, $data)) {
       return $this->jsonError('Failed to save character data.', 500);
     }
@@ -426,17 +564,35 @@ class SomController extends ControllerBase {
     }
     [, $data] = $result;
 
+    if ($this->resolveCharacterClass($data) !== 'summoner') {
+      return $this->jsonError('Eidolons are only available to the Summoner class.', 403);
+    }
     if (empty($data['som_state']['eidolon'])) {
       return $this->jsonError('No eidolon bound to this character.', 404);
     }
 
-    $body   = json_decode($request->getContent(), TRUE) ?? [];
-    $action = $body['action'] ?? '';
+    $body = $this->decodeJsonBody($request);
+    if ($body instanceof JsonResponse) {
+      return $body;
+    }
+    $action = (string) ($body['action'] ?? '');
     if (!in_array($action, ['dismiss', 'return'], TRUE)) {
       return $this->jsonError('action must be "dismiss" or "return".');
     }
 
-    $data['som_state']['eidolon']['dismissed'] = ($action === 'dismiss');
+    try {
+      $data = $this->summonerRuntimeService->initialize($data);
+      if (SummonerRuntimeService::resolveEidolonType($data) === '') {
+        return $this->jsonError('Eidolon type is not set for this character.');
+      }
+      $data = $action === 'dismiss'
+        ? $this->summonerRuntimeService->dismiss($data)
+        : $this->summonerRuntimeService->manifest($data, FALSE);
+    }
+    catch (\RuntimeException $e) {
+      return $this->jsonError($e->getMessage());
+    }
+
     $actor_record = $this->followerSubsystem->resolveFollowerActorRecord(
       $this->characterCanonicalizer->canonicalizeCharacterData($data),
       (string) $character_id,
@@ -453,7 +609,7 @@ class SomController extends ControllerBase {
 
     return $this->jsonOk([
       'character_id'      => $character_id,
-      'eidolon_dismissed' => $data['som_state']['eidolon']['dismissed'],
+      'eidolon_dismissed' => !empty($data['som_state']['eidolon']['dismissed']),
       'actor_record'      => $actor_record,
     ]);
   }
@@ -479,8 +635,7 @@ class SomController extends ControllerBase {
     }
     [, $data] = $result;
 
-    $class = $data['class_data']['class'] ?? $data['class'] ?? '';
-    if ($class !== 'summoner') {
+    if ($this->resolveCharacterClass($data) !== 'summoner') {
       return $this->jsonError('Act Together is only available to the Summoner class.', 403);
     }
 
@@ -491,26 +646,51 @@ class SomController extends ControllerBase {
       return $this->jsonError('Eidolon is dismissed. Return the eidolon before using Act Together.');
     }
 
-    $body           = json_decode($request->getContent(), TRUE) ?? [];
-    $summonerAction = $body['summoner_action'] ?? '';
-    $eidolonAction  = $body['eidolon_action']  ?? '';
-
-    if (empty($summonerAction) || empty($eidolonAction)) {
+    $body = $this->decodeJsonBody($request);
+    if ($body instanceof JsonResponse) {
+      return $body;
+    }
+    $summonerAction = $this->normalizeActTogetherAction($body['summoner_action'] ?? NULL);
+    $eidolonAction  = $this->normalizeActTogetherAction($body['eidolon_action'] ?? NULL);
+    if ($summonerAction === NULL || $eidolonAction === NULL) {
       return $this->jsonError('summoner_action and eidolon_action are both required.');
     }
 
-    $data['som_state']['last_act_together'] = [
-      'summoner_action' => $summonerAction,
-      'eidolon_action'  => $eidolonAction,
-      'timestamp'       => time(),
-    ];
-    $this->saveData($character_id, $data);
+    try {
+      $data = $this->summonerRuntimeService->initialize($data);
+      if (SummonerRuntimeService::resolveEidolonType($data) === '') {
+        return $this->jsonError('Eidolon type is not set for this character.');
+      }
+      $packet = $this->summonerRuntimeService->actTogether($summonerAction, $eidolonAction);
+    }
+    catch (\RuntimeException $e) {
+      return $this->jsonError($e->getMessage());
+    }
+
+    $data['som_state']['last_act_together'] = $packet + ['timestamp' => time()];
+    if (!$this->saveData($character_id, $data)) {
+      return $this->jsonError('Failed to save character data.', 500);
+    }
 
     return $this->jsonOk([
       'character_id' => $character_id,
       'act_together' => $data['som_state']['last_act_together'],
       'rule'         => SummonerRuntimeService::EIDOLONS['act_together_rule'],
     ]);
+  }
+
+  /**
+   * @return array<string, mixed>|null
+   */
+  private function normalizeActTogetherAction(mixed $action): ?array {
+    if (is_string($action)) {
+      $action = trim($action);
+      return $action === '' ? NULL : ['description' => $action];
+    }
+    if (is_array($action) && $action !== []) {
+      return $action;
+    }
+    return NULL;
   }
 
 }

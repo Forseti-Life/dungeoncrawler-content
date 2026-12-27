@@ -398,6 +398,43 @@ class CharacterCreationValidationService {
             );
           }
         }
+        elseif ($class_val === 'summoner') {
+          $eidolon_type = SummonerRuntimeService::resolveEidolonType([
+            'subclass' => (string) $form_state->getValue('subclass', ''),
+          ]);
+          $valid_types = CharacterRulesCatalog::CLASSES['summoner']['subclass']['valid_values'];
+          if ($eidolon_type === '' || !in_array($eidolon_type, $valid_types, TRUE)) {
+            $form_state->setErrorByName(
+              'subclass',
+              $this->t('Select a valid eidolon type for your Summoner.')
+            );
+          }
+          else {
+            $restriction = SummonerRuntimeService::EIDOLONS['types'][$eidolon_type]['alignment_restriction'] ?? NULL;
+            $alignment = strtolower(trim((string) $form_state->getValue('alignment', '')));
+            if ($restriction !== NULL && !str_contains($alignment, $restriction)) {
+              $form_state->setErrorByName(
+                'subclass',
+                $this->t('The @type eidolon requires a @alignment alignment.', [
+                  '@type' => ucfirst($eidolon_type),
+                  '@alignment' => $restriction,
+                ])
+              );
+            }
+          }
+        }
+        elseif ($class_val === 'magus') {
+          $study = MagusRuntimeService::resolveHybridStudy([
+            'hybrid_study' => (string) $form_state->getValue('subclass', ''),
+          ]);
+          $valid_studies = CharacterRulesCatalog::CLASSES['magus']['subclass']['valid_values'];
+          if ($study === '' || !in_array($study, $valid_studies, TRUE)) {
+            $form_state->setErrorByName(
+              'subclass',
+              $this->t('Select a valid hybrid study for your Magus.')
+            );
+          }
+        }
 
         // Validate cantrip and spell counts for caster classes.
         $cantrip_limit = (int) $form_state->get('cantrip_limit');
@@ -445,6 +482,8 @@ class CharacterCreationValidationService {
           $resolve_data['subclass'] = (string) $form_state->getValue('subclass', ($stored_character_data['subclass'] ?? ''));
           $resolve_data['bloodline'] = $resolve_data['subclass'];
           $resolve_data['patron'] = $resolve_data['subclass'];
+          $resolve_data['eidolon_type'] = $resolve_data['subclass'];
+          $resolve_data['hybrid_study'] = $resolve_data['subclass'];
           $this->validateAdaptedCantripSelection($form_state, $resolve_data);
         }
         if (($stored_character_data['ancestry_feat'] ?? '') === 'natural-ambition') {
@@ -1572,6 +1611,69 @@ class CharacterCreationValidationService {
       ];
       $this->attachOptionCardSettings($form['class_dynamic'], 'subclass', $patron_cards, 'single');
     }
+    elseif ($selected_class === 'summoner') {
+      $form['class_dynamic']['eidolon_section'] = [
+        '#markup' => '<div class="section-instructions eidolon-section">'
+          . '<h3>' . $this->t('Eidolon Type') . '</h3>'
+          . '<p>' . $this->t('Your eidolon determines your spellcasting tradition and the companion bound to your summoner. This choice is permanent.') . '</p>'
+          . '</div>',
+      ];
+      $eidolon_options = [];
+      $eidolon_cards = [];
+      foreach (CharacterRulesCatalog::CLASSES['summoner']['subclass']['options'] as $option) {
+        $id = (string) $option['id'];
+        $eidolon_options[$id] = $option['name'];
+        $restriction = $option['alignment_restriction'] ?? NULL;
+        $tags = [ucfirst((string) $option['tradition']) . ' tradition'];
+        if ($restriction !== NULL) {
+          $tags[] = ucfirst($restriction) . ' alignment required';
+        }
+        $eidolon_cards[$id] = $this->buildOptionCardData(
+          'Granted spells: ' . implode(', ', $option['granted_spells'] ?? []),
+          $tags,
+        );
+      }
+      $form['class_dynamic']['subclass'] = [
+        '#type' => 'radios',
+        '#title' => $this->t('Select Eidolon Type'),
+        '#options' => $eidolon_options,
+        '#default_value' => ($character_data['subclass'] ?? '') ?: NULL,
+        '#required' => TRUE,
+        '#description' => $this->t('Your eidolon type cannot be changed after character creation.'),
+        '#ajax' => [
+          'callback' => '::updateClassOptions',
+          'wrapper' => 'class-dynamic-wrapper',
+          'event' => 'change',
+        ],
+      ];
+      $this->attachOptionCardSettings($form['class_dynamic'], 'subclass', $eidolon_cards, 'single');
+    }
+    elseif ($selected_class === 'magus') {
+      $form['class_dynamic']['hybrid_study_section'] = [
+        '#markup' => '<div class="section-instructions hybrid-study-section">'
+          . '<h3>' . $this->t('Hybrid Study') . '</h3>'
+          . '<p>' . $this->t('Your hybrid study shapes your Spellstrike and Arcane Cascade techniques. This choice is permanent.') . '</p>'
+          . '</div>',
+      ];
+      $study_options = [];
+      $study_cards = [];
+      foreach (CharacterRulesCatalog::CLASSES['magus']['subclass']['options'] as $option) {
+        $id = (string) $option['id'];
+        $study_options[$id] = $option['name'];
+        $study_cards[$id] = $this->buildOptionCardData(
+          $option['benefit'] ?? '',
+        );
+      }
+      $form['class_dynamic']['subclass'] = [
+        '#type' => 'radios',
+        '#title' => $this->t('Select Hybrid Study'),
+        '#options' => $study_options,
+        '#default_value' => ($character_data['subclass'] ?? '') ?: NULL,
+        '#required' => TRUE,
+        '#description' => $this->t('Your hybrid study cannot be changed after character creation.'),
+      ];
+      $this->attachOptionCardSettings($form['class_dynamic'], 'subclass', $study_cards, 'single');
+    }
     elseif ($selected_class === 'wizard') {
       $form['class_dynamic']['arcane_school_section'] = [
         '#markup' => '<div class="section-instructions arcane-school-section">'
@@ -1633,6 +1735,10 @@ class CharacterCreationValidationService {
     // first, then fall back to character_data saved values.
     $subclass_value = (string) ($form_state->getValue('subclass') ?: ($character_data['subclass'] ?? ''));
     $resolve_data = array_merge($character_data, $subclass_value ? ['subclass' => $subclass_value] : []);
+    if ($subclass_value !== '') {
+      $resolve_data['eidolon_type'] = $subclass_value;
+      $resolve_data['hybrid_study'] = $subclass_value;
+    }
     $tradition = SpellCatalogService::resolveClassTradition($selected_class, $resolve_data);
     if ($tradition && SpellcastingTables::isCaster($selected_class)) {
       $tradition_label = ucfirst($tradition);
@@ -1797,6 +1903,8 @@ class CharacterCreationValidationService {
     $this->registerStep4Panel($container, $tabs, 'subclass', $this->getStep4SubclassTabLabel($selected_class), [
       'bloodline_section',
       'patron_section',
+      'eidolon_section',
+      'hybrid_study_section',
       'arcane_school_section',
       'champion_cause_section',
       'ranger_edge_section',
@@ -1967,6 +2075,8 @@ class CharacterCreationValidationService {
       'champion' => (string) $this->t('Cause'),
       'ranger' => (string) $this->t("Hunter's Edge"),
       'rogue' => (string) $this->t('Racket'),
+      'summoner' => (string) $this->t('Eidolon'),
+      'magus' => (string) $this->t('Hybrid Study'),
       default => (string) $this->t('Subclass'),
     };
   }

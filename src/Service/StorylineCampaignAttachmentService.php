@@ -671,18 +671,20 @@ final class StorylineCampaignAttachmentService {
       // Future enhancement seam: initial party-relative actor level & retinue
       // scaling materializes here with scaling_locked=false until room entry.
       // @see /docs/dungeoncrawler/STORYLINE_ACTOR_LEVEL_AND_RETINUE_SCALING_DESIGN.md
+      $room_mappings = $this->collectRoomMappings($plan['operations']);
+      $district_mappings = array_column(array_values(array_filter(
+        (array) $plan['operations'],
+        static fn(array $operation): bool => in_array(
+          (string) ($operation['operation'] ?? ''),
+          ['instantiate_published_dungeon', 'reuse_published_dungeon'],
+          TRUE
+        )
+      )), 'runtime_dungeon_id', 'source_id');
       $actors = $this->storylineRealization->realizeStorylineNpcs(
         $campaign_id,
         $storyline,
         is_array($decisions['actors'] ?? NULL) ? $decisions['actors'] : [],
-        array_column(array_values(array_filter(
-          (array) $plan['operations'],
-          static fn(array $operation): bool => in_array(
-            (string) ($operation['operation'] ?? ''),
-            ['instantiate_published_dungeon', 'reuse_published_dungeon'],
-            TRUE
-          )
-        )), 'runtime_dungeon_id', 'source_id'),
+        $room_mappings,
         $this->currentUser ?? \Drupal::currentUser(),
       );
       $attachment = [
@@ -707,14 +709,7 @@ final class StorylineCampaignAttachmentService {
             TRUE
           )
         ))),
-        'district_mappings' => array_column(array_values(array_filter(
-          (array) $plan['operations'],
-          static fn(array $operation): bool => in_array(
-            (string) ($operation['operation'] ?? ''),
-            ['instantiate_published_dungeon', 'reuse_published_dungeon'],
-            TRUE
-          )
-        )), 'runtime_dungeon_id', 'source_id'),
+        'district_mappings' => $district_mappings,
         'actor_mappings' => is_array($decisions['actors'] ?? NULL) ? $decisions['actors'] : [],
         'attached_at' => time(),
       ];

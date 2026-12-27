@@ -1139,9 +1139,10 @@ class CampaignCharacterRuntimeResolverService {
         throw new \RuntimeException('forest_cave_pc_launch_position_unmapped');
       }
     }
-    $ready = $this->database->select('dc_forest_cave_district_jobs', 'j')
-      ->condition('campaign_id', $campaign_id)->condition('runtime_district_id', $runtime_id)
-      ->condition('world_id', $world)->condition('level_id', $level)->condition('status', 'ready')
+    $ready = $this->database->select('dungeoncrawler_content_district_jobs', 'j')
+      ->condition('campaign_id', $campaign_id)->condition('receipt_ref', $runtime_id)
+      ->condition('world_id', $world)->condition('level_id', $level)
+      ->condition('status', 'ready')->condition('readiness_status', 'ready')
       ->countQuery()->execute()->fetchField();
     if ((int) $ready !== 1) {
       throw new \RuntimeException('forest_cave_pc_launch_district_not_ready');

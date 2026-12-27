@@ -480,6 +480,18 @@ Move an entity to a new location.
 
 ---
 
+### POST `/api/campaign/{campaignId}/entity/{instanceId}/district/generate`
+
+A missing level-0 destination reports `district.generation_required`, `source_mode`, and an unavailable provisional cost without queuing work. The player may explicitly approve generation:
+
+```json
+{ "targetH3": "<R10 district or R14 H3 cell>", "acknowledge": true }
+```
+
+The actor must be authorized and the target must remain in its same-level neighborhood. A successful request returns `202` with the district waiting status. Cancel sends no request. Existing published districts continue through the normal loading path; unsupported vertical destinations remain N/A.
+
+---
+
 ### DELETE `/api/campaign/{campaignId}/entity/{instanceId}`
 
 **✓ Implementation Status**: Fully implemented (controller and route configured).

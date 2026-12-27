@@ -12,6 +12,7 @@ use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Exception\QuestTemplateReferenceIntegrityException;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
+use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalContentResolver;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionReleaseService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
@@ -402,6 +403,7 @@ class CampaignInitializationService {
       $status = $this->forestCaveDistrictQueue->provisionInitial(
         $campaign_id, $source['world_id'], $source['district_h3'], $source['seed'],
         $source['party_level'], $source['population_rule'],
+        $source['vertical_rule'] ?? ForestCaveDistrictQueue::VERTICAL_RULE_PLANNER,
       );
       $runtime = (string) $status['runtime_district_id'];
       $profile['starter_runtime_room_id'] = $runtime;
@@ -421,6 +423,30 @@ class CampaignInitializationService {
       ];
       $this->completeInitializationStep($campaign_id, self::INIT_STEP_BOOTSTRAP, $now, $details);
       $this->persistCampaignInitPhase($campaign_id, self::INIT_PHASE_STRUCTURAL_READY, $details, $now);
+      $storyline_template_id = trim((string) ($source['storyline_template_id'] ?? ''));
+      if ($storyline_template_id !== '') {
+        $phase = 'activate_generated_starting_storyline';
+        $template = $this->storylineManager?->getLatestPublishedTemplate($storyline_template_id);
+        $template_data = is_array($template['template_data'] ?? NULL) ? $template['template_data'] : [];
+        $source_dungeon_id = StorylineRealizationService::primaryEntryDungeonId($template_data);
+        if ($source_dungeon_id === '') {
+          throw new \RuntimeException('forest_cave_storyline_entry_district_missing');
+        }
+        $origin = H3SpatialHelper::h3CellCenter($source['district_h3']);
+        $tactical_hex_id = H3SpatialHelper::latLngToH3Index(
+          (float) $origin['latitude'],
+          (float) $origin['longitude'],
+          H3SpatialHelper::TACTICAL_RESOLUTION,
+        );
+        $this->activateStartingStoryline(
+          $campaign_id,
+          $storyline_template_id,
+          $source_dungeon_id,
+          $runtime,
+          [$source_dungeon_id => $runtime],
+          ['tactical_hex_id' => $tactical_hex_id],
+        );
+      }
       unset($transaction);
       return $campaign_id;
     }
@@ -1273,14 +1299,30 @@ class CampaignInitializationService {
       if (!is_int($source['party_level'] ?? NULL)) {
         throw new \InvalidArgumentException('forest_cave_source_invalid:party_level');
       }
-      return [
+      $vertical_rule = (string) ($source['vertical_rule'] ?? ForestCaveDistrictQueue::VERTICAL_RULE_PLANNER);
+      if (!in_array($vertical_rule, [
+        ForestCaveDistrictQueue::VERTICAL_RULE_PLANNER,
+        ForestCaveDistrictQueue::VERTICAL_RULE_PAIRED_BELOW,
+      ], TRUE)) {
+        throw new \InvalidArgumentException('forest_cave_source_invalid:vertical_rule');
+      }
+      $normalized = [
         'kind' => 'forest_cave',
         'world_id' => $source['world_id'],
         'district_h3' => $source['district_h3'],
         'seed' => $source['seed'],
         'party_level' => $source['party_level'],
         'population_rule' => $source['population_rule'],
+        'vertical_rule' => $vertical_rule,
       ];
+      if (array_key_exists('storyline_template_id', $source)) {
+        $template_id = trim((string) $source['storyline_template_id']);
+        if ($template_id === '') {
+          throw new \InvalidArgumentException('forest_cave_source_invalid:storyline_template_id');
+        }
+        $normalized['storyline_template_id'] = $template_id;
+      }
+      return $normalized;
     }
     if ($kind === 'theme') {
       $selected_theme = trim((string) ($source['theme'] ?? $theme));

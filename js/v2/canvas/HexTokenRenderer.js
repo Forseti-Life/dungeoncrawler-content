@@ -160,7 +160,7 @@ export class HexTokenRenderer {
     this._hideEntityTooltip();
     this._tokens.forEach((container) => {
       container.parent?.removeChild(container);
-      container.destroy({ children: true });
+      container.destroy({ children: true, texture: false, baseTexture: false });
     });
     this._tokens.clear();
     this._selectedId = null;
@@ -238,14 +238,7 @@ export class HexTokenRenderer {
 
     // Attempt sprite; fall back to circle
     const spriteKey = render.spriteKey;
-    const resolvedSpriteKey = spriteKey && (
-      PIXI.utils.TextureCache?.[spriteKey]
-      ? spriteKey
-      : (PIXI.utils.TextureCache?.[`gen_${spriteKey}`] ? `gen_${spriteKey}` : null)
-    );
-    const texture = resolvedSpriteKey
-      ? PIXI.Texture.from(resolvedSpriteKey)
-      : null;
+    const texture = this._usableCachedTexture(spriteKey);
 
     if (texture) {
       const sprite = new PIXI.Sprite(texture);
@@ -318,6 +311,26 @@ export class HexTokenRenderer {
     container.on('pointerout', () => this._hideEntityTooltip(container));
 
     return container;
+  }
+
+  _usableCachedTexture(spriteKey) {
+    if (!spriteKey || !window.PIXI) return null;
+    const cache = PIXI.utils.TextureCache || {};
+    for (const key of [spriteKey, `gen_${spriteKey}`]) {
+      const texture = cache[key];
+      if (!texture) continue;
+      const baseTexture = texture.baseTexture;
+      const source = texture.source || baseTexture?.resource?.source || null;
+      const usable = !texture.destroyed
+        && texture.valid !== false
+        && !baseTexture?.destroyed
+        && baseTexture?.valid !== false
+        && !source?.destroyed
+        && source?.valid !== false;
+      if (usable) return texture;
+      delete cache[key];
+    }
+    return null;
   }
 
   /**

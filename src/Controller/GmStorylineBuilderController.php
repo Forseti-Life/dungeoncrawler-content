@@ -804,6 +804,7 @@ TWIG,
               'sceneReviewUrl' => Url::fromRoute('dungeoncrawler_content.gm_storyline_scene_review')->toString(),
               'institutionReviewUrl' => Url::fromRoute('dungeoncrawler_content.gm_storyline_institution_review')->toString(),
               'saveUrlTemplate' => str_replace('00000000-0000-4000-8000-000000000000', '{draft_id}', Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_save', ['draft_id' => '00000000-0000-4000-8000-000000000000'])->toString()),
+              'districtUsage' => $this->storylineDrafts->districtUsageIndex(),
               'deleteUrlTemplate' => str_replace('00000000-0000-4000-8000-000000000000', '{draft_id}', Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_delete', ['draft_id' => '00000000-0000-4000-8000-000000000000'])->toString()),
               'renameIdentityUrlTemplate' => str_replace('00000000-0000-4000-8000-000000000000', '{draft_id}', Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_identity_rename', ['draft_id' => '00000000-0000-4000-8000-000000000000'])->toString()),
               'removeIdentityUrlTemplate' => str_replace('00000000-0000-4000-8000-000000000000', '{draft_id}', Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_identity_remove', ['draft_id' => '00000000-0000-4000-8000-000000000000'])->toString()),
@@ -1911,17 +1912,16 @@ HTML;
           <div class="gm-storyline-wizard__section-help">
             <p>Attach the district where the story begins, then choose it (or one of its rooms) as the Entry location in Step 1. That district must have a Campaign start location: open it in the District Editor, right-click the tactical hex where the party starts, and check <strong>Campaign start location</strong>. The storyline cannot publish until both are set.</p>
           </div>
-          <h4>Linked districts and sites</h4>
-          <ul data-storyline-district-links><li>No districts or sites linked to this storyline.</li></ul>
-          <div class="gm-storyline-wizard__collection" data-collection="dungeon_entries">
-            <div class="gm-storyline-wizard__collection-header"><h4>Districts</h4></div>
+          <ul class="gm-storyline-wizard__district-links" data-storyline-district-links>
+            <li>No districts or sites linked to this storyline.</li>
+          </ul>
+          <div class="gm-storyline-wizard__collection" data-collection="dungeon_entries" hidden>
             <div class="gm-storyline-wizard__rows" data-rows="dungeon_entries"></div>
             <template data-row-template="dungeon_entries"><div class="gm-storyline-wizard__row">
               <input type="hidden" data-col-field="dungeon_id">
-              <select class="form-select" aria-label="Chapter" data-col-field="chapter_id" data-reference-key="chapter_id" data-blank-label="— any chapter —"></select>
-              <input type="text" class="form-text" placeholder="Purpose" data-col-field="purpose">
-              <select class="form-select" aria-label="Entrance room" data-col-field="entrance_room" data-reference-key="entrance_room" data-blank-label="— choose an entrance room —"></select>
-              <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
+              <input type="hidden" data-col-field="chapter_id">
+              <input type="hidden" data-col-field="purpose">
+              <input type="hidden" data-col-field="entrance_room">
             </div></template>
           </div>
           <div class="gm-storyline-wizard__collection" data-collection="room_entries">

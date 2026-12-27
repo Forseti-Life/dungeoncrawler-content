@@ -22,12 +22,12 @@ assert(
   'Dungeon generation theme renders a select dropdown.',
 );
 assert(
-  authorTools.includes('{% for theme in generation_themes %}'),
-  'Dungeon generation theme options come from the shared generation theme list.',
+  authorTools.includes('{% for profile_id in generation_profiles|keys %}'),
+  'Dungeon generation profile options come from the canonical profile registry.',
 );
 assert(
-  controller.includes("'#generation_themes' => GenerationVocabulary::GENERATION_THEMES"),
-  'Dungeon editor passes the shared generation themes to the template.',
+  controller.includes("'#generation_profiles' => DistrictProfileRegistry::profiles()"),
+  'Dungeon editor passes canonical profiles to the template.',
 );
 ['dungeon', 'cave', 'sewer', 'forest', 'ruins', 'crypt'].forEach((theme) => {
   assert(
@@ -39,10 +39,16 @@ assert(
   tool.includes('GenerationVocabulary::GENERATION_THEMES'),
   'Generate dungeon layout tool documents the shared generation themes.',
 );
+assert(authorTools.includes('data-dungeon-editor-generation-profile'));
+assert(authorTools.includes('data-dungeon-editor-generation-readiness'));
+assert(authorTools.includes('data-dungeon-editor-generation-dependencies'));
+assert(authorTools.includes('Actor Editor') && authorTools.includes('Dungeon Editor server') && authorTools.includes('generation provider'));
 assert(
   shell.includes("theme: String(this._dom.generateTheme?.value || '').trim()"),
-  'Dungeon editor shell reads the selected generation theme.',
+  'Dungeon editor shell reads the selected generation profile.',
 );
+assert(shell.includes('_renderGenerationReadiness()'));
+assert(shell.includes('_generationToolAvailable()'));
 assert(
   shell.includes('toolArguments.theme = theme;'),
   'Storyline generation forwards the selected generation theme.',
@@ -62,4 +68,4 @@ assert(
   'Non-storyline generation refuses adjacent openings before invoking a tool.',
 );
 
-console.log('dungeon editor generation theme contract passed');
+console.log('dungeon editor generation profile contract passed');

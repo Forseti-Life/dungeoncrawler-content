@@ -33,6 +33,9 @@ function assert(condition, message) {
 
 const shellSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/GameShell.js'), 'utf8');
 const phaseManagerSource = fs.readFileSync(path.resolve(__dirname, '../js/game-coordinator/PhaseManager.js'), 'utf8');
+const coordinatorSource = fs.readFileSync(path.resolve(__dirname, '../src/Service/GameCoordinatorService.php'), 'utf8');
+const encounterTraitSource = fs.readFileSync(path.resolve(__dirname, '../src/Service/EncounterNavigationTransitionCoordinatorTrait.php'), 'utf8');
+const entityControllerSource = fs.readFileSync(path.resolve(__dirname, '../src/Controller/CampaignEntityController.php'), 'utf8');
 
 console.log('\n=== Live-combat drag routing contracts ===');
 
@@ -76,6 +79,29 @@ assert(
     && shellSource.includes('map_id: targetMapId,')
     && shellSource.includes('await this.loadRuntimeStateBundle({'),
   'successful native movement reloads the destination layer when the server changes map IDs'
+);
+
+const roomFrameworkPredicate = coordinatorSource.match(
+  /\$needs_room_framework =[\s\S]*?;\n\n    if \(\$needs_room_framework/
+);
+assert(
+  roomFrameworkPredicate
+    && roomFrameworkPredicate[0].includes("$game_state['phase']")
+    && roomFrameworkPredicate[0].includes("$game_state['encounter_context']['room_id']")
+    && !roomFrameworkPredicate[0].includes("$game_state['turn']")
+    && !roomFrameworkPredicate[0].includes("$game_state['initiative_order']"),
+  'same-room combat startup does not provision the room framework again'
+);
+
+assert(
+  /onEnterWithMutationContext[\s\S]{0,1400}ensureMutationEnvelopeIncludesChangedSlices/.test(encounterTraitSource),
+  'combat entry carries actor and room slice changes in a typed mutation envelope'
+);
+
+assert(
+  entityControllerSource.includes("'code' => 'active_encounter'")
+    && /rejectionCode === 'active_encounter'[\s\S]{0,500}syncCoordinatorStateFromServer/.test(shellSource),
+  'server combat conflicts force the client to refresh authoritative encounter state'
 );
 
 // ---------------------------------------------------------------------------

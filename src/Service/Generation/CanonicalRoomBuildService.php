@@ -408,6 +408,55 @@ class CanonicalRoomBuildService {
   }
 
   /**
+   * Publishes explicit hex elevations for a set of room hexes.
+   *
+   * @param list<array{q: int, r: int, elevation_ft: int}> $profile
+   *   Hex coordinates with their target elevation in feet (-20..20).
+   *
+   * @return array<string, mixed>
+   */
+  public function setHexElevations(string $room_id, array $profile, string $publication_note): array {
+    return $this->editPublishedRoom($room_id, $publication_note, function (array $draft, callable $command) use ($room_id, $profile): void {
+      $room_hexes = [];
+      foreach ($draft['room']['hexes'] as $hex) {
+        $room_hexes[RoomPlacementTransformer::hexKey($hex)] = $hex;
+      }
+      $changed = FALSE;
+      $seen = [];
+      foreach ($profile as $point) {
+        if (!is_array($point)
+          || !is_int($point['q'] ?? NULL)
+          || !is_int($point['r'] ?? NULL)
+          || !is_int($point['elevation_ft'] ?? NULL)
+          || $point['elevation_ft'] < -20
+          || $point['elevation_ft'] > 20) {
+          throw new \InvalidArgumentException('canonical_room_hex_elevation_invalid');
+        }
+        $coordinate = ['q' => $point['q'], 'r' => $point['r']];
+        $key = RoomPlacementTransformer::hexKey($coordinate);
+        if (isset($seen[$key])) {
+          continue;
+        }
+        $seen[$key] = TRUE;
+        if (!isset($room_hexes[$key])) {
+          throw new \DomainException(sprintf('canonical_room_hex_not_in_room:%s:%d,%d', $room_id, $point['q'], $point['r']));
+        }
+        if ((int) ($room_hexes[$key]['elevation_ft'] ?? 0) !== $point['elevation_ft']) {
+          $changed = TRUE;
+          $command('set_hex_elevation', [
+            'hex' => $coordinate,
+            'elevation_ft' => $point['elevation_ft'],
+            'floor_bottom_elevation_ft' => $point['elevation_ft'],
+          ]);
+        }
+      }
+      if (!$changed) {
+        throw new \DomainException('canonical_room_hex_elevation_unchanged:' . $room_id);
+      }
+    });
+  }
+
+  /**
    * Publishes an ordered, connected stair slope with explicit elevations.
    *
    * @param list<array{q: int, r: int, elevation_ft: int}> $profile

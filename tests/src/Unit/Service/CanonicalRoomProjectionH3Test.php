@@ -385,8 +385,8 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
   public function testNativeMovementUsesRealScopeAcrossRoomHexes(): void {
     [, $database] = $this->fixture();
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
-    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0)");
+    $database->query("CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, world_id TEXT DEFAULT '', level_id INTEGER DEFAULT 0, map_context_id TEXT, dungeon_data TEXT)");
+    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0)");
     $first = H3SpatialHelper::projectDungeonLevelCell('site', 0, 0);
     $second = H3SpatialHelper::projectDungeonLevelCell('site', 1, 0);
     $metadata = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
@@ -418,6 +418,9 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       $database->insert('dc_campaign_maps')->fields([
         'campaign_id' => 1,
         'dungeon_id' => $map_id,
+        'world_id' => 'world',
+        'level_id' => 0,
+        'map_context_id' => 'world',
         'dungeon_data' => $context,
       ])->execute();
       $this->insertCell($database, $map_id, 0, 0, $cell['h3_index'], $cell['latitude'], $cell['longitude']);
@@ -433,6 +436,8 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       'type' => 'pc',
       'is_active' => 1,
       'position_h3' => $first['h3_index'],
+      'position_world_id' => 'world',
+      'position_level_id' => 0,
     ])->execute();
     $positions = new NativeRoomPositionResolver($database);
     $runtime = $this->createMock(CampaignRuntimeStateStore::class);
@@ -472,6 +477,8 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       'is_active' => 1,
       'location_type' => 'room',
       'location_ref' => 'neighbor',
+      'position_world_id' => 'world',
+      'position_level_id' => 0,
       'position_h3' => $second['h3_index'],
     ])->execute();
     self::assertArrayHasKey('error', $movement->planMove(1, 'hero', $second['h3_index'], 5, $actor_position));
@@ -555,7 +562,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
   public function testNativeRoomMovesUpdateActorH3Atomically(): void {
     [, $database] = $this->fixture();
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $database->query("CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, world_id TEXT DEFAULT '', level_id INTEGER DEFAULT 0, map_context_id TEXT, dungeon_data TEXT, updated INTEGER)");
     $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, type TEXT, character_id INTEGER, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, state_data TEXT, updated INTEGER, is_active INTEGER)");
     $first = H3SpatialHelper::projectDungeonLevelCell('site', 0, 0);
     $second = H3SpatialHelper::projectDungeonLevelCell('site', 1, 0);
@@ -792,7 +799,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
   public function testCombatStrideSynchronizesNativeH3AndRollsBackOnMissingMapping(): void {
     [, $database] = $this->fixture();
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT)');
+    $database->query("CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, world_id TEXT DEFAULT '', level_id INTEGER DEFAULT 0, map_context_id TEXT)");
     $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, state_data TEXT, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, updated INTEGER)");
     $database->query('CREATE TABLE {combat_participants} (id INTEGER PRIMARY KEY, position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER)');
     $first = H3SpatialHelper::projectDungeonLevelCell('site', 0, 0);
@@ -955,17 +962,21 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
   public function testNativeScopeFollowsActorWithinExplicitMapContext(): void {
     [, $database] = $this->fixture();
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
-    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER)');
+    $database->query("CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, world_id TEXT DEFAULT '', level_id INTEGER DEFAULT 0, map_context_id TEXT, dungeon_data TEXT, updated INTEGER)");
+    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0)");
     $context = static fn(string $id): string => json_encode([
       'hex_map' => ['metadata' => ['canonical_metadata' => ['map_context_id' => $id]]],
     ], JSON_THROW_ON_ERROR);
+    // Give the context map an R10 origin distinct from the actor's actual map.
     foreach (['old' => 'world', 'actual' => 'world', 'unrelated' => 'different'] as $map => $group) {
       $database->insert('dc_campaign_maps')->fields([
         'id' => $map === 'old' ? 1 : ($map === 'actual' ? 2 : 3),
-        'campaign_id' => 1, 'dungeon_id' => $map, 'dungeon_data' => $context($group), 'updated' => 1,
+        'campaign_id' => 1, 'dungeon_id' => $map, 'world_id' => 'world', 'level_id' => 0,
+        'map_context_id' => $group, 'dungeon_data' => $context($group), 'updated' => 1,
       ])->execute();
     }
+    $old_origin = H3SpatialHelper::projectDungeonLevelCell('old-map', 400, 400, 'district');
+    $this->insertCell($database, 'old', 400, 400, $old_origin['h3_index'], $old_origin['latitude'], $old_origin['longitude']);
     $cell = H3SpatialHelper::projectDungeonLevelCell('actual', 1, 0, 'district');
     $chunk = H3SpatialHelper::h3CellCenterIndex($cell['h3_index'], 11);
     $database->insert('dc_campaign_districts')->fields([
@@ -983,6 +994,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       'id' => 10, 'campaign_id' => 1, 'instance_id' => 'hero', 'type' => 'pc', 'is_active' => 1,
       'location_type' => 'room', 'location_ref' => 'actor-room', 'last_room_id' => 'actor-room',
       'position_q' => 0, 'position_r' => 0,
+      'position_h3' => $cell['h3_index'], 'position_world_id' => 'world', 'position_level_id' => 0,
     ])->execute();
     $authorization = $this->createMock(CampaignAuthorizationService::class);
     $authorization->method('buildCampaignAccessContext')->willReturn(['current_mode' => 'player']);
@@ -1067,8 +1079,8 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
   public function testNativeChunkScopeUsesAuthorizedActorAndCombatPosition(): void {
     [, $database] = $this->fixture();
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT)');
-    $database->query("CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT DEFAULT '{}')");
-    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER)');
+    $database->query("CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, world_id TEXT DEFAULT '', level_id INTEGER DEFAULT 0, map_context_id TEXT, dungeon_data TEXT DEFAULT '{}')");
+    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT DEFAULT '', position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0)");
     $first = H3SpatialHelper::projectDungeonLevelCell('site', 0, 0);
     $origin = H3SpatialHelper::h3CellCenterIndex($first['h3_index'], 11);
     $nearby = H3SpatialHelper::r11ChunkAndNeighbors($origin);
@@ -1079,8 +1091,8 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $distant_center = H3SpatialHelper::h3CellCenter($distant);
     $distant_cell = H3SpatialHelper::latLngToH3Index($distant_center['latitude'], $distant_center['longitude'], 14);
     $this->assertSame($distant, H3SpatialHelper::h3CellCenterIndex($distant_cell, 11));
-    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 1, 'dungeon_id' => 'runtime'])->execute();
-    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 2, 'dungeon_id' => 'other'])->execute();
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 1, 'dungeon_id' => 'runtime', 'world_id' => 'world', 'level_id' => 0, 'map_context_id' => 'world'])->execute();
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 2, 'dungeon_id' => 'other', 'world_id' => 'world', 'level_id' => 0, 'map_context_id' => 'world'])->execute();
     $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'room',
@@ -1122,6 +1134,9 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       'last_room_id' => 'room',
       'position_q' => 0,
       'position_r' => 0,
+      'position_h3' => $first['h3_index'],
+      'position_world_id' => 'world',
+      'position_level_id' => 0,
     ])->execute();
     $authorization = $this->createMock(CampaignAuthorizationService::class);
     $authorization->method('buildCampaignAccessContext')->willReturn(['current_mode' => 'player']);
@@ -1332,7 +1347,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $database = new Connection(Connection::open($options), $options);
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT, name TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_connections} (campaign_id INTEGER, connection_id TEXT, dungeon_id TEXT, to_dungeon_id TEXT, from_room_id TEXT, to_room_id TEXT, from_hex_q INTEGER, from_hex_r INTEGER, to_hex_q INTEGER, to_hex_r INTEGER, from_h3_index_res14 TEXT, to_h3_index_res14 TEXT, direction TEXT, kind TEXT, state TEXT, travel_cost INTEGER, is_discovered INTEGER, is_passable INTEGER, created INTEGER)');
+    $database->query("CREATE TABLE {dc_campaign_connections} (campaign_id INTEGER, connection_id TEXT, dungeon_id TEXT, to_dungeon_id TEXT, world_id TEXT DEFAULT '', from_level_id INTEGER DEFAULT 0, to_level_id INTEGER DEFAULT 0, from_room_id TEXT, to_room_id TEXT, from_hex_q INTEGER, from_hex_r INTEGER, to_hex_q INTEGER, to_hex_r INTEGER, from_h3_index_res14 TEXT, to_h3_index_res14 TEXT, direction TEXT, kind TEXT, state TEXT, travel_cost INTEGER, is_discovered INTEGER, is_passable INTEGER, created INTEGER)");
     $room_cells = ['a' => $a, 'b' => $b, 'boundary-a' => $outside, 'boundary-b' => $outside, 'far' => $b];
     foreach ($room_cells as $id => $cell) {
       $hexes = [['q' => 0, 'r' => 0, 'h3_index_res14' => $cell]];
@@ -1443,7 +1458,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
   public function testNativePositionResolvesRotatedRoomToIndexedLevelFrame(): void {
     [$service, $database] = $this->fixture();
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT)');
+    $database->query("CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, world_id TEXT DEFAULT '', level_id INTEGER DEFAULT 0, map_context_id TEXT, source_dungeon_id TEXT DEFAULT '')");
     $placement = [
       'placement_id' => 'placed',
       'room_id' => 'room',
@@ -1459,7 +1474,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $service->persistPublishedCampaignSparseH3Mappings(
       'runtime', [$service->buildPublishedCampaignSparseH3Room($placement, $room)], 42
     );
-    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 1, 'dungeon_id' => 'runtime'])->execute();
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 1, 'dungeon_id' => 'runtime', 'world_id' => 'world', 'level_id' => 0, 'map_context_id' => 'world', 'source_dungeon_id' => 'site'])->execute();
     $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1, 'room_id' => 'placed',
       'layout_data' => json_encode($room, JSON_THROW_ON_ERROR),
@@ -1538,7 +1553,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
   public function testDistrictScopeUsesRealCampaignProjectionAndRollsBackFailure(): void {
     [$rooms, $database] = $this->fixture();
     $database->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
-    $database->query("CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT CHECK (dungeon_id != 'failure-runtime'), source_dungeon_id TEXT, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, created INTEGER, updated INTEGER)");
+    $database->query("CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, world_id TEXT DEFAULT '', level_id INTEGER DEFAULT 0, map_context_id TEXT, source_dungeon_id TEXT, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, created INTEGER, updated INTEGER, CHECK (dungeon_id != 'failure-runtime'))");
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
     $database->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER)');
@@ -1632,11 +1647,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       $database, $authorization, $this->createMock(CampaignRuntimeStateStore::class),
       $this->createMock(EncounterStateService::class), $this->createMock(CanonicalProjectionService::class),
       new NativeRoomPositionResolver($database),
-      new NativeH3DistrictLoader(
-        $database,
-        $initialization,
-        $this->createMock(\Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService::class),
-      ),
+      $this->createMock(NativeH3DistrictLoader::class),
     );
     $first = $scope->forActor(1, 'current-runtime', 10, 99);
     $this->assertSame([0, 0], [$first['level_q'], $first['level_r']]);

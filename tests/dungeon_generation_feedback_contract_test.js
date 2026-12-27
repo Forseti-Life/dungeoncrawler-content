@@ -15,10 +15,22 @@ const template = [
 assert(template.includes('data-dungeon-editor-generation-status'));
 assert(template.includes('role="status" aria-live="polite"'));
 assert(template.includes('data-dungeon-editor-action="review-generated-plan"'));
+assert(template.includes('data-dungeon-editor-action="regenerate-district-ground"'));
 assert(shell.includes("this._setGenerationFeedback('Selecting published rooms and checking connections…', 'info');"));
 assert(shell.includes('Generating the dungeon plan… ${elapsed}s elapsed.'));
 assert(shell.includes('Nothing was applied yet.'));
 assert(shell.includes("this._setGenerationFeedback(message, 'error');"));
 assert(shell.includes("this._dom.gmPlan?.scrollIntoView({ behavior: 'smooth', block: 'center' });"));
+assert(shell.includes("'regenerate_district_ground'"));
+assert(shell.includes('await this.refresh();'));
+const regenerateMethod = shell.slice(
+  shell.indexOf('async _regenerateDistrictGround()'),
+  shell.indexOf('async _generateDungeonLayout()'),
+);
+assert(!regenerateMethod.includes('this._setBusy(true);'));
+assert(shell.includes('const representedHexes = new Set();'));
+assert(shell.includes('const uncoveredBaseHexes = this.model.base_hexes.filter'));
+assert(regenerateMethod.includes("stage: 'gm-tool-request'"));
+assert(regenerateMethod.includes("stage: 'refresh-complete'"));
 
 console.log('dungeon generation feedback contract passed');

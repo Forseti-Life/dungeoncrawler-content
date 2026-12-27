@@ -241,6 +241,9 @@ async function testLaunchActorAuthority() {
     const refreshEnd = shellSource.indexOf('\n  _resolveEntityForAuthoritativeRef(', refreshStart);
     if (refreshStart < 0 || refreshEnd < 0) throw new Error('Native scope refresh methods not found.');
     const refreshSource = shellSource.slice(refreshStart, refreshEnd)
+      .replace('\n  }\n\n  _prepareCombatMovementDestinationRefresh', '\n  },\n\n  _prepareCombatMovementDestinationRefresh')
+      .replace('\n  }\n\n  _prepareCombatMovementRefresh', '\n  },\n\n  _prepareCombatMovementRefresh')
+      .replace('\n  }\n\n  _scheduleCombatMovementRefresh', '\n  },\n\n  _scheduleCombatMovementRefresh')
       .replace('\n  }\n\n  _setNativeScopeRefreshPending', '\n  },\n\n  _setNativeScopeRefreshPending')
       .replace('\n  }\n\n  async', '\n  },\n\n  async');
     const refreshMethods = new Function(`return ({${refreshSource}});`)();

@@ -319,6 +319,14 @@
   gap: 0.25rem;
 }
 
+.gm-storyline-step__district-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.25rem;
+}
+
 .gm-storyline-step__district-heading,
 .gm-storyline-step__rooms-heading {
   color: rgba(247, 223, 175, 0.74);
@@ -1560,4 +1568,11 @@
   margin: 0 0.4rem 0 0;
   font-size: 0.85rem;
   color: rgba(255, 240, 202, 0.9);
+}
+.gm-storyline-wizard__district-share {
+  display: block;
+  margin: 0.25rem 0;
+  color: #f0c87a;
+  font-size: 0.78rem;
+  font-weight: 700;
 }

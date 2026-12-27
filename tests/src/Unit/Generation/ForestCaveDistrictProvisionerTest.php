@@ -28,6 +28,7 @@ use Drupal\dungeoncrawler_content\Service\CampaignNameGeneratorService;
 use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalDefinitionGenerationService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
@@ -210,8 +211,8 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $this->assertSame('world', $placed['position_world_id']);
     $this->assertSame(0, $placed['position_level_id']);
     $this->assertSame($placed, $arrival->invoke($resolver, $campaign, $placed, (object) [], []));
-    $db->update('dc_forest_cave_district_jobs')->fields(['status' => 'pending'])
-      ->condition('campaign_id', $campaign)->condition('level_id', 0)->condition('district_h3', $district)->execute();
+    $db->update('dungeoncrawler_content_district_jobs')->fields(['status' => 'pending', 'readiness_status' => 'pending'])
+      ->condition('campaign_id', $campaign)->condition('level_id', 0)->condition('h3_r10', $district)->execute();
     try {
       $arrival->invoke($resolver, $campaign, NULL, (object) [], []);
       $this->fail('PC entry must require ready canonical generated content.');
@@ -219,8 +220,8 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     catch (\RuntimeException $exception) {
       $this->assertSame('forest_cave_pc_launch_district_not_ready', $exception->getMessage());
     }
-    $db->update('dc_forest_cave_district_jobs')->fields(['status' => 'ready'])
-      ->condition('campaign_id', $campaign)->condition('level_id', 0)->condition('district_h3', $district)->execute();
+    $db->update('dungeoncrawler_content_district_jobs')->fields(['status' => 'ready', 'readiness_status' => 'ready'])
+      ->condition('campaign_id', $campaign)->condition('level_id', 0)->condition('h3_r10', $district)->execute();
     (new \ReflectionProperty(CampaignCharacterRuntimeResolverService::class, 'forestCaveDistrictQueue'))->setValue($resolver, NULL);
     $entry_method = new \ReflectionMethod(CampaignCharacterRuntimeResolverService::class, 'recordConfirmedPlayerEntry');
     $pc_record = $placed + ['instance_id' => 'pc-test', 'name' => 'Original player', 'state_data' => '{}'];
@@ -274,6 +275,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
         $db, new CampaignAuthorizationService($db, $membership),
         $this->createMock(CampaignRuntimeStateStore::class), $this->createMock(EncounterStateService::class),
         $this->createMock(CanonicalProjectionService::class), $positions, $this->createMock(NativeH3DistrictLoader::class),
+        new DistrictJobLedger($db, $lock),
       );
       $movement = new NativeHexMovementService($db, $positions, $native_scopes, new MovementResolverService(new HexUtilityService()), new ConnectorDefinitionService($db));
       $route = $movement->planMove($campaign, 'hero', $to_cell, 5, $actor_position);
@@ -318,6 +320,51 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $objects = array_filter($layout['hexes'], static fn(array $hex): bool => !empty($hex['objects']));
     $this->assertNotEmpty($objects);
     $this->assertNotSame('', reset($objects)['objects'][0]['description']);
+  }
+
+  public function testUntraversableStoredSourceIsRejectedBeforePackageOrCopy(): void {
+    $db = $this->database();
+    $copies = $this->copies($db);
+    $service = new ForestCaveDistrictProvisioner($db, $copies);
+    $entry = H3SpatialHelper::latLngToH3Index(35.0, -80.0, 14);
+    $district = H3SpatialHelper::h3CellParent($entry, 10);
+    $campaign = 1;
+    while (ForestCaveDistrictPlanner::proposesDownward((string) $campaign, 'world', $district, 0)
+      || ForestCaveDistrictPlanner::proposesDownward((string) $campaign, 'world', $district, 1)) {
+      $campaign++;
+    }
+    $request = ['campaign_id' => $campaign, 'world_id' => 'world', 'level_id' => 0, 'district_h3' => $district, 'seed' => 'seed', 'party_level' => 1, 'population_rule' => ForestCaveDistrictQueue::POPULATION_RULE];
+    $service->provision($request);
+    $db->truncate('dc_campaign_maps')->execute();
+    $db->truncate('dc_campaign_districts')->execute();
+    $stored = $db->select('dc_forest_cave_district_sources', 's')->fields('s', ['source_id', 'source_payload'])->execute()->fetchAssoc();
+    $snapshot = json_decode((string) $stored['source_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+    // Turn the entire compiled surface into wall: the ground has no
+    // passable terrain and no passable entry/start cell.
+    foreach ($snapshot['canonical']['aggregate']['metadata']['compiled_surface']['hexes'] as &$hex) {
+      if (isset($hex['terrain_type'])) {
+        $hex['terrain_type'] = 'wall';
+      }
+      if (isset($hex['passable'])) {
+        $hex['passable'] = FALSE;
+      }
+    }
+    unset($hex);
+    $encoded = json_encode($snapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    $db->update('dc_forest_cave_district_sources')
+      ->fields(['source_payload' => $encoded, 'payload_hash' => hash('sha256', $encoded)])
+      ->condition('source_id', $stored['source_id'])
+      ->execute();
+    try {
+      $service->provision($request);
+      $this->fail('An untraversable stored district must not be packaged or copied.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertStringStartsWith('forest_cave_district_contract_failed:', $exception->getMessage());
+      $this->assertStringContainsString('district_compile_ground_not_passable', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->select('dc_campaign_maps')->countQuery()->execute()->fetchField(), 'no runtime map copy may be created');
+    $this->assertSame(0, (int) $db->select('dc_campaign_districts')->countQuery()->execute()->fetchField(), 'no runtime district copy may be created');
   }
 
   public function testAdjacentCavesHavePassableNativeBorderAndPhysicalPaths(): void {
@@ -700,10 +747,11 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_forest_cave_district_sources} (source_id TEXT PRIMARY KEY, campaign_id INTEGER, source_payload TEXT, payload_hash TEXT, created INTEGER)');
-    $db->query('CREATE TABLE {dc_forest_cave_district_jobs} (job_key TEXT PRIMARY KEY, campaign_id INTEGER, world_id TEXT, level_id INTEGER, district_h3 TEXT, seed TEXT, party_level INTEGER, population_rule TEXT, status TEXT, runtime_district_id TEXT, last_error TEXT, updated INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_district_jobs} (job_key TEXT PRIMARY KEY, campaign_id INTEGER NOT NULL, world_id TEXT NOT NULL, level_id INTEGER NOT NULL, h3_r8 TEXT NOT NULL, h3_r10 TEXT NOT NULL, profile_id TEXT NOT NULL, source_kind TEXT NOT NULL, seed INTEGER NOT NULL, urgency TEXT NOT NULL, request_hash TEXT NOT NULL, request_json TEXT NOT NULL, status TEXT NOT NULL, readiness_status TEXT NOT NULL, stage TEXT, receipt_ref TEXT, last_error TEXT, attempts INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL)');
     $db->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT, uid INTEGER, name TEXT, status TEXT, theme TEXT, difficulty TEXT, campaign_data TEXT, created INTEGER, changed INTEGER)');
     $db->query('CREATE TABLE {dc_campaign_initialization_steps} (campaign_id INTEGER, operation_uuid TEXT, step_name TEXT, step_status TEXT, details TEXT, created INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, world_id TEXT, level_id INTEGER, map_context_id TEXT, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, created INTEGER, updated INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_dungeons} (dungeon_id TEXT PRIMARY KEY, campaign_id INTEGER, world_id TEXT, level_id INTEGER, district_h3 TEXT, h3_resolution INTEGER, publication_status TEXT, published_version_id TEXT, created INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_anchors} (dungeon_id TEXT, room_id TEXT, h3_resolution INTEGER, h3_index TEXT, center_latitude REAL, center_longitude REAL, reference_q INTEGER, reference_r INTEGER, hex_size_meters REAL, metadata TEXT, created INTEGER, updated INTEGER)');
