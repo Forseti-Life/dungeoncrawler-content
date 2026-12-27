@@ -330,6 +330,108 @@ TEXT;
     );
   }
 
+  public function testStorylineArrivalObjectiveAnswerAppliesDirectly(): void {
+    $operations = [
+      [
+        'type' => 'append',
+        'path' => '/process_flow/objectives',
+        'key' => 'arrival-objective',
+        'value' => [
+          'task_id' => 'explore-task',
+          'type' => 'explore',
+          'description' => 'Visit the frontier district.',
+          'next_step' => 'Enter the frontier district.',
+          'location_id' => 'frontier-district',
+        ],
+      ],
+      [
+        'type' => 'patch',
+        'path' => '/process_flow/tasks',
+        'match' => ['field' => 'task_id', 'value' => 'explore-task'],
+        'value' => [
+          'approaches' => [[
+            'approach_id' => 'explore-approach',
+            'objective_ids' => [['$draft_ref' => 'arrival-objective.objective_id']],
+          ]],
+        ],
+      ],
+    ];
+    $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn([
+      'draft_id' => 'draft-1',
+      'revision' => 19,
+      'status' => 'editing',
+      'payload' => [],
+    ]);
+    $drafts->method('validateDraft')->willReturn(['valid' => TRUE, 'errors' => [], 'warnings' => []]);
+    $drafts->expects($this->once())
+      ->method('planDraftOperations')
+      ->with('draft-1', 19, $operations)
+      ->willReturn(['has_changes' => TRUE]);
+    $drafts->expects($this->once())
+      ->method('applyDraftOperations')
+      ->with('draft-1', 19, $this->stringStartsWith('storyline-op-'), $operations)
+      ->willReturn(['saved' => TRUE]);
+    $context = new \Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext(
+      'draft-1',
+      'editing',
+      $drafts,
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::class),
+    );
+    $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([
+      new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineDraftOperationsTool(),
+      new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\ApplyStorylineDraftOperationsTool(),
+    ], [], NULL);
+    $assembler = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmContextAssemblerInterface::class);
+    $assembler->method('assemble')->willReturn([
+      'draft' => ['draft_id' => 'draft-1', 'revision' => 19],
+      'current_state' => ['missing_content' => ['At least one objective']],
+      'storyline' => [
+        'process_flow' => [
+          'tasks' => [[
+            'task_id' => 'explore-task',
+            'approaches' => [[
+              'approach_id' => 'explore-approach',
+              'objective_ids' => [],
+            ]],
+          ]],
+        ],
+        'objects' => [
+          'dungeons' => ['generation_specs' => [['dungeon_id' => 'frontier-district']]],
+        ],
+      ],
+    ]);
+    $surface = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmSurfaceInterface::class);
+    $surface->method('id')->willReturn('storyline_builder');
+    $surface->method('label')->willReturn('Storyline Builder');
+    $surface->method('scope')->willReturn('draft');
+    $surface->method('validationProfiles')->willReturn(['editing']);
+    $surface->method('registry')->willReturn($registry);
+    $surface->method('assembler')->willReturn($assembler);
+    $surface->method('createContext')->willReturn($context);
+    $ai = $this->createMock(\Drupal\ai_conversation\Service\AIApiService::class);
+    $ai->expects($this->never())->method('invokeModelDirect');
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new NullLogger());
+    $parser = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser($ai, $logger_factory);
+    $harness = new EditorGmHarnessService([$surface], $parser, $ai);
+
+    $result = $harness->handle('storyline_builder', 'draft-1', [
+      'schema_version' => EditorGmHarnessService::REQUEST_CONTRACT_VERSION,
+      'tool_context' => ['tool_id' => 'storyline_builder', 'draft_id' => 'draft-1'],
+      'intent' => ['type' => 'natural_language', 'utterance' =>
+        'Objective is to visit a specific hex location.',
+      ],
+      'options' => ['dry_run' => FALSE],
+    ]);
+
+    $this->assertSame(
+      ['plan_storyline_draft_operations', 'apply_storyline_draft_operations'],
+      array_column($result['tool_calls'], 'tool'),
+    );
+    $this->assertTrue($result['tool_result']['saved']);
+  }
+
   public function testStorylineCompositeIdentityAnswerAppliesDirectly(): void {
     $operations = [
       ['type' => 'set', 'path' => '/premise', 'value' => 'Explore the wilderness.'],

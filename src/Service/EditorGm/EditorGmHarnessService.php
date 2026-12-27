@@ -629,6 +629,12 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     }
     $intent = $this->roomCanonicalDefinitionRequest($surface, $author_message, $context)
       ?? $this->intentParser->parse($utterance, $snapshot, $surface->registry(), $surface->label());
+    if (in_array($surface->id(), [StorylineBuilderGmSurface::ID, InstitutionEditorGmSurface::ID], TRUE)
+      && !empty($intent['answers_current_question'])) {
+      $scope['storyline_draft_write_intent'] = TRUE;
+      $snapshot['storyline_draft_write_intent'] = TRUE;
+      $dry_run = FALSE;
+    }
 
     $tool_draft_id = $this->resolveRoomToolDraft(
       $surface, $draft_id, $profile, $scope, $intent, $dry_run, $author_message,
@@ -4272,13 +4278,13 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($this->isStorylineDraftApproval($text)
       || EditorGmIntentParser::isNoActorRequiredDirective($text)
       || EditorGmIntentParser::isInstitutionBackgroundDirective($text)
-      || preg_match('/^(?:the\s+)?(?:(?:institution\s+)?(?:name|domain|purpose|seat(?:\s+id)?|leader(?:\s+actor\s+id)?|parent\s+institution(?:\s+id)?|stance)|title|premise|description|player\s+hook|hook|intended\s+ending|ending)\s*(?:=|:)\s*\S/u', $text) === 1
-      || preg_match('/^(?:the\s+)?(?:(?:institution\s+)?(?:name|domain|purpose|seat(?:\s+id)?|leader(?:\s+actor\s+id)?|parent\s+institution(?:\s+id)?|stance)|title|premise|description|player\s+hook|hook|intended\s+ending|ending)\s+(?:is|should be)\s+\S/u', $text) === 1
+      || preg_match('/^(?:the\s+)?(?:(?:institution\s+)?(?:name|domain|purpose|seat(?:\s+id)?|leader(?:\s+actor\s+id)?|parent\s+institution(?:\s+id)?|stance)|title|premise|description|player\s+hook|hook|intended\s+ending|ending|objective|task|scene|chapter)\s*(?:=|:)\s*\S/u', $text) === 1
+      || preg_match('/^(?:the\s+)?(?:(?:institution\s+)?(?:name|domain|purpose|seat(?:\s+id)?|leader(?:\s+actor\s+id)?|parent\s+institution(?:\s+id)?|stance)|title|premise|description|player\s+hook|hook|intended\s+ending|ending|objective|task|scene|chapter)\s+(?:is|should be)\s+\S/u', $text) === 1
       || preg_match('/^' . $polite . '(?:let\'?s\s+|please\s+)?(?:name|call)\s+(?:this\s+|the\s+)?(?:storyline|draft)\s+.+/u', $text) === 1
       || preg_match('/\b(?:review and (?:create|publish)|finalize the storyline|publish the (?:storyline|draft))\b/', $text) === 1
       || preg_match("/^{$polite}(?:build|generate)\\b.*\\b(?:characters?|actors?|character sheets?|actor sheets?)\\b/u", $text) === 1
       || preg_match("/^{$polite}(?:defer|restore)\\b.*\\b(?:checks?|requirements?|beats?|conflicts?|decisions?|scaffolding|elements?)\\b/u", $text) === 1
-      || preg_match("/(?:^|[.!?]\\s+){$polite}(?:fix|resolve|repair|correct|address|apply|save|edit|update|change|add|remove|replace|set|record|link|create|generate|build|write|implement|rename)\\s+\\S/u", $text) === 1) {
+      || preg_match("/(?:^|[.!?]\\s+){$polite}(?:fix|resolve|repair|correct|address|apply|save|edit|update|change|add|remove|replace|set|record|link|create|generate|build|write|implement|rename|select|choose|pick)\\s+\\S/u", $text) === 1) {
       return TRUE;
     }
     return NULL;
