@@ -1115,6 +1115,57 @@ STEP;
         'answers_current_question' => TRUE,
       ];
     }
+    if ($label === 'At least one objective'
+      && preg_match('/\b(?:visit|reach|arrive|enter|go to|get to|explore|pick)\b.*\b(?:hex|location|district|place|point|site)\b|\b(?:hex|location|district|place|point|site)\b.*\b(?:visit|reach|arrive|enter|explore)\b/iu', $answer) === 1) {
+      $tasks = array_values(array_filter((array) ($snapshot['storyline']['process_flow']['tasks'] ?? []), 'is_array'));
+      $dungeons = array_values(array_filter((array) ($snapshot['storyline']['objects']['dungeons']['generation_specs'] ?? []), 'is_array'));
+      if (count($tasks) !== 1 || count($dungeons) !== 1) {
+        return NULL;
+      }
+      $task = $tasks[0];
+      $task_id = trim((string) ($task['task_id'] ?? ''));
+      $location_id = trim((string) ($dungeons[0]['dungeon_id'] ?? ''));
+      $approaches = array_values(array_filter((array) ($task['approaches'] ?? []), 'is_array'));
+      if ($task_id === '' || $location_id === '' || count($approaches) !== 1) {
+        return NULL;
+      }
+      $objective_key = 'arrival-objective';
+      $approach = $approaches[0];
+      $objective_ids = array_values(array_filter((array) ($approach['objective_ids'] ?? [])));
+      $objective_ids[] = ['$draft_ref' => $objective_key . '.objective_id'];
+      $approach['objective_ids'] = $objective_ids;
+      return [
+        'type' => 'tool_call',
+        'tool_name' => 'plan_storyline_draft_operations',
+        'arguments' => [
+          'expected_revision' => (int) ($snapshot['draft']['revision'] ?? 0),
+          'operations' => [
+            [
+              'type' => 'append',
+              'path' => '/process_flow/objectives',
+              'key' => $objective_key,
+              'value' => [
+                'task_id' => $task_id,
+                'type' => 'explore',
+                'description' => 'Visit the frontier district.',
+                'next_step' => 'Enter the frontier district.',
+                'location_id' => $location_id,
+              ],
+            ],
+            [
+              'type' => 'patch',
+              'path' => '/process_flow/tasks',
+              'match' => ['field' => 'task_id', 'value' => $task_id],
+              'value' => [
+                'approaches' => [$approach],
+              ],
+            ],
+          ],
+        ],
+        'reasoning' => 'Add an arrival objective for the one grounded district and link it to the task approach.',
+        'answers_current_question' => TRUE,
+      ];
+    }
 
     $fields = [
       'Title' => ['path' => '/title', 'prefix' => '/^(?:the\s+)?title\s*(?:is|:|=)\s*/iu'],

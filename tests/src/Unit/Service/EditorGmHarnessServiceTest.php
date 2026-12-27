@@ -277,6 +277,59 @@ TEXT;
     $this->assertNull($method->invoke($parser, $composite, $snapshot));
   }
 
+  public function testStorylineArrivalObjectiveUsesGroundedDistrictAndTask(): void {
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new NullLogger());
+    $parser = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser(
+      $this->createMock(\Drupal\ai_conversation\Service\AIApiService::class),
+      $logger_factory,
+    );
+    $method = new \ReflectionMethod(
+      \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser::class,
+      'storylineCurrentQuestionAnswerIntent',
+    );
+    $snapshot = [
+      'draft' => ['revision' => 19],
+      'current_state' => ['missing_content' => ['At least one objective']],
+      'storyline' => [
+        'process_flow' => [
+          'tasks' => [[
+            'task_id' => 'explore-task',
+            'approaches' => [[
+              'approach_id' => 'explore-approach',
+              'objective_ids' => [],
+            ]],
+          ]],
+        ],
+        'objects' => [
+          'dungeons' => ['generation_specs' => [[
+            'dungeon_id' => 'frontier-district',
+          ]]],
+        ],
+      ],
+    ];
+
+    $intent = $method->invoke(
+      $parser,
+      'Objective is to visit a specific hex location.',
+      $snapshot,
+    );
+    $operations = $intent['arguments']['operations'];
+    $this->assertSame('append', $operations[0]['type']);
+    $this->assertSame('/process_flow/objectives', $operations[0]['path']);
+    $this->assertSame('explore', $operations[0]['value']['type']);
+    $this->assertSame('explore-task', $operations[0]['value']['task_id']);
+    $this->assertSame('frontier-district', $operations[0]['value']['location_id']);
+    $this->assertSame(
+      [['$draft_ref' => 'arrival-objective.objective_id']],
+      $operations[1]['value']['approaches'][0]['objective_ids'],
+    );
+    $this->assertSame(
+      ['field' => 'task_id', 'value' => 'explore-task'],
+      $operations[1]['match'],
+    );
+  }
+
   public function testStorylineCompositeIdentityAnswerAppliesDirectly(): void {
     $operations = [
       ['type' => 'set', 'path' => '/premise', 'value' => 'Explore the wilderness.'],
