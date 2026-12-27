@@ -62,7 +62,7 @@ assert(
   'friendly guidance wins over duplicate raw internal-ID wording',
 );
 assert(
-  /gm-storyline-builder:\s*\n\s+version: 20261228-friendly-validation-1\b/.test(libraries),
+  /gm-storyline-builder:\s*\n\s+version: 20261228-story-hierarchy-1\b/.test(libraries),
   'the builder asset version is bumped for the guidance fix',
 );
 

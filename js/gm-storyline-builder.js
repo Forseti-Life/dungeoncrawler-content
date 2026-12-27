@@ -7876,6 +7876,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           ['previous_scene_complete', 'Complete the previous scene'],
         ];
         let chapterSceneManagerEl = null;
+        let storyStructureEl = null;
+        let storyStructureRawEl = null;
         let chapterSceneManagerBound = false;
         let editingChapterIndex = -1;
         let blockedDeleteChapterIndex = -1;
@@ -7898,7 +7900,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
 
         function openQuestCard(taskId) {
           if (questOutlineEl && taskId) {
-            const card = Array.from(questOutlineEl.querySelectorAll('[data-quest-card]'))
+            const card = Array.from(wizard.querySelectorAll('[data-quest-card]'))
               .find((candidate) => candidate.getAttribute('data-quest-card') === taskId);
             if (card) {
               card.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -7910,17 +7912,68 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           if (row) showRow(row);
         }
 
-        function ensureChapterSceneManager() {
-          if (chapterSceneManagerEl && chapterSceneManagerEl.isConnected) {
-            return chapterSceneManagerEl;
+        function ensureStoryStructureWorkspace() {
+          if (storyStructureEl?.isConnected && storyStructureRawEl?.isConnected) {
+            return storyStructureEl;
           }
           const anchor = wizard.querySelector('[data-collection="chapters"]');
           if (!anchor?.parentNode) {
             return null;
           }
+          const parent = anchor.parentNode;
+          storyStructureEl = outlineEl('section', 'gm-storyline-wizard__story-structure');
+          storyStructureEl.setAttribute('data-story-structure', '');
+          const intro = outlineEl('div', 'gm-storyline-wizard__story-structure-intro');
+          intro.append(
+            outlineEl('h4', 'gm-storyline-wizard__section-title', 'Story structure'),
+            outlineEl('p', '', 'Build from the story down: chapter → scene → quest goal → way → completion objectives → branch and effects → outcome or next task.'),
+          );
+          const path = outlineEl('ol', 'gm-storyline-wizard__story-breadcrumb');
+          ['Chapter', 'Scene', 'Quest goal', 'Way', 'Objective criteria', 'Branch / effects', 'Outcome / next'].forEach((label) => {
+            path.append(outlineEl('li', '', label));
+          });
+          intro.append(path);
+          storyStructureEl.append(intro);
+          const links = anchor.closest('[data-step-panel]')?.querySelector('.gm-storyline-wizard__link-chips');
+          if (links?.parentNode) {
+            links.parentNode.insertBefore(storyStructureEl, links.nextSibling);
+          } else {
+            parent.insertBefore(storyStructureEl, anchor);
+          }
+
+          storyStructureRawEl = outlineEl('details', 'gm-storyline-wizard__advanced gm-storyline-wizard__raw-structure');
+          const summary = document.createElement('summary');
+          summary.textContent = 'Advanced raw story rows (IDs, conflicts, and relationships)';
+          storyStructureRawEl.append(summary);
+          parent.insertBefore(storyStructureRawEl, anchor);
+          ['chapters', 'scenes', 'conflict_entries', 'relationship_entries'].forEach((collection) => {
+            const node = wizard.querySelector(`[data-collection="${collection}"]`);
+            if (node) storyStructureRawEl.append(node);
+          });
+          const questOutline = questOutlineEl?.closest('.gm-storyline-wizard__quest-outline');
+          if (questOutline) {
+            questOutline.querySelector('h4') && (questOutline.querySelector('h4').textContent = 'Goals, objectives, branches, and outcomes');
+            const helper = questOutline.querySelector('p');
+            if (helper) {
+              helper.textContent = 'Each goal defines one or more ways to succeed. Each way names its completion objectives, optional branch and effects, and the outcome or next task.';
+            }
+            storyStructureEl.append(questOutline);
+          }
+          return storyStructureEl;
+        }
+
+        function ensureChapterSceneManager() {
+          if (chapterSceneManagerEl && chapterSceneManagerEl.isConnected) {
+            return chapterSceneManagerEl;
+          }
+          const structure = ensureStoryStructureWorkspace();
+          if (!structure) {
+            return null;
+          }
           chapterSceneManagerEl = outlineEl('section', 'gm-storyline-wizard__chapter-manager');
           chapterSceneManagerEl.setAttribute('data-chapter-scene-manager', '');
-          anchor.parentNode.insertBefore(chapterSceneManagerEl, anchor);
+          const questOutline = structure.querySelector('.gm-storyline-wizard__quest-outline');
+          structure.insertBefore(chapterSceneManagerEl, questOutline || null);
           if (!chapterSceneManagerBound) {
             chapterSceneManagerBound = true;
             chapterSceneManagerEl.addEventListener('click', handleChapterSceneManagerClick);
@@ -8083,6 +8136,25 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             scheduleQuestOutline();
             renderChapterSceneManager();
             setDraftStatus('Added a scene. Unsaved changes.');
+            return;
+          }
+          if (action === 'add-task-scene') {
+            if (!sceneRow) return;
+            const sceneId = rowValue(sceneRow, 'scene_id');
+            const chapterId = rowValue(sceneRow, 'chapter_id');
+            addCollectionRow('task_entries', {
+              chapter_id: chapterId,
+              scene_id: sceneId,
+              status: 'available',
+              goal_text: '',
+              assignment_mode: 'available',
+              prerequisite_mode: 'any',
+            });
+            markDraftDirty();
+            refreshObjectEditorLinks();
+            scheduleQuestOutline();
+            renderChapterSceneManager();
+            setDraftStatus('Added a goal to this scene. Enter what the players are trying to achieve.');
             return;
           }
           if (action === 'move-scene-up' || action === 'move-scene-down') {
@@ -8277,22 +8349,19 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           card.append(annotations);
 
           const hosted = outlineEl('div', 'gm-storyline-wizard__scene-hosted');
-          hosted.append(outlineEl('h5', '', `Tasks hosted here (${hostedTasks.length})`));
+          hosted.setAttribute('data-scene-task-host', '');
+          hosted.append(outlineEl('h5', '', `Goals and tasks in this scene (${hostedTasks.length})`));
           if (hostedTasks.length === 0) {
-            hosted.append(outlineEl('p', 'gm-storyline-wizard__outline-meta', 'No tasks assigned to this scene yet. Pick this scene on a task card.'));
+            hosted.append(outlineEl('p', 'gm-storyline-wizard__outline-meta', 'No goal or task is assigned to this scene yet.'));
           } else {
-            hostedTasks.forEach((taskRow) => {
-              const taskId = rowValue(taskRow, 'task_id');
-              const goal = rowValue(taskRow, 'goal_text');
-              const link = outlineButton(
-                goal || humanizeOutlineLabel(taskId, '(unnamed task)'),
-                () => openQuestCard(taskId),
-                'btn btn-secondary btn-sm',
-              );
-              link.setAttribute('data-hosted-task', taskId);
-              hosted.append(link);
-            });
+            hosted.append(outlineEl('p', 'gm-storyline-wizard__outline-meta', 'Quest cards below show the goal, objectives, ways or branches, and outcomes in order.'));
           }
+          hosted.append(managerButton(
+            'Add goal / task here',
+            'add-task-scene',
+            { 'data-scene-index': sceneIndex },
+            'btn btn-primary btn-sm',
+          ));
           card.append(hosted);
           return card;
         }
@@ -8508,6 +8577,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 }
               }
             }
+            scheduleQuestOutline();
           }
         }
 
@@ -8520,6 +8590,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           if (!questOutlineEl) {
             return;
           }
+          wizard.querySelectorAll('[data-nested-quest-card]').forEach((card) => card.remove());
           const focusKey = questOutlineEl.contains(document.activeElement) ? document.activeElement.dataset.outlineFocus : null;
           const questRows = outlineRows('task_entries');
           const choiceRows = outlineRows('branch_choice_entries');
@@ -8539,6 +8610,15 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           const chapterRows = outlineRows('chapters');
           const sceneRows = outlineRows('scenes');
           const rowMatching = (rows, key, value) => (value ? rows.find((row) => rowValue(row, key) === value) : null);
+          const sceneHostForQuest = (questRow) => {
+            const sceneId = rowValue(questRow, 'scene_id');
+            if (!sceneId || !chapterSceneManagerEl) {
+              return null;
+            }
+            const sceneCard = Array.from(chapterSceneManagerEl.querySelectorAll('[data-scene-card]'))
+              .find((card) => card.getAttribute('data-scene-id') === sceneId);
+            return sceneCard?.querySelector('[data-scene-task-host]') || null;
+          };
           const questLabelFor = (questRow) => {
             const taskId = rowValue(questRow, 'task_id');
             const goal = rowValue(questRow, 'goal_text');
@@ -8626,6 +8706,18 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               ? objectiveRows.filter((row) => rowValue(row, 'task_id') === questId)
               : [];
             if (attachedObjectives.length) {
+              const attachedApproachRows = questId
+                ? approachRows.filter((row) => rowValue(row, 'task_id') === questId)
+                : [];
+              if (attachedApproachRows.length > 0) {
+                // Ways below show the exact objective subset claimed by each
+                // approach; show the task-level list only when no ways exist.
+                header.append(outlineEl(
+                  'span',
+                  'gm-storyline-wizard__outline-meta',
+                  `${attachedObjectives.length} completion objective${attachedObjectives.length === 1 ? '' : 's'} linked through the ways below`,
+                ));
+              } else {
               const objectiveList = document.createElement('div');
               objectiveList.className = 'gm-storyline-wizard__outline-objectives';
               attachedObjectives.forEach((objectiveRow) => {
@@ -8662,6 +8754,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 objectiveList.append(line);
               });
               header.append(objectiveList);
+              }
             }
             card.append(header);
 
@@ -8941,6 +9034,38 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                   boundField('Reward gold', wayRow, 'reward_gold', `w${index}:reward_gold`, { type: 'number', placeholder: 'quest reward' }),
                 );
                 const linkedChoiceId = rowValue(wayRow, 'decision_choice_id');
+                const linkedChoice = linkedChoiceId
+                  ? choiceRows.find((row) => rowValue(row, 'choice_id') === linkedChoiceId)
+                  : null;
+                const linkedObjectiveRows = splitIds(rowValue(wayRow, 'objective_ids'))
+                  .map((objectiveId) => rowMatching(objectiveRows, 'objective_id', objectiveId))
+                  .filter(Boolean);
+                const criteria = outlineEl('section', 'gm-storyline-wizard__story-node gm-storyline-wizard__story-node--objectives');
+                criteria.append(outlineEl('h6', '', 'Completion objectives'));
+                if (linkedObjectiveRows.length === 0) {
+                  criteria.append(outlineEl(
+                    'p',
+                    'gm-storyline-wizard__outline-meta',
+                    'No objective is assigned to this way yet. Without one, the game cannot tell when this way completes.',
+                  ));
+                } else {
+                  linkedObjectiveRows.forEach((objectiveRow) => {
+                    const objectiveId = rowValue(objectiveRow, 'objective_id');
+                    const objectiveLine = outlineEl('div', 'gm-storyline-wizard__story-objective');
+                    objectiveLine.append(
+                      outlineEl('strong', '', objectiveLabelFor(objectiveRow)),
+                      outlineEl(
+                        'span',
+                        'gm-storyline-wizard__outline-meta',
+                        `${rowValue(objectiveRow, 'type') || 'objective'} · ${rowValue(objectiveRow, 'location_id') || rowValue(objectiveRow, 'target') || rowValue(objectiveRow, 'item') || 'completion target needed'}`,
+                      ),
+                      outlineButton('Edit objective', () => showRow(objectiveRow)),
+                    );
+                    objectiveLine.dataset.objectiveCard = objectiveId;
+                    criteria.append(objectiveLine);
+                  });
+                }
+                way.append(criteria);
                 const leadsTo = boundField('Then', wayRow, 'target_task_id', `w${index}:target_task_id`, {
                   choices: leadsToChoices,
                   onInput: (value) => {
@@ -8957,6 +9082,30 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 leadsTo.querySelector('select').value = rowValue(wayRow, 'terminal') === 'true' ? '' : rowValue(wayRow, 'target_task_id');
                 fields.append(leadsTo);
                 way.append(fields);
+
+                const branch = outlineEl('section', 'gm-storyline-wizard__story-node gm-storyline-wizard__story-node--branch');
+                branch.append(outlineEl('h6', '', 'Branch / trigger and effects'));
+                if (linkedChoice) {
+                  const triggerText = rowValue(linkedChoice, 'trigger_type')
+                    || (rowValue(linkedChoice, 'trigger_when') ? 'story state' : 'decision');
+                  const sourceObjectiveId = rowValue(linkedChoice, 'trigger_source_id');
+                  branch.append(
+                    outlineEl('strong', '', choiceLabelFor(linkedChoice)),
+                    outlineEl(
+                      'p',
+                      'gm-storyline-wizard__outline-meta',
+                      `${triggerText}${sourceObjectiveId ? ` when “${objectiveLabelForId(sourceObjectiveId)}” completes` : ' · trigger source still needed'}. ${effectCount(linkedChoiceId)} effect(s).`,
+                    ),
+                    outlineButton('Edit branch', () => showRow(linkedChoice)),
+                  );
+                } else {
+                  branch.append(outlineEl(
+                    'p',
+                    'gm-storyline-wizard__outline-meta',
+                    'No branch is linked. Completing this way follows its “Then / outcome” target directly.',
+                  ));
+                }
+                way.append(branch);
 
                 const actions = outlineEl('div', 'gm-storyline-wizard__card-actions');
                 const consequences = linkedChoiceId ? effectCount(linkedChoiceId) : 0;
@@ -9132,9 +9281,26 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                 card.append(line);
               });
             }
-            questOutlineEl.append(card);
+            const sceneHost = sceneHostForQuest(questRow);
+            if (sceneHost) {
+              card.classList.add('gm-storyline-wizard__outline-card--nested');
+              card.setAttribute('data-nested-quest-card', '');
+              sceneHost.querySelectorAll('.gm-storyline-wizard__outline-meta').forEach((note) => {
+                if (note.parentElement === sceneHost) note.remove();
+              });
+              sceneHost.append(card);
+            } else {
+              questOutlineEl.append(card);
+            }
           });
 
+          if (!questOutlineEl.querySelector('[data-quest-card]')) {
+            questOutlineEl.append(outlineEl(
+              'p',
+              'gm-storyline-wizard__outline-meta',
+              'No unassigned goals. All goals are shown inside their scenes above.',
+            ));
+          }
           questOutlineEl.append(outlineButton('Add a quest', () => {
             const row = addCollectionRow('task_entries');
             markDraftDirty();
@@ -9143,7 +9309,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           }, 'btn btn-primary btn-sm'));
 
           if (focusKey) {
-            questOutlineEl.querySelector(`[data-outline-focus="${focusKey}"]`)?.focus();
+            wizard.querySelector(`[data-outline-focus="${focusKey}"]`)?.focus();
           }
         }
         let questOutlineTimer = null;
@@ -9160,8 +9326,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
         // A finished edit (leaving a field, picking an option) redraws the
         // cards; typing does not, so the field being typed in keeps its caret.
         wizard.addEventListener('change', scheduleQuestOutline);
-        renderQuestOutline();
         renderChapterSceneManager();
+        renderQuestOutline();
         ['chapters', 'scenes', 'task_entries'].forEach((collection) => {
           const target = wizard.querySelector(`[data-rows="${collection}"]`);
           if (target) {

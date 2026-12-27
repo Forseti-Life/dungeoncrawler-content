@@ -713,7 +713,7 @@ TWIG,
         <div class="character-setup-page__tabs" data-gm-storyline-step-tabs>
           <button type="button" class="character-setup-page__tab is-active" data-step-tab="1" title="Define the storyline identity, premise, player hook, entry point, level range, and intended ending."><span class="character-setup-page__tab-number">1</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Title, Description, Premise</span><span class="character-setup-page__tab-description">Core identity and narrative premise.</span></span></button>
           <div class="gm-storyline-step">
-            <button type="button" class="character-setup-page__tab" id="storyline-step-2" data-step-tab="2" title="Build chapters, scenes, tasks, objectives, conflict arcs, relationship changes, and progression dependencies."><span class="character-setup-page__tab-number">2</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Journal/Task Objective Flow</span><span class="character-setup-page__tab-description">Completion criteria and progression links.</span></span></button>
+            <button type="button" class="character-setup-page__tab" id="storyline-step-2" data-step-tab="2" title="Organize chapters, scenes, goals, completion objectives, branches, and outcomes."><span class="character-setup-page__tab-number">2</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Story Structure &amp; Flow</span><span class="character-setup-page__tab-description">Scenes, goals, objectives, branches, and outcomes.</span></span></button>
             <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="2" aria-labelledby="storyline-step-2" hidden></ul>
           </div>
           <div class="gm-storyline-step">
@@ -1538,8 +1538,8 @@ HTML;
         </section>
 
         <section class="gm-storyline-wizard__step" data-step-panel="2" hidden>
-          <h3>Step 2 · Journal, Tasks, Objectives, Completion Criteria</h3>
-          <p>Define the adventure narrative architecture, then map it into runtime scenes, conflicts, tasks, objectives, and relationship changes.</p>
+          <h3>Step 2 · Story structure, goals, and outcomes</h3>
+          <p>Build the playable hierarchy first: chapter, scene, quest goal, way of achieving it, completion objectives, branch/effects, and final outcome. Narrative framing and raw IDs remain available below the main structure.</p>
           <div class="gm-storyline-wizard__tools"><strong>Canonical output:</strong> narrative beats, adventure requirements, chapters, scenes, quest dependencies, completion criteria, and conflicts.</div>
           <div class="gm-storyline-wizard__link-chips">{$editor_suite}</div>
           <details class="gm-storyline-wizard__collection">
@@ -1562,8 +1562,8 @@ HTML;
               <label><input type="checkbox" data-defer-check="adventure_requirement_boon_macguffin"> Defer boon or MacGuffin</label>
             </div>
           </details>
-          <details class="gm-storyline-wizard__collection gm-storyline-wizard__narrative-section" open>
-            <summary>Narrative architecture · six beats</summary>
+          <details class="gm-storyline-wizard__collection gm-storyline-wizard__narrative-section">
+            <summary>Optional story framing · narrative beats</summary>
             <p>Describe both parts of each applicable beat, or defer it above. The scene and object records below remain the canonical implementation of those beats.</p>
             <div class="gm-storyline-wizard__fields">
               <label>Inciting incident: disruption <textarea class="form-textarea" rows="3" data-field="narrative_inciting_disruption" placeholder="What shatters the characters' status quo?"></textarea></label>

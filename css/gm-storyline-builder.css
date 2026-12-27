@@ -1338,6 +1338,65 @@
   margin-bottom: 1.25rem;
 }
 
+.gm-storyline-wizard__story-structure {
+  display: grid;
+  gap: 1rem;
+  margin: 0 0 1rem;
+  padding: 1rem;
+  border: 1px solid rgba(240, 200, 122, 0.32);
+  border-radius: 0.9rem;
+  background: linear-gradient(180deg, rgba(20, 31, 51, 0.72), rgba(8, 12, 22, 0.82));
+}
+
+.gm-storyline-wizard__story-structure-intro {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.gm-storyline-wizard__story-structure-intro p {
+  margin: 0;
+  color: rgba(247, 223, 175, 0.82);
+}
+
+.gm-storyline-wizard__story-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: story-level;
+}
+
+.gm-storyline-wizard__story-breadcrumb li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.24rem 0.6rem;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 999px;
+  color: rgba(226, 232, 240, 0.9);
+  background: rgba(8, 12, 22, 0.55);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.gm-storyline-wizard__story-breadcrumb li:not(:last-child)::after {
+  content: '→';
+  color: #f0c87a;
+}
+
+.gm-storyline-wizard__story-structure > .gm-storyline-wizard__quest-outline {
+  margin-bottom: 0;
+  padding-top: 0.4rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.gm-storyline-wizard__raw-structure {
+  margin-top: 0;
+  opacity: 0.88;
+}
+
 .gm-storyline-wizard__outline-card {
   border: 1px solid rgba(148, 163, 184, 0.35);
   border-radius: 0.75rem;
@@ -1558,16 +1617,83 @@
 }
 
 .gm-storyline-wizard__scene-hosted {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.65rem 0 0 0.85rem;
+  border-left: 3px solid rgba(56, 189, 248, 0.55);
 }
 
 .gm-storyline-wizard__scene-hosted h5 {
-  margin: 0 0.4rem 0 0;
+  margin: 0;
   font-size: 0.85rem;
   color: rgba(255, 240, 202, 0.9);
+}
+
+.gm-storyline-wizard__outline-card--nested {
+  margin: 0;
+  border-color: rgba(56, 189, 248, 0.42);
+  background: linear-gradient(135deg, rgba(20, 51, 71, 0.46), rgba(8, 12, 22, 0.72));
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+}
+
+.gm-storyline-wizard__outline-card--nested::before {
+  content: 'Goal / task';
+  color: #7dd3fc;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.gm-storyline-wizard__outline-card--nested .gm-storyline-wizard__outline-objectives::before {
+  content: 'Objectives / completion criteria';
+  display: block;
+  flex-basis: 100%;
+  color: #bae6fd;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.gm-storyline-wizard__story-node {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.55rem;
+  background: rgba(8, 12, 22, 0.5);
+}
+
+.gm-storyline-wizard__story-node h6 {
+  margin: 0;
+  color: rgba(186, 230, 253, 0.95);
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.gm-storyline-wizard__story-node--objectives {
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.gm-storyline-wizard__story-node--branch {
+  border: 1px solid rgba(244, 114, 182, 0.28);
+}
+
+.gm-storyline-wizard__story-objective {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.7fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.45rem 0.55rem;
+  border-left: 3px solid rgba(56, 189, 248, 0.62);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.gm-storyline-wizard__story-objective .btn {
+  white-space: nowrap;
 }
 .gm-storyline-wizard__district-share {
   display: block;
