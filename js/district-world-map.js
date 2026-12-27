@@ -257,6 +257,7 @@ function syncWorldScene(state, container, baseSettings) {
   const serial = ++state.mapSyncSerial;
   const previous = state.mapController;
   state.mapController = null;
+  state.canvas = null;
   state.sceneKey = sceneKey;
   state.mapPendingKey = sceneKey;
   state.mapPendingSerial = serial;
@@ -268,7 +269,7 @@ function syncWorldScene(state, container, baseSettings) {
       gridWidth: 0,
       gridHeight: 0,
       minZoom: 0.1,
-      maxZoom: 8,
+      maxZoom: state.maxZoom || 8,
       backgroundColor: 0xe8f2f7,
     },
     rendererPayload,
@@ -286,8 +287,12 @@ function syncWorldScene(state, container, baseSettings) {
     }
     state.mapController = controller;
     state.canvas = controller.getCanvas();
+    if (state.canvas?.config) {
+      state.canvas.config.maxZoom = state.maxZoom || state.canvas.config.maxZoom;
+    }
     state.mapPendingKey = '';
     state.mapPendingSerial = 0;
+    if (state.pendingFit) state.fit?.();
   }).catch((error) => {
     if (maps.get(container) !== state || state.mapSyncSerial !== serial || state.sceneKey !== sceneKey) return;
     state.mapPendingKey = '';
@@ -401,16 +406,18 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
     tooltip.hidden = true;
     host.append(scale);
     document.body.append(tooltip);
-    state = { bus, canvas: null, host, cells, scale, tooltip, geometryKey: '', bounds: null, pendingFit: false, onSelect, onExplore, onExploreCancel, polygons: [], hoverDetails: new Map(), hoveredCellId: null, onWindowScroll: null, mapController: null, mapSyncSerial: 0, mapPendingKey: '', mapPendingSerial: 0, sceneKey: '' };
+    state = { bus, canvas: null, host, cells, scale, tooltip, geometryKey: '', bounds: null, pendingFit: false, maxZoom: 8, onSelect, onExplore, onExploreCancel, polygons: [], hoverDetails: new Map(), hoveredCellId: null, onWindowScroll: null, mapController: null, mapSyncSerial: 0, mapPendingKey: '', mapPendingSerial: 0, sceneKey: '' };
     maps.set(container, state);
     bus.on('canvas:geographic-cell-selected', ({ h3_cell }) => state.onSelect(h3_cell));
     const pointForEvent = (event) => {
-      if (!state.origin || !state.factor) return null;
-      const rect = canvas.app.view.getBoundingClientRect();
+      const app = canvas.app;
+      if (!state.origin || !state.factor || !app?.view || !app?.screen) return null;
+      const rect = app.view.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
       const position = canvas.getWorldPosition();
       const scale = canvas.getWorldScale();
-      const x = ((event.clientX - rect.left) * canvas.app.screen.width / rect.width - position.x) / scale;
-      const y = ((event.clientY - rect.top) * canvas.app.screen.height / rect.height - position.y) / scale;
+      const x = ((event.clientX - rect.left) * app.screen.width / rect.width - position.x) / scale;
+      const y = ((event.clientY - rect.top) * app.screen.height / rect.height - position.y) / scale;
       if (state.polygons.some((polygon) => pointInPolygon(x, y, polygon.vertices))) return null;
       return unprojectDistrictPoint(x / state.factor, y / state.factor, state.origin);
     };
@@ -477,12 +484,13 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
     state.onWindowScroll = hideHover;
     window.addEventListener('scroll', state.onWindowScroll, true);
     const fit = () => {
-      if (!state.bounds || !host.clientWidth || !host.clientHeight) {
+      const app = canvas.app;
+      if (!state.bounds || !host.clientWidth || !host.clientHeight || !app?.screen) {
         state.pendingFit = true;
         return;
       }
       canvas.resizeToContainer();
-      const fitted = districtMapFit(state.bounds, state.focus, canvas.app.screen, canvas.config.minZoom, canvas.config.maxZoom);
+      const fitted = districtMapFit(state.bounds, state.focus, app.screen, canvas.config.minZoom, canvas.config.maxZoom);
       canvas.setWorldScale(fitted.scale);
       canvas.setWorldPosition(fitted.x, fitted.y);
       state.pendingFit = false;
@@ -504,7 +512,7 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
       controls.append(button);
     });
     state.observer = new ResizeObserver(() => {
-      if (!host.clientWidth || !host.clientHeight) return;
+      if (!host.clientWidth || !host.clientHeight || !canvas.app) return;
       canvas.resizeToContainer();
       if (state.pendingFit) fit();
     });
@@ -541,7 +549,10 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
   const focus = projected.find((cell) => cell.h3_cell === selected) || projected[0];
   state.focus = focus.center.map((coordinate) => coordinate * factor);
   const radius = Math.max(...focus.vertices.map(([x, y]) => Math.hypot(x - focus.center[0], y - focus.center[1]))) * factor;
-  state.canvas.config.maxZoom = Math.max(8, 100 / radius);
+  state.maxZoom = Math.max(8, 100 / radius);
+  if (state.canvas?.config) {
+    state.canvas.config.maxZoom = state.maxZoom;
+  }
   const geometryKey = geometry.map((cell) => cell.h3_cell).join(':');
   const focused = state.cells?.contains(document.activeElement)
     ? document.activeElement.getAttribute('data-h3-cell') : null;
@@ -612,6 +623,7 @@ export function destroyDistrictMap(container) {
   state.sceneKey = '';
   const controller = state.mapController;
   state.mapController = null;
+  state.canvas = null;
   disposeWorldController(controller, '[district-world-map] map scene dispose failed');
   clearTimeout(state.exploreTimer);
   window.removeEventListener('scroll', state.onWindowScroll, true);
