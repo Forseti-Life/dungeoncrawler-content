@@ -33,6 +33,12 @@ function sliceBetween(source, start, end) {
 
 console.log('\n=== District world map canvas lifecycle ===');
 
+const render = sliceBetween(script, 'export function renderDistrictMap(', 'export function destroyDistrictMap(');
+assert(
+  render.includes('const host = state.host;'),
+  'subsequent renders resolve the existing host from map state',
+);
+
 const point = sliceBetween(script, 'const pointForEvent =', 'const cellForEvent =');
 assert(
   point.includes("const app = canvas.app;")
@@ -63,11 +69,11 @@ assert(
 );
 
 assert(
-  entrypoint.includes("district-world-map.js?v=20261227-null-view-guard-1"),
+  entrypoint.includes("district-world-map.js?v=20261227-existing-map-host-1"),
   'the transitive module import uses the new asset version',
 );
 assert(
-  /world-management:\s*\n\s+version: 20261227-null-view-guard-1\b/.test(libraries),
+  /world-management:\s*\n\s+version: 20261227-existing-map-host-1\b/.test(libraries),
   'the world-management library version is bumped',
 );
 

@@ -518,6 +518,7 @@ export function renderDistrictMap(container, { geometry, exploreGeometry = [], d
     });
     state.observer.observe(host);
   }
+  const host = state.host;
   state.onSelect = onSelect;
   state.onExplore = onExplore;
   state.onExploreCancel = onExploreCancel;
