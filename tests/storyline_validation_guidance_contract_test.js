@@ -47,6 +47,16 @@ assert(
   'the active finding is not repeated in the needs-input list',
 );
 assert(
+  script.includes('let currentStorylinePayload = {}')
+    && script.includes('currentStorylinePayload = payload')
+    && script.includes('currentStorylinePayload.process_flow.branch_choices'),
+  'guidance resolves names from the hydrated current storyline payload',
+);
+assert(
+  script.includes('scene-location:${String(sceneName).trim().toLowerCase()}'),
+  'raw and formatted scene-location findings share one deduplication key',
+);
+assert(
   /gm-storyline-builder:\s*\n\s+version: 20261228-friendly-validation-1\b/.test(libraries),
   'the builder asset version is bumped for the guidance fix',
 );

@@ -1578,6 +1578,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
         let activeStep = 1;
         let csrfToken = '';
         let draftId = '';
+        let currentStorylinePayload = {};
         let draftRevision = 0;
         let viewedRevision = null;
         let draftCurrentRevision = 0;
@@ -5704,6 +5705,9 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
         }
 
         function hydrateFromPayload(payload) {
+          currentStorylinePayload = payload && typeof payload === 'object' && !Array.isArray(payload)
+            ? payload
+            : {};
           if (!payload || typeof payload !== 'object') {
             return;
           }
@@ -6489,21 +6493,21 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               return 'An item reference is not linked to the canonical item registry. Re-link it in Items Framework.';
             }
             if (/missing its trigger source_id|names no objective as its trigger source/iu.test(readable)) {
-              const choices = Array.isArray(drupalSettings?.gmStoryline?.branch_choices)
-                ? drupalSettings.gmStoryline.branch_choices
+              const choices = Array.isArray(currentStorylinePayload?.process_flow?.branch_choices)
+                ? currentStorylinePayload.process_flow.branch_choices
                 : [];
               const choice = choices.find((entry) => (
                 readable.includes(String(entry?.choice_id || ''))
                 || readable.includes(String(entry?.decision_id || ''))
               )) || (choices.length === 1 ? choices[0] : null);
-              const task = (Array.isArray(drupalSettings?.gmStoryline?.tasks)
-                ? drupalSettings.gmStoryline.tasks
+              const task = (Array.isArray(currentStorylinePayload?.process_flow?.tasks)
+                ? currentStorylinePayload.process_flow.tasks
                 : []).find((entry) => String(entry?.task_id || '') === String(choice?.source_task_id || ''));
               const objectiveId = String(task?.approaches?.find((entry) => (
                 String(entry?.approach_id || '') === String(choice?.approach_id || '')
               ))?.objective_ids?.[0] || '');
-              const objective = (Array.isArray(drupalSettings?.gmStoryline?.objectives)
-                ? drupalSettings.gmStoryline.objectives
+              const objective = (Array.isArray(currentStorylinePayload?.process_flow?.objectives)
+                ? currentStorylinePayload.process_flow.objectives
                 : []).find((entry) => String(entry?.objective_id || '') === objectiveId);
               const choiceLabel = choice?.label || 'This choice';
               const objectiveLabel = objective?.description
@@ -6542,8 +6546,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             const rawMessage = String(finding.message || '').trim();
             const unboundScene = code === 'scene_location_missing'
               || /unbound scene|not linked to a district/i.test(rawMessage);
-            const linkedIds = (Array.isArray(drupalSettings?.gmStoryline?.objects?.dungeons?.generation_specs)
-              ? drupalSettings.gmStoryline.objects.dungeons.generation_specs
+            const linkedIds = (Array.isArray(currentStorylinePayload?.objects?.dungeons?.generation_specs)
+              ? currentStorylinePayload.objects.dungeons.generation_specs
               : []).map((row) => String(row?.dungeon_id || '').trim()).filter(Boolean);
             const linkedNames = linkedIds.map((id) => String(objectLabels.dungeon?.[id] || '').trim()).filter(Boolean);
             const districtNames = [...new Set([
@@ -6634,7 +6638,19 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           const creative = plan.creative.filter((entry) => {
             const code = String(entry?.code || '').trim();
             const entityId = String(entry?.entity_id || '').trim();
-            const key = code !== '' && entityId !== '' ? `${code}:${entityId}` : String(entry?.message || '').trim();
+            const message = String(entry?.message || '').trim();
+            let key = code !== '' && entityId !== '' ? `${code}:${entityId}` : message;
+            if (/Scene .+ not linked to a district|Scene .+ needs a district/iu.test(message)) {
+              const rawScene = (message.match(/Scene ["']([^"']+)["']/iu) || [])[1] || '';
+              const scene = (Array.isArray(currentStorylinePayload?.process_flow?.scenes)
+                ? currentStorylinePayload.process_flow.scenes
+                : []).find((row) => (
+                  rawScene === String(row?.scene_id || '')
+                  || rawScene === String(row?.title || row?.name || '')
+                ));
+              const sceneName = scene?.title || scene?.name || rawScene;
+              key = `scene-location:${String(sceneName).trim().toLowerCase()}`;
+            }
             if (!key || creativeSeen.has(key)) return false;
             creativeSeen.add(key);
             return true;
