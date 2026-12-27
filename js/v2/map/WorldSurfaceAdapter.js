@@ -429,6 +429,10 @@ function buildScene(settings) {
       max_y: maxY + padding,
     };
   }
+  const cameraCenter = {
+    x: (bounds.min_x + bounds.max_x) / 2,
+    y: (bounds.min_y + bounds.max_y) / 2,
+  };
 
   return {
     schema_version: 'map-scene-v1',
@@ -451,7 +455,7 @@ function buildScene(settings) {
     bounds,
     camera: {
       focus: null,
-      center: null,
+      center: cameraCenter,
       zoom: 1,
       rotation_degrees: 0,
       fit_mode: 'manual',

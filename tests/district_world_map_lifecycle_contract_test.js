@@ -10,6 +10,7 @@ const path = require('path');
 
 const script = fs.readFileSync(path.resolve(__dirname, '../js/district-world-map.js'), 'utf8');
 const entrypoint = fs.readFileSync(path.resolve(__dirname, '../js/world-management.js'), 'utf8');
+const adapter = fs.readFileSync(path.resolve(__dirname, '../js/v2/map/WorldSurfaceAdapter.js'), 'utf8');
 const libraries = fs.readFileSync(path.resolve(__dirname, '../dungeoncrawler_content.libraries.yml'), 'utf8');
 
 let failed = 0;
@@ -69,11 +70,17 @@ assert(
 );
 
 assert(
-  entrypoint.includes("district-world-map.js?v=20261227-existing-map-host-1"),
+  adapter.includes('center: cameraCenter,')
+    && adapter.includes('const cameraCenter = {'),
+  'world scenes provide the camera center required by HexCanvas',
+);
+
+assert(
+  entrypoint.includes("district-world-map.js?v=20261227-world-camera-center-1"),
   'the transitive module import uses the new asset version',
 );
 assert(
-  /world-management:\s*\n\s+version: 20261227-existing-map-host-1\b/.test(libraries),
+  /world-management:\s*\n\s+version: 20261227-world-camera-center-1\b/.test(libraries),
   'the world-management library version is bumped',
 );
 
