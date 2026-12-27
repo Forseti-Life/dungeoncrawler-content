@@ -1117,13 +1117,22 @@ STEP;
     }
 
     $fields = [
-      'Title' => ['path' => '/title', 'prefix' => '/^(?:the\s+)?title\s*(?:is|:)\s*/iu'],
-      'Premise' => ['path' => '/premise', 'prefix' => '/^(?:the\s+)?premise\s*(?:is|:)\s*/iu'],
-      'Description' => ['path' => '/description', 'prefix' => '/^(?:the\s+)?description\s*(?:is|:)\s*/iu'],
-      'Player hook' => ['path' => '/player_hook', 'prefix' => '/^(?:the\s+)?(?:player\s+hook|hook)\s*(?:is|:)\s*/iu'],
-      'Intended ending' => ['path' => '/ending', 'prefix' => '/^(?:the\s+)?(?:intended\s+ending|ending)\s*(?:is|:)\s*/iu'],
+      'Title' => ['path' => '/title', 'prefix' => '/^(?:the\s+)?title\s*(?:is|:|=)\s*/iu'],
+      'Premise' => ['path' => '/premise', 'prefix' => '/^(?:the\s+)?premise\s*(?:is|:|=)\s*/iu'],
+      'Description' => ['path' => '/description', 'prefix' => '/^(?:the\s+)?description\s*(?:is|:|=)\s*/iu'],
+      'Player hook' => ['path' => '/player_hook', 'prefix' => '/^(?:the\s+)?(?:player\s+hook|hook)\s*(?:is|:|=)\s*/iu'],
+      'Intended ending' => ['path' => '/ending', 'prefix' => '/^(?:the\s+)?(?:intended\s+ending|ending)\s*(?:is|:|=)\s*/iu'],
     ];
     if (!isset($fields[$label])) {
+      return NULL;
+    }
+    $identity_labels = preg_match_all(
+      '/\b(?:title|premise|description|player\s+hook|hook|intended\s+ending|ending)\s*(?:=|:|\bis\b)/iu',
+      $answer,
+      $identity_matches,
+    );
+    if ($identity_labels > 1
+      || preg_match('/\R\s*(?:(?:the\s+)?(?:title|premise|description|player\s+hook|hook|intended\s+ending|ending)\s*(?:=|:|\bis\b)|.+\b(?:scene|task|objective|district|actor|item|chapter)\b)/iu', $answer) === 1) {
       return NULL;
     }
     $answer = trim(preg_replace($fields[$label]['prefix'], '', $answer) ?? $answer);

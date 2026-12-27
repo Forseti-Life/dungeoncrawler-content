@@ -1225,11 +1225,17 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($message === '') {
       return FALSE;
     }
+    if (preg_match('/^(?:preview|propose|suggest|explain|show me|describe)\b/u', $message) === 1
+      || preg_match('/\b(?:do not|don\'t|dont|without|never)\b.*\b(?:fix(?:ing)?|apply(?:ing)?|save|save|edit(?:ing)?|chang(?:e|ing)|updat(?:e|ing)|writ(?:e|ing)|publish(?:ing)?|execut(?:e|ing)|modify(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|add(?:ing)?|creat(?:e|ing)|build(?:ing)?|generat(?:e|ing)|plac(?:e|ing)|put|set|renam(?:e|ing))\b/u', $message) === 1
+      || preg_match('/\b(?:dry run|preview only|for review only)\b/u', $message) === 1) {
+      return FALSE;
+    }
 
     return preg_match(
       '/\\b(?:fix|resolve|address|move|place|put|add|remove|delete|rotate|set|update|change|create|generate|build|furnish|apply|go ahead|do it|select|choose|option\\s+\\d+)\\b/u',
       $message,
     ) === 1
+      || preg_match('/^[a-z][a-z0-9 _-]{0,80}\s*(?:=|:)\s*\S/u', $message) === 1
       || preg_match('/^(?:(?:please|lets|let\'s|can you|could you|would you|i want to|i would like to)\s+)?rename\b/u', $message) === 1
       || preg_match('/\\bwork\\s+(?:through|on)\\s+(?:the\\s+)?warnings?\\b/u', $message) === 1;
   }
@@ -2174,7 +2180,8 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       return $this->isDirectEditorMutationDirective($author_message);
     }
     if (in_array($surface->id(), ['definition_editor', ItemEditorGmSurface::ID], TRUE)) {
-      return ($intent['authorizes_changes'] ?? FALSE) === TRUE;
+      return ($intent['authorizes_changes'] ?? FALSE) === TRUE
+        || $this->isDirectEditorMutationDirective($author_message);
     }
     return $this->authorizesStorylineLookupChanges($intent, $scope);
   }
@@ -4265,6 +4272,9 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($this->isStorylineDraftApproval($text)
       || EditorGmIntentParser::isNoActorRequiredDirective($text)
       || EditorGmIntentParser::isInstitutionBackgroundDirective($text)
+      || preg_match('/^(?:the\s+)?(?:(?:institution\s+)?(?:name|domain|purpose|seat(?:\s+id)?|leader(?:\s+actor\s+id)?|parent\s+institution(?:\s+id)?|stance)|title|premise|description|player\s+hook|hook|intended\s+ending|ending)\s*(?:=|:)\s*\S/u', $text) === 1
+      || preg_match('/^(?:the\s+)?(?:(?:institution\s+)?(?:name|domain|purpose|seat(?:\s+id)?|leader(?:\s+actor\s+id)?|parent\s+institution(?:\s+id)?|stance)|title|premise|description|player\s+hook|hook|intended\s+ending|ending)\s+(?:is|should be)\s+\S/u', $text) === 1
+      || preg_match('/^' . $polite . '(?:let\'?s\s+|please\s+)?(?:name|call)\s+(?:this\s+|the\s+)?(?:storyline|draft)\s+.+/u', $text) === 1
       || preg_match('/\b(?:review and (?:create|publish)|finalize the storyline|publish the (?:storyline|draft))\b/', $text) === 1
       || preg_match("/^{$polite}(?:build|generate)\\b.*\\b(?:characters?|actors?|character sheets?|actor sheets?)\\b/u", $text) === 1
       || preg_match("/^{$polite}(?:defer|restore)\\b.*\\b(?:checks?|requirements?|beats?|conflicts?|decisions?|scaffolding|elements?)\\b/u", $text) === 1

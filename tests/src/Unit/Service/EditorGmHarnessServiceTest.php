@@ -163,6 +163,26 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     }
   }
 
+  public function testDirectEditorMutationRecognizesFieldAssignmentsWithoutNegations(): void {
+    $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod($harness, 'isDirectEditorMutationDirective');
+
+    foreach ([
+      'Description = A rain-soaked chamber',
+      'Room name: Flooded Gallery',
+      'Damage: 12d6',
+    ] as $request) {
+      $this->assertTrue($method->invoke($harness, $request), $request);
+    }
+    foreach ([
+      'Preview: Description = A rain-soaked chamber',
+      'Do not change the description.',
+      'Without applying it: Damage = 12d6',
+    ] as $request) {
+      $this->assertFalse($method->invoke($harness, $request), $request);
+    }
+  }
+
   public function testStorylineWriteIntentTreatsGenerateAsMutation(): void {
     $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
     $method = new \ReflectionMethod($harness, 'storylineDraftWriteIntent');
@@ -194,6 +214,151 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     foreach (['Do not rename this', 'How do I rename this storyline?', 'Preview rename this to Forest Frontier'] as $request) {
       $this->assertNotTrue($method->invoke($harness, $request), $request);
     }
+  }
+
+  public function testStorylineWriteIntentTreatsIdentityAssignmentsAsMutation(): void {
+    $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod($harness, 'storylineDraftWriteIntent');
+
+    foreach ([
+      'Premise = Explore the forest',
+      'Description: A wilderness exploration',
+      'Player hook = Find the missing map',
+      'The intended ending is the party returns safely.',
+      'Lets name this Storyline "Forest Frontier"',
+      'Institution purpose = Protect the northern road.',
+    ] as $request) {
+      $this->assertTrue($method->invoke($harness, $request), $request);
+    }
+    foreach ([
+      'What is the premise?',
+      'Preview: Premise = Explore the forest',
+      'Do not change the description.',
+    ] as $request) {
+      $this->assertNotTrue($method->invoke($harness, $request), $request);
+    }
+  }
+
+  public function testStorylineCompositeIdentityAnswerUsesFullPlanner(): void {
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new NullLogger());
+    $parser = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser(
+      $this->createMock(\Drupal\ai_conversation\Service\AIApiService::class),
+      $logger_factory,
+    );
+    $method = new \ReflectionMethod(
+      \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser::class,
+      'storylineCurrentQuestionAnswerIntent',
+    );
+    $snapshot = [
+      'draft' => ['revision' => 16],
+      'current_state' => ['missing_content' => ['Premise']],
+    ];
+
+    $single = $method->invoke(
+      $parser,
+      'Premise = Exploration of the forests and caves of the wilderness',
+      $snapshot,
+    );
+    $this->assertSame('/premise', $single['arguments']['operations'][0]['path']);
+    $this->assertSame(
+      'Exploration of the forests and caves of the wilderness',
+      $single['arguments']['operations'][0]['value'],
+    );
+
+    $composite = <<<TEXT
+Premise = Exploration of the forests and caves of the wilderness
+Description = Exploration adventure, start
+Just a literal call to adventure
+no intended ending
+Random encounters scene
+explore 10 districts 1 task each Objective is 10 districts explored.
+TEXT;
+    $this->assertNull($method->invoke($parser, $composite, $snapshot));
+  }
+
+  public function testStorylineCompositeIdentityAnswerAppliesDirectly(): void {
+    $operations = [
+      ['type' => 'set', 'path' => '/premise', 'value' => 'Explore the wilderness.'],
+      ['type' => 'set', 'path' => '/description', 'value' => 'A forest and cave exploration adventure.'],
+    ];
+    $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn([
+      'draft_id' => 'draft-1',
+      'revision' => 16,
+      'status' => 'editing',
+      'payload' => ['premise' => '', 'description' => ''],
+    ]);
+    $drafts->method('validateDraft')->willReturn(['valid' => TRUE, 'errors' => [], 'warnings' => []]);
+    $drafts->expects($this->once())
+      ->method('planDraftOperations')
+      ->with('draft-1', 16, $operations)
+      ->willReturn(['has_changes' => TRUE]);
+    $drafts->expects($this->once())
+      ->method('applyDraftOperations')
+      ->with('draft-1', 16, $this->stringStartsWith('storyline-op-'), $operations)
+      ->willReturn(['saved' => TRUE]);
+
+    $context = new \Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext(
+      'draft-1',
+      'editing',
+      $drafts,
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::class),
+    );
+    $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([
+      new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineDraftOperationsTool(),
+      new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\ApplyStorylineDraftOperationsTool(),
+    ], [], NULL);
+    $assembler = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmContextAssemblerInterface::class);
+    $assembler->method('assemble')->willReturn([
+      'draft' => ['draft_id' => 'draft-1', 'revision' => 16],
+      'current_state' => ['missing_content' => ['Premise', 'Description']],
+      'storyline' => ['process_flow' => [], 'objects' => []],
+    ]);
+    $surface = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmSurfaceInterface::class);
+    $surface->method('id')->willReturn('storyline_builder');
+    $surface->method('label')->willReturn('Storyline Builder');
+    $surface->method('scope')->willReturn('draft');
+    $surface->method('validationProfiles')->willReturn(['editing']);
+    $surface->method('registry')->willReturn($registry);
+    $surface->method('assembler')->willReturn($assembler);
+    $surface->method('createContext')->willReturn($context);
+
+    $ai = $this->createMock(\Drupal\ai_conversation\Service\AIApiService::class);
+    $ai->expects($this->once())->method('invokeModelDirect')->willReturn([
+      'success' => TRUE,
+      'tool_call' => [
+        'name' => 'plan_storyline_draft_operations',
+        'arguments' => json_encode([
+          'reasoning' => 'Apply the explicitly supplied identity fields.',
+          'expected_revision' => 16,
+          'operations' => $operations,
+        ], JSON_THROW_ON_ERROR),
+      ],
+    ]);
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new NullLogger());
+    $parser = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser(
+      $ai,
+      $logger_factory,
+    );
+    $harness = new EditorGmHarnessService([$surface], $parser, $ai);
+
+    $result = $harness->handle('storyline_builder', 'draft-1', [
+      'schema_version' => EditorGmHarnessService::REQUEST_CONTRACT_VERSION,
+      'tool_context' => ['tool_id' => 'storyline_builder', 'draft_id' => 'draft-1'],
+      'intent' => ['type' => 'natural_language', 'utterance' =>
+        "Premise = Explore the wilderness.\nDescription = A forest and cave exploration adventure.",
+      ],
+      'options' => ['dry_run' => FALSE],
+    ]);
+
+    $this->assertSame(
+      ['plan_storyline_draft_operations', 'apply_storyline_draft_operations'],
+      array_column($result['tool_calls'], 'tool'),
+    );
+    $this->assertTrue($result['tool_result']['saved']);
+    $this->assertNotTrue($result['tool_result']['requires_approval'] ?? FALSE);
   }
 
   public function testStorylineRenamePlanUsesTitleDirective(): void {
