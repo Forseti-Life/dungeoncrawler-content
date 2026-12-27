@@ -1036,6 +1036,33 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     );
   }
 
+  public function testTriggerSourceFindingHasReadableFallbackWithoutIdentifiers(): void {
+    $management = new AgentHarnessManagementService();
+    $raw = "Branch choice 'draft-storyline-internal-decision:internal-choice' on quest 'internal-quest' is missing its trigger source_id.";
+    $step = $management->storylineNextStepFromSavedState([
+      'current_state' => ['error_count' => 1, 'warning_count' => 0],
+      'validation_summary' => [
+        'error_count' => 1,
+        'stages' => [[
+          'stage' => 'questline',
+          'route' => 'draft_operation',
+          'errors' => [$raw],
+          'findings' => [[
+            'severity' => 'error',
+            'message' => $raw,
+          ]],
+        ]],
+      ],
+    ])[0];
+
+    $this->assertSame(
+      'Validation finding: A branching choice is missing the objective that should trigger it. Next action: ask the GM to set the choice trigger to the objective for that choice. Options: ask the GM to fix this finding now, skip to the next finding, or switch focus to warnings.',
+      $step,
+    );
+    $this->assertStringNotContainsString('draft-storyline', $step);
+    $this->assertStringNotContainsString('source_id', $step);
+  }
+
   public function testObjectivePlacementFindingOffersDeterministicCopyWhenLocationIdExists(): void {
     $management = new AgentHarnessManagementService();
     $step = $management->storylineNextStepFromSavedState([

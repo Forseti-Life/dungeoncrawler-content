@@ -1555,6 +1555,7 @@ class AgentHarnessManagementService {
             $choice_label,
           );
       }
+      return 'A branching choice is missing the objective that should trigger it. Next action: ask the GM to set the choice trigger to the objective for that choice.';
     }
     $message = match ((string) ($finding['code'] ?? '')) {
       'actor_sheet_missing',
