@@ -76,11 +76,11 @@ assert(
 );
 
 assert(
-  entrypoint.includes("district-world-map.js?v=20261227-world-camera-center-1"),
+  entrypoint.includes("district-world-map.js?v=20261227-movement-overlay-dispose-1"),
   'the transitive module import uses the new asset version',
 );
 assert(
-  /world-management:\s*\n\s+version: 20261227-world-camera-center-1\b/.test(libraries),
+  /world-management:\s*\n\s+version: 20261227-movement-overlay-dispose-1\b/.test(libraries),
   'the world-management library version is bumped',
 );
 

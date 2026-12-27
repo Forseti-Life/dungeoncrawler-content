@@ -29,7 +29,7 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261225-hover-lifecycle-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261227-movement-overlay-dispose-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261222-blank-district-publication-1';
 import {

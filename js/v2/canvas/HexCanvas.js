@@ -2202,12 +2202,17 @@ export class HexCanvas {
   }
 
   clearMovementBandOverlay() {
-    if (this._movementBandOverlay?.parent) {
-      this._movementBandOverlay.parent.removeChild(this._movementBandOverlay);
-    }
-
-    this._movementBandOverlay?.destroy?.({ children: true });
+    const overlay = this._movementBandOverlay;
     this._movementBandOverlay = null;
+    if (!overlay) {
+      return;
+    }
+    if (overlay.parent && !overlay.parent.destroyed) {
+      overlay.parent.removeChild(overlay);
+    }
+    if (!overlay.destroyed && overlay.geometry) {
+      overlay.destroy({ children: true });
+    }
   }
 
   renderMovementBandOverlay(bands = {}) {

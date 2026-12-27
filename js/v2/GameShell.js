@@ -25,7 +25,7 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261227-district-approval-1';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261227-movement-overlay-dispose-1';
 import { classifyH3Scope, classifyDistrictMoveFailure } from './utils/h3-scope-status-utils.js?v=20261227-district-approval-1';
 import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261225-pixi-destroy-safety-1';
 import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261225-pixi-destroy-safety-1';
@@ -120,7 +120,7 @@ const DEFAULT_CANVAS_CONFIG = {
   backgroundColor: 0x1a1a2e,
   serverStateSyncIntervalMs: 3000,
 };
-const HEXMAP_UI_BUILD_VERSION = '20261227-district-approval-1';
+const HEXMAP_UI_BUILD_VERSION = '20261227-movement-overlay-dispose-1';
 export class GameShell {
   /**
    * @param {HTMLElement} container - Root DOM container for hexmap-v2
