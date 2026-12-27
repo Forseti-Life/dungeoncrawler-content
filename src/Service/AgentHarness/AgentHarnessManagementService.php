@@ -1307,12 +1307,19 @@ class AgentHarnessManagementService {
               ? $this->sceneLabel($scene_id, $context_snapshot)
               : 'the unbound scene';
             $district_names = $this->availableDistrictNames($context_snapshot);
-            $district_text = $district_names !== []
-              ? ' Existing districts: ' . implode(', ', $district_names) . '.'
-              : ' No districts are attached yet.';
+            $attached = $this->attachedDistrictNames($context_snapshot);
+            $district_text = count($attached) === 1
+              ? sprintf(
+                ' This storyline already uses "%s". Link scene "%s" to that district.',
+                $attached[0],
+                $scene_label,
+              )
+              : ($district_names !== []
+                ? ' Suggested existing districts: ' . $this->summarizeNames($district_names) . '.'
+                : ' No district is available yet; create one in the World Editor.');
             return [
               sprintf(
-                'Validation finding: Scene "%s" is not linked to a district.%s Select an existing district and link it to this scene, or create and link a new district. Options: choose an existing district, create a district, or skip this finding.',
+                'Validation finding: Scene "%s" needs a district.%s Next action: ask the GM to link the scene to the existing district, or open the World Editor to create a new one.',
                 $scene_label,
                 $district_text,
               ),
@@ -1500,6 +1507,55 @@ class AgentHarnessManagementService {
   private function describeFinding(array $selected, array $context_snapshot): string {
     $finding = is_array($selected['finding'] ?? NULL) ? $selected['finding'] : [];
     $process_flow = (array) ($context_snapshot['storyline']['process_flow'] ?? []);
+    $raw_message = (string) ($selected['message'] ?? '');
+    if (preg_match('/missing its trigger source_id|names no objective as its trigger source/i', $raw_message) === 1) {
+      $choice_label = '';
+      $objective_label = '';
+      foreach ((array) ($process_flow['branch_choices'] ?? []) as $choice) {
+        if (!is_array($choice)) {
+          continue;
+        }
+        if ($raw_message !== '' && (
+          str_contains($raw_message, (string) ($choice['choice_id'] ?? ''))
+          || str_contains($raw_message, (string) ($choice['decision_id'] ?? ''))
+        )) {
+          $choice_label = trim((string) ($choice['label'] ?? ''));
+        }
+        if ($choice_label === '' && count((array) ($process_flow['branch_choices'] ?? [])) === 1) {
+          $choice_label = trim((string) ($choice['label'] ?? ''));
+        }
+        if ($choice_label !== '') {
+          $approach_id = trim((string) ($choice['approach_id'] ?? ''));
+          foreach ((array) ($process_flow['tasks'] ?? []) as $task) {
+            if (!is_array($task)) {
+              continue;
+            }
+            foreach ((array) ($task['approaches'] ?? []) as $approach) {
+              if (!is_array($approach)
+                || trim((string) ($approach['approach_id'] ?? '')) !== $approach_id) {
+                continue;
+              }
+              $objective_id = (string) (($approach['objective_ids'] ?? [])[0] ?? '');
+              if ($objective_id !== '') {
+                $objective_label = $this->objectiveLabel($objective_id, $process_flow);
+              }
+            }
+          }
+        }
+      }
+      if ($choice_label !== '') {
+        return $objective_label !== ''
+          ? sprintf(
+            'Choice "%s" is missing the objective that completes it. Next action: set its trigger source to objective "%s".',
+            $choice_label,
+            $objective_label,
+          )
+          : sprintf(
+            'Choice "%s" is missing the objective that completes it. Next action: choose an objective from its task and set it as the trigger source.',
+            $choice_label,
+          );
+      }
+    }
     $message = match ((string) ($finding['code'] ?? '')) {
       'actor_sheet_missing',
       'actor_sheet_incomplete',
@@ -1853,7 +1909,7 @@ class AgentHarnessManagementService {
   }
 
   private function availableDistrictNames(array $context_snapshot): array {
-    $names = [];
+    $names = array_fill_keys($this->attachedDistrictNames($context_snapshot), TRUE);
     $hierarchy = [
       $context_snapshot['hierarchy'] ?? NULL,
       $context_snapshot['current_state']['hierarchy'] ?? NULL,
@@ -1879,6 +1935,31 @@ class AgentHarnessManagementService {
     $world = (array) ($context_snapshot['current_state']['world'] ?? $context_snapshot['validation_summary']['world'] ?? []);
     foreach ((array) ($world['districts'] ?? []) as $district) {
       $name = trim((string) ($district['name'] ?? $district['district_name'] ?? ''));
+      if ($name !== '') {
+        $names[$name] = TRUE;
+      }
+    }
+    return array_keys($names);
+  }
+
+  /**
+   * Names of districts already attached to the storyline, in authored order.
+   *
+   * @return string[]
+   */
+  private function attachedDistrictNames(array $context_snapshot): array {
+    $names = [];
+    $rows = (array) ($context_snapshot['storyline']['objects']['dungeons']['generation_specs'] ?? []);
+    foreach ($rows as $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      $id = trim((string) ($row['dungeon_id'] ?? ''));
+      $name = trim((string) ($row['name'] ?? $row['title'] ?? ''));
+      if ($name === '' && $id !== '') {
+        $resolved = $this->districtName(['dungeon_id' => $id], $context_snapshot);
+        $name = $resolved !== $id ? $resolved : $this->readableName($id);
+      }
       if ($name !== '') {
         $names[$name] = TRUE;
       }
@@ -2173,7 +2254,7 @@ class AgentHarnessManagementService {
   }
 
   private function summarizeNames(array $names): string {
-    $shown = array_slice($names, 0, 12);
+    $shown = array_slice($names, 0, 4);
     $extra = count($names) - count($shown);
     return implode(', ', $shown) . ($extra > 0 ? ' and ' . $extra . ' more' : '');
   }
@@ -2191,6 +2272,16 @@ class AgentHarnessManagementService {
    * An objective's readable name.
    */
   private function objectiveLabel(string $objective_id, array $process_flow): string {
+    foreach ((array) ($process_flow['objectives'] ?? []) as $objective) {
+      if (!is_array($objective)
+        || trim((string) ($objective['objective_id'] ?? '')) !== $objective_id) {
+        continue;
+      }
+      $description = trim((string) ($objective['description'] ?? ''));
+      if ($description !== '') {
+        return rtrim($description, '.');
+      }
+    }
     return $this->readableName(preg_replace('/^objective-/', '', $this->stripDraftPrefix($objective_id)) ?? $objective_id);
   }
 

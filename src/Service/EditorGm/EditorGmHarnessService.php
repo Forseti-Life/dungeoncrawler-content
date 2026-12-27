@@ -4185,13 +4185,14 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $scope_label = 'saved validation state';
       }
       $next = (string) ($next_steps[0] ?? 'Review the updated storyline.');
+      $display_next = preg_replace('/^(?:Validation finding|Validation warning):\s*/u', '', $next) ?? $next;
       $heading = str_starts_with($next, 'Validation finding:')
         || str_starts_with($next, 'Validation warning:')
         ? 'Next validation item'
         : 'Current question';
       $response = [
         'answer' => $heading . "\n"
-          . $next
+          . $display_next
           . "\n\nWorklist summary\n"
           . sprintf(
             '%d minimum-content item(s), %d error(s), and %d warning(s) remain in the ' . $scope_label . '.',
@@ -4224,7 +4225,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         'tool_calls' => $tool_calls,
       ],
       $validation,
-      [['level' => 'info', 'text' => 'Answered from the governing harness context without subsystem execution.']],
+      [],
       [],
       $tool_calls,
     );

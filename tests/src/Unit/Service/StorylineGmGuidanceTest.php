@@ -984,7 +984,54 @@ class StorylineGmGuidanceTest extends UnitTestCase {
       ]]],
     ];
     $this->assertSame(
-      'Validation finding: Scene "Opening Scene" is not linked to a district. Existing districts: Absalom Cartwright Row. Select an existing district and link it to this scene, or create and link a new district. Options: choose an existing district, create a district, or skip this finding.',
+      'Validation finding: Scene "Opening Scene" needs a district. Suggested existing districts: Absalom Cartwright Row. Next action: ask the GM to link the scene to the existing district, or open the World Editor to create a new one.',
+      $management->storylineNextStepFromSavedState($snapshot)[0],
+    );
+  }
+
+  public function testTriggerSourceFindingUsesChoiceAndObjectiveNames(): void {
+    $management = new AgentHarnessManagementService();
+    $snapshot = [
+      'current_state' => ['error_count' => 1, 'warning_count' => 0],
+      'validation_summary' => [
+        'error_count' => 1,
+        'stages' => [[
+          'stage' => 'questline',
+          'route' => 'draft_operation',
+          'errors' => ["Branch choice 'internal-decision:internal-choice' on quest 'internal-task' is missing its trigger source_id."],
+          'findings' => [[
+            'severity' => 'error',
+            'message' => "Branch choice 'internal-decision:internal-choice' on quest 'internal-task' is missing its trigger source_id.",
+          ]],
+        ]],
+      ],
+      'storyline' => [
+        'process_flow' => [
+          'branch_choices' => [[
+            'decision_id' => 'internal-decision',
+            'choice_id' => 'internal-choice',
+            'source_task_id' => 'task-explore',
+            'approach_id' => 'approach-push',
+            'label' => 'Push into the wilderness',
+          ]],
+          'tasks' => [[
+            'task_id' => 'task-explore',
+            'goal' => ['text' => 'Explore the frontier.'],
+            'approaches' => [[
+              'approach_id' => 'approach-push',
+              'objective_ids' => ['objective-arrive'],
+            ]],
+          ]],
+          'objectives' => [[
+            'objective_id' => 'objective-arrive',
+            'description' => 'Visit District D9FFFF.',
+          ]],
+        ],
+      ],
+    ];
+
+    $this->assertSame(
+      'Validation finding: Choice "Push into the wilderness" is missing the objective that completes it. Next action: set its trigger source to objective "Visit District D9FFFF". Options: ask the GM to fix this finding now, skip to the next finding, or switch focus to warnings.',
       $management->storylineNextStepFromSavedState($snapshot)[0],
     );
   }

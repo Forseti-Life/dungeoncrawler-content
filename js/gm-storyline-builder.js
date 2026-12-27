@@ -6488,6 +6488,30 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             if (readable.startsWith('[entity_type_contracts:item]')) {
               return 'An item reference is not linked to the canonical item registry. Re-link it in Items Framework.';
             }
+            if (/missing its trigger source_id|names no objective as its trigger source/iu.test(readable)) {
+              const choices = Array.isArray(drupalSettings?.gmStoryline?.branch_choices)
+                ? drupalSettings.gmStoryline.branch_choices
+                : [];
+              const choice = choices.find((entry) => (
+                readable.includes(String(entry?.choice_id || ''))
+                || readable.includes(String(entry?.decision_id || ''))
+              )) || (choices.length === 1 ? choices[0] : null);
+              const task = (Array.isArray(drupalSettings?.gmStoryline?.tasks)
+                ? drupalSettings.gmStoryline.tasks
+                : []).find((entry) => String(entry?.task_id || '') === String(choice?.source_task_id || ''));
+              const objectiveId = String(task?.approaches?.find((entry) => (
+                String(entry?.approach_id || '') === String(choice?.approach_id || '')
+              ))?.objective_ids?.[0] || '');
+              const objective = (Array.isArray(drupalSettings?.gmStoryline?.objectives)
+                ? drupalSettings.gmStoryline.objectives
+                : []).find((entry) => String(entry?.objective_id || '') === objectiveId);
+              const choiceLabel = choice?.label || 'This choice';
+              const objectiveLabel = objective?.description
+                || (objectiveId ? humanizeOutlineLabel(objectiveId, 'objective') : '');
+              return objectiveLabel
+                ? `Choice "${choiceLabel}" is missing the objective that completes it. Next action: set its trigger source to objective "${objectiveLabel}".`
+                : `Choice "${choiceLabel}" is missing the objective that completes it. Next action: choose an objective from its task and set it as the trigger source.`;
+            }
             return readable
               .replace(/^\[[A-Z0-9_:-]+\]\s*/u, '')
               .replace(/progression_connectors\[\d+\]/gu, 'progression connector')
@@ -6518,12 +6542,19 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             const rawMessage = String(finding.message || '').trim();
             const unboundScene = code === 'scene_location_missing'
               || /unbound scene|not linked to a district/i.test(rawMessage);
-            const districtNames = [...new Set(Object.values(objectLabels.dungeon || {})
-              .map((name) => String(name || '').trim())
-              .filter(Boolean))];
-            const districtText = districtNames.length
-              ? ` Existing districts: ${districtNames.join(', ')}.`
-              : ' No districts are attached yet.';
+            const linkedIds = (Array.isArray(drupalSettings?.gmStoryline?.objects?.dungeons?.generation_specs)
+              ? drupalSettings.gmStoryline.objects.dungeons.generation_specs
+              : []).map((row) => String(row?.dungeon_id || '').trim()).filter(Boolean);
+            const linkedNames = linkedIds.map((id) => String(objectLabels.dungeon?.[id] || '').trim()).filter(Boolean);
+            const districtNames = [...new Set([
+              ...linkedNames,
+              ...Object.values(objectLabels.dungeon || {}).map((name) => String(name || '').trim()).filter(Boolean),
+            ])].slice(0, 4);
+            const districtText = linkedNames.length === 1
+              ? ` This storyline already uses "${linkedNames[0]}". Link the scene to that district.`
+              : districtNames.length
+                ? ` Suggested existing districts: ${districtNames.join(', ')}.`
+                : ' No districts are available yet; create one in the World Editor.';
             if (unboundScene) {
               const sceneId = String(finding.scene_id || '').trim();
               const sceneName = sceneId
@@ -6534,7 +6565,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
                     return scene?.title || scene?.name || humanizeOutlineLabel(sceneId, 'Unbound Scene');
                   })()
                 : 'Unbound scene';
-              return `Scene "${sceneName}" is not linked to a district.${districtText} Select an existing district and link it to this scene, or create and link a new district.`;
+              return `Scene "${sceneName}" needs a district.${districtText} Next action: ask the GM to link it, or create a district in the World Editor.`;
             }
             const objectiveId = String(finding.entity_id || (rawMessage.match(/Objective '([^']+)'/u) || [])[1] || '').trim();
             const objectiveName = objectiveId ? humanizeOutlineLabel(objectiveId, 'Objective') : 'This objective';
@@ -6599,7 +6630,15 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
           const state = contextSnapshot?.current_state || {};
           const validation = contextSnapshot?.validation_summary || {};
           const plan = assistantWorklistPlan(state, validation, formatAssistantFinding, isImageGenerationFinding);
-          const creative = plan.creative;
+          const creativeSeen = new Set();
+          const creative = plan.creative.filter((entry) => {
+            const code = String(entry?.code || '').trim();
+            const entityId = String(entry?.entity_id || '').trim();
+            const key = code !== '' && entityId !== '' ? `${code}:${entityId}` : String(entry?.message || '').trim();
+            if (!key || creativeSeen.has(key)) return false;
+            creativeSeen.add(key);
+            return true;
+          });
           const missing = plan.missing;
           const errorEntries = plan.systemErrors;
           const warningEntries = plan.systemWarnings;
@@ -6622,7 +6661,7 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             }
             return Drupal.t('Needs your input: @message', {'@message': creativeActionItemText(entry)});
           };
-          let current = plan.current;
+          let current = String(plan.current || '').replace(/^(?:Validation finding|Validation warning):\s*/u, '');
           if (current === 'How should I address the next validation error shown in the worklist?') {
             if (errors.length > 0) {
               current = Drupal.t(
@@ -6662,7 +6701,8 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             label.textContent = current.startsWith('Validation finding:') || current.startsWith('Validation warning:')
               ? Drupal.t('Next validation item')
               : (creativeLead ? Drupal.t('Needs your input') : Drupal.t('Current question'));
-            question.append(label, document.createElement('br'), document.createTextNode(plainTextFromEncoded(current)));
+            const displayCurrent = current.replace(/^(?:Validation finding|Validation warning):\s*/u, '');
+            question.append(label, document.createElement('br'), document.createTextNode(plainTextFromEncoded(displayCurrent)));
             item.appendChild(question);
             let currentGuidance = '';
             const matchingEntry = (entries) => entries.find((entry) => {
@@ -6698,16 +6738,23 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
               item.appendChild(guidance);
             }
           }
-          if (creativeTexts.length > 0) {
+          const supplementalCreative = creative.map((entry, index) => ({
+            entry,
+            value: creativeTexts[index],
+          })).filter(({ value }) => {
+            if (!value) return false;
+            if (!current) return true;
+            return value !== current && !current.includes(value) && !value.includes(current);
+          });
+          if (supplementalCreative.length > 0) {
             const needsInput = document.createElement('div');
             needsInput.className = 'gm-storyline-wizard__assistant-needs-input';
-            needsInput.dataset.creativePrompts = String(creativeTexts.length);
+            needsInput.dataset.creativePrompts = String(supplementalCreative.length);
             const heading = document.createElement('strong');
-            heading.textContent = Drupal.t('Needs your input (@count)', {'@count': creativeTexts.length});
+            heading.textContent = Drupal.t('Other input needed (@count)', {'@count': supplementalCreative.length});
             const list = document.createElement('ul');
             list.className = 'gm-storyline-wizard__assistant-input-list';
-            creativeTexts.forEach((value, index) => {
-              const entry = creative[index] || null;
+            supplementalCreative.forEach(({ value, entry }) => {
               const line = document.createElement('li');
               line.textContent = value;
               if (entry?.route) {
