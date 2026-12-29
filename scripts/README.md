@@ -20,6 +20,21 @@ running it; write behavior is not uniform.
   dispatcher and job ledger; do not assume they share the elevation queue.
   Follow the relevant tool/route workflow rather than invoking service
   internals directly.
+- `run-forest-cave-queue.sh` drains the dedicated
+  `dungeoncrawler_content.forest_cave_district` queue
+  (`ForestCaveDistrictQueueWorker`). It holds a scheduler `flock`, then starts
+  `DC_DISTRICT_CONSUMERS` one-item Drush consumers (default 6) so FIFO-admitted
+  jobs may run in parallel without loading any model credential.
+- `run-authored-copy-queue.sh` drains the dedicated
+  `dungeoncrawler_content.authored_district_copy` queue
+  (`AuthoredDistrictCopyQueueWorker`) for queued canonical district copies.
+  It needs no provider credential, holds an `flock` overlap lock, and runs the
+  same bounded Drush `queue:run` command.
+- Both wrappers are installed in root cron at `*/5 * * * *` with `logger` tags
+  (`dungeoncrawler_authored_copy_queue` and
+  `dungeoncrawler_forest_cave_queue`). Drupal cron also drains pending
+  authored-copy ledger rows via `NativeH3DistrictLoader::drainPendingAuthoredCopies()`
+  as a safety net.
 
 ## QA and maintenance
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\dungeoncrawler_content\Service\Generation;
 
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\CanonicalActorPortraitService;
 
 /**
  * Pure DG-027 canonical actor candidate reuse/generation resolver.
@@ -45,12 +46,16 @@ final class ActorCandidateResolver {
   public const DEFAULT_RARITY = 'common';
 
   public const REJECTION_DESCRIPTION_OR_FOOTPRINT = 'description_or_single_cell_footprint_missing';
+  public const REJECTION_PORTRAIT_MISSING = 'canonical_portrait_missing';
   public const REJECTION_INVALID_PAYLOAD = 'actor_definition_payload_invalid';
   public const REJECTION_DUPLICATE = 'duplicate_canonical_actor';
 
   protected CanonicalDefinitionService $definitions;
 
-  public function __construct(CanonicalDefinitionService $definitions) {
+  public function __construct(
+    CanonicalDefinitionService $definitions,
+    protected ?CanonicalActorPortraitService $portraits = NULL,
+  ) {
     $this->definitions = $definitions;
   }
 
@@ -120,6 +125,11 @@ final class ActorCandidateResolver {
       $normalized = $this->normalizeCandidate($candidate);
       if ($normalized === NULL) {
         $rejected[] = ['actor_id' => $actor_id, 'reason' => self::REJECTION_INVALID_PAYLOAD];
+        continue;
+      }
+      if (trim((string) ($state['portrait'] ?? $state['portrait_url'] ?? '')) === ''
+        && ($this->portraits === NULL || $this->portraits->resolve($actor_id) === NULL)) {
+        $rejected[] = ['actor_id' => $actor_id, 'reason' => self::REJECTION_PORTRAIT_MISSING];
         continue;
       }
       $key = $normalized['actor_id'] . ':' . $normalized['version'];

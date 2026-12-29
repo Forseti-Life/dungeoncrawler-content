@@ -119,6 +119,11 @@ class DashboardController extends ControllerBase {
         'route' => 'dungeoncrawler_content.generated_image_browser',
       ],
       [
+        'title' => $this->t('Terrain Tile Review'),
+        'description' => $this->t('Review terrain tiles, tiled previews, prompt editing, and version selection.'),
+        'route' => 'dungeoncrawler_content.terrain_tile_review',
+      ],
+      [
         'title' => $this->t('Image Generation'),
         'description' => $this->t('Run provider-backed image generation workflows and prompt testing.'),
         'route' => 'dungeoncrawler_content.image_generation_interface',

@@ -114,4 +114,36 @@
       </div>
     {% endif %}
   </div>
+  {% if standalone_draft_storylines|default([])|length > 0 %}
+    <div class="dc-sheet__section dc-character-list__campaign-setup">
+      <h2 class="dc-sheet__section-title">Unpublished Storyline Drafts</h2>
+      <p>These drafts do not have a published storyline yet, so they cannot be chosen when creating a campaign. Continue or archive them here.</p>
+      <div class="dc-character-grid">
+        {% for storyline in standalone_draft_storylines %}
+          <div class="dc-character-card dc-character-card--draft" data-dc-storyline-option data-dc-storyline-name="{{ storyline.name|lower }}">
+            {% if storyline.archive_url %}
+              <a href="{{ storyline.archive_url }}" class="dc-character-card__archive-btn" title="Archive {{ storyline.name }}">Archive</a>
+            {% endif %}
+            <a href="{{ storyline.edit_url }}" class="dc-character-card__main-link">
+              <div class="dc-character-card__info">
+                <h3 class="dc-character-card__name">{{ storyline.name }}</h3>
+                <div class="dc-character-card__meta storyline-card__counts">
+                  <span><strong>{{ storyline.actor_count|default(0) }}</strong> actors</span>
+                  <span><strong>{{ storyline.district_count|default(0) }}</strong> districts</span>
+                </div>
+                {% if storyline.latest_revision %}
+                  <div class="dc-character-card__meta">
+                    <span>Draft revision: {{ storyline.latest_revision }}</span>
+                    {% if storyline.updated_by_name %}<span>Updated by {{ storyline.updated_by_name }}</span>{% endif %}
+                    {% if storyline.updated %}<span>Updated {{ storyline.updated }}</span>{% endif %}
+                  </div>
+                {% endif %}
+              </div>
+            </a>
+            <a href="{{ storyline.edit_url }}" class="dc-btn dc-btn-primary storyline-card__draft-action">Continue Draft</a>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
 </div>

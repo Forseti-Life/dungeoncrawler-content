@@ -38,7 +38,6 @@ class CampaignCharacterRuntimeResolverService {
     protected readonly CampaignMembershipService $campaignMembership,
     protected readonly ?ActorCommandProcessor $actorCommands = NULL,
     protected readonly ?AccountInterface $principal = NULL,
-    protected readonly ?\Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue $forestCaveDistrictQueue = NULL,
   ) {}
 
   /**
@@ -229,7 +228,6 @@ class CampaignCharacterRuntimeResolverService {
         throw new \RuntimeException('campaign_actor_reload_failed:' . $character_id);
       }
       $this->assertRuntimePcIdentityContract($result, $campaign_id);
-      $this->recordConfirmedPlayerEntry($campaign_id, $result);
       return $result;
     }
     catch (\Throwable $exception) {
@@ -391,36 +389,8 @@ class CampaignCharacterRuntimeResolverService {
       ));
     }
     $this->assertRuntimePcIdentityContract($runtime_record, $campaign_id);
-    $this->recordConfirmedPlayerEntry($campaign_id, $runtime_record);
 
     return $runtime_record;
-  }
-
-  /**
-   * Queue neighbors only after the actor authority confirms player placement.
-   */
-  private function recordConfirmedPlayerEntry(int $campaign_id, array $record): void {
-    $cell = strtolower(trim((string) ($record['position_h3'] ?? '')));
-    $world = (string) ($record['position_world_id'] ?? '');
-    if ($cell === '' || $world === '') {
-      return;
-    }
-    $instance = (string) ($record['instance_id'] ?? '');
-    $native = (new NativeRoomPositionResolver($this->database))->findTuple(
-      $campaign_id, $world, (int) ($record['position_level_id'] ?? 0), $cell,
-    );
-    if ($native === NULL || $instance === '') {
-      throw new \RuntimeException('campaign_pc_runtime_position_invalid');
-    }
-    if ($this->forestCaveDistrictQueue === NULL) {
-      return;
-    }
-    $this->forestCaveDistrictQueue->confirmedPlayerMovement(
-      $campaign_id,
-      $world,
-      (int) ($record['position_level_id'] ?? 0),
-      [$cell],
-    );
   }
 
   /**

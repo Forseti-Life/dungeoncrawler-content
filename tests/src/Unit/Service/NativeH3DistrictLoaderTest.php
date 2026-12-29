@@ -7,6 +7,8 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\Queue\QueueFactory;
+use Drupal\Core\Queue\QueueInterface;
+use Drupal\dungeoncrawler_content\Plugin\QueueWorker\AuthoredDistrictCopyQueueWorker;
 use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictCopyExecutorAdapter;
@@ -55,7 +57,31 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $db->query('CREATE TABLE {dc_campaign_connections} (campaign_id INTEGER, connection_id TEXT, dungeon_id TEXT, to_dungeon_id TEXT, world_id TEXT, from_level_id INTEGER, to_level_id INTEGER, from_room_id TEXT, to_room_id TEXT, from_hex_q INTEGER, from_hex_r INTEGER, to_hex_q INTEGER, to_hex_r INTEGER, from_h3_index_res14 TEXT, to_h3_index_res14 TEXT, direction TEXT, kind TEXT, state TEXT, trap_data TEXT, lock_data TEXT, requirements_data TEXT, description TEXT, travel_cost INTEGER, is_discovered INTEGER, is_passable INTEGER, source_connection_id TEXT, created INTEGER, updated INTEGER)');
   }
 
-  private function loader(?ConnectorDefinitionService $connectors = NULL, ?DistrictJobLedger $ledger = NULL): NativeH3DistrictLoader {
+  /**
+   * Processes the pending authored-copy job for a district.
+   */
+  private function processPendingAuthoredCopy(NativeH3DistrictLoader $loader, int $campaign_id, string $world_id, int $level_id, string $district): bool {
+    $row = $this->database->select('dungeoncrawler_content_district_jobs', 'j')
+      ->fields('j', ['request_json'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('world_id', $world_id)
+      ->condition('level_id', $level_id)
+      ->condition('h3_r10', $district)
+      ->condition('source_kind', DistrictJobLedger::SOURCE_KIND_AUTHORED_COPY)
+      ->condition('status', DistrictJobLedger::STATUS_PENDING)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      return FALSE;
+    }
+    $request = json_decode((string) $row['request_json'], TRUE);
+    $this->assertIsArray($request);
+    $loader->processQueuedJob($request);
+    return TRUE;
+  }
+
+  private function loader(?ConnectorDefinitionService $connectors = NULL, ?DistrictJobLedger $ledger = NULL, ?QueueFactory $queues = NULL): NativeH3DistrictLoader {
     $database = $this->database;
     $connectors = $connectors ?? new ConnectorDefinitionService($database);
     $copy = new PublishedDistrictCopyService(
@@ -80,7 +106,7 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
       $this->createMock(ForestCaveDistrictProvisionerInterface::class),
     );
     $dispatcher = new DistrictJobExecutorDispatcher($ledger, $router, $adapter);
-    return new NativeH3DistrictLoader($database, $copy, $connectors, $time, $ledger, $dispatcher);
+    return new NativeH3DistrictLoader($database, $copy, $connectors, $time, $ledger, $dispatcher, $queues);
   }
 
   /**
@@ -118,6 +144,9 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $lock->method('release')->willReturn(TRUE);
     $ledger = new DistrictJobLedger($this->database, $lock);
     $loader = $this->loader(ledger: $ledger);
+    $queued = $loader->load(3, 'world-gap', 0, 'context-gap', [$district])[$district];
+    $this->assertSame('loading', $queued['state'], $queued['message']);
+    $this->assertTrue($this->processPendingAuthoredCopy($loader, 3, 'world-gap', 0, $district));
     $result = $loader->load(3, 'world-gap', 0, 'context-gap', [$district])[$district];
     $this->assertSame('blocked', $result['state'], $result['message']);
     $this->assertSame('district_not_committed:' . $runtime, $result['message']);
@@ -126,6 +155,41 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $this->assertSame(DistrictJobLedger::READINESS_BLOCKED, $job['readiness_status']);
     $this->assertSame($runtime, $job['receipt_ref']);
     $this->assertSame('district_not_committed:' . $runtime, $job['last_error']);
+  }
+
+
+  public function testPendingAuthoredCopyEnqueuesAndDrainRequeues(): void {
+    $hex = ['q' => 0, 'r' => 0, 'h3' => H3SpatialHelper::latLngToH3Index(40.75, -75.0, 14)];
+    $district = H3SpatialHelper::h3CellParent($hex['h3'], 10);
+    $this->seedPackage('district-queue', 'version-queue', 'world-queue', 0, 'context-queue', [$hex]);
+    $items = [];
+    $queue = $this->createMock(QueueInterface::class);
+    $queue->method('createItem')->willReturnCallback(function (array $item) use (&$items): int {
+      $items[] = $item;
+      return count($items);
+    });
+    $queues = $this->createMock(QueueFactory::class);
+    $queues->method('get')->with(AuthoredDistrictCopyQueueWorker::QUEUE_ID)->willReturn($queue);
+    $loader = $this->loader(queues: $queues);
+
+    $first = $loader->load(4, 'world-queue', 0, 'context-queue', [$district])[$district];
+    $this->assertSame('loading', $first['state'], $first['message']);
+    $this->assertCount(1, $items);
+    $this->assertSame(AuthoredDistrictCopyQueueWorker::ITEM_KIND, $items[0]['kind']);
+    $this->assertSame($district, $items[0]['request']['h3_r10']);
+
+    $second = $loader->load(4, 'world-queue', 0, 'context-queue', [$district])[$district];
+    $this->assertSame('loading', $second['state'], $second['message']);
+    $this->assertSame(1, $loader->drainPendingAuthoredCopies());
+    $this->assertCount(2, $items);
+    $this->assertSame($district, $items[1]['request']['h3_r10']);
+    $this->assertSame('world-queue', $items[1]['request']['world_id']);
+    $this->assertSame('version-queue', $items[1]['request']['source_version_id']);
+
+    $this->assertTrue($this->processPendingAuthoredCopy($loader, 4, 'world-queue', 0, $district));
+    $this->assertSame(0, $loader->drainPendingAuthoredCopies());
+    $ready = $loader->load(4, 'world-queue', 0, 'context-queue', [$district])[$district];
+    $this->assertSame('ready', $ready['state'], $ready['message']);
   }
 
   private function seedPackage(
@@ -299,6 +363,9 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
 
     $loader = $this->loader();
     // An R11 chunk resolves to its R10 parent and is keyed by the requested chunk.
+    $queued = $loader->load(1, 'world-a', 0, 'context-a', [$chunk11, $orphan_district]);
+    $this->assertSame('loading', $queued[$chunk11]['state'], $queued[$chunk11]['message']);
+    $this->assertTrue($this->processPendingAuthoredCopy($loader, 1, 'world-a', 0, $district));
     $result = $loader->load(1, 'world-a', 0, 'context-a', [$chunk11, $orphan_district]);
 
     $this->assertSame([$chunk11, $orphan_district], array_keys($result));
@@ -342,6 +409,9 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $this->seedPackage('district-a', 'version-a', 'world-a', 0, 'context-a', $hex);
     $loader = $this->loader();
 
+    $queued = $loader->load(1, 'world-a', 0, 'context-a', [$district])[$district];
+    $this->assertSame('loading', $queued['state'], $queued['message']);
+    $this->assertTrue($this->processPendingAuthoredCopy($loader, 1, 'world-a', 0, $district));
     $first = $loader->load(1, 'world-a', 0, 'context-a', [$district])[$district];
     $this->assertSame('ready', $first['state']);
     $this->assertSame('version-a', $first['version']);
@@ -402,8 +472,11 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
       'layout_data' => json_encode(['district_id' => $runtime]),
       'contents_data' => '{}', 'source_room_id' => '', 'created' => 1, 'updated' => 1,
     ])->execute();
+    $queued = $loader->load(1, 'world-a', 0, 'context-a', [$district])[$district];
+    $this->assertSame('loading', $queued['state'], $queued['message']);
+    $this->assertTrue($this->processPendingAuthoredCopy($loader, 1, 'world-a', 0, $district));
     $result = $loader->load(1, 'world-a', 0, 'context-a', [$district])[$district];
-    $this->assertSame('blocked', $result['state']);
+    $this->assertSame('blocked', $result['state'], $result['message']);
     $this->assertSame(5, $result['retryAfter']);
     $this->assertSame('district_not_committed:' . $runtime, $result['message']);
     $job = $loader->loadJobState(1, 'world-a', 0, 'context-a', $district);
@@ -439,7 +512,11 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     ]);
 
     $loader = $this->loader();
+    $queued = $loader->load(1, 'world-a', 0, 'context-a', [$district_a])[$district_a];
+    $this->assertSame('loading', $queued['state'], $queued['message']);
+    $this->assertTrue($this->processPendingAuthoredCopy($loader, 1, 'world-a', 0, $district_a));
     $result = $loader->load(1, 'world-a', 0, 'context-a', [$district_a])[$district_a];
+
     $this->assertSame('ready', $result['state'], $result['message']);
 
     $runtime_a = (string) $this->database->query("SELECT dungeon_id FROM {dc_campaign_maps} WHERE source_dungeon_id = 'district-a'")->fetchField();
@@ -458,7 +535,10 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $this->assertSame($hex_a['h3'], $connector[0]->from_h3_index_res14);
     $this->assertSame($entry_b, $connector[0]->to_h3_index_res14);
     $this->assertSame('conn-stairs', $connector[0]->source_connection_id);
-    // The adjacent level district was materialized as its own ready entry.
+    // The adjacent level district becomes ready once its queued copy runs.
+    $queued_b = $loader->load(1, 'world-a', 1, 'context-a', [$district_b])[$district_b];
+    $this->assertSame('loading', $queued_b['state'], $queued_b['message']);
+    $this->assertTrue($this->processPendingAuthoredCopy($loader, 1, 'world-a', 1, $district_b));
     $this->assertSame('ready', $loader->load(1, 'world-a', 1, 'context-a', [$district_b])[$district_b]['state']);
 
     // Re-running keeps one connector row and stays READY.
@@ -543,6 +623,9 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
 
     // Publishing the dungeon row lets the next attempt copy and become ready.
     $this->registerPublishedDungeon('district-a', 'version-a', 'world-a', 0, $hex[0]['h3']);
+    $queued = $loader->load(1, 'world-a', 0, 'context-a', [$district])[$district];
+    $this->assertSame('loading', $queued['state'], $queued['message']);
+    $this->assertTrue($this->processPendingAuthoredCopy($loader, 1, 'world-a', 0, $district));
     $ok = $loader->load(1, 'world-a', 0, 'context-a', [$district])[$district];
     $this->assertSame('ready', $ok['state'], $ok['message']);
 
@@ -553,8 +636,11 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
       $payload['room_row']['layout_data']['hexes'][1]['h3_index_res14'] = $payload['room_row']['layout_data']['hexes'][0]['h3_index_res14'];
       return $payload;
     });
+    $failed_queued = $loader->load(1, 'world-a', 0, 'context-a', [$district_c])[$district_c];
+    $this->assertSame('loading', $failed_queued['state'], $failed_queued['message']);
+    $this->assertTrue($this->processPendingAuthoredCopy($loader, 1, 'world-a', 0, $district_c));
     $failed_copy = $loader->load(1, 'world-a', 0, 'context-a', [$district_c])[$district_c];
-    $this->assertSame('failed', $failed_copy['state']);
+    $this->assertSame('failed', $failed_copy['state'], $failed_copy['message']);
     $this->assertNull($failed_copy['retryAfter']);
     $this->assertSame('published_district_copy_h3_surface_invalid', $failed_copy['message']);
     $this->assertSame(1, (int) $this->database->query('SELECT COUNT(*) FROM {dc_campaign_maps}')->fetchField());
@@ -936,6 +1022,9 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     ])->execute();
     try {
       $loader = $this->loader();
+      $queued = $loader->load(1, 'world-a', 0, 'context-a', [$district])[$district];
+      $this->assertSame('loading', $queued['state'], $queued['message']);
+      $this->assertTrue($this->processPendingAuthoredCopy($loader, 1, 'world-a', 0, $district));
       $entry = $loader->load(1, 'world-a', 0, 'context-a', [$district])[$district];
       $this->assertSame('ready', $entry['state'], $entry['message']);
       $this->assertSame('district-a', $entry['source_id']);

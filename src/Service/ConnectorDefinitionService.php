@@ -3,8 +3,10 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Geometry\DistrictTransitionRules;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictProfileRegistry;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -33,8 +35,10 @@ class ConnectorDefinitionService {
     'collapsed',
     'bridge',
     'stairs',
+    'elevation_transition',
     'one_way_drop',
   ];
+  private const VERTICAL_KINDS = ['stairs', 'elevation_transition'];
 
   /**
    * Valid direction values.
@@ -67,7 +71,7 @@ class ConnectorDefinitionService {
   public function saveCanonicalConnector(array $data): string {
     $this->validateConnectorData($data);
     $this->assertConnectorEndpointColumnsPresent('dungeoncrawler_content_connections');
-    if (($data['kind'] ?? NULL) === 'stairs') {
+    if (in_array((string) ($data['kind'] ?? ''), self::VERTICAL_KINDS, TRUE)) {
       $this->assertConnectorLayerFieldsPresent('dungeoncrawler_content_connections');
     }
     $endpoint_hexes = $this->requireConnectorEndpointHexes($data);
@@ -148,7 +152,7 @@ class ConnectorDefinitionService {
       || H3SpatialHelper::h3CellResolution($to) !== 14) {
       throw new \RuntimeException("Connector $id requires native R14 endpoint cells.");
     }
-    if (($data['kind'] ?? '') !== 'stairs') {
+    if (!in_array((string) ($data['kind'] ?? ''), self::VERTICAL_KINDS, TRUE)) {
       throw new \RuntimeException("Connector $id cannot authorize a horizontal district crossing; use native H3 movement.");
     }
     $levels = isset($data['from_level_id'], $data['to_level_id'])
@@ -621,15 +625,40 @@ class ConnectorDefinitionService {
         $upper['request']['world_id'],
         $upper['request']['district_h3'],
         $upper['request']['level_id'],
+        DistrictProfileRegistry::profileForLevel((int) $upper['request']['level_id']),
       )
     ) {
       throw new \RuntimeException('campaign_canonical_stairs_not_selected');
     }
-    $path = $upper['snapshot']['proposal']['stairs']['down'] ?? NULL;
-    if (!is_array($path) || !array_is_list($path) || count($path) !== 5
-      || $path !== ($lower['snapshot']['proposal']['stairs']['up'] ?? NULL)
-      || count(array_unique($path)) !== 5) {
-      throw new \RuntimeException('campaign_canonical_stairs_path_invalid');
+    $upper_transition = $this->snapshotVerticalTransition($upper['snapshot'], 'down');
+    $lower_transition = $this->snapshotVerticalTransition($lower['snapshot'], 'up');
+    $generalized = $upper_transition !== NULL || $lower_transition !== NULL;
+    if ($generalized) {
+      if (!is_array($upper_transition) || !is_array($lower_transition)) {
+        throw new \RuntimeException('campaign_canonical_transition_pair_invalid');
+      }
+      $path = $upper_transition['path_h3'] ?? NULL;
+      if (!is_array($path) || !array_is_list($path)
+        || count($path) < DistrictTransitionRules::MIN_PATH_LENGTH
+        || count($path) > DistrictTransitionRules::MAX_PATH_LENGTH
+        || $path !== ($lower_transition['path_h3'] ?? NULL)
+        || count(array_unique($path)) !== count($path)) {
+        throw new \RuntimeException('campaign_canonical_transition_path_invalid');
+      }
+      $expected_upper = DistrictTransitionRules::elevationProfileForLength(TRUE, count($path));
+      $expected_lower = DistrictTransitionRules::elevationProfileForLength(FALSE, count($path));
+      if (($upper_transition['elevations_ft'] ?? NULL) !== $expected_upper
+        || ($lower_transition['elevations_ft'] ?? NULL) !== $expected_lower) {
+        throw new \RuntimeException('campaign_canonical_transition_elevation_invalid');
+      }
+    }
+    else {
+      $path = $upper['snapshot']['proposal']['stairs']['down'] ?? NULL;
+      if (!is_array($path) || !array_is_list($path) || count($path) !== 5
+        || $path !== ($lower['snapshot']['proposal']['stairs']['up'] ?? NULL)
+        || count(array_unique($path)) !== 5) {
+        throw new \RuntimeException('campaign_canonical_stairs_path_invalid');
+      }
     }
     $threshold_hexes = [];
     foreach ($layers as $index => $layer) {
@@ -650,16 +679,25 @@ class ConnectorDefinitionService {
           throw new \RuntimeException('campaign_canonical_stairs_path_not_protected');
         }
         $hex = $hexes[$cell] ?? NULL;
-        if (!is_array($hex) || ($hex['terrain_type'] ?? NULL) !== 'stairs'
-          || empty($hex['passable']) || ($hex['elevation_ft'] ?? NULL) !== (($index === 0 ? 0 : 20) - 5 * $step)
+        $expected_elevation = $generalized
+          ? (int) ($index === 0 ? $upper_transition : $lower_transition)['elevations_ft'][$step]
+          : (($index === 0 ? 0 : 20) - 5 * $step);
+        if (!is_array($hex)
+          || (!$generalized && ($hex['terrain_type'] ?? NULL) !== 'stairs')
+          || empty($hex['passable']) || ($hex['elevation_ft'] ?? NULL) !== $expected_elevation
           || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
-          throw new \RuntimeException('campaign_canonical_stairs_profile_invalid');
+          throw new \RuntimeException(
+            $generalized ? 'campaign_canonical_transition_profile_invalid' : 'campaign_canonical_stairs_profile_invalid'
+          );
         }
         $runtime_hex = $runtime_hexes[$cell] ?? NULL;
-        if (!is_array($runtime_hex) || ($runtime_hex['terrain_type'] ?? NULL) !== 'stairs'
+        if (!is_array($runtime_hex)
+          || (!$generalized && ($runtime_hex['terrain_type'] ?? NULL) !== 'stairs')
           || empty($runtime_hex['passable']) || ($runtime_hex['elevation_ft'] ?? NULL) !== $hex['elevation_ft']
           || ($runtime_hex['q'] ?? NULL) !== $hex['q'] || ($runtime_hex['r'] ?? NULL) !== $hex['r']) {
-          throw new \RuntimeException('campaign_canonical_stairs_runtime_profile_invalid');
+          throw new \RuntimeException(
+            $generalized ? 'campaign_canonical_transition_runtime_profile_invalid' : 'campaign_canonical_stairs_runtime_profile_invalid'
+          );
         }
         $mapped = $this->database->select('dungeoncrawler_content_h3_room_cells', 'h')
           ->condition('dungeon_id', $layer['runtime'])->condition('room_id', $layer['runtime'])
@@ -668,7 +706,7 @@ class ConnectorDefinitionService {
         if ((int) $mapped !== 1) {
           throw new \RuntimeException('campaign_canonical_stairs_runtime_mapping_invalid');
         }
-        if ($step === 2) {
+        if ($step === count($path) - 1) {
           $threshold_hexes[$index] = ['q' => $hex['q'], 'r' => $hex['r']];
         }
       }
@@ -677,8 +715,9 @@ class ConnectorDefinitionService {
     $transaction = $this->database->startTransaction();
     try {
       foreach ([[0, 1], [1, 0]] as [$from, $to]) {
-        $id = 'fc-stair-' . substr(hash('sha256', json_encode([
-          $campaign_id, $layers[$from]['runtime'], $layers[$to]['runtime'], $path[2],
+        $transfer_h3 = $path[count($path) - 1];
+        $id = ($generalized ? 'fc-transition-' : 'fc-stair-') . substr(hash('sha256', json_encode([
+          $campaign_id, $layers[$from]['runtime'], $layers[$to]['runtime'], $transfer_h3,
         ], JSON_THROW_ON_ERROR)), 0, 48);
         $data = [
           'connection_id' => $id,
@@ -687,9 +726,14 @@ class ConnectorDefinitionService {
           'from_level_id' => $layers[$from]['request']['level_id'], 'to_level_id' => $layers[$to]['request']['level_id'],
           'from_room_id' => $layers[$from]['runtime'], 'to_room_id' => $layers[$to]['runtime'],
           'from_hex' => $threshold_hexes[$from], 'to_hex' => $threshold_hexes[$to],
-          'from_h3_index_res14' => $path[2], 'to_h3_index_res14' => $path[2],
-          'kind' => 'stairs', 'direction' => 'one_way', 'default_state' => 'open',
-          'is_discovered_default' => 1, 'description' => 'Campaign-canonical paired district stairs.',
+          'from_h3_index_res14' => $transfer_h3, 'to_h3_index_res14' => $transfer_h3,
+          'kind' => $generalized ? 'elevation_transition' : 'stairs',
+          'direction' => 'one_way', 'default_state' => 'open',
+          'requirements_data' => $generalized ? [
+            'allowed_movement_modes' => $upper_transition['allowed_movement_modes'] ?? ['land', 'climb'],
+            'transition_id' => $upper_transition['transition_id'] ?? NULL,
+          ] : NULL,
+          'is_discovered_default' => 1, 'description' => 'Campaign-canonical paired district elevation transition.',
         ];
         $existing = $this->database->select('dc_campaign_connections', 'c')->fields('c')
           ->condition('campaign_id', $campaign_id)->condition('connection_id', $id)
@@ -731,7 +775,7 @@ class ConnectorDefinitionService {
   public function saveCampaignConnector(int $campaign_id, array $data): string {
     $this->validateConnectorData($data);
     $this->assertConnectorEndpointColumnsPresent('dc_campaign_connections');
-    if (($data['kind'] ?? NULL) === 'stairs') {
+    if (in_array((string) ($data['kind'] ?? ''), self::VERTICAL_KINDS, TRUE)) {
       $this->assertConnectorLayerFieldsPresent('dc_campaign_connections');
     }
     $to_dungeon_id = trim((string) ($data['to_dungeon_id'] ?? ''));
@@ -786,6 +830,18 @@ class ConnectorDefinitionService {
   }
 
   /**
+   * Resolve one directional generated transition from a source snapshot.
+   */
+  private function snapshotVerticalTransition(array $snapshot, string $direction): ?array {
+    foreach ((array) ($snapshot['proposal']['vertical_transitions'] ?? []) as $transition) {
+      if (is_array($transition) && ($transition['direction'] ?? NULL) === $direction) {
+        return $transition;
+      }
+    }
+    return NULL;
+  }
+
+  /**
    * Load one campaign connector by connection_id. Falls back to canonical.
    *
    * Lookup priority: dc_campaign_connections → dungeoncrawler_content_connections.
@@ -817,7 +873,8 @@ class ConnectorDefinitionService {
       string $from_h3,
       array $from_dungeon_ids,
       array $to_dungeon_ids,
-    ): array {
+      bool $required = TRUE,
+    ): ?array {
       $from_h3 = strtolower(trim($from_h3));
       $world_id = trim($world_id);
       if ($campaign_id <= 0 || $world_id === '' || $from_h3 === ''
@@ -837,7 +894,7 @@ class ConnectorDefinitionService {
         if ((string) ($row['world_id'] ?? '') !== $world_id) {
           continue;
         }
-        if ((string) ($row['kind'] ?? '') !== 'stairs'
+        if (!in_array((string) ($row['kind'] ?? ''), self::VERTICAL_KINDS, TRUE)
           || empty($row['is_passable'])
           || (string) ($row['state'] ?? 'open') === 'destroyed') {
           continue;
@@ -856,6 +913,8 @@ class ConnectorDefinitionService {
             'room_id' => (string) $row['to_room_id'],
             'local_hex' => ['q' => (int) $row['to_hex_q'], 'r' => (int) $row['to_hex_r']],
             'h3_index_res14' => strtolower(trim((string) $row['to_h3_index_res14'])),
+            'kind' => (string) ($row['kind'] ?? 'stairs'),
+            'requirements_data' => $this->decodeJsonValue($row['requirements_data'] ?? NULL),
           ];
           continue;
         }
@@ -873,8 +932,13 @@ class ConnectorDefinitionService {
             'room_id' => (string) $row['from_room_id'],
             'local_hex' => ['q' => (int) $row['from_hex_q'], 'r' => (int) $row['from_hex_r']],
             'h3_index_res14' => strtolower(trim((string) $row['from_h3_index_res14'])),
+            'kind' => (string) ($row['kind'] ?? 'stairs'),
+            'requirements_data' => $this->decodeJsonValue($row['requirements_data'] ?? NULL),
           ];
         }
+      }
+      if (count($matches) === 0 && !$required) {
+        return NULL;
       }
       if (count($matches) !== 1) {
         throw new \RuntimeException(sprintf(
@@ -888,6 +952,14 @@ class ConnectorDefinitionService {
         ));
       }
       return $matches[0];
+  }
+
+  private function decodeJsonValue(mixed $value): array {
+    if (!is_string($value) || trim($value) === '') {
+      return [];
+    }
+    $decoded = json_decode($value, TRUE);
+    return is_array($decoded) ? $decoded : [];
   }
 
   /**
@@ -1354,7 +1426,7 @@ class ConnectorDefinitionService {
     if (isset($data['direction']) && !in_array($data['direction'], self::DIRECTIONS, TRUE)) {
       throw new \InvalidArgumentException("ConnectorDefinitionService: invalid direction '{$data['direction']}'.");
     }
-    if (($data['kind'] ?? NULL) === 'stairs'
+    if (in_array((string) ($data['kind'] ?? ''), self::VERTICAL_KINDS, TRUE)
       && (($this->optionalString($data, 'world_id') === NULL)
         || !array_key_exists('from_level_id', $data)
         || !is_int($data['from_level_id'])
@@ -1362,7 +1434,7 @@ class ConnectorDefinitionService {
         || !is_int($data['to_level_id']))) {
       throw new \InvalidArgumentException('ConnectorDefinitionService: stairs require world_id and integer endpoint level ids.');
     }
-    if (($data['kind'] ?? NULL) === 'stairs'
+    if (in_array((string) ($data['kind'] ?? ''), self::VERTICAL_KINDS, TRUE)
       && (trim((string) ($data['to_dungeon_id'] ?? '')) === ''
         || abs((int) $data['from_level_id'] - (int) $data['to_level_id']) !== 1)) {
       throw new \InvalidArgumentException('ConnectorDefinitionService: stairs require a destination dungeon and adjacent signed levels.');

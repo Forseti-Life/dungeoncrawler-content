@@ -165,6 +165,10 @@ class HexMapController extends ControllerBase {
     $dungeon_payload = $hexmap_state['dungeon_payload'];
     $client_dungeon_payload = $this->buildClientBootstrapDungeonPayload($dungeon_payload);
     $client_visual_map_state = $this->buildClientBootstrapMapVisualState($hexmap_state['map_visual_state']);
+    $this->logH3PayloadDelivery([
+      'map_visual_state' => $client_visual_map_state,
+      'dungeon_payload' => $client_dungeon_payload,
+    ], 'bootstrap');
     $launch_character = $hexmap_state['launch_character'];
     $quest_summary = $hexmap_state['quest_summary'];
     $storyline_contacts = $hexmap_state['storyline_contacts'];
@@ -210,6 +214,7 @@ class HexMapController extends ControllerBase {
     try {
       $hexmap_state = $this->buildHexmapStateBundle($launch_context);
       $payload = $this->buildVisualStatePayload($hexmap_state['launch_context'] ?? $launch_context, $hexmap_state);
+      $this->logH3PayloadDelivery($payload, 'runtime_refresh');
       $this->reserveNativeH3OutputBudget($payload);
     }
     catch (ServiceUnavailableHttpException $e) {
@@ -244,6 +249,53 @@ class HexMapController extends ControllerBase {
       JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_THROW_ON_ERROR,
     );
     $this->h3ScopeBudget->reserve(output_bytes: strlen($encoded_payload));
+  }
+
+  /**
+   * Emit bounded evidence that the complete native scope reached the client.
+   */
+  protected function logH3PayloadDelivery(array $payload, string $delivery): void {
+    $visual = is_array($payload['map_visual_state'] ?? NULL) ? $payload['map_visual_state'] : [];
+    $scope = is_array($visual['map_meta']['h3_scope'] ?? NULL)
+      ? $visual['map_meta']['h3_scope']
+      : [];
+    if ($scope === []) {
+      return;
+    }
+    $rooms = is_array($visual['topology']['rooms'] ?? NULL)
+      ? $visual['topology']['rooms']
+      : [];
+    $h14_count = 0;
+    foreach ($rooms as $room) {
+      if (is_array($room) && is_array($room['hexes'] ?? NULL)) {
+        $h14_count += count($room['hexes']);
+      }
+    }
+    $states = is_array($scope['streaming_status'] ?? NULL)
+      ? $scope['streaming_status']
+      : [];
+    $ready_count = count(array_filter(
+      $states,
+      static fn(mixed $state): bool => is_array($state) && ($state['status'] ?? NULL) === 'ready',
+    ));
+    $missing_count = count(array_filter(
+      $states,
+      static fn(mixed $state): bool => is_array($state) && ($state['status'] ?? NULL) === 'missing',
+    ));
+    $this->getLogger('dungeoncrawler_hexmap')->notice(
+      'H3 scope @delivery origin=@origin mode=@mode districts=@districts statuses=@statuses ready=@ready missing=@missing rooms=@rooms h14=@h14',
+      [
+        '@delivery' => $delivery,
+        '@origin' => (string) ($scope['district_r10'] ?? ''),
+        '@mode' => (string) ($scope['scope_mode'] ?? ($scope['full_district'] ?? FALSE ? 'district_ring' : 'chunk')),
+        '@districts' => count((array) ($scope['district_r10s'] ?? [])),
+        '@statuses' => count($states),
+        '@ready' => $ready_count,
+        '@missing' => $missing_count,
+        '@rooms' => count($rooms),
+        '@h14' => $h14_count,
+      ],
+    );
   }
 
   /**
@@ -750,6 +802,10 @@ class HexMapController extends ControllerBase {
         'room_id' => TRUE,
         'world_id' => TRUE,
         'level_id' => TRUE,
+        'district_r10' => TRUE,
+        'district_r10s' => TRUE,
+        'full_district' => TRUE,
+        'scope_mode' => TRUE,
         'h3_chunk_res11' => TRUE,
         'chunks' => TRUE,
         'display_resolution' => TRUE,
@@ -1017,6 +1073,10 @@ class HexMapController extends ControllerBase {
         'room_id' => (string) ($h3_scope['room_id'] ?? ''),
         'world_id' => (string) ($h3_scope['world_id'] ?? ''),
         'level_id' => (int) ($h3_scope['level_id'] ?? 0),
+        'district_r10' => (string) ($h3_scope['district_r10'] ?? ''),
+        'district_r10s' => array_values((array) ($h3_scope['district_r10s'] ?? [])),
+        'full_district' => (bool) ($h3_scope['full_district'] ?? FALSE),
+        'scope_mode' => ($h3_scope['full_district'] ?? FALSE) ? 'district_ring' : 'chunk',
         'h3_chunk_res11' => $h3_scope['h3_chunk_res11'],
         'chunks' => $h3_scope['chunks'],
         'display_resolution' => $h3_scope['display_resolution'],
@@ -1990,7 +2050,7 @@ class HexMapController extends ControllerBase {
       $display_resolution,
       $this->h3ScopeBudget ??= new H3ScopeBudget(),
       TRUE,
-      FALSE,
+      TRUE,
     );
     if ($scope === NULL) {
       throw new \RuntimeException('The actor has no native H3 position in this dungeon.');

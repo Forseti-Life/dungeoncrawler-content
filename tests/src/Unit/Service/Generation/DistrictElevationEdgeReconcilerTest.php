@@ -285,6 +285,73 @@ final class DistrictElevationEdgeReconcilerTest extends UnitTestCase {
     ], $plan['skipped_districts']);
   }
 
+  public function testCandidateCanonExactTenPassesWithoutChanges(): void {
+    $geometry = $this->geometry();
+    $candidate = $this->candidateHex($geometry['cell_a'], 10);
+    $canon = $this->canonHex($geometry['cell_b'], 20);
+
+    $plan = (new DistrictElevationEdgeReconciler())->reconcileCandidateToCanon(
+      $geometry['r10_a'],
+      [$geometry['cell_a'] => $candidate],
+      [$geometry['cell_b'] => $canon],
+    );
+
+    $this->assertSame([], $plan['changes']);
+    $this->assertSame([], $plan['conflicts']);
+    $this->assertSame(1, $plan['counts']['canon_edges']);
+  }
+
+  public function testCandidateCanonPassableFifteenAdjustsCandidateOnly(): void {
+    $geometry = $this->geometry();
+    $candidate = $this->candidateHex($geometry['cell_a'], -5);
+    $canon = $this->canonHex($geometry['cell_b'], 10);
+    $original = $canon;
+
+    $plan = (new DistrictElevationEdgeReconciler())->reconcileCandidateToCanon(
+      $geometry['r10_a'],
+      [$geometry['cell_a'] => $candidate],
+      [$geometry['cell_b'] => $canon],
+    );
+
+    $this->assertSame([], $plan['conflicts']);
+    $this->assertSame(-5, $plan['changes'][$geometry['cell_a']]['from_ft']);
+    $this->assertSame(0, $plan['changes'][$geometry['cell_a']]['to_ft']);
+    $this->assertSame('canon_frontier', $plan['changes'][$geometry['cell_a']]['reason']);
+    $this->assertSame($original, $canon);
+  }
+
+  public function testCandidateCanonImpassableCliffIsPreserved(): void {
+    $geometry = $this->geometry();
+    $candidate = $this->candidateHex($geometry['cell_a'], 20);
+    $canon = $this->canonHex($geometry['cell_b'], -20, FALSE);
+
+    $plan = (new DistrictElevationEdgeReconciler())->reconcileCandidateToCanon(
+      $geometry['r10_a'],
+      [$geometry['cell_a'] => $candidate],
+      [$geometry['cell_b'] => $canon],
+    );
+
+    $this->assertSame([], $plan['changes']);
+    $this->assertSame([], $plan['conflicts']);
+    $this->assertSame(0, $plan['counts']['frontier_cells']);
+    $this->assertSame(0, $plan['counts']['canon_edges']);
+  }
+
+  public function testCandidateCanonLockedCliffConflictIsExplicit(): void {
+    $geometry = $this->geometry();
+    $candidate = $this->candidateHex($geometry['cell_a'], 20, TRUE, TRUE);
+    $canon = $this->canonHex($geometry['cell_b'], -10);
+
+    $plan = (new DistrictElevationEdgeReconciler())->reconcileCandidateToCanon(
+      $geometry['r10_a'],
+      [$geometry['cell_a'] => $candidate],
+      [$geometry['cell_b'] => $canon],
+    );
+
+    $this->assertSame([], $plan['changes']);
+    $this->assertSame('candidate_domain_empty', $plan['conflicts'][0]['code']);
+  }
+
   /**
    * Build two adjacent R10 districts with an R14 border pair.
    */
@@ -408,6 +475,34 @@ final class DistrictElevationEdgeReconcilerTest extends UnitTestCase {
       'kind' => 'district',
       'room_placements' => [],
       'metadata' => $metadata,
+    ];
+  }
+
+  private function candidateHex(
+    string $h3,
+    int $elevation_ft,
+    bool $passable = TRUE,
+    bool $locked = FALSE,
+  ): array {
+    return [
+      'h3_index_res14' => $h3,
+      'q' => 0,
+      'r' => 0,
+      'elevation_ft' => $elevation_ft,
+      'passable' => $passable,
+      'locked' => $locked,
+      'lock_kind' => $locked ? 'stairs' : NULL,
+    ];
+  }
+
+  private function canonHex(string $h3, int $elevation_ft, bool $passable = TRUE): array {
+    return [
+      'district_r10' => H3SpatialHelper::h3CellParent($h3, H3SpatialHelper::DISTRICT_RESOLUTION),
+      'elevation_ft' => $elevation_ft,
+      'terrain_type' => $passable ? 'dirt' : 'chasm',
+      'passable' => $passable,
+      'locked' => FALSE,
+      'lock_kind' => NULL,
     ];
   }
 

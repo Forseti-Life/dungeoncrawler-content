@@ -477,6 +477,73 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
     $this->assertSame('actor_runtime_workflow_pending', $result['events'][0]['type']);
   }
 
+  public function testEncounterNarrationFlagReusesRecommendationNarration(): void {
+    $encounter_ai = $this->createMock(EncounterAiIntegrationService::class);
+    $encounter_ai->expects($this->once())
+      ->method('requestNpcActionRecommendation')
+      ->willReturn([
+        'success' => TRUE,
+        'recommendation' => [
+          'recommended_action' => ['type' => 'end_turn', 'parameters' => []],
+          'narration' => 'The creature watches the battlefield.',
+          'decision_reason' => 'No legal action is useful.',
+          'decision_basis' => [],
+        ],
+      ]);
+    $hazard_service = $this->getMockBuilder(HazardService::class)
+      ->disableOriginalConstructor()
+      ->onlyMethods(['findHazardByInstanceId'])
+      ->getMock();
+    $hazard_service->method('findHazardByInstanceId')->willReturn(NULL);
+    $config = $this->createMock(ImmutableConfig::class);
+    $config->method('get')->willReturnCallback(
+      static fn(string $key): mixed => match ($key) {
+        'encounter_ai_npc_autoplay_enabled', 'encounter_ai_narration_enabled' => TRUE,
+        default => NULL,
+      },
+    );
+    $config_factory = $this->createMock(ConfigFactoryInterface::class);
+    $config_factory->method('get')->willReturn($config);
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    $movement = $this->createMock(MovementResolverService::class);
+    $service = new ActorAutoplayCoordinator(
+      $encounter_ai,
+      $hazard_service,
+      NULL,
+      $config_factory,
+      $logger_factory,
+      $movement,
+    );
+    $game_state = [
+      'round' => 1,
+      'turn' => ['entity' => 'npc-1', 'actions_remaining' => 1],
+      'encounter_context' => ['room_id' => 'room-1'],
+    ];
+    $dungeon = ['active_room_id' => 'room-1'];
+    $captured_narration = NULL;
+    $service->autoPlayTurn(
+      1,
+      'npc-1',
+      $game_state,
+      $dungeon,
+      7,
+      static fn(): array => [],
+      static function (string $entity_id, array $state, int $campaign_id, ?array $seed) use (&$captured_narration): array {
+        $captured_narration = $seed['narration'] ?? NULL;
+        return ['intent_contract' => ['intent' => 'hold'], 'steps' => []];
+      },
+      static fn(): array => [],
+      static fn(): array => [],
+      static function (): void {},
+      static fn(): ?string => NULL,
+      static fn(): array => [],
+      static fn(): array => [],
+    );
+
+    $this->assertSame('The creature watches the battlefield.', $captured_narration);
+  }
+
   /**
    * Build a service with an optional actor runtime request dependency.
    */

@@ -1,10 +1,14 @@
 # H3 resolution UI and placement workflow contract
 
-Updated: 2026-12-04. The r14 and r9 controls and whole-neighborhood
+Updated: 2026-12-28. The r14 and r9 controls and whole-neighborhood
 replacement are implemented for the current campaign dungeon. The chunk
 unit is r11, independent of the selected display layer. Cross-district
-loading is not yet wired; missing canonical content is a map edge, not a
-generation request.
+loading is wired through the H3 scope status: canonical neighbor districts
+load automatically, and missing canonical content is surfaced in the map
+status strip and action log/chat as an explicit Generate action rather than
+a silent map edge. Generated content is queued on the server; moving into a
+loading or generating district is treated as retryable loading, not a
+gameplay error.
 
 Depends on P2.1, P2.2, P3.1 and P4.1 in the
 [delivery plan](H3_RESOLUTION_SCOPE_IMPLEMENTATION_PLAN.md). Read with
@@ -23,9 +27,15 @@ These are planning decisions; additional grouping views are not yet selected.
    these two views only; add intermediate views only after their
    representation and acceptance are specified. Pixel zoom remains a
    camera scale.
-2. Load the actor's current r11 chunk and all actual neighbors in one request.
-   On a chunk crossing, replace the whole map; that unloads chunks outside the
-   new scope.
+2. At r14, load the actor's full current H10 district and every generated
+   same-level district in the +1 H10 ring. At the maximum this is 16,807 H14
+   cells (7 × 2,401). r11 chunks remain indexing details, not the player load
+   boundary. A new H10 origin, destination scope, room/level change, or forced
+   refresh replaces the scope; an r11-only crossing inside a loaded H10 ring
+   does not.
+   Full-ring mode delivers all scoped H14 geometry to the renderer. Fog remains
+   an `is_visible`/`is_discovered` presentation attribute; it does not remove
+   nearby generated hexes from the visual payload.
 3. The canonical dungeon grid is five-foot axial; existing placement records
    may also carry r14 H3 indexes. Those grids are not interchangeable. O01-O12
    keep one placement authority. A display level changes representation after
@@ -69,11 +79,10 @@ actor-based district load scope or change placement authority.
 
 ## UI02 - District coverage
 
-Loading uses the current r11 chunk and its actual neighbors; selected display
-resolution does not set the loading radius. Byte limits remain P9.1 work,
-not the previous r14/k8 rule. There is no player
-ring-size control in the current district design, nor a control promising
-constant physical coverage across layers.
+Player r14 loading uses the current H10 district plus its +1 H10 ring.
+Selected display resolution does not set a separate loading radius. Missing
+districts remain status-only rows; the server does not synthesize geometry for
+them. Byte and geometry limits remain enforced by `H3ScopeBudget`.
 
 The status line names the selected display layer and the loaded r11 coverage,
 and, if physical coverage is shown, an explicit "approximate" note from
@@ -171,7 +180,48 @@ operations remain GM-agent controls; do not add manual bulk-placement UI.
 While the whole map request is pending, show a simple loading message and
 pause map actions. On failure, show an error and keep actions paused. Keep
 loading and authorized fog-grey areas visually distinct. Resolution controls
-remain keyboard accessible.
+remain keyboard accessible. Pause map actions only for fatal failures;
+retryable `district_loading` and `district_generating` move responses keep the
+map usable and surface the loading/generating message with its advertised
+retry delay rather than a gameplay error.
+
+### Queued district generation
+
+- A missing canonical destination reports `generation_required: true`,
+  `targetH3` (a representative R14 cell), `provisional_cost`, and
+  `generation_available` through the normalized `districtStates` contract.
+  Preserve these fields (including `targetH3`) in the client scope status.
+- Show a `Generate Districts` button in the map HUD beside `Refocus on Player`.
+  It picks the closest ungenerated district to the player that is missing,
+  `generation_required === true`, `generation_available === true`, and has a
+  valid R14 `targetH3`, then queues that district directly. The button is
+  disabled while no candidate exists, while the actor is unresolved, or while a
+  generation is already loading; its `title` names the district or the reason.
+- The Map Status strip (including `Inspect` and `Diagnostics`) is hidden from
+  the player-facing HUD by commenting it out in `hexmap-v2.html.twig`; keep its
+  telemetry hooks and CSS intact rather than deleting them.
+- In range of a missing district, show a Generate / Cancel choice prompt in
+  the action log and chat. Cancel sends no request and is not re-prompted for
+  that district while the room is unchanged.
+- Generate posts `{targetH3, acknowledge: true}` to
+  `POST .../district/generate` and enters the existing scope polling state.
+  An idempotent `202` (`queued: true`) or a busy `202` with
+  `District Generating — please wait.` is treated as loading; repeated clicks
+  must not create errors or duplicate work.
+- Generating/loading destinations render as in-progress. A `503`
+  `district_generating` move response shows `District Generating — please
+  wait.`; `district_loading` shows the destination-is-loading message. Both
+  are retryable and never rendered as fatal errors.
+- Every per-district streaming envelope carries `scope_role` (`origin` or
+  `ring`) and `blocking`. Only the origin district can pause the map. Missing,
+  failed, or blocked ring sisters remain visible in merged strip state and
+  generation choices but do not replace the bundle scope status.
+- Client bundle normalization deduplicates by district and preserves
+  generation metadata. A complete ready bundle may replace stale ring rows;
+  single-district updates merge without clearing the other six H10 rows.
+- When the district reaches `ready`, reload visual state through the existing
+  poll path and render the new hexes. Reloading the page loads the generated
+  district from campaign canon without offering Generate again.
 
 ## Terminal edit requirements
 

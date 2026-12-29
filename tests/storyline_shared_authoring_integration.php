@@ -229,6 +229,21 @@ try {
   $check($renamed['saved']['payload']['objects']['actors']['generation_specs'][0]['actor_id'] === $actor_id && $renamed['allocated_ids'] === [], 'Renaming must keep the original actor ID without allocating another.');
   $identity_view = $drafts->getDraftRevisionForViewing($identity_draft['draft_id'], $renamed['saved']['revision']);
   $check($identity_view['payload']['objects']['actors']['generation_specs'][0]['actor_id'] === $actor_id, 'Later edits must preserve the identity allocation snapshot.');
+  $drafts->applyDraftOperations($identity_draft['draft_id'], $renamed['saved']['revision'], $prefix . '-standalone-title', [[
+    'type' => 'set',
+    'path' => '/title',
+    'value' => 'Original Standalone Draft',
+  ]]);
+  $library = StorylineManagementController::create(\Drupal::getContainer())->listStorylines();
+  $canonical_urls = implode(' ', array_map(static fn(array $card): string => (string) ($card['edit_url'] ?? ''), $library['#storylines']));
+  $check(!str_contains($canonical_urls, $identity_draft['draft_id']), 'Unmatched drafts must not be listed among published storylines.');
+  $standalone_cards = array_values(array_filter(
+    $library['#standalone_draft_storylines'] ?? [],
+    static fn(array $card): bool => str_contains((string) ($card['edit_url'] ?? ''), $identity_draft['draft_id']),
+  ));
+  $check(count($standalone_cards) === 1 && $standalone_cards[0]['status'] === 'draft', 'Unmatched drafts must appear once in the unpublished draft section.');
+  $library_html = (string) \Drupal::service('renderer')->renderRoot($library);
+  $check(str_contains($library_html, 'Unpublished Storyline Drafts') && str_contains($library_html, 'Original Standalone Draft'), 'Unpublished drafts must render in their own labeled section.');
   echo "PASS: $checks focused shared-authoring checks; all fixtures rolled back.\n";
 }
 finally {

@@ -46,6 +46,21 @@ services:
     tags:
       - { name: drush.command }
 
+  dungeoncrawler_content.commands.readiness_metrics:
+    class: Drupal\dungeoncrawler_content\Commands\ReadinessMetricsCommands
+    arguments:
+      - '@dungeoncrawler_content.readiness_metrics'
+      - '@datetime.time'
+    tags:
+      - { name: drush.command }
+
+  dungeoncrawler_content.commands.canonical_actor_coverage:
+    class: Drupal\dungeoncrawler_content\Commands\CanonicalActorCoverageCommands
+    arguments:
+      - '@dungeoncrawler_content.canonical_actor_coverage'
+    tags:
+      - { name: drush.command }
+
   dungeoncrawler_content.commands.storyline_expansion_worker:
     class: Drupal\dungeoncrawler_content\Commands\StorylineExpansionWorkerCommands
     arguments:

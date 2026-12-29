@@ -182,6 +182,7 @@ async function main() {
     assert(byId['r10-d'].status === 'not_applicable' && byId['r10-d'].vertical === true, 'vertical N/A preserved as not_applicable');
     assert(utils.classifyH3Scope(['not_applicable']).status === 'not_applicable', 'string not_applicable classified');
     assert(utils.classifyDistrictMoveFailure({ code: 'district_queued', district: { h3_r10: 'r10-b' } }).status === 'queued', 'district_queued move failure normalized');
+    assert(utils.classifyDistrictMoveFailure({ code: 'district_generating', district: { h3_r10: 'r10-g' } }).status === 'loading', 'district_generating move failure normalized as loading');
     const verticalFailure = utils.classifyDistrictMoveFailure({ code: 'district_not_applicable_vertical', vertical: true, district: { h3_r10: 'r10-d', status: 'not_applicable', stages: [{ stage: 'ready', state: 'pending' }] } });
     assert(verticalFailure.status === 'not_applicable' && verticalFailure.vertical === true && verticalFailure.is_vertical === true && verticalFailure.stages.length === 1, 'explicit vertical failure propagates vertical flag and stages');
     const plainNaFailure = utils.classifyDistrictMoveFailure({ code: 'district_not_applicable', district: { h3_r10: 'r10-e' } });
@@ -237,6 +238,49 @@ async function main() {
   console.log('\n=== GameShell streaming strip ===');
 
   const shellSource = fs.readFileSync(path.resolve(__dirname, '../js/v2/GameShell.js'), 'utf8');
+  const fetchBridgeSource = fs.readFileSync(
+    path.resolve(__dirname, '../js/v2/shell/GameShellFetchBridge.js'),
+    'utf8',
+  );
+  assert(fetchBridgeSource.includes("shell.activeGameShellTab === 'view'"),
+    'five-second room-view retry runs only while the view tab is active');
+  const hexCanvasSource = fs.readFileSync(
+    path.resolve(__dirname, '../js/v2/canvas/HexCanvas.js'),
+    'utf8',
+  );
+  assert(hexCanvasSource.includes('lineColor: 0x64748b,\n      lineAlpha: 0.85'),
+    'undiscovered full-scope H14 hexes retain a visible uniform outline');
+  assert(hexCanvasSource.includes('this._renderedTacticalCells.set(positionKey, roomHex)'),
+    'all full-scope H14 hexes are indexed for cross-district LOS');
+  assert(hexCanvasSource.includes('getTacticalRoomHex(q, r)')
+    && hexCanvasSource.includes('full_district === true')
+    && hexCanvasSource.includes('layer.visible = false'),
+    'full-ring tactical view uses H14 LOS cells and hides district seam outlines');
+  assert(shellSource.includes("canvas?.currentMapVisualState?.map_meta?.h3_scope?.full_district === true")
+    && shellSource.includes('Math.abs(elevation - previousElevation) > 10'),
+    'cross-district LOS uses the unified H14 graph and elevation blockers');
+  assert(hexCanvasSource.includes('interactivePassiveScope'),
+    'adjacent H14 cells retain exploration interaction');
+  assert(shellSource.includes("(hex?.is_visible !== false || roomHex?.h3_scope_passive === true)"),
+    'server-authoritative passive scope cells can be movement targets despite fog');
+  assert(shellSource.includes('renderedHex?.hexData?.q ?? stepData?.q')
+    && shellSource.includes('renderedHex?.hexData?.q ?? finalData?.q'),
+    'cross-district movement animation uses rendered tactical coordinates, not room-local coordinates');
+  assert(shellSource.includes("console.info('[GameShell] H3 scope delivered'")
+    && shellSource.includes("this.bus?.emit?.('map:h3-scope-delivery'"),
+    'client logs origin, district, room, and H14 delivery totals');
+  assert(shellSource.includes('this._reportH3ScopeDelivery?.(visualState);')
+    && !shellSource.includes("roomHex?.h3_scope_passive && (this._targetPickSession || this.isLiveCombatEncounterActive())"),
+    'initial delivery is logged and live combat does not reject passive H10 cells');
+  assert(hexCanvasSource.includes("console.info('[HexCanvas] H3 tactical scope rendered'")
+    && hexCanvasSource.includes('batchedHexCount'),
+    'canvas logs individual and batched tactical H14 render totals');
+  assert(shellSource.includes('.filter((envelope) => blockingEnvelope(envelope))'),
+    'bundle readiness considers only blocking origin envelopes');
+  assert(shellSource.includes("scope.full_district === true || scope.scope_mode === 'district_ring'"),
+    'full district scope refresh no longer follows r11 chunk changes');
+  assert(shellSource.includes("if (key && !merged.has(key)) merged.set(key, entry);"),
+    'single district updates preserve prior ring rows');
   const shellMethodNames = [
     ['_isH3ScopePreparing() {', 'isH3ScopePreparing'],
     ['_h3ScopeStatusText(status) {', 'h3ScopeStatusText'],
@@ -246,6 +290,7 @@ async function main() {
     ['_openH3ScopeInspect(district = null, status = null) {', 'openH3ScopeInspect'],
     ['_updateH3ScopeDiagnostics(status = null, scope = null) {', 'updateH3ScopeDiagnostics'],
     ['_bindH3ScopeStripControls() {', 'bindH3ScopeStripControls'],
+    ['_promptMissingDistrictFromScope(normalized = null, districtRows = null) {', 'promptMissingDistrictFromScope'],
     ['_applyH3ScopeStatus(status) {', 'applyH3ScopeStatus'],
     ['_recordH3StageEvent(event = {}) {', 'recordH3StageEvent'],
     ['_renderH3JourneyProgress(scope = null) {', 'renderH3JourneyProgress'],
@@ -338,14 +383,32 @@ async function main() {
   ]);
   shell.launchCharacter = { instanceId: 'actor-1' };
   shell._renderH3ScopeStrip({ status: 'ready' }, [
-    { district: 'r10-m', status: 'missing', raw: { h3_r10: 'r10-m', status: 'missing', generation_required: true, generation_available: true } },
+    { district: 'r10-m', status: 'missing', raw: { h3_r10: 'r10-m', status: 'missing', generation_required: true, generation_available: true, targetH3: '8a2a134d4d9ffff' } },
     { district: 'r10-n', status: 'not_applicable', raw: { h3_r10: 'r10-n', status: 'not_applicable', is_vertical: true } },
   ]);
   const missingRows = parts['[data-h3-strip-list]'].children;
   const generateButton = missingRows[0].children.find((child) => child.attributes?.['data-h3-strip-generate']);
-  assert(generateButton?.textContent === 'Generate…' && !missingRows[1].children.some((child) => child.attributes?.['data-h3-strip-generate']), 'missing district has an explicit generation control; vertical N/A does not');
+  assert(generateButton?.textContent === 'Generate…' && generateButton.disabled === false
+    && generateButton.attributes['data-h3-strip-generate'] === '8a2a134d4d9ffff'
+    && !missingRows[1].children.some((child) => child.attributes?.['data-h3-strip-generate']),
+  'missing district has an explicit generation control using the r14 target; vertical N/A does not');
   generateButton.click();
-  assert(retried.at(-1)?.actorId === 'actor-1' && retried.at(-1)?.targetH3 === 'r10-m', 'district control opens approval for the selected actor and district');
+  assert(retried.at(-1)?.actorId === 'actor-1' && retried.at(-1)?.targetH3 === '8a2a134d4d9ffff',
+    'district control opens approval for the selected actor and r14 target');
+  shell._renderH3ScopeStrip({ status: 'ready' }, [
+    { district: 'r10-u', status: 'missing', raw: { h3_r10: 'r10-u', status: 'missing', generation_required: true, generation_available: false, targetH3: '8a2a134d4d9fffe' } },
+    { district: 'r10-t', status: 'missing', raw: { h3_r10: 'r10-t', status: 'missing', generation_required: true, generation_available: true } },
+  ]);
+  const blockedRows = parts['[data-h3-strip-list]'].children;
+  const blockedGenerate = blockedRows[0].children.find((child) => child.attributes?.['data-h3-strip-generate']);
+  assert(blockedGenerate?.disabled === true
+    && rowText(blockedRows[0]).includes('Generate unavailable')
+    && rowText(blockedRows[0]).includes('level 0'),
+  'unavailable generation renders a disabled control with a visible explanation');
+  const noTargetGenerate = blockedRows[1].children.find((child) => child.attributes?.['data-h3-strip-generate']);
+  assert(noTargetGenerate?.disabled === true
+    && rowText(blockedRows[1]).includes('waiting on the server generation target'),
+  'missing r14 target disables generation with a visible waiting explanation');
   shell._renderH3ScopeStrip({ status: 'queued' }, [
     { district: 'r10-c', status: 'queued', raw: { h3_r10: 'r10-c', status: 'queued', canonical_source_kind: 'generation', generation_path: 'canonical-profile', source_id: 'src-2' } },
     { district: 'r10-x', status: 'queued', raw: { h3_r10: 'r10-x', status: 'queued', canonical_package_action: 'generating_canonical', source_mode: 'generated' } },
@@ -408,6 +471,23 @@ async function main() {
   shell._applyH3ScopeStatus({ status: 'failed', message: 'prep crashed', retryable: true });
   assert(parts['[data-h3-strip-retry]'].hidden === false, 'failed shows retry action');
   assert(/disabled/.test(parts['[data-h3-strip-dependency]'].textContent), 'failed explains disabled actions');
+  shell._applyH3ScopeStatus({
+    status: 'failed',
+    message: 'ring generation failed',
+    retryable: true,
+    h3_r10: 'r10-ring',
+    blocking: false,
+  });
+  assert(shell._h3ScopeStatus === null
+    && chat.at(-1)?.payload?.text?.includes('Nearby districts remain available'),
+  'non-blocking ring failure does not pause the origin map');
+  shell._applyH3ScopeStatus({
+    status: 'loading',
+    h3_r10: 'r10-ring',
+    blocking: false,
+    retryAfter: 2,
+  });
+  assert(shell._h3ScopeStatus === null, 'non-blocking ring loading does not become global scope readiness');
 
   shell._applyH3ScopeStatus({ status: 'missing', h3_r10: 'r10-c' });
   assert(retried.some((entry) => entry?.status === 'missing'), 'missing prompts generation (server-only path)');
@@ -505,6 +585,8 @@ async function main() {
   const layer = { children: [], removed: 0, addChild(child) { this.children.push(child); }, removeChildren() { const c = this.children; this.children = []; this.removed += 1; return c; } };
   canvas3._h3DistrictLayer = layer;
   canvas3.hexContainer = container([makeHex('r10-a', 'chunk-1')]);
+  canvas3._drawHexPath = () => {};
+  canvas3.axialToPixel = (q, r) => ({ x: q * 10, y: r * 10 });
   canvas3._h3ScopeStatus = { status: 'loading' };
   canvas3._syncH3DistrictOverlay();
   assert(layer.children.length === 0, 'district overlay hidden while scope is preparing');
@@ -512,6 +594,19 @@ async function main() {
   canvas3._h3RenderedDistricts = new Map([['r10-a', [makeHex('r10-a', 'chunk-1')]]]);
   canvas3._syncH3DistrictOverlay();
   assert(layer.children.length > 0 && canvas3._h3DistrictStatusLabel('not_applicable') === 'N/A', 'district outlines drawn when ready with plain status labels');
+  canvas3.currentMapVisualState = { map_meta: { h3_scope: { full_district: true } } };
+  canvas3._syncH3DistrictOverlay();
+  assert(layer.visible === false, 'full-ring tactical view has no district boundary line');
+  canvas3._h3ScopeStatus = {
+    status: 'ready',
+    districtStates: [
+      { district: 'r10-missing', status: 'missing', q: 1, r: 0 },
+      { district: 'r10-loading', status: 'loading', q: 0, r: 1 },
+    ],
+  };
+  canvas3._syncH3DistrictOverlay();
+  assert(layer.visible === true && layer.children.length > 0,
+    'full-ring tactical view shows missing and generating district markers without ready seams');
 
   const canvas4 = Object.create(HexCanvas.prototype);
   canvas4.objectContainer = { visible: true };

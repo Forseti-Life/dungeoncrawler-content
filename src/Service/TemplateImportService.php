@@ -1263,7 +1263,7 @@ class TemplateImportService {
         continue;
       }
       $asset_type = trim((string) ($reference['asset_type'] ?? ''));
-      if (!in_array($asset_type, ['location', 'room', 'dungeon'], TRUE)) {
+      if (!in_array($asset_type, ['location', 'room', 'dungeon', 'district'], TRUE)) {
         continue;
       }
       $asset_id = trim((string) ($reference['asset_id'] ?? ''));
@@ -1327,7 +1327,7 @@ class TemplateImportService {
           'ref_id' => $value,
         ];
       }
-      foreach (['location_id', 'destination_id', 'destination', 'room_id', 'dungeon_id', 'scene_id'] as $field_name) {
+      foreach (['location_id', 'destination_id', 'destination', 'room_id', 'dungeon_id', 'district_id', 'scene_id'] as $field_name) {
         $value = trim((string) ($objective[$field_name] ?? ''));
         if ($value === '') {
           continue;
@@ -1407,7 +1407,7 @@ class TemplateImportService {
         $normalized[] = $ref;
         continue;
       }
-      if (in_array($registry_type, ['location', 'room', 'dungeon'], TRUE)) {
+      if (in_array($registry_type, ['location', 'room', 'dungeon', 'district'], TRUE)) {
         $ref['ref_type'] = 'location';
         $normalized[] = $ref;
         continue;

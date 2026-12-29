@@ -176,23 +176,61 @@ final class ForestCaveDistrictPlanner {
   }
 
   /**
-   * Stable one-in-20 vertical-pair proposal for any signed upper level.
+   * Stable profile-aware vertical-pair proposal for any signed upper level.
    *
    * This selects a connection between $level and $level - 1, whether that lies
    * above or below level zero. It is a proposal only: callers must separately
    * validate and materialize both endpoints. Campaign and world identifiers
    * must be stable, nonblank, trimmed strings up to 256 bytes; the cell is a
    * canonical R10 district index and level is the upper level of the pair.
-   * SHA-256 of length-prefixed identity components is bucketed modulo 20.
+   * SHA-256 of length-prefixed identity components is bucketed by the
+   * profile's configured percentage.
    */
-  public static function proposesDownward(string $campaign_id, string $world_id, string $cell, int $level): bool {
+  public static function proposesDownward(
+    string $campaign_id,
+    string $world_id,
+    string $cell,
+    int $level,
+    ?string $profile = NULL,
+  ): bool {
     self::assertIdentity($campaign_id, 'campaign id');
     self::assertIdentity($world_id, 'world id');
+    $profile ??= DistrictProfileRegistry::profileForLevel($level);
+    $probability = DistrictProfileRegistry::downwardOpeningProbability($profile);
     if (!preg_match('/^[0-9a-f]{15}$/D', $cell)
       || H3SpatialHelper::h3CellResolution($cell) !== H3SpatialHelper::DISTRICT_RESOLUTION) {
       throw new \InvalidArgumentException('Downward selection requires a canonical R10 district cell.');
     }
-    return self::bucket('downward', [$campaign_id, $world_id, $cell, (string) $level], 20) === 0;
+    if ($probability <= 0) {
+      return FALSE;
+    }
+    if ($probability >= 100) {
+      return TRUE;
+    }
+    return self::bucket(
+      'downward',
+      [$campaign_id, $world_id, $cell, (string) $level, DistrictProfileRegistry::canonicalize($profile)],
+      100,
+    ) < $probability;
+  }
+
+  public static function transitionPathLength(
+    string $campaign_id,
+    string $world_id,
+    string $cell,
+    int $level,
+    string $profile,
+  ): int {
+    self::assertIdentity($campaign_id, 'campaign id');
+    self::assertIdentity($world_id, 'world id');
+    return DistrictProfileRegistry::TRANSITION_PATH_MIN_LENGTH
+      + self::bucket(
+        'vertical-path-length',
+        [$campaign_id, $world_id, $cell, (string) $level, DistrictProfileRegistry::canonicalize($profile)],
+        DistrictProfileRegistry::TRANSITION_PATH_MAX_LENGTH
+          - DistrictProfileRegistry::TRANSITION_PATH_MIN_LENGTH
+          + 1,
+      );
   }
 
   private static function assertIdentity(string $value, string $name): void {

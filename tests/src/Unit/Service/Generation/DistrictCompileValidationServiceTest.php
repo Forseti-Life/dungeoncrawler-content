@@ -6,6 +6,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service\Generation;
 
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictCompileValidationService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Tests\UnitTestCase;
 use PHPUnit\Framework\Attributes\Group;
 
@@ -98,6 +99,52 @@ final class DistrictCompileValidationServiceTest extends UnitTestCase {
     $this->assertFalse($receipt['valid']);
     $this->assertFalse($receipt['checks']['elevation']['passed']);
     $this->assertContains('district_compile_elevation_mismatch', array_column($receipt['blockers'], 'code'));
+  }
+
+  public function testBoundaryElevationOnlyConstrainsPassableEdgesAndAllowsCliffs(): void {
+    $service = new DistrictCompileValidationService();
+    $candidate_h3 = H3SpatialHelper::latLngToH3Index(40.0, -75.0, 14);
+    $external_h3 = array_values(array_filter(
+      H3SpatialHelper::h3GridDisk($candidate_h3, 1),
+      static fn(string $neighbor): bool => $neighbor !== $candidate_h3,
+    ))[0];
+    $surface = ['hexes' => [[
+      'h3_index_res14' => $candidate_h3,
+      'q' => 0,
+      'r' => 0,
+      'terrain_type' => 'grass',
+      'passable' => TRUE,
+      'elevation_ft' => -20,
+    ]]];
+    $check = new \ReflectionMethod($service, 'checkBoundaryElevations');
+    $options = [
+      'neighbor_r14_elevations' => [$external_h3 => -10],
+      'neighbor_r14_passable' => [$external_h3 => TRUE],
+      'neighbor_r14_locked' => [$external_h3 => FALSE],
+    ];
+    $blockers = [];
+    $check->invokeArgs($service, [$surface, $options, &$blockers, TRUE]);
+    $this->assertNotContains(
+      'district_compile_boundary_elevation_discontinuity',
+      array_column($blockers, 'code'),
+    );
+
+    $options['neighbor_r14_elevations'][$external_h3] = -5;
+    $blockers = [];
+    $check->invokeArgs($service, [$surface, $options, &$blockers, TRUE]);
+    $this->assertContains(
+      'district_compile_boundary_elevation_discontinuity',
+      array_column($blockers, 'code'),
+    );
+
+    $options['neighbor_r14_elevations'][$external_h3] = 20;
+    $options['neighbor_r14_passable'][$external_h3] = FALSE;
+    $blockers = [];
+    $check->invokeArgs($service, [$surface, $options, &$blockers, TRUE]);
+    $this->assertNotContains(
+      'district_compile_boundary_elevation_discontinuity',
+      array_column($blockers, 'code'),
+    );
 
     $receipt = $service->validate($this->validDungeon(), $this->validRooms(), [
       'r14_elevations' => ['0:0' => 0.0],

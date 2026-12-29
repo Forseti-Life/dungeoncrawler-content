@@ -446,49 +446,137 @@ Spawn a new entity instance in the campaign.
 
 **✓ Implementation Status**: Fully implemented (controller and route configured).
 
-Move an entity to a new location.
+Move an entity to a new location. Native H3 movement is authoritative; room
+IDs and local q/r values are projections only.
 
-**Request Body:**
+**Request Body — native H3 move:**
 ```json
 {
-  "locationType": "room",
-  "locationRef": "room-4"
+  "moveId": "move-123",
+  "actorId": "<instanceId>",
+  "targetH3": "<15-character lowercase R14 H3 cell>"
 }
 ```
 
-**Response:**
+The body must contain exactly `moveId`, `actorId`, and `targetH3`, all
+non-empty strings, and `actorId` must equal the `{instanceId}` path value.
+
+**Request Body — legacy room placement:**
+```json
+{
+  "locationType": "room",
+  "locationRef": "room-4",
+  "stateData": {}
+}
+```
+
+Legacy room moves still require a native `targetH3` for authority.
+
+**Response (`200`):**
 ```json
 {
   "success": true,
   "data": {
-    "id": 789,
-    "campaignId": 123,
-    "type": "npc",
-    "instanceId": "goblin-scout-1",
-    "characterId": 456,
-    "locationType": "room",
-    "locationRef": "room-4",
-    "stateData": { ... }
+    "actorId": "<instanceId>",
+    "moveId": "move-123",
+    "requestedTargetH3": "<R14>",
+    "targetH3": "<R14>",
+    "worldId": "<world>",
+    "levelId": 0,
+    "path": ["<R14>", "..."],
+    "stageTimingsMs": {},
+    "perceptionSync": {}
   }
 }
 ```
 
-**Error Responses:**
-- `400` - Invalid JSON or missing fields
-- `403` - Access denied to campaign
-- `404` - Entity not found
+**Destination district gate:** Before planning movement into a native
+`targetH3`, the destination district status is resolved. Busy or in-progress
+jobs are reported as generating/loading, never as failure.
+
+| Status | HTTP | `code` | Notes |
+| --- | --- | --- | --- |
+| Loading or generating | `503` | `district_loading` / `district_generating` | `Retry-After` header; JSON includes `retryable`, `retryAfter`, `retryCursor`, `district`. `district_generating` carries `error: "District Generating — please wait."` |
+| Failed | `503` | `district_failed` | `Retry-After` header; `retryable`, `district` fields from district status, default error `The destination district failed to generate.` |
+| Blocked | `409` | `district_blocked` | `retryable: false`, `district` |
+| Missing | `404` | `district_missing` | `retryable: false`, default error `No canonical district package exists for the destination.` |
+| Not applicable | `409` | `district_not_applicable` / `district_not_applicable_vertical` | `retryable: false`, `district` |
+
+A transition loading gate caught during planning returns `503` with
+`code: "district_loading"`, `retryable: true`, `retryAfter: 2`, and
+`Retry-After: 2`.
+
+**Movement errors:**
+- `400` `code: "invalid_move"` until `moveId`, `actorId`, `targetH3` are exactly
+  supplied (or `Invalid JSON`, or missing legacy `locationType`, or a legacy
+  room move without `targetH3`)
+- `403` `Access denied to campaign` when the actor cannot move
+- `404` Entity not found
+- `409` `code: "active_encounter"` when a room move is attempted during an
+  active encounter (use combat stride)
+- `409` `Device identity is ambiguous` for ambiguous entity identity
+- `409`/`422` planner `code`/`error` for blocked elevation borders (adjacent
+  cells whose elevations are both known and differ by more than 5 ft), terrain
+  passability, or range, with `retryable`/`retryAfter`/`retryCursor`/`district`
+  passed through when present. Base cost is `hex_distance * 5` ft plus terrain
+  surcharge.
+- `500` for unresolved native position tuples or unexpected failures
 
 ---
 
 ### POST `/api/campaign/{campaignId}/entity/{instanceId}/district/generate`
 
-A missing level-0 destination reports `district.generation_required`, `source_mode`, and an unavailable provisional cost without queuing work. The player may explicitly approve generation:
+Explicitly approve generation of a missing district. A missing level-0
+destination reports `district.generation_required: true`,
+`district.generation_available: true`, `district.targetH3` (a representative
+R14 cell), `district.source_mode: "generated"`,
+`district.generation_path: "forest_level0"`, `district.provisional_cost`
+(`{amount: null, currency: null, label: "Cost is not yet available"}`), and
+`district.generation_required` without queuing work. Missing destinations on
+nonzero levels or during an active encounter report
+`generation_available: false`. Cancel sends no request.
 
+**Request Body:**
 ```json
-{ "targetH3": "<R10 district or R14 H3 cell>", "acknowledge": true }
+{
+  "targetH3": "<15-character lowercase R14 H3 cell>",
+  "acknowledge": true
+}
 ```
 
-The actor must be authorized and the target must remain in its same-level neighborhood. A successful request returns `202` with the district waiting status. Cancel sends no request. Existing published districts continue through the normal loading path; unsupported vertical destinations remain N/A.
+The JSON body must contain only `targetH3` and `acknowledge`.
+`acknowledge` must be `true`; `targetH3` must match `^[0-9a-f]{15}$` and be
+resolvable through a district for the actor's authorized campaign, world, and
+level. Unrelated `request` keys are rejected. Existing published districts
+continue through the normal loading path; unsupported vertical destinations
+remain N/A.
+
+**Responses:**
+- `202` (requested): `{success: true, district}` after
+  `ForestCaveDistrictQueue::enqueueInitial()` queues a
+  `forest_cave_private` generation job on the dedicated forest queue.
+- `202` (idempotent / busy): `{success: true, queued: true}` when the district
+  status is already `missing`, `loading`, `queued`, or `generating` with
+  `source_mode: generated`, `generation_path: forest_level0`, and
+  `generation_required` not `true`; or when `DistrictJobBusyException` is
+  raised. A busy response also includes
+  `message: "District Generating — please wait."`.
+
+**Error Responses:**
+- `400` `Explicit generation acknowledgment and targetH3 are required.` (bad
+  body, missing acknowledgment, or invalid `targetH3`), or `Invalid district
+  target.` (resolution error)
+- `403` `Access denied to campaign`, or `Actor unavailable or access denied.`
+  (missing/ambiguous/unauthorized actor)
+- `409` `Generation is unavailable for this actor or level.` (invalid
+  position, nonzero level, or active encounter), or
+  `{success: false, error: "This district does not require generation.",
+  district}` when the district is not currently a missing generation target
+- `503` `District generation is unavailable.` (generation services not
+  registered), or `Unable to queue district generation.` (unexpected failure)
+
+If a job is already active, repeated requests return the idempotent `202` with
+`queued: true` rather than an error.
 
 ---
 

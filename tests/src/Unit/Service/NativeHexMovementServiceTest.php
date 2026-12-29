@@ -7,7 +7,6 @@ use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\MovementResolverService;
 use Drupal\dungeoncrawler_content\Service\NativeH3ScopeService;
 use Drupal\dungeoncrawler_content\Service\NativeHexMovementService;
-use Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\sqlite\Driver\Database\sqlite\Connection;
 use Drupal\Tests\UnitTestCase;
@@ -73,15 +72,6 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       'position_level_id' => 0,
       'is_active' => 1,
     ])->execute();
-    $positions = $this->createMock(NativeRoomPositionResolver::class);
-    $positions->method('findH3')->willReturn([
-      'h3_index' => $a,
-      'dungeon_id' => 'map',
-      'level_q' => 0,
-      'level_r' => 0,
-      'level_id' => 0,
-      'world_id' => '',
-    ]);
     $scope = [
       'h3_index_res14' => $a,
       'level_q' => 0,
@@ -105,7 +95,6 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     });
     $service = new NativeHexMovementService(
       $database,
-      $positions,
       $scopes,
       new MovementResolverService(new HexUtilityService()),
     );
@@ -165,147 +154,50 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     }
   }
 
-  public function testElevationLayerSwitchKeepsSameH3Tuple(): void {
-    $options = ['database' => ':memory:'];
-    $database = new Connection(Connection::open($options), $options);
-    $h3 = '8e0326233ab03a7';
-    $lower_h3 = $h3;
-    $upper_h3 = $h3;
-    $positions = $this->createMock(NativeRoomPositionResolver::class);
-    $positions->method('findTuple')->willReturnCallback(static function (int $campaign, string $world, int $level, string $cell) use ($h3): ?array {
-      if ($campaign !== 42 || $world !== 'world' || $cell !== $h3 || !in_array($level, [-1, 1], TRUE)) {
-        return NULL;
-      }
-      return [
-        'h3_index' => $h3, 'dungeon_id' => $level < 0 ? 'lower' : 'upper',
-        'room_id' => $level < 0 ? 'lower-room' : 'upper-room',
-        'q' => $level < 0 ? -4 : 4, 'r' => $level < 0 ? 4 : -4,
-      ];
-    });
-    $positions->method('findH3')->willReturnCallback(static function (int $campaign, string $cell, array $dungeons) use ($lower_h3, $upper_h3): ?array {
-      if ($campaign !== 42) {
-        return NULL;
-      }
-      if ($dungeons === ['lower'] && $cell === $lower_h3) {
-        return ['h3_index' => $lower_h3, 'dungeon_id' => 'lower', 'room_id' => 'lower-room', 'q' => -4, 'r' => 4, 'level_q' => -4, 'level_r' => 4];
-      }
-      if ($dungeons === ['upper'] && $cell === $upper_h3) {
-        return ['h3_index' => $upper_h3, 'dungeon_id' => 'upper', 'room_id' => 'upper-room', 'q' => 4, 'r' => -4, 'level_q' => 4, 'level_r' => -4];
-      }
-      return NULL;
-    });
-    $positions->method('nativeRoomHexes')->willReturnCallback(static function (int $campaign, string $room_id) use ($lower_h3, $upper_h3): ?array {
-      if ($campaign !== 42 || !in_array($room_id, ['lower-room', 'upper-room'], TRUE)) {
-        return NULL;
-      }
-      return [[
-        'q' => $room_id === 'lower-room' ? -4 : 4,
-        'r' => $room_id === 'lower-room' ? 4 : -4,
-        'h3_index_res14' => $room_id === 'lower-room' ? $lower_h3 : $upper_h3,
-        'terrain_type' => 'stairs',
-        'elevation_ft' => $room_id === 'lower-room' ? 10 : -10,
-        'objects' => [],
-      ]];
-    });
-    $connectors = $this->createMock(ConnectorDefinitionService::class);
-    $connectors->method('resolveCampaignLevelTransition')->willReturnCallback(static function (
-      int $campaign, string $world, int $from_level, int $to_level, string $cell, array $from_maps, array $to_maps
-    ): array {
-      return [
-        'connection_id' => 'stair', 'world_id' => $world, 'level_id' => $to_level,
-        'dungeon_id' => $to_level < 0 ? 'lower' : 'upper',
-        'room_id' => $to_level < 0 ? 'lower-room' : 'upper-room',
-        'local_hex' => $to_level < 0 ? ['q' => -4, 'r' => 4] : ['q' => 4, 'r' => -4],
-        'h3_index_res14' => $cell,
-      ];
-    });
-    $service = new NativeHexMovementService(
-      $database,
-      $positions,
-      $this->createMock(NativeH3ScopeService::class),
-      new MovementResolverService(new HexUtilityService()),
-      $connectors,
-    );
-    $resolve = new \ReflectionMethod($service, 'resolveElevationLayerTransition');
-    $resolve->setAccessible(TRUE);
-    $scope = [
-      'level_id' => 0,
-      'world_id' => 'world',
-      'dungeon_ids' => ['current'],
-      'adjacent_dungeon_ids' => [-1 => ['lower'], 1 => ['upper']],
-    ];
-    $movement_scope = [
-      'rooms' => [
-        'room:current' => ['movement' => ['hex_lookup' => ['0:0' => [
-          'q' => 0, 'r' => 0, 'terrain_type' => 'stairs', 'elevation_ft' => -10,
-        ]]]],
-      ],
-    ];
-    $destination = ['room_id' => 'current', 'local_hex' => ['q' => 0, 'r' => 0]];
-
-    self::assertSame('lower-room', $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['room_id']);
-    self::assertSame($lower_h3, $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['h3_index_res14']);
-    $movement_scope['rooms']['room:current']['movement']['hex_lookup']['0:0']['elevation_ft'] = -11;
-    self::assertSame('lower-room', $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['room_id']);
-    self::assertSame($lower_h3, $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['h3_index_res14']);
-    $movement_scope['rooms']['room:current']['movement']['hex_lookup']['0:0']['elevation_ft'] = 10;
-    self::assertSame('upper-room', $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['room_id']);
-    $movement_scope['rooms']['room:current']['movement']['hex_lookup']['0:0']['elevation_ft'] = 11;
-    self::assertSame('upper-room', $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['room_id']);
-    $scope['adjacent_dungeon_ids'][1] = [];
-    $this->expectException(\RuntimeException::class);
-    $this->expectExceptionMessage('no loaded destination district');
-    $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope);
-  }
-
   /**
-   * Stair ramp moves cross levels only at a canonical connector.
+   * Adjacent hexes differing by five feet or less are normal movement.
    */
-  public function testStairRampRoutesCrossLevelsOnlyAtCanonicalConnector(): void {
+  public function testElevationStepsWithinFiveFeetAreNormalMovement(): void {
     $options = ['database' => ':memory:'];
     $database = new Connection(Connection::open($options), $options);
     $database->query("CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT DEFAULT '{}', updated INTEGER)");
-    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER, h3_chunk_res11 TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
     $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, is_active INTEGER)");
     $base = '8e754e64992d6df';
     $cells = [];
-    for ($q = 0; $q <= 4; $q++) {
-      $cells[$q] = H3SpatialHelper::h3CellAtOffset($base, $q, 0);
+    foreach ([0, 1, 2, 3, 4] as $step) {
+      $cells[] = H3SpatialHelper::h3CellAtOffset($base, $step, 0);
     }
-    $hex = static fn(int $q, string $cell, float $elevation): array => [
-      'q' => $q,
-      'r' => 0,
-      'h3_index_res14' => $cell,
-      'terrain_type' => 'stairs',
-      'elevation_ft' => $elevation,
-      'objects' => [],
-    ];
+    $hexes = [];
+    $scope_cells = [];
+    foreach ($cells as $index => $cell) {
+      $hexes[] = [
+        'q' => $index,
+        'r' => 0,
+        'h3_index_res14' => $cell,
+        'terrain_type' => 'stone_floor',
+        'elevation_ft' => 5 * $index,
+        'objects' => [],
+      ];
+      $scope_cells[$cell] = $index . ':0:' . $index . ':0';
+    }
     $metadata = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
-    $lower_hexes = [];
-    $upper_hexes = [];
-    foreach ($cells as $q => $cell) {
-      $lower_hexes[] = $hex($q, $cell, (float) (5 * $q));
-      $upper_hexes[] = $hex($q, $cell, (float) (5 * $q - 20));
-    }
-    foreach (['lower' => $lower_hexes, 'upper' => $upper_hexes] as $room_id => $hexes) {
-      $database->insert('dc_campaign_districts')->fields([
-        'campaign_id' => 43,
-        'room_id' => $room_id,
-        'layout_data' => json_encode(['metadata' => $metadata, 'hexes' => $hexes], JSON_THROW_ON_ERROR),
-        'contents_data' => '{"obstacles":[]}',
+    $database->insert('dc_campaign_districts')->fields([
+      'campaign_id' => 43,
+      'room_id' => 'district',
+      'layout_data' => json_encode(['metadata' => $metadata, 'hexes' => $hexes], JSON_THROW_ON_ERROR),
+      'contents_data' => '{"obstacles":[]}',
+    ])->execute();
+    foreach ($cells as $index => $cell) {
+      $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
+        'dungeon_id' => 'district',
+        'room_id' => 'district',
+        'h3_index' => $cell,
+        'cell_role' => 'room_hex',
+        'h3_resolution' => 14,
+        'source_q' => $index,
+        'source_r' => 0,
       ])->execute();
-      foreach ($cells as $q => $cell) {
-        $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
-          'dungeon_id' => $room_id,
-          'room_id' => $room_id,
-          'h3_index' => $cell,
-          'cell_role' => 'room_hex',
-          'h3_resolution' => 14,
-          'source_q' => $q,
-          'source_r' => 0,
-          'h3_chunk_res11' => 'chunk',
-        ])->execute();
-      }
     }
     $database->insert('dc_campaign_characters')->fields([
       'id' => 1,
@@ -313,118 +205,250 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       'instance_id' => 'actor',
       'position_h3' => $cells[0],
       'position_world_id' => 'world',
-      'position_level_id' => -1,
+      'position_level_id' => 0,
       'is_active' => 1,
     ])->execute();
-    $positions = $this->createMock(NativeRoomPositionResolver::class);
-    $positions->method('findTuple')->willReturnCallback(static function (
-      int $campaign, string $world, int $level, string $cell
-    ) use ($cells): ?array {
-      if ($campaign !== 43 || $world !== 'world' || $level !== 0) {
-        return NULL;
-      }
-      $q = array_search($cell, $cells, TRUE);
-      if ($q === FALSE) {
-        return NULL;
-      }
-      return [
-        'h3_index' => $cell,
-        'dungeon_id' => 'upper',
-        'room_id' => 'upper',
-        'q' => $q,
-        'r' => 0,
-      ];
-    });
-    $connector_h3 = $cells[2];
-    $connectors = $this->createMock(ConnectorDefinitionService::class);
-    $connectors->method('resolveCampaignLevelTransition')->willReturnCallback(static function (
-      int $campaign, string $world, int $from_level, int $to_level, string $cell
-    ) use ($connector_h3): array {
-      if ($campaign !== 43 || $world !== 'world' || $from_level !== -1
-        || $to_level !== 0 || $cell !== $connector_h3) {
-        throw new \RuntimeException('No canonical connector for this threshold.');
-      }
-      return [
-        'connection_id' => 'stair',
-        'world_id' => $world,
-        'level_id' => $to_level,
-        'dungeon_id' => 'upper',
-        'room_id' => 'upper',
-        'local_hex' => ['q' => 2, 'r' => 0],
-        'h3_index_res14' => $cell,
-      ];
-    });
     $scope = [
       'h3_index_res14' => $cells[0],
       'level_q' => 0,
       'level_r' => 0,
       'display_resolution' => 14,
       'world_id' => 'world',
-      'level_id' => -1,
-      'dungeon_ids' => ['lower'],
-      'adjacent_dungeon_ids' => [0 => ['upper']],
-      'room_dungeons' => ['lower' => 'lower'],
-      'cells_by_room' => ['lower' => []],
+      'level_id' => 0,
+      'dungeon_ids' => ['district'],
+      'adjacent_dungeon_ids' => [],
+      'room_dungeons' => ['district' => 'district'],
+      'cells_by_room' => ['district' => $scope_cells],
       'full_district' => FALSE,
     ];
-    foreach ($cells as $q => $cell) {
-      $scope['cells_by_room']['lower'][$cell] = $q . ':0:' . $q . ':0';
-    }
     $scopes = $this->createMock(NativeH3ScopeService::class);
     $scopes->method('forResolvedActor')->willReturn($scope);
     $service = new NativeHexMovementService(
       $database,
-      $positions,
       $scopes,
       new MovementResolverService(new HexUtilityService()),
-      $connectors,
     );
     $actor_position = [
       'id' => 1,
       'instance_id' => 'actor',
       'h3_index' => $cells[0],
-      'dungeon_id' => 'lower',
+      'dungeon_id' => 'district',
       'world_id' => 'world',
-      'level_id' => -1,
+      'level_id' => 0,
       'level_q' => 0,
       'level_r' => 0,
     ];
 
     $walk = $service->planMove(43, 'actor', $cells[1], 30, $actor_position);
     $this->assertSame(5, $walk['cost']);
-    $this->assertSame(-1, $walk['destination']['level_id']);
+    $this->assertSame(0, $walk['destination']['level_id']);
     $this->assertSame($cells[1], $walk['destination']['h3_index_res14']);
     $this->assertSame([$cells[0], $cells[1]], array_column($walk['h3_path'], 'h3_index_res14'));
 
-    $connector = $service->planMove(43, 'actor', $cells[2], 30, $actor_position);
-    $this->assertSame(10, $connector['cost']);
-    $this->assertSame(0, $connector['destination']['level_id']);
-    $this->assertSame('upper', $connector['destination']['room_id']);
-    $this->assertSame($cells[2], $connector['destination']['h3_index_res14']);
-    $this->assertSame([$cells[0], $cells[1], $cells[2]], array_column($connector['h3_path'], 'h3_index_res14'));
+    $climb = $service->planMove(43, 'actor', $cells[4], 30, $actor_position);
+    $this->assertArrayNotHasKey('error', $climb);
+    $this->assertSame(20, $climb['cost']);
+    $this->assertSame(0, $climb['destination']['level_id']);
+    $this->assertSame('district', $climb['destination']['room_id']);
+    $this->assertSame($cells[4], $climb['destination']['h3_index_res14']);
+    $this->assertSame($cells, array_column($climb['h3_path'], 'h3_index_res14'));
+  }
 
-    $beyond = $service->planMove(43, 'actor', $cells[4], 30, $actor_position);
-    $this->assertSame(20, $beyond['cost']);
-    $this->assertSame(0, $beyond['destination']['level_id']);
-    $this->assertSame('upper', $beyond['destination']['room_id']);
-    $this->assertSame($cells[4], $beyond['destination']['h3_index_res14']);
-    $this->assertSame(array_values($cells), array_column($beyond['h3_path'], 'h3_index_res14'));
-    $this->assertArrayNotHasKey('error', $beyond);
-    $this->assertArrayHasKey('error', $service->planMove(43, 'actor', $cells[4], 10, $actor_position));
-
-    $database->insert('dc_campaign_characters')->fields([
-      'id' => 2,
+  /**
+   * Adjacent hexes differing by more than five feet are blocked.
+   */
+  public function testElevationBorderGreaterThanFiveFeetIsBlocked(): void {
+    $options = ['database' => ':memory:'];
+    $database = new Connection(Connection::open($options), $options);
+    $database->query("CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT DEFAULT '{}', updated INTEGER)");
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
+    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, is_active INTEGER)");
+    $base = '8e754e64992d6df';
+    $cells = [];
+    foreach ([0, 1, 2] as $step) {
+      $cells[] = H3SpatialHelper::h3CellAtOffset($base, $step, 0);
+    }
+    $elevations = [0, 10, 20];
+    $hexes = [];
+    $scope_cells = [];
+    foreach ($cells as $index => $cell) {
+      $hexes[] = [
+        'q' => $index,
+        'r' => 0,
+        'h3_index_res14' => $cell,
+        'terrain_type' => 'stone_floor',
+        'elevation_ft' => $elevations[$index],
+        'objects' => [],
+      ];
+      $scope_cells[$cell] = $index . ':0:' . $index . ':0';
+    }
+    $metadata = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 43,
-      'instance_id' => 'blocker',
-      'position_h3' => $cells[2],
+      'room_id' => 'district',
+      'layout_data' => json_encode(['metadata' => $metadata, 'hexes' => $hexes], JSON_THROW_ON_ERROR),
+      'contents_data' => '{"obstacles":[]}',
+    ])->execute();
+    foreach ($cells as $index => $cell) {
+      $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
+        'dungeon_id' => 'district',
+        'room_id' => 'district',
+        'h3_index' => $cell,
+        'cell_role' => 'room_hex',
+        'h3_resolution' => 14,
+        'source_q' => $index,
+        'source_r' => 0,
+      ])->execute();
+    }
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 1,
+      'campaign_id' => 43,
+      'instance_id' => 'actor',
+      'position_h3' => $cells[0],
       'position_world_id' => 'world',
       'position_level_id' => 0,
       'is_active' => 1,
     ])->execute();
-    $this->assertArrayHasKey('error', $service->planMove(43, 'actor', $cells[2], 30, $actor_position));
-    $this->assertArrayHasKey('error', $service->planMove(43, 'actor', $cells[4], 30, $actor_position));
+    $scope = [
+      'h3_index_res14' => $cells[0],
+      'level_q' => 0,
+      'level_r' => 0,
+      'display_resolution' => 14,
+      'world_id' => 'world',
+      'level_id' => 0,
+      'dungeon_ids' => ['district'],
+      'adjacent_dungeon_ids' => [],
+      'room_dungeons' => ['district' => 'district'],
+      'cells_by_room' => ['district' => $scope_cells],
+      'full_district' => FALSE,
+    ];
+    $scopes = $this->createMock(NativeH3ScopeService::class);
+    $scopes->method('forResolvedActor')->willReturn($scope);
+    $service = new NativeHexMovementService(
+      $database,
+      $scopes,
+      new MovementResolverService(new HexUtilityService()),
+    );
+    $actor_position = [
+      'id' => 1,
+      'instance_id' => 'actor',
+      'h3_index' => $cells[0],
+      'dungeon_id' => 'district',
+      'world_id' => 'world',
+      'level_id' => 0,
+      'level_q' => 0,
+      'level_r' => 0,
+    ];
+
+    $blocked = $service->planMove(43, 'actor', $cells[1], 30, $actor_position);
+    $this->assertSame('Movement crosses an elevation border greater than 5 ft.', $blocked['error']);
+    $unreachable = $service->planMove(43, 'actor', $cells[2], 30, $actor_position);
+    $this->assertSame('Movement crosses an elevation border greater than 5 ft.', $unreachable['error']);
   }
 
+  public function testGeneratedVerticalTransitionUsesConnectorAndMovementCapability(): void {
+    $options = ['database' => ':memory:'];
+    $database = new Connection(Connection::open($options), $options);
+    $database->query("CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT DEFAULT '{}', updated INTEGER)");
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
+    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, is_active INTEGER)");
+    $start = '8e754e64992d6df';
+    $path = array_map(
+      static fn(int $offset): string => H3SpatialHelper::h3CellAtOffset($start, $offset, 0),
+      [0, 1, 2, 3, 4],
+    );
+    $transfer = $path[4];
+    $metadata = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $hex = static fn(int $q, string $cell, int $elevation): array => [
+      'q' => $q,
+      'r' => 0,
+      'h3_index_res14' => $cell,
+      'terrain_type' => 'dirt',
+      'elevation_ft' => $elevation,
+      'objects' => [],
+    ];
+    $database->insert('dc_campaign_districts')->fields([
+      'campaign_id' => 46,
+      'room_id' => 'upper',
+      'layout_data' => json_encode([
+        'metadata' => $metadata,
+        'hexes' => array_map(
+          static fn(int $index, string $cell): array => $hex($index, $cell, -5 * $index),
+          array_keys($path),
+          $path,
+        ),
+      ], JSON_THROW_ON_ERROR),
+      'contents_data' => '{"obstacles":[]}',
+    ])->execute();
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 1,
+      'campaign_id' => 46,
+      'instance_id' => 'actor',
+      'position_h3' => $start,
+      'position_world_id' => 'world',
+      'position_level_id' => 0,
+      'is_active' => 1,
+    ])->execute();
+    $scope = [
+      'h3_index_res14' => $start,
+      'level_q' => 0,
+      'level_r' => 0,
+      'display_resolution' => 14,
+      'world_id' => 'world',
+      'level_id' => 0,
+      'dungeon_ids' => ['upper'],
+      'adjacent_dungeon_ids' => [-1 => ['lower']],
+      'room_dungeons' => ['upper' => 'upper'],
+      'cells_by_room' => ['upper' => array_combine(
+        $path,
+        array_map(static fn(int $index): string => $index . ':0:' . $index . ':0', array_keys($path)),
+      )],
+    ];
+    $scopes = $this->createMock(NativeH3ScopeService::class);
+    $scopes->method('forResolvedActor')->willReturn($scope);
+    $connector = $this->createMock(ConnectorDefinitionService::class);
+    $connector->expects($this->exactly(2))
+      ->method('resolveCampaignLevelTransition')
+      ->with(46, 'world', 0, -1, $transfer, ['upper'], ['lower'], FALSE)
+      ->willReturn([
+        'connection_id' => 'generated-transition',
+        'world_id' => 'world',
+        'level_id' => -1,
+        'dungeon_id' => 'lower',
+        'room_id' => 'lower',
+        'local_hex' => ['q' => 1, 'r' => 0],
+        'h3_index_res14' => $transfer,
+        'kind' => 'elevation_transition',
+        'requirements_data' => ['allowed_movement_modes' => ['climb']],
+      ]);
+    $service = new NativeHexMovementService(
+      $database,
+      $scopes,
+      new MovementResolverService(new HexUtilityService()),
+      $connector,
+    );
+    $actor_position = [
+      'id' => 1,
+      'instance_id' => 'actor',
+      'h3_index' => $start,
+      'dungeon_id' => 'upper',
+      'world_id' => 'world',
+      'level_id' => 0,
+      'level_q' => 0,
+      'level_r' => 0,
+    ];
+
+    $blocked = $service->planMove(46, 'actor', $transfer, 20, $actor_position);
+    $this->assertSame('vertical_transition_capability_required', $blocked['code']);
+    $this->assertSame('generated-transition', $blocked['connector_id']);
+
+    $climb = $service->planMove(46, 'actor', $transfer, 20, $actor_position, 'climb');
+    $this->assertSame(-1, $climb['destination']['level_id']);
+    $this->assertSame('lower', $climb['destination']['dungeon_id']);
+    $this->assertSame('generated-transition', $climb['destination']['connector_id']);
+    $this->assertSame('elevation_transition', $climb['destination']['transition_kind']);
+    $this->assertTrue($climb['destination']['passable']);
+  }
 
   private function classificationService(NativeH3ScopeService $scopes, array $scope): NativeHexMovementService {
     $options = ['database' => ':memory:'];
@@ -450,10 +474,8 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       'id' => 1, 'campaign_id' => 44, 'instance_id' => 'actor',
       'position_h3' => $a, 'position_world_id' => 'world', 'position_level_id' => 0, 'is_active' => 1,
     ])->execute();
-    $positions = $this->createMock(NativeRoomPositionResolver::class);
     $service = new NativeHexMovementService(
       $database,
-      $positions,
       $scopes,
       new MovementResolverService(new HexUtilityService()),
     );
@@ -491,6 +513,7 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     $scopes->method('forResolvedActor')->willReturnCallback(static function (int $campaign, array $actor, int $display_resolution = 14, mixed $budget = NULL, bool $full_district = FALSE, array $additional_h3_cells = []) use (&$scope, &$captured): array {
       $captured['additional'] = $additional_h3_cells;
       $captured['actor_instance'] = $actor['instance_id'] ?? NULL;
+      $captured['full_district'] = $full_district;
       return $scope;
     });
     $calls = [];
@@ -517,6 +540,7 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     $this->assertSame('loading', $result['district']['status']);
     $this->assertSame('d1', $result['district']['district']['district_id']);
     $this->assertSame([$target], $captured['additional']);
+    $this->assertTrue($captured['full_district']);
     $this->assertSame('same', $calls[0]['method']);
     $this->assertSame($a, $calls[0]['actor_h3']);
     $this->assertSame($target, $calls[0]['h3']);
@@ -645,7 +669,6 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     $scopes->method('forResolvedActor')->willReturn($scope);
     $service = new NativeHexMovementService(
       $database,
-      $this->createMock(NativeRoomPositionResolver::class),
       $scopes,
       new MovementResolverService(new HexUtilityService()),
     );

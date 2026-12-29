@@ -250,7 +250,719 @@ class StorylineAuthoringDraftService {
       'content_actor_sheets' => 'Needed: a current character sheet for every actor. Recommendation: build the missing sheets from the actor roster, then revalidate.',
       'content_dungeons' => 'Needed: at least one district/location where the adventure takes place. Recommendation: add or bind the district that contains the story scenes, or defer if this storyline intentionally uses only abstract scenes.',
       'content_items_canonical' => 'Needed: each item created canonically and attached to the storyline. Recommendation: publish or create the pending canonical items, or defer if the story needs no items.',
+      'content_institutions' => 'Needed: at least one institution. Recommendation: add the organization the story revolves around, or defer if this story has no institutions.',
+      'content_scenes' => 'Needed: at least one scene. Recommendation: add the place where the story happens, or defer if this draft intentionally has no scenes.',
+      'content_tasks' => 'Needed: at least one task. Recommendation: add the objective the players pursue, or defer if this draft is not ready to define tasks.',
+      'content_objectives' => 'Needed: at least one task objective. Recommendation: describe what completing the task requires, or defer if objectives are not part of this story yet.',
+      'world_district_placement' => 'Needed: a world-map position for every district. Recommendation: place each district on the world map, or defer if the districts will be placed later.',
+      'canonical_validation' => 'Needed: canonical validation with no errors or warnings. Recommendation: resolve the remaining validation findings, or defer if this draft is being prepared without full canonical checks.',
+      'content_scene_district_links' => 'Needed: every scene linked to a district. Recommendation: choose the district where each scene happens, or defer if the scene is not tied to a district yet.',
+      'flow_branch_triggers' => 'Needed: every branch choice has a trigger source. Recommendation: point each choice at the objective or event that triggers it, or defer if branching is not part of this story.',
+      'flow_scene_rows' => 'Needed: every scene has a chapter, title, and summary. Recommendation: fill in the missing scene details, or defer if scenes are not being authored yet.',
+      'flow_task_rows' => 'Needed: every task has a chapter and scene. Recommendation: choose the chapter and scene for each task, or defer if tasks are not being authored yet.',
+      'flow_task_scene_links' => 'Needed: every task points at an authored scene. Recommendation: link each task to an existing scene, or defer if scenes are not being authored yet.',
+      'flow_task_unlocks' => 'Needed: every task unlock points at an authored task. Recommendation: fix the unmatched task references, or defer if unlocks are not part of this draft.',
+      'flow_tasks_have_objectives' => 'Needed: at least one objective for every task. Recommendation: add an objective to each task, or defer if objectives are optional for this draft.',
+      'flow_objective_links' => 'Needed: every objective belongs to a task. Recommendation: attach each objective to its task, or defer if objectives are not being authored yet.',
+      'flow_objective_contracts' => 'Needed: every objective has a valid type and completion contract. Recommendation: fill in the objective details, or defer if objectives are optional for this draft.',
+      'flow_objective_actions' => 'Needed: every objective names a player action and target location or item. Recommendation: describe the action and anchor it, or defer if objectives are optional for this draft.',
+      'flow_choice_contracts' => 'Needed: every branch choice has a source task, valid trigger, and outcome. Recommendation: complete the choice details, or defer if branching is not part of this story.',
+      'flow_validation' => 'Needed: progression validation reports no errors or warnings. Recommendation: resolve the progression findings, or defer if you are publishing the storyline without task progression.',
+      'definition_synopsis' => 'Needed: a storyline synopsis. Recommendation: write a short summary, or defer if the synopsis will be added later.',
+      'definition_level_range' => 'Needed: a level range for the storyline. Recommendation: set the starting and ending levels, or defer if levels are not relevant.',
+      'definition_goal' => 'Needed: a storyline goal. Recommendation: describe what the players are trying to achieve, or defer if the goal will be added later.',
+      'definition_chapter' => 'Needed: at least one storyline chapter. Recommendation: add a chapter to organize the story, or defer if chapters are not needed yet.',
+      'definition_scene' => 'Needed: at least one storyline scene. Recommendation: add a scene for the story, or defer if scenes will be added later.',
+      'content_actors' => 'Needed: at least one cast member. Recommendation: add the characters who appear in the story, or defer if the cast is not part of this draft yet.',
+      'content_items' => 'Needed: at least one item. Recommendation: add the items the story uses, or defer if the story needs no items.',
+      'content_conflicts' => 'Needed: at least one story conflict. Recommendation: describe the tension the players must resolve, or defer if conflict is not part of this draft yet.',
+      'content_decisions' => 'Needed: at least one branching decision. Recommendation: add a choice the players can make, or defer if this story is not branching yet.',
+      'narrative_beat_inciting_incident' => 'Needed: the inciting incident beat. Recommendation: describe the disruption and stakes that start the story, or defer if this beat is not planned yet.',
+      'narrative_beat_threshold_of_no_return' => 'Needed: the threshold of no return beat. Recommendation: describe the crossing and point of no return, or defer if this beat is not planned yet.',
+      'narrative_beat_progressive_complications' => 'Needed: the progressive complications beat. Recommendation: describe the road of trials and midpoint shift, or defer if this beat is not planned yet.',
+      'narrative_beat_crisis' => 'Needed: the all-hope-is-lost crisis beat. Recommendation: describe the darkest moment and pivot, or defer if this beat is not planned yet.',
+      'narrative_beat_climax' => 'Needed: the climax beat. Recommendation: describe the central confrontation and resolution, or defer if this beat is not planned yet.',
+      'narrative_beat_denouement' => 'Needed: the denouement beat. Recommendation: describe the new equilibrium and internal shift, or defer if this beat is not planned yet.',
+      'adventure_requirement_physical_quest' => 'Needed: a defined physical quest. Recommendation: describe the concrete journey the players undertake, or defer if this requirement is not relevant.',
+      'adventure_requirement_antagonistic_force' => 'Needed: an antagonistic force. Recommendation: name the person or force opposing the players, or defer if this story has no antagonist.',
+      'adventure_requirement_mentor_guide' => 'Needed: a mentor or guide. Recommendation: add the character who helps the players, or defer if no mentor appears.',
+      'adventure_requirement_boon_macguffin' => 'Needed: a boon or MacGuffin. Recommendation: describe the object or reward the players seek, or defer if this story has none.',
     ];
+  }
+
+  /**
+   * Short human labels for optional progress checks shown in deferral controls.
+   *
+   * @return array<string, string>
+   */
+  public static function deferrableCheckLabels(): array {
+    return [
+      'content_scenes' => 'Scene presence',
+      'content_tasks' => 'Task presence',
+      'content_objectives' => 'Objective presence',
+      'content_conflicts' => 'Story conflict',
+      'content_decisions' => 'Branching decision',
+      'content_institutions' => 'Institution presence',
+      'content_institution_members' => 'Institution cast members',
+      'content_institution_seats' => 'Institution seat references',
+      'content_institution_leaders' => 'Institution leader references',
+      'content_actor_institutions' => 'Cast member institution ties',
+      'content_actors' => 'Cast member presence',
+      'content_dungeons' => 'District bindings',
+      'content_room_bindings' => 'Placed room bindings',
+      'content_actor_sheets' => 'Actor character sheets',
+      'content_items' => 'Item presence',
+      'content_items_canonical' => 'Canonical items',
+      'content_scene_district_links' => 'Scene district links',
+      'world_district_placement' => 'World-map district placement',
+      'canonical_validation' => 'Canonical validation',
+      'flow_branch_triggers' => 'Branch trigger sources',
+      'flow_scene_rows' => 'Scene completeness',
+      'flow_task_rows' => 'Task completeness',
+      'flow_task_scene_links' => 'Task scene links',
+      'flow_task_unlocks' => 'Task unlocks',
+      'flow_tasks_have_objectives' => 'Tasks have objectives',
+      'flow_objective_links' => 'Objective task links',
+      'flow_objective_contracts' => 'Objective contracts',
+      'flow_objective_actions' => 'Objective actions',
+      'flow_choice_contracts' => 'Branch choice contracts',
+      'flow_validation' => 'Progression validation',
+      'definition_synopsis' => 'Storyline synopsis',
+      'definition_level_range' => 'Level range',
+      'definition_goal' => 'Storyline goal',
+      'definition_chapter' => 'Storyline chapter',
+      'definition_scene' => 'Storyline scene',
+      'narrative_beat_inciting_incident' => 'Inciting incident beat',
+      'narrative_beat_threshold_of_no_return' => 'Threshold of no return beat',
+      'narrative_beat_progressive_complications' => 'Progressive complications beat',
+      'narrative_beat_crisis' => 'All-hope-is-lost crisis beat',
+      'narrative_beat_climax' => 'Climax beat',
+      'narrative_beat_denouement' => 'Denouement beat',
+      'adventure_requirement_physical_quest' => 'Physical quest requirement',
+      'adventure_requirement_antagonistic_force' => 'Antagonistic force requirement',
+      'adventure_requirement_mentor_guide' => 'Mentor or guide requirement',
+      'adventure_requirement_boon_macguffin' => 'Boon or MacGuffin requirement',
+    ];
+  }
+
+  /**
+   * Maps deferrable warning codes to their deferred check IDs.
+   *
+   * @return array<string, array<int, string>>
+   */
+  public static function deferrableWarningCodeChecks(): array {
+    return [
+      'institution_seat_missing' => ['content_institution_seats'],
+      'institution_seat_unknown' => ['content_institution_seats'],
+      'institution_leader_missing' => ['content_institution_leaders'],
+      'institution_leader_unknown' => ['content_institution_leaders'],
+      'institution_leader_not_member' => ['content_institution_leaders'],
+      'institution_member_missing' => ['content_institution_members'],
+      'storyline_optional_items_missing' => ['content_items', 'content_items_canonical'],
+      'storyline_item_placement_unknown' => ['content_items'],
+      'storyline_item_flow_invalid' => ['content_items'],
+      'storyline_item_validation_invalid' => ['content_items'],
+      'storyline_item_published_invalid' => ['content_items', 'content_items_canonical'],
+      'choice_trigger_source_missing' => ['flow_branch_triggers'],
+      'scene_location_missing' => ['content_scene_district_links'],
+      'storyline_task_placement_invalid' => ['content_scene_district_links'],
+      'storyline_objective_placement_invalid' => ['content_scene_district_links'],
+      'storyline_entry_location_missing' => ['content_scene_district_links', 'content_dungeons'],
+      'storyline_entry_location_invalid' => ['content_scene_district_links', 'content_dungeons'],
+      'district_campaign_start_location_missing' => ['content_scene_district_links', 'flow_scene_rows'],
+      'storyline_entry_quest_giver_missing' => ['content_actors'],
+      'storyline_entry_quest_giver_role' => ['content_actors'],
+      'storyline_entry_quest_giver_unknown' => ['content_actors'],
+      'storyline_entry_quest_giver_location' => ['content_actors'],
+      'storyline_entry_quest_giver_scene' => ['content_actors'],
+      'storyline_entry_broker_required' => ['content_actors'],
+      'storyline_entry_broker_unknown' => ['content_actors'],
+      'storyline_entry_broker_role' => ['content_actors'],
+      'actor_sheet_missing' => ['content_actor_sheets'],
+      'storyline_actor_canonical_sheet_duplicate' => ['content_actors', 'content_actor_sheets'],
+      'storyline_actor_duplicate_across_districts' => ['content_actors'],
+      'actor_placement_missing' => ['content_actors'],
+      'actor_placement_unknown' => ['content_actors'],
+      'storyline_actor_flow_invalid' => ['content_actors'],
+      'storyline_actor_dependency_invalid' => ['content_actors'],
+      'storyline_actor_role_unset' => ['content_actors'],
+      'storyline_actor_invalid' => ['content_actors'],
+      'actor_home_missing' => ['content_actors'],
+      'storyline_institution_flow_invalid' => ['content_institutions'],
+      'storyline_institution_flow_unlinked' => ['content_institutions'],
+      'storyline_institution_canonical_invalid' => ['content_institutions', 'canonical_validation'],
+      'storyline_institution_published_invalid' => ['content_institutions', 'canonical_validation'],
+      'storyline_institution_dependency_invalid' => ['content_institutions'],
+      'storyline_draft_institution_domain_unsupported' => ['content_institutions'],
+      'storyline_draft_institution_parent_type' => ['content_institutions'],
+      'graph_parent_cycle' => ['content_institutions'],
+      'graph_self_stance' => ['content_institutions'],
+      'storyline_district_invalid' => ['content_dungeons'],
+      'storyline_room_invalid' => ['content_room_bindings'],
+      'world_district_not_placed' => ['world_district_placement'],
+      'world_district_mapping_conflict' => ['world_district_placement'],
+      'storyline_objective_canonical_invalid' => ['flow_objective_contracts', 'canonical_validation'],
+      'storyline_objective_published_invalid' => ['flow_objective_contracts', 'canonical_validation'],
+      'storyline_task_canonical_invalid' => ['flow_task_rows', 'canonical_validation'],
+      'storyline_task_published_invalid' => ['flow_task_rows', 'canonical_validation'],
+      'room_scene_unknown' => ['content_room_bindings'],
+      'scene_trigger_condition_mismatch' => ['flow_branch_triggers', 'flow_scene_rows'],
+      'task_scene_binding_ambiguous' => ['flow_task_scene_links', 'flow_task_rows'],
+      'task_scene_binding_unknown' => ['flow_task_scene_links', 'flow_task_rows'],
+      'task_unlock_scene_order_conflict' => ['flow_task_unlocks'],
+      'scene_unreachable' => ['flow_scene_rows', 'flow_validation', 'definition_scene'],
+      'scene_dead_end' => ['flow_choice_contracts'],
+      'hidden_route_unreachable' => ['flow_scene_rows', 'flow_choice_contracts'],
+      'scene_foreshadow_cycle' => ['flow_scene_rows', 'flow_validation', 'definition_scene'],
+      'scene_trigger_invalid' => ['flow_scene_rows', 'flow_validation', 'definition_scene'],
+      'scene_trigger_ref_unknown' => ['flow_scene_rows', 'flow_validation', 'definition_scene'],
+      'scene_chapter_unknown' => ['flow_scene_rows', 'definition_scene'],
+      'scene_duplicate_id' => ['flow_scene_rows', 'definition_scene'],
+      'scene_name_missing' => ['flow_scene_rows', 'definition_scene'],
+      'scene_order_invalid' => ['flow_scene_rows', 'definition_scene'],
+      'scene_branch_target_unknown' => ['flow_scene_rows', 'definition_scene'],
+      'scene_entry_trigger_invalid' => ['flow_branch_triggers', 'flow_scene_rows'],
+      'chapter_duplicate_id' => ['definition_chapter'],
+      'chapter_order_invalid' => ['definition_chapter'],
+      'chapter_without_scenes' => ['definition_chapter'],
+      'branch_choice_duplicate_id' => ['flow_choice_contracts'],
+      'choice_effect_target_unknown' => ['flow_choice_contracts'],
+      'choice_trigger_unparsed' => ['flow_branch_triggers', 'flow_choice_contracts'],
+      'choice_state_subject_unknown' => ['flow_choice_contracts'],
+      'choice_source_task_unknown' => ['flow_choice_contracts'],
+      'choice_outcome_repeated' => ['flow_choice_contracts'],
+      'continuation_replaced_by_choices' => ['flow_choice_contracts'],
+      'choice_cloned_across_tasks' => ['flow_choice_contracts'],
+      'choice_clone_signature_risk' => ['flow_choice_contracts'],
+      'approach_decision_choice_conflict' => ['flow_task_rows', 'flow_validation', 'flow_choice_contracts'],
+      'approach_rewards_invalid' => ['flow_task_rows', 'flow_validation'],
+      'approach_reveal_target_unknown' => ['flow_task_rows', 'flow_validation'],
+      'approach_visibility_invalid' => ['flow_task_rows', 'flow_validation'],
+      'approach_without_objectives' => ['flow_tasks_have_objectives', 'flow_objective_links'],
+      'approach_objective_task_mismatch' => ['flow_tasks_have_objectives', 'flow_objective_links'],
+      'approach_objective_outside_task' => ['flow_objective_links', 'flow_objective_contracts', 'flow_objective_actions'],
+      'task_goal_missing' => ['flow_task_rows', 'flow_tasks_have_objectives'],
+      'task_goal_without_approach' => ['flow_task_rows', 'flow_tasks_have_objectives'],
+      'task_id_duplicate' => ['flow_task_rows'],
+      'task_id_invalid' => ['flow_task_rows'],
+      'task_id_reserved' => ['flow_task_rows'],
+      'task_scene_unknown' => ['flow_task_scene_links', 'flow_task_rows'],
+      'task_unlock_target_unknown' => ['flow_task_unlocks'],
+      'task_failure_strands_story' => ['flow_choice_contracts'],
+      'objective_contract_missing_field' => ['flow_objective_contracts'],
+      'objective_count_invalid' => ['flow_objective_contracts'],
+      'objective_duplicate_id' => ['flow_objective_contracts'],
+      'objective_item_quantity_insufficient' => ['flow_objective_contracts'],
+      'objective_item_quantity_unspecified' => ['flow_objective_contracts'],
+      'objective_type_invalid' => ['flow_objective_contracts'],
+      'composite_children_invalid' => ['flow_objective_contracts'],
+      'objective_metric_shared_across_tasks' => ['flow_objective_contracts'],
+      'objective_unlinked' => ['flow_objective_links', 'flow_objective_contracts', 'flow_objective_actions'],
+      'objective_actor_spec_missing' => ['flow_objective_contracts', 'flow_objective_actions'],
+      'objective_collect_series_incomplete' => ['flow_objective_contracts'],
+      'objective_item_spec_missing' => ['flow_objective_contracts', 'content_items'],
+      'objective_location_spec_missing' => ['flow_objective_contracts', 'flow_objective_actions'],
+      'objective_orphan_task' => ['flow_objective_links'],
+      'storyline_objective_contract_invalid' => ['flow_objective_contracts'],
+      'quest_objective_missing' => ['flow_tasks_have_objectives'],
+      'request_target_unknown' => ['flow_choice_contracts', 'flow_validation'],
+      'quest_metadata_invalid' => ['flow_validation'],
+      'quest_metadata_default_used' => ['flow_validation'],
+      'reward_item_spec_missing' => ['flow_task_rows', 'flow_validation'],
+      'story_impact_target_unknown' => ['flow_validation'],
+      'prerequisite_item_unknown' => ['flow_validation'],
+      'canonical_item_definition_invalid' => ['content_items', 'content_items_canonical', 'canonical_validation'],
+      'item_flow_acquisition_missing' => ['content_items', 'flow_validation'],
+      'item_flow_use_missing' => ['content_items', 'flow_validation'],
+      'quest_dependency_demand_invalid' => ['flow_validation'],
+      'quest_dependency_non_countable_quantity' => ['flow_validation'],
+      'quest_dependency_reward_quantity_invalid' => ['flow_validation'],
+      'quest_dependency_distinct_identity_missing' => ['flow_validation'],
+      'quest_dependency_actor_count_metric_missing' => ['flow_validation'],
+      'structure_validator_failed' => ['flow_validation'],
+      'draft_materialization' => ['flow_validation'],
+      'validation_refresh_failed' => ['flow_validation'],
+      'validation_failed' => ['flow_validation'],
+      'storyline_dependency_composition_unavailable' => ['canonical_validation', 'flow_validation'],
+      'storyline_questline_node_id_required' => ['flow_task_rows', 'flow_validation'],
+      'storyline_quest_goal_invalid' => ['flow_task_rows', 'flow_tasks_have_objectives', 'flow_validation'],
+      'storyline_quest_captures_invalid' => ['flow_task_rows', 'flow_validation'],
+      'storyline_quest_capture_contract_invalid' => ['flow_task_rows', 'flow_validation'],
+      'storyline_definition_validation' => ['flow_validation'],
+      'linked_quest_pin_unavailable' => ['flow_validation'],
+      'linked_quest_template_missing' => ['flow_task_rows', 'flow_validation'],
+      'storyline_template_not_found' => ['flow_validation'],
+      'DCV_AUTHORED_ROOM_NOT_IN_DISTRICT' => ['content_room_bindings'],
+      'dcv_authored_room_not_in_district' => ['content_room_bindings'],
+      'DCV_CANONICAL_ROOM_MISSING' => ['content_room_bindings'],
+      'DCV_OBJECTIVE_NONCOUNT_REQUIRED' => ['flow_objective_contracts'],
+      'DCV_OBJECTIVE_TYPE_FIELD_CONFLICT' => ['flow_objective_contracts'],
+      'DCV_OBJ_PLAYABILITY_LOCATION_ANCHOR_NEXT_STEP_MISMATCH' => ['flow_objective_actions'],
+      'DCV_OBJ_PLAYABILITY_MISSING_ACTION_ANCHOR' => ['flow_objective_actions'],
+      'DCV_OBJ_PLAYABILITY_MISSING_NEXT_STEP' => ['flow_objective_actions'],
+      'DCV_OBJ_PLAYABILITY_MISSING_TARGET_ALIASES' => ['flow_objective_actions'],
+      'DCV_OBJ_PLAYABILITY_MISSING_TARGET_LABEL' => ['flow_objective_actions'],
+      'DCV_OBJ_PLAYABILITY_MISSING_WAYFINDING_HINT' => ['flow_objective_actions'],
+      'DCV_OBJ_PLAYABILITY_NONSTANDARD_LOCATION_FIELD' => ['flow_objective_actions'],
+      'DCV_OBJ_PLAYABILITY_NONSTANDARD_TARGET_FIELD' => ['flow_objective_actions'],
+      'DCV_OBJ_PLAYABILITY_TARGET_FIELD_CONFLICT' => ['flow_objective_actions'],
+      'DCV_NAV_INDEX_LOAD_ERROR' => ['flow_validation', 'world_district_placement'],
+      'DCV_NAV_ENTRY_DISTRICT_MISSING' => ['flow_validation', 'world_district_placement', 'content_dungeons'],
+      'DCV_NAV_CONNECTOR_SOURCE_INVALID' => ['flow_validation', 'world_district_placement'],
+      'DCV_NAV_CONNECTOR_TARGET_DISTRICT_MISSING' => ['flow_validation', 'world_district_placement', 'content_dungeons'],
+      'DCV_ACTOR_RUNTIME_MATERIALIZATION_MISSING_ACTOR' => ['content_actors'],
+      'DCV_ACTOR_RUNTIME_MATERIALIZATION_MISSING_CONTACT' => ['content_actors'],
+      'DCV_ACTOR_RUNTIME_MATERIALIZATION_MISSING_REGISTRY_TYPE' => ['content_actors'],
+      'DCV_ACTOR_RUNTIME_MATERIALIZATION_ACTOR_MISMATCH' => ['content_actors'],
+      'DCV_ACTOR_RUNTIME_MATERIALIZATION_ENTITY_TYPE_INVALID' => ['content_actors'],
+      'DCV_ACTOR_RUNTIME_MATERIALIZATION_REQUIRED_FLAG' => ['content_actors'],
+      'DCV_ACTOR_RUNTIME_MATERIALIZATION_MISSING_LOCATION' => ['content_scene_district_links', 'content_dungeons'],
+      'DCV_ACTOR_RUNTIME_MATERIALIZATION_LOCATION_MISMATCH' => ['content_scene_district_links', 'content_dungeons'],
+      'DCV_ACTOR_RUNTIME_MATERIALIZATION_LOCATION_UNANCHORED' => ['content_scene_district_links', 'content_dungeons'],
+      'DCV_STORYLINE_ASSET_CHAPTER_UNKNOWN' => ['definition_chapter', 'flow_scene_rows'],
+      'DCV_STORYLINE_CONTACT_CHAPTER_UNKNOWN' => ['definition_chapter', 'content_actors'],
+      'DCV_STORYLINE_ENTRY_BROKER_REQUIRED' => ['content_actors'],
+      'DCV_STORYLINE_ENTRY_BROKER_ROLE' => ['content_actors'],
+      'DCV_STORYLINE_ENTRY_BROKER_UNKNOWN' => ['content_actors'],
+      'DCV_STORYLINE_ENTRY_CHAPTER_UNKNOWN' => ['definition_chapter'],
+      'DCV_STORYLINE_ENTRY_LOCATION_CHAPTER_MISMATCH' => ['content_scene_district_links', 'definition_chapter'],
+      'DCV_STORYLINE_ENTRY_SCENE_CHAPTER_MISMATCH' => ['flow_scene_rows', 'definition_chapter'],
+      'DCV_STORYLINE_PRIMARY_CHAPTER_MISMATCH' => ['definition_chapter'],
+      'DCV_NARRATIVE_ANNOTATION_UNKNOWN_SCENE' => ['flow_scene_rows', 'definition_scene'],
+      'DCV_NARRATIVE_CONFLICT' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_ACTORS_MISSING' => ['content_conflicts', 'content_actors'],
+      'DCV_NARRATIVE_CONFLICT_ARC_MISSING' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_ESCALATION_OUT_OF_ORDER' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_ESCALATION_UNKNOWN' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_ID_INVALID' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_INTRODUCTION_MISSING' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_INTRODUCTION_UNKNOWN' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_OUTCOMES_INVALID' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_RESOLUTION_OUT_OF_ORDER' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_RESOLUTION_REQUIRED' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_RESOLUTION_UNKNOWN' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_RESOLVED_BEFORE_INTRODUCTION' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_STATUS_INVALID' => ['content_conflicts'],
+      'DCV_NARRATIVE_CONFLICT_UNKNOWN_ACTOR' => ['content_conflicts', 'content_actors'],
+      'DCV_NARRATIVE_CONFLICT_UNRESOLVED' => ['content_conflicts'],
+      'DCV_NARRATIVE_DUPLICATE_CHAPTER_ORDER' => ['definition_chapter'],
+      'DCV_NARRATIVE_DUPLICATE_SCENE_ORDER' => ['flow_scene_rows', 'definition_scene'],
+      'DCV_NARRATIVE_EMPTY_CHAPTER' => ['definition_chapter', 'flow_scene_rows'],
+      'DCV_NARRATIVE_FORESHADOW_TARGET_NOT_LATER' => ['flow_scene_rows'],
+      'DCV_NARRATIVE_FORESHADOW_TARGET_UNKNOWN' => ['flow_scene_rows', 'definition_scene'],
+      'DCV_NARRATIVE_RELATIONSHIP_DISCONTINUITY' => ['content_actors'],
+      'DCV_NARRATIVE_RELATIONSHIP_SCORE_INVALID' => ['content_actors'],
+      'DCV_NARRATIVE_RELATIONSHIP_UNKNOWN_ACTOR' => ['content_actors'],
+      'DCV_NARRATIVE_UNKNOWN_ACTOR' => ['content_actors'],
+      'DCV_NARRATIVE_WARNING' => ['flow_validation'],
+    ];
+  }
+
+  /**
+   * Returns deferred check IDs for one warning code.
+   *
+   * @return array<int, string>
+   */
+  public static function deferredChecksForWarningCode(string $code): array {
+    return self::deferrableWarningCodeChecks()[$code] ?? [];
+  }
+
+  /**
+   * Extracts validation codes from a finding code and message prefixes.
+   *
+   * @return array<int, string>
+   */
+  private static function extractFindingCodes(string $message, string $code = ''): array {
+    $codes = [];
+    $code = trim($code);
+    if ($code !== '') {
+      $codes[$code] = TRUE;
+    }
+    if (preg_match('/^\[([A-Z0-9_]+)\]/', $message, $matches) === 1) {
+      $codes[$matches[1]] = TRUE;
+    }
+    if (preg_match('/^([A-Z][A-Z0-9_]{2,})\s*:\s*/', $message, $matches) === 1) {
+      $codes[$matches[1]] = TRUE;
+    }
+    if (preg_match_all('/DCV_[A-Z0-9_]+/', $message, $matches) > 0) {
+      foreach ($matches[0] as $match) {
+        $codes[$match] = TRUE;
+      }
+    }
+    return array_keys($codes);
+  }
+
+  /**
+   * Deferred check IDs that cover one warning finding.
+   *
+   * @return array<int, string>
+   */
+  public static function deferredChecksForWarningFinding(string $stage_key, string $message, string $code = ''): array {
+    return self::deferrableCheckIdsForFinding($stage_key, $message, $code);
+  }
+
+  /**
+   * Deferred checklist IDs stored on one draft payload.
+   *
+   * @return array<string, array<int, string>>
+   */
+  public static function deferredChecksForDraft(array $draft): array {
+    $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
+    $flow = is_array($payload['process_flow'] ?? NULL) ? $payload['process_flow'] : [];
+    $architecture = is_array($flow['narrative_architecture'] ?? NULL) ? $flow['narrative_architecture'] : [];
+    $deferred = [];
+    foreach ((array) ($architecture['deferred_checks'] ?? []) as $id) {
+      if (is_string($id) && trim($id) !== '') {
+        $deferred[trim($id)] = TRUE;
+      }
+    }
+    return $deferred;
+  }
+
+  /**
+   * Deferrable check IDs that own one validation finding.
+   *
+   * @return array<int, string>
+   */
+  private static function deferrableCheckIdsForFinding(string $stage_key, string $message, string $code = ''): array {
+    $mapped = [];
+    foreach (self::extractFindingCodes($message, $code) as $candidate) {
+      foreach (self::deferrableWarningCodeChecks()[$candidate] ?? [] as $check_id) {
+        $mapped[$check_id] = TRUE;
+      }
+    }
+    if ($mapped !== []) {
+      return array_keys($mapped);
+    }
+    $text = strtolower($message . ' ' . $code);
+    if ($stage_key === 'structure') {
+      if ($code !== '') {
+        if (str_starts_with($code, 'chapter_')) {
+          return ['definition_chapter'];
+        }
+        if (str_starts_with($code, 'scene_')) {
+          if (in_array($code, ['scene_foreshadow_cycle', 'scene_unreachable', 'scene_trigger_invalid', 'scene_trigger_ref_unknown'], TRUE)) {
+            return ['flow_scene_rows', 'flow_validation', 'definition_scene'];
+          }
+          return ['flow_scene_rows', 'definition_scene'];
+        }
+        if (str_starts_with($code, 'branch_choice_') || str_starts_with($code, 'choice_')) {
+          if (str_contains($code, 'trigger')) {
+            return ['flow_branch_triggers', 'flow_choice_contracts'];
+          }
+          return ['flow_choice_contracts'];
+        }
+        if (str_starts_with($code, 'task_')) {
+          if (str_contains($code, 'unlock')) {
+            return ['flow_task_unlocks'];
+          }
+          if (str_contains($code, 'scene')) {
+            return ['flow_task_scene_links', 'flow_task_rows'];
+          }
+          if (str_contains($code, 'goal')) {
+            return ['flow_task_rows', 'flow_tasks_have_objectives'];
+          }
+          return ['flow_task_rows'];
+        }
+        if (str_starts_with($code, 'objective_') || str_starts_with($code, 'composite_')) {
+          if (str_contains($code, 'type') || str_contains($code, 'contract') || str_contains($code, 'quantity') || str_contains($code, 'children')) {
+            return ['flow_objective_contracts'];
+          }
+          return ['flow_objective_links', 'flow_objective_contracts', 'flow_objective_actions'];
+        }
+        if (str_starts_with($code, 'approach_')) {
+          if (str_contains($code, 'without_objectives') || str_contains($code, 'objective')) {
+            return ['flow_tasks_have_objectives', 'flow_objective_links'];
+          }
+          return ['flow_task_rows', 'flow_validation'];
+        }
+        if (in_array($code, ['orphan_reference'], TRUE) && str_contains($text, 'scene')) {
+          return ['flow_scene_rows', 'definition_scene'];
+        }
+        if (in_array($code, ['quest_metadata_invalid', 'story_impact_target_unknown', 'prerequisite_item_unknown'], TRUE)) {
+          return ['flow_validation'];
+        }
+      }
+      return ['flow_validation'];
+    }
+    if ($stage_key === 'definition_completeness') {
+      if (str_contains($text, 'synopsis')) {
+        return ['definition_synopsis'];
+      }
+      if (str_contains($text, 'level range')) {
+        return ['definition_level_range'];
+      }
+      if (str_contains($text, 'storyline goal')) {
+        return ['definition_goal'];
+      }
+      if (str_contains($text, 'at least one storyline chapter')) {
+        return ['definition_chapter'];
+      }
+      if (str_contains($text, 'at least one storyline scene')) {
+        return ['definition_scene'];
+      }
+      return [];
+    }
+    if ($stage_key === 'world_placement') {
+      return ['world_district_placement'];
+    }
+    if ($stage_key === 'authored_questline_edges') {
+      return ['flow_task_unlocks', 'flow_validation'];
+    }
+    if ($stage_key === 'schema') {
+      return ['flow_validation'];
+    }
+    if ($stage_key === 'storyline_dependencies') {
+      return ['canonical_validation', 'flow_validation'];
+    }
+    if ($stage_key === 'cross_references') {
+      if (str_contains($text, 'contact') || str_contains($text, 'quest giver') || str_contains($text, 'broker')) {
+        return ['content_actors'];
+      }
+      if (str_contains($text, 'asset') || str_contains($text, 'scene')) {
+        return ['flow_scene_rows', 'definition_scene', 'flow_validation'];
+      }
+      if (str_contains($text, 'district') || str_contains($text, 'location')) {
+        return ['content_scene_district_links', 'content_dungeons'];
+      }
+      if (str_contains($text, 'item')) {
+        return ['content_items'];
+      }
+      if (str_contains($text, 'chapter')) {
+        return ['definition_chapter'];
+      }
+      if (str_contains($text, 'quest')) {
+        return ['flow_task_rows', 'flow_validation'];
+      }
+      return ['flow_validation'];
+    }
+    if ($stage_key === 'navigation_progression') {
+      if (str_contains($text, 'district') || str_contains($text, 'entry_dungeon')) {
+        return ['world_district_placement', 'content_dungeons', 'flow_validation'];
+      }
+      if (str_contains($text, 'connector') || str_contains($text, 'source_type') || str_contains($text, 'source_id')) {
+        return ['world_district_placement', 'flow_validation'];
+      }
+      if (str_contains($text, 'room') || str_contains($text, 'dungeon') || str_contains($text, 'topology')) {
+        return ['world_district_placement', 'flow_validation'];
+      }
+    }
+    if ($stage_key === 'district_contracts') {
+      if (str_contains($text, 'room')) {
+        return ['content_room_bindings', 'content_dungeons'];
+      }
+      if (str_contains($text, 'scene')) {
+        return ['content_scene_district_links', 'definition_scene'];
+      }
+      return ['content_dungeons', 'world_district_placement'];
+    }
+    if ($stage_key === 'entity_linkage') {
+      if (str_contains($text, 'actor') || str_contains($text, 'contact')) {
+        return ['content_actors'];
+      }
+      if (str_contains($text, 'institution')) {
+        return ['content_institutions'];
+      }
+      if (str_contains($text, 'item')) {
+        return ['content_items'];
+      }
+      if (str_contains($text, 'location') || str_contains($text, 'district') || str_contains($text, 'scene')) {
+        return ['content_scene_district_links', 'content_dungeons'];
+      }
+      return ['content_actors', 'flow_validation'];
+    }
+    if ($stage_key === 'entity_type_contracts') {
+      if (str_contains($text, 'actor') || str_contains($text, 'contact')) {
+        return ['content_actors'];
+      }
+      if (str_contains($text, 'institution')) {
+        return ['content_institutions'];
+      }
+      if (str_contains($text, 'item')) {
+        return ['content_items'];
+      }
+      if (str_contains($text, 'objective')) {
+        return ['flow_objective_contracts'];
+      }
+      if (str_contains($text, 'task') || str_contains($text, 'quest')) {
+        return ['flow_task_rows'];
+      }
+      if (str_contains($text, 'district') || str_contains($text, 'location')) {
+        return ['content_dungeons', 'content_scene_district_links'];
+      }
+      return ['flow_validation'];
+    }
+    if (in_array($stage_key, ['questline_progression', 'narrative_analysis', 'navigation_progression', 'objective_control_chain', 'task_contracts', 'objective_playability'], TRUE)) {
+      if (str_contains($text, 'trigger') || str_contains($text, 'source_id') || str_contains($text, 'names no objective')) {
+        return ['flow_branch_triggers', 'flow_choice_contracts'];
+      }
+      if (str_contains($text, 'choice') || str_contains($text, 'branch')) {
+        return ['flow_choice_contracts'];
+      }
+      if (str_contains($text, 'objective')) {
+        if (str_contains($text, 'at least one objective') || str_contains($text, 'no objective')) {
+          return ['flow_tasks_have_objectives'];
+        }
+        if (str_contains($text, 'action') || str_contains($text, 'anchor') || str_contains($text, 'next_step')) {
+          return ['flow_objective_actions'];
+        }
+        if (str_contains($text, 'contract') || str_contains($text, 'type') || str_contains($text, 'description')) {
+          return ['flow_objective_contracts'];
+        }
+        return ['flow_objective_links', 'flow_objective_contracts', 'flow_objective_actions'];
+      }
+      if (str_contains($text, 'unlock')) {
+        return ['flow_task_unlocks'];
+      }
+      if (str_contains($text, 'scene')) {
+        return ['flow_scene_rows', 'flow_task_scene_links'];
+      }
+      if (str_contains($text, 'task')) {
+        return ['flow_task_rows', 'flow_task_scene_links', 'flow_tasks_have_objectives'];
+      }
+      return ['flow_validation'];
+    }
+    if ($stage_key === 'authored_room_district_bindings') {
+      if (str_contains($text, 'not placed in district') || str_contains($text, 'dcv_authored_room_not_in_district')) {
+        return ['content_room_bindings'];
+      }
+      if (str_contains($text, 'scene') || str_contains($text, 'district')) {
+        return ['content_scene_district_links'];
+      }
+      return [];
+    }
+    if ($stage_key === 'actor_character_sheets') {
+      if (str_contains($text, 'character sheet') || str_contains($text, 'sheet')) {
+        return ['content_actor_sheets'];
+      }
+      if (str_contains($text, 'institution')) {
+        return ['content_institutions', 'content_institution_members', 'content_actor_institutions'];
+      }
+      return ['content_actors'];
+    }
+    if ($stage_key === 'district_room_validation') {
+      if (str_contains($text, 'room')) {
+        return ['content_room_bindings'];
+      }
+      if (str_contains($text, 'scene')) {
+        return ['content_scene_district_links', 'definition_scene'];
+      }
+      if (str_contains($text, 'district')) {
+        return ['content_dungeons'];
+      }
+      return ['content_dungeons', 'content_room_bindings'];
+    }
+    return [];
+  }
+
+  /**
+   * Whether a finding is covered by an explicitly deferred check.
+   */
+  private static function findingCoveredByDeferredCheck(string $stage_key, string $message, string $code, array $deferred): bool {
+    foreach (self::deferrableCheckIdsForFinding($stage_key, $message, $code) as $check_id) {
+      if (isset($deferred[$check_id])) {
+        return TRUE;
+      }
+    }
+    $text = strtolower($message . ' ' . $code);
+    $generic = [
+      'content_scene_district_links' => ['not linked to a district', 'scene_location_missing', 'unbound scene'],
+      'flow_branch_triggers' => ['missing its trigger source_id', 'names no objective', 'choice_trigger_source_missing'],
+      'definition_synopsis' => ['storyline synopsis is required', 'synopsis is required'],
+      'definition_level_range' => ['storyline level range is required', 'level range is required'],
+      'definition_goal' => ['storyline goal is required', 'goal is required'],
+      'definition_chapter' => ['at least one storyline chapter is required'],
+      'definition_scene' => ['at least one storyline scene is required'],
+      'content_actors' => ['storyline has no primary quest giver', 'storyline_entry_quest_giver_missing'],
+      'content_items' => ['storyline has no items', 'storyline_optional_items_missing'],
+      'content_items_canonical' => [
+        'storyline_optional_items_missing',
+        'is unpublished; canonical item validation is not evaluated yet',
+        'is draft-local; canonical item validation is unavailable',
+        'is quarantined in the canonical item library',
+      ],
+      'canonical_validation' => [
+        'is unpublished; canonical item validation is not evaluated yet',
+        'is draft-local; canonical item validation is unavailable',
+        'is quarantined in the canonical item library',
+        'is draft-local and not yet canonicalized',
+        'is quarantined',
+        'is retired and cannot be published',
+      ],
+      'content_actor_sheets' => ['does not have a current character sheet', 'character sheet is missing'],
+    ];
+    foreach ($generic as $check_id => $needles) {
+      if (!isset($deferred[$check_id])) {
+        continue;
+      }
+      foreach ($needles as $needle) {
+        if (str_contains($text, $needle)) {
+          return TRUE;
+        }
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Removes validation findings and messages covered by deferred checks.
+   *
+   * @param array<string, array<string, mixed>> $stages
+   * @param array<string, bool> $deferred
+   *
+   * @return array<string, array<string, mixed>>
+   */
+  private static function filterDeferredFindings(array $stages, array $deferred): array {
+    if ($deferred === []) {
+      return $stages;
+    }
+    foreach ($stages as $stage_key => &$stage) {
+      if (!is_array($stage)) {
+        continue;
+      }
+      $dropped = [];
+      $dropped_messages = [];
+      if (isset($stage['findings'])) {
+        $kept_findings = [];
+        foreach ((array) $stage['findings'] as $finding) {
+          if (!is_array($finding)) {
+            continue;
+          }
+          $message = trim((string) ($finding['message'] ?? ''));
+          $code = (string) ($finding['code'] ?? '');
+          if ($message !== '' && self::findingCoveredByDeferredCheck((string) $stage_key, $message, $code, $deferred)) {
+            $dropped[$message] = TRUE;
+            $dropped_messages[$message] = TRUE;
+            continue;
+          }
+          $kept_findings[] = $finding;
+        }
+        $stage['findings'] = $kept_findings;
+      }
+      foreach (['errors', 'warnings'] as $field) {
+        $kept = [];
+        foreach ((array) ($stage[$field] ?? []) as $message) {
+          if (!is_string($message) || trim($message) === '') {
+            continue;
+          }
+          $trimmed = trim($message);
+          if (isset($dropped_messages[$trimmed])
+            || self::findingCoveredByDeferredCheck((string) $stage_key, $message, '', $deferred)) {
+            $dropped[$trimmed] = TRUE;
+            continue;
+          }
+          $kept[] = $message;
+        }
+        $stage[$field] = $kept;
+      }
+      if ($dropped !== []) {
+        $stage['warning_count'] = count((array) ($stage['warnings'] ?? []));
+        $stage['error_count'] = count((array) ($stage['errors'] ?? []));
+        $stage['valid'] = $stage['error_count'] === 0;
+      }
+    }
+    unset($stage);
+    return $stages;
   }
 
   /**
@@ -487,6 +1199,7 @@ class StorylineAuthoringDraftService {
     $findings = [];
     $seen = [];
     foreach ($stage_summaries as $stage) {
+      $stage_key = (string) ($stage['stage'] ?? '');
       foreach ((array) ($stage['findings'] ?? []) as $finding) {
         if (!is_array($finding)) {
           continue;
@@ -501,6 +1214,7 @@ class StorylineAuthoringDraftService {
         ];
         $normalized['severity'] = $severity;
         $normalized['path'] = (string) ($finding['path'] ?? '');
+        $normalized['stage'] = $stage_key;
         $findings[] = $normalized;
         $seen[$severity . ':' . $message] = TRUE;
       }
@@ -514,6 +1228,7 @@ class StorylineAuthoringDraftService {
           'code' => '',
           'severity' => 'warning',
           'path' => '',
+          'stage' => $stage_key,
           'message' => $message,
         ];
       }
@@ -527,6 +1242,7 @@ class StorylineAuthoringDraftService {
           'code' => '',
           'severity' => 'error',
           'path' => '',
+          'stage' => $stage_key,
           'message' => $message,
         ];
       }
@@ -959,7 +1675,7 @@ class StorylineAuthoringDraftService {
             'entity_type' => 'task_approach',
             'task_id' => $task_id,
             'approach_id' => $approach_id,
-            'message' => sprintf("The way '%s' of task '%s' names no objective, so the choice it becomes has no objective to trigger it. Link at least one objective to the way.", $label !== '' ? $label : $approach_id, $task_id),
+            'message' => sprintf("The way \"%s\" has no objectives linked, so the choice it becomes has nothing to trigger it. Link at least one objective to the way.", $label !== '' ? $label : $approach_id),
           ];
         }
         $record_signature($runtime_signatures, $task_id, $label, 'objective_result', 'completed', 'complete', $terminal, $target, 'approach:' . $approach_id);
@@ -980,7 +1696,7 @@ class StorylineAuthoringDraftService {
           'entity_type' => 'branch_choice',
           'task_id' => $source,
           'choice_id' => $choice_id,
-          'message' => sprintf("The choice '%s' on task '%s' waits on an objective result but names no objective as its trigger source. Point its trigger source_id at the objective it waits on.", $label, $source),
+          'message' => sprintf("The choice \"%s\" waits on an objective result but has no objective set as its trigger. Choose the objective that completes it.", $label !== '' ? $label : StorylineManagerService::humanizeIdentifier($choice_id)),
         ];
       }
       $terminal = $this->normalizeBranchTerminal($choice['terminal'] ?? FALSE);
@@ -2419,41 +3135,8 @@ class StorylineAuthoringDraftService {
       ))),
       'findings' => array_merge($sheet_findings, $home_findings),
     ];
-    $actor_specs = (array) ($draft['payload']['objects']['actors']['generation_specs'] ?? []);
-    $actor_free = $actor_specs === []
-      && in_array(
-        'content_actors',
-        (array) ($draft['payload']['process_flow']['narrative_architecture']['deferred_checks'] ?? []),
-        TRUE,
-      );
-    if ($actor_free) {
-      $validation['warnings'] = array_values(array_filter(
-        (array) ($validation['warnings'] ?? []),
-        static fn(mixed $message): bool => !is_string($message)
-          || !str_contains($message, 'The storyline has no primary quest giver.'),
-      ));
-      foreach ($stages as &$stage) {
-        $stage['warnings'] = array_values(array_filter(
-          (array) ($stage['warnings'] ?? []),
-          static fn(mixed $message): bool => !is_string($message)
-            || !str_contains($message, 'The storyline has no primary quest giver.'),
-        ));
-        $stage['findings'] = array_values(array_filter(
-          (array) ($stage['findings'] ?? []),
-          static fn(mixed $finding): bool => !is_array($finding)
-            || ($finding['code'] ?? '') !== 'storyline_entry_quest_giver_missing',
-        ));
-      }
-      unset($stage);
-    }
     $item_specs = (array) ($draft['payload']['objects']['items']['generation_specs'] ?? []);
-    $item_free = $item_specs === []
-      && in_array(
-        'content_items',
-        (array) ($draft['payload']['process_flow']['narrative_architecture']['deferred_checks'] ?? []),
-        TRUE,
-      );
-    if (!$item_free && $item_specs === []) {
+    if ($item_specs === []) {
       $finding = [
         'severity' => 'warning',
         'code' => 'storyline_optional_items_missing',
@@ -2518,6 +3201,16 @@ class StorylineAuthoringDraftService {
       'findings' => $image_findings,
     ];
     $stages['id_integrity'] = $this->idIntegrityStage($draft['payload'] ?? []);
+    $deferred_checks = self::deferredChecksForDraft($draft);
+    if ($deferred_checks !== []) {
+      $stages = self::filterDeferredFindings($stages, $deferred_checks);
+      $validation['stages'] = self::filterDeferredFindings((array) ($validation['stages'] ?? []), $deferred_checks);
+      $validation['warnings'] = array_values(array_filter(
+        (array) ($validation['warnings'] ?? []),
+        static fn(mixed $warning): bool => !is_string($warning)
+          || !self::findingCoveredByDeferredCheck('', $warning, '', $deferred_checks),
+      ));
+    }
     $stage_summaries = [];
     $blocking_errors = [];
     $warnings = array_values(array_filter((array) ($validation['warnings'] ?? []), static fn($warning): bool => is_string($warning) && trim($warning) !== ''));
@@ -2567,8 +3260,20 @@ class StorylineAuthoringDraftService {
       'definition' => $definition,
     ];
     $structure = $this->structureValidation($draft, $profile);
+    $structure_findings = $structure['findings'];
+    if ($deferred_checks !== []) {
+      $structure_findings = array_values(array_filter(
+        $structure_findings,
+        static fn(array $finding): bool => !self::findingCoveredByDeferredCheck(
+          'structure',
+          (string) ($finding['message'] ?? ''),
+          (string) ($finding['code'] ?? ''),
+          $deferred_checks,
+        ),
+      ));
+    }
     $validation['findings'] = array_merge(
-      $structure['findings'],
+      $structure_findings,
       self::legacyScopedFindings(array_values(array_filter($stage_summaries, 'is_array'))),
     );
     $validation['validation_bindings'] = $structure['bindings'];
@@ -5529,7 +6234,8 @@ class StorylineAuthoringDraftService {
       $issue = sprintf("Task '%s' references chapter '%s', which is not an authored chapter of this storyline.", $task_id, $chapter_id);
     }
     elseif (!($context['scene_has_location'][$scene_id] ?? FALSE)) {
-      $issue = sprintf("Scene '%s' is not linked to a district. Select an existing district and link it to this scene, or create and link a new district.", $scene_id);
+      $scene_label = self::sceneDisplayName($context['scenes'][$scene_id]['title'] ?? '', $scene_id);
+      $issue = sprintf('Scene "%s" is not linked to a district. Link it to an existing district, or create a new district for it.', $scene_label);
     }
     elseif (!($context['scene_reachable'][$scene_id] ?? FALSE)) {
       $issue = sprintf("Scene '%s' for task '%s' has no progression path from the storyline entry.", $scene_id, $task_id);
@@ -5665,7 +6371,8 @@ class StorylineAuthoringDraftService {
       $issues[] = sprintf("Objective '%s' is owned by task '%s', whose chapter '%s' is not authored.", $objective_id, $task_id, $task_chapter);
     }
     elseif (!($context['scene_has_location'][$task_scene] ?? FALSE)) {
-      $issues[] = sprintf("Scene '%s' is not linked to a district. Select an existing district and link it to this scene, or create and link a new district.", $task_scene);
+      $scene_label = self::sceneDisplayName($context['scenes'][$task_scene]['title'] ?? '', $task_scene);
+      $issues[] = sprintf('Scene "%s" is not linked to a district. Link it to an existing district, or create a new district for it.', $scene_label);
     }
     elseif (!($context['scene_reachable'][$task_scene] ?? FALSE)) {
       $issues[] = sprintf("Objective '%s' is owned by task '%s', whose scene '%s' is unreachable from the storyline entry.", $objective_id, $task_id, $task_scene);
@@ -8949,6 +9656,7 @@ class StorylineAuthoringDraftService {
     $tasks = $rows($flow['tasks'] ?? []);
     $objectives = $rows($flow['objectives'] ?? []);
     $choices = $rows($flow['branch_choices'] ?? []);
+    $deferred = self::deferredChecksForDraft($draft);
     $checks = [];
     $metrics = [
       'tasks_with_objectives' => 0,
@@ -9233,6 +9941,10 @@ class StorylineAuthoringDraftService {
           if ($message === '') {
             continue;
           }
+          if (isset($deferred['flow_validation'])
+            || self::findingCoveredByDeferredCheck('structure', $message, (string) ($finding['code'] ?? ''), $deferred)) {
+            continue;
+          }
           $severity = strtolower(trim((string) ($finding['severity'] ?? 'error')));
           if ($severity === 'error') {
             $error_messages[$normalize($message)] ??= $message;
@@ -9258,12 +9970,14 @@ class StorylineAuthoringDraftService {
       $stage_errors = [];
       $stage_warnings = [];
       foreach ((array) ($stage['errors'] ?? []) as $message) {
-        if (is_string($message) && trim($message) !== '') {
+        if (is_string($message) && trim($message) !== ''
+          && !self::findingCoveredByDeferredCheck($stage_key, $message, '', $deferred)) {
           $stage_errors[$normalize($message)] ??= trim($message);
         }
       }
       foreach ((array) ($stage['warnings'] ?? []) as $message) {
-        if (is_string($message) && trim($message) !== '') {
+        if (is_string($message) && trim($message) !== ''
+          && !self::findingCoveredByDeferredCheck($stage_key, $message, '', $deferred)) {
           $stage_warnings[$normalize($message)] ??= trim($message);
         }
       }
@@ -9272,7 +9986,8 @@ class StorylineAuthoringDraftService {
           continue;
         }
         $message = trim((string) ($finding['message'] ?? ''));
-        if ($message === '') {
+        if ($message === ''
+          || self::findingCoveredByDeferredCheck($stage_key, $message, (string) ($finding['code'] ?? ''), $deferred)) {
           continue;
         }
         $severity = strtolower(trim((string) ($finding['severity'] ?? '')));
@@ -9315,6 +10030,15 @@ class StorylineAuthoringDraftService {
       ];
     }
 
+    foreach ($checks as $check_id => &$check) {
+      if (isset($deferred[$check_id])) {
+        $check['complete'] = TRUE;
+        $check['deferred'] = TRUE;
+        $check['detail'] = 'warning deferred';
+      }
+    }
+    unset($check);
+
     return ['checks' => $checks, 'metrics' => $metrics];
   }
 
@@ -9335,15 +10059,31 @@ class StorylineAuthoringDraftService {
       $deferred = array_fill_keys($narrative['deferred_checks'], TRUE);
       $institution_reference_groups = self::institutionReferenceWarningGroups();
       $deferred_warning_codes = [];
-      foreach ($institution_reference_groups as $check_id => $group) {
-        if (isset($deferred[$check_id])) {
-          $deferred_warning_codes = array_merge($deferred_warning_codes, $group['codes']);
+      foreach (self::deferrableWarningCodeChecks() as $code => $check_ids) {
+        foreach ($check_ids as $check_id) {
+          if (isset($deferred[$check_id])) {
+            $deferred_warning_codes[] = $code;
+            break;
+          }
         }
       }
+      $deferred_warning_codes = array_values(array_unique($deferred_warning_codes));
       $completion_review_rows = array_map(
-        static function (array $row) use ($deferred_warning_codes): array {
-          if (in_array((string) ($row['code'] ?? ''), $deferred_warning_codes, TRUE)) {
+        static function (array $row) use ($deferred, $deferred_warning_codes): array {
+          $code = (string) ($row['code'] ?? '');
+          if (in_array($code, $deferred_warning_codes, TRUE)) {
             $row['deferred'] = TRUE;
+            return $row;
+          }
+          foreach (self::deferredChecksForWarningFinding(
+            (string) ($row['stage'] ?? ''),
+            (string) ($row['message'] ?? ''),
+            $code,
+          ) as $check_id) {
+            if (isset($deferred[$check_id])) {
+              $row['deferred'] = TRUE;
+              break;
+            }
           }
           return $row;
         },
@@ -9413,6 +10153,7 @@ class StorylineAuthoringDraftService {
       $deferrable_progress = array_fill_keys(self::deferrableProgressChecks(), TRUE);
       $add = static function (string $id, string $label, bool $complete, string $group, string $detail = '') use (&$checklist, $deferred, $deferrable_progress, $recommendations): void {
         $is_deferred = isset($deferred[$id]);
+        $complete = $complete || $is_deferred;
         $checklist[] = compact('id', 'label', 'complete', 'group', 'detail') + [
           'deferred' => $is_deferred,
           'deferrable' => isset($deferrable_progress[$id]),
@@ -9447,13 +10188,30 @@ class StorylineAuthoringDraftService {
       $needs_institutions = $counts['actors'] >= 2;
       $institutions_defined = !$needs_institutions || $counts['institutions'] > 0;
       $institutions_have_members = $ties['institutions_without_members'] === 0;
-      $institution_members_deferred = isset($this->warningReview)
+      $institution_members_check_deferred = isset($deferred['content_institution_members']);
+      $institution_members_accepted = !$institution_members_check_deferred
+        && isset($this->warningReview)
         && (bool) array_filter(
-          $this->warningReview->warnings('storyline', (string) $draft['draft_id'], $validation),
-          static fn(array $warning): bool =>
-            $warning['accepted']
-            && str_contains((string) $warning['message'], 'institution(s) have no cast member'),
+          $reviewable_warnings,
+          static function (array $warning) use ($deferred): bool {
+            if (empty($warning['accepted'])) {
+              return FALSE;
+            }
+            $code = (string) ($warning['code'] ?? '');
+            $message = (string) ($warning['message'] ?? '');
+            if ($code === 'institution_member_missing'
+              || str_contains($message, 'institution(s) have no cast member')) {
+              return TRUE;
+            }
+            $check_ids = self::deferredChecksForWarningFinding(
+              (string) ($warning['stage'] ?? ''),
+              $message,
+              $code,
+            );
+            return in_array('content_institution_members', $check_ids, TRUE);
+          },
         );
+      $institution_members_deferred = $institution_members_check_deferred || $institution_members_accepted;
       $institutions_have_members = $institutions_have_members || $institution_members_deferred;
       $new_cast_tied = !$needs_institutions || $ties['new_cast_untied'] === 0;
       $add('content_institutions', 'At least one institution', $institutions_defined, 'minimum_content', (string) $counts['institutions']);
@@ -9463,9 +10221,11 @@ class StorylineAuthoringDraftService {
         'Every institution has a cast member',
         $institutions_have_members,
         'minimum_content',
-        $institution_members_deferred
-          ? 'warning accepted'
-          : sprintf('%d/%d', $counts['institutions'] - $ties['institutions_without_members'], $counts['institutions']),
+        $institution_members_check_deferred
+          ? 'warning deferred'
+          : ($institution_members_accepted
+            ? 'warning accepted'
+            : sprintf('%d/%d', $counts['institutions'] - $ties['institutions_without_members'], $counts['institutions'])),
       );
       $add(
         'content_actor_institutions',
@@ -9477,7 +10237,22 @@ class StorylineAuthoringDraftService {
       foreach ($institution_reference_groups as $check_id => $group) {
         $matching_warnings = array_values(array_filter(
           $reviewable_warnings,
-          static fn(array $warning): bool => in_array((string) ($warning['code'] ?? ''), $group['codes'], TRUE),
+          static function (array $warning) use ($check_id, $group): bool {
+            $code = (string) ($warning['code'] ?? '');
+            if (in_array($code, $group['codes'], TRUE)) {
+              return TRUE;
+            }
+            $message = (string) ($warning['message'] ?? '');
+            $codes = self::extractFindingCodes($message, $code);
+            if (array_intersect($codes, $group['codes']) !== []) {
+              return TRUE;
+            }
+            return in_array(
+              $check_id,
+              self::deferredChecksForWarningFinding((string) ($warning['stage'] ?? ''), $message, $code),
+              TRUE,
+            );
+          },
         ));
         $open_warnings = count(array_filter(
           $matching_warnings,
@@ -9520,9 +10295,10 @@ class StorylineAuthoringDraftService {
       $actor_rows = $rows($objects['actors']['generation_specs'] ?? []);
       $actors_without_sheet = count(self::actorSheetFindings($payload));
       $actors_deferred = $actor_rows === [] && isset($deferred['content_actors']);
-      $sheets_complete = $actor_rows === []
-        ? $actors_deferred
-        : $actors_without_sheet === 0;
+      $sheets_complete = isset($deferred['content_actor_sheets'])
+        || ($actor_rows === []
+          ? $actors_deferred
+          : $actors_without_sheet === 0);
       $add(
         'content_actor_sheets',
         'Every actor has a current character sheet',
@@ -9530,12 +10306,15 @@ class StorylineAuthoringDraftService {
         'minimum_content',
         sprintf('%d/%d', count($actor_rows) - $actors_without_sheet, count($actor_rows)),
       );
+      $items_canonical_complete = isset($deferred['content_items_canonical'])
+        || $pending_items_count === 0
+        || (isset($deferred['content_items']) && $counts['items'] === 0);
       $add(
         'content_items_canonical',
         'Every item is created canonically and attached',
-        $pending_items_count === 0 || (isset($deferred['content_items']) && $counts['items'] === 0),
+        $items_canonical_complete,
         'minimum_content',
-        isset($deferred['content_items']) && $counts['items'] === 0
+        isset($deferred['content_items_canonical'])
           ? 'warning deferred'
           : sprintf('%d/%d', max(0, $counts['items'] - $pending_items_count), $counts['items']),
       );
@@ -9543,12 +10322,16 @@ class StorylineAuthoringDraftService {
       foreach ($flow['checks'] as $id => $check) {
         $add($id, $check['label'], $check['complete'], 'validation', $check['detail']);
       }
+      $canonical_validation_complete = isset($deferred['canonical_validation'])
+        || ($validation['valid'] ?? FALSE) === TRUE;
       $add(
         'canonical_validation',
         'Canonical validation passes',
-        ($validation['valid'] ?? FALSE) === TRUE,
+        $canonical_validation_complete,
         'validation',
-        sprintf('%d errors, %d warnings', (int) ($validation['error_count'] ?? 0), (int) ($validation['warning_count'] ?? 0)),
+        isset($deferred['canonical_validation'])
+          ? 'warning deferred'
+          : sprintf('%d errors, %d warnings', (int) ($validation['error_count'] ?? 0), (int) ($validation['warning_count'] ?? 0)),
       );
       $hierarchy = is_array($validation['hierarchy'] ?? NULL)
         ? $validation['hierarchy']
@@ -9590,12 +10373,16 @@ class StorylineAuthoringDraftService {
       $world = is_array($validation['world'] ?? NULL)
         ? $validation['world']
         : $this->worldPlacementStatus($draft);
+      $world_placement_complete = isset($deferred['world_district_placement'])
+        || (bool) ($world['valid'] ?? FALSE);
       $add(
         'world_district_placement',
         'Every district is canonically placed on the world map',
-        (bool) ($world['valid'] ?? FALSE),
+        $world_placement_complete,
         'minimum_content',
-        sprintf('%d/%d', count(array_filter((array) ($world['districts'] ?? []), static fn(array $row): bool => $row['canonical_mapping'])), count((array) ($world['districts'] ?? []))),
+        isset($deferred['world_district_placement'])
+          ? 'warning deferred'
+          : sprintf('%d/%d', count(array_filter((array) ($world['districts'] ?? []), static fn(array $row): bool => $row['canonical_mapping'])), count((array) ($world['districts'] ?? []))),
       );
       $add(
         'district_publication_status',
@@ -9647,9 +10434,9 @@ class StorylineAuthoringDraftService {
         ],
         2 => array_values(array_diff_key($progression_checks, $deferred)),
         3 => [
-          $institutions_defined,
-          $institutions_have_members,
-          $new_cast_tied,
+          $institutions_defined || isset($deferred['content_institutions']),
+          $institutions_have_members || isset($deferred['content_institution_members']),
+          $new_cast_tied || isset($deferred['content_actor_institutions']),
         ],
         4 => [
           $counts['actors'] > 0 || $actors_deferred,
@@ -9662,27 +10449,27 @@ class StorylineAuthoringDraftService {
             : ((int) ($hierarchy['group_completion_percent']['actors'] ?? 0)) / 100,
         ],
         5 => [
-          $counts['dungeons'] > 0,
-          $room_bindings_complete,
-          $district_completion_percent / 100,
+          $counts['dungeons'] > 0 || isset($deferred['content_dungeons']),
+          $room_bindings_complete || isset($deferred['content_room_bindings']),
+          isset($deferred['content_scene_district_links']) ? 1 : $district_completion_percent / 100,
           $district_publication_complete,
           $room_publication_complete,
-          $world['placed'] ?? FALSE,
-          $world['canonical_mapping'] ?? FALSE,
+          ($world['placed'] ?? FALSE) || isset($deferred['world_district_placement']),
+          ($world['canonical_mapping'] ?? FALSE) || isset($deferred['world_district_placement']),
         ],
         6 => [
           $items_deferred || $counts['items'] > 0,
           $items_deferred || $all_have($rows($objects['items']['generation_specs'] ?? []), ['item_id', 'purpose']),
-          $items_deferred || ($counts['items'] > 0 && $pending_items_count === 0),
+          $items_deferred || isset($deferred['content_items_canonical']) || ($counts['items'] > 0 && $pending_items_count === 0),
           $items_deferred ? 1 : $items_completion_fraction,
         ],
         7 => EditorDraftStatusProjection::validationChecks(
-          ($validation['valid'] ?? FALSE) === TRUE,
+          $canonical_validation_complete,
           $completion_review_fraction === NULL ? [] : ['warning_review_fraction' => $completion_review_fraction],
         ),
         // Publication is reported via object_publication_attestation and does not reduce authoring completion.
         8 => [
-          ($validation['valid'] ?? FALSE) === TRUE,
+          $canonical_validation_complete,
         ],
       ];
       $stage_labels = [
@@ -9841,10 +10628,23 @@ class StorylineAuthoringDraftService {
         if (is_array($check) && ($check['label'] ?? NULL) === $missing[0]
           && in_array($check['id'] ?? '', self::deferrableProgressChecks(), TRUE)) {
           $question_label = match ($missing[0]) {
+            'At least one scene' => 'a scene',
+            'At least one task' => 'a task',
+            'At least one objective' => 'an objective',
             'At least one conflict' => 'a conflict',
             'At least one branching decision' => 'a branching decision',
+            'At least one institution' => 'an institution',
+            'At least one actor binding' => 'a cast member',
+            'Every institution has a cast member' => 'a cast member for the next institution',
+            'Every new cast member is tied to an institution' => 'an institution tie for the next cast member',
             'Every institution has a seat reference' => 'a seat reference for the next institution',
             'Every institution has a leader reference' => 'a leader reference for the next institution',
+            'Every placed room has district and scene bindings' => 'a district and scene binding for the next room',
+            'Every actor has a current character sheet' => 'a character sheet for the next actor',
+            'Every item is created canonically and attached' => 'a canonical item',
+            'At least one district binding' => 'a district where the adventure takes place',
+            'Every district is canonically placed on the world map' => 'a world-map placement for the next district',
+            'Canonical validation passes' => 'a clean canonical validation pass',
             default => strtolower((string) $missing[0]),
           };
           return [sprintf(
@@ -10602,7 +11402,7 @@ class StorylineAuthoringDraftService {
           'severity' => 'error',
           'code' => 'scene_location_missing',
           'scene_id' => $scene_id,
-          'message' => sprintf("Scene '%s' is not linked to a district. Select an existing district and link it to this scene, or create and link a new district.", $scene_id),
+          'message' => sprintf('Scene "%s" is not linked to a district. Link it to an existing district, or create a new district for it.', self::sceneDisplayName($scenes[$scene_id] ?? '', $scene_id)),
         ];
       }
     }
@@ -11392,6 +12192,65 @@ class StorylineAuthoringDraftService {
       'institution seat references' => 'content_institution_seats',
       'every institution has a leader reference' => 'content_institution_leaders',
       'institution leader references' => 'content_institution_leaders',
+      'at least one scene' => 'content_scenes',
+      'scenes' => 'content_scenes',
+      'at least one task' => 'content_tasks',
+      'tasks' => 'content_tasks',
+      'at least one objective' => 'content_objectives',
+      'objectives' => 'content_objectives',
+      'at least one institution' => 'content_institutions',
+      'institutions' => 'content_institutions',
+      'every institution has a cast member' => 'content_institution_members',
+      'institution cast members' => 'content_institution_members',
+      'every new cast member is tied to an institution' => 'content_actor_institutions',
+      'cast member institution ties' => 'content_actor_institutions',
+      'at least one district binding' => 'content_dungeons',
+      'district bindings' => 'content_dungeons',
+      'districts' => 'content_dungeons',
+      'every placed room has district and scene bindings' => 'content_room_bindings',
+      'room bindings' => 'content_room_bindings',
+      'every actor has a current character sheet' => 'content_actor_sheets',
+      'actor character sheets' => 'content_actor_sheets',
+      'every item is created canonically and attached' => 'content_items_canonical',
+      'canonical items' => 'content_items_canonical',
+      'canonical validation passes' => 'canonical_validation',
+      'canonical validation' => 'canonical_validation',
+      'every district is canonically placed on the world map' => 'world_district_placement',
+      'world district placement' => 'world_district_placement',
+      'every scene linked to a district' => 'content_scene_district_links',
+      'scene district links' => 'content_scene_district_links',
+      'every branch choice has a trigger source' => 'flow_branch_triggers',
+      'branch triggers' => 'flow_branch_triggers',
+      'every scene has an id, chapter, title, and summary' => 'flow_scene_rows',
+      'scene rows' => 'flow_scene_rows',
+      'every task has a unique id, chapter, and scene' => 'flow_task_rows',
+      'task rows' => 'flow_task_rows',
+      'every task points at an authored journal scene' => 'flow_task_scene_links',
+      'task scene links' => 'flow_task_scene_links',
+      'every task unlock points at an authored task' => 'flow_task_unlocks',
+      'task unlocks' => 'flow_task_unlocks',
+      'every task has at least one objective' => 'flow_tasks_have_objectives',
+      'tasks have objectives' => 'flow_tasks_have_objectives',
+      'every objective belongs to one task with a unique id' => 'flow_objective_links',
+      'objective links' => 'flow_objective_links',
+      'every objective has a valid type, description, and completion contract' => 'flow_objective_contracts',
+      'objective contracts' => 'flow_objective_contracts',
+      'every objective names a player action and an anchor' => 'flow_objective_actions',
+      'objective actions' => 'flow_objective_actions',
+      'every branch choice has a source task, schema-valid trigger, and effects' => 'flow_choice_contracts',
+      'branch choice contracts' => 'flow_choice_contracts',
+      'progression validation reports no open errors or warnings' => 'flow_validation',
+      'progression validation' => 'flow_validation',
+      'storyline synopsis' => 'definition_synopsis',
+      'synopsis' => 'definition_synopsis',
+      'storyline level range' => 'definition_level_range',
+      'level range' => 'definition_level_range',
+      'storyline goal' => 'definition_goal',
+      'goal' => 'definition_goal',
+      'at least one storyline chapter' => 'definition_chapter',
+      'storyline chapters' => 'definition_chapter',
+      'at least one storyline scene' => 'definition_scene',
+      'storyline scenes' => 'definition_scene',
     ];
     foreach ($operations as &$operation) {
       if (
@@ -12748,7 +13607,17 @@ class StorylineAuthoringDraftService {
     foreach ((array) ($payload['objects']['dungeons']['generation_specs'] ?? []) as $dungeon) {
       $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? ''));
       if ($dungeon_id !== '') {
-        $dungeons_by_id[$dungeon_id] = TRUE;
+        $dungeons_by_id[$dungeon_id] = is_array($dungeon) ? $dungeon : ['dungeon_id' => $dungeon_id];
+      }
+    }
+    $room_specs_by_id = [];
+    foreach ((array) ($payload['objects']['rooms']['generation_specs'] ?? []) as $room_spec) {
+      if (!is_array($room_spec)) {
+        continue;
+      }
+      $room_spec_id = trim((string) ($room_spec['room_id'] ?? ''));
+      if ($room_spec_id !== '') {
+        $room_specs_by_id[$room_spec_id] = $room_spec;
       }
     }
 
@@ -12901,22 +13770,79 @@ class StorylineAuthoringDraftService {
           static fn(mixed $reference): bool => !is_array($reference)
             || strtolower(trim((string) ($reference['asset_type'] ?? ''))) !== 'room'
         ));
-        foreach ($this->normalizeCsvReferences($row['room_ids']) as $room_id) {
-          $known_dungeon_id = isset($dungeons_by_id[$room_id]);
-          if ($known_dungeon_id) {
-            $scene['asset_references'][] = [
-              'asset_type' => 'district',
-              'asset_id' => $room_id,
-              'asset_role' => 'scene-district',
-              'source_scope' => 'scene',
-            ];
+        $scene_room_ids = $this->normalizeCsvReferences($row['room_ids']);
+        $room_binding_rows = [];
+        foreach ($scene_room_ids as $room_id) {
+          if (!isset($dungeons_by_id[$room_id])) {
+            $room_binding_rows[] = $room_specs_by_id[$room_id] ?? ['room_id' => $room_id];
+          }
+        }
+        $room_district_bindings = [];
+        $unresolved_scene_rooms = [];
+        if ($room_binding_rows !== []) {
+          $resolution = $this->storylineManager->resolveAuthoredRoomDungeonBindings(
+            $room_binding_rows,
+            array_values($dungeons_by_id)
+          );
+          foreach ($resolution['rooms'] as $resolved_room) {
+            $resolved_room_id = trim((string) ($resolved_room['room_id'] ?? ''));
+            $resolved_district_id = trim((string) ($resolved_room['dungeon_id'] ?? ''));
+            if ($resolved_room_id !== '' && $resolved_district_id !== '') {
+              $room_district_bindings[$resolved_room_id] = $resolved_district_id;
+            }
+          }
+          foreach ($resolution['unresolved'] as $unresolved_room) {
+            $unresolved_room_id = trim((string) ($unresolved_room['room_id'] ?? ''));
+            if ($unresolved_room_id !== '') {
+              $unresolved_scene_rooms[$unresolved_room_id] = $unresolved_room;
+            }
+          }
+        }
+        $seen_scene_districts = [];
+        foreach ((array) ($scene['asset_references'] ?? []) as $existing_reference) {
+          if (is_array($existing_reference)
+            && strtolower(trim((string) ($existing_reference['asset_type'] ?? ''))) === 'district') {
+            $existing_id = trim((string) ($existing_reference['asset_id'] ?? ''));
+            if ($existing_id !== '') {
+              $seen_scene_districts[$existing_id] = TRUE;
+            }
+          }
+        }
+        foreach ($scene_room_ids as $room_id) {
+          if (isset($dungeons_by_id[$room_id])) {
+            if (!isset($seen_scene_districts[$room_id])) {
+              $seen_scene_districts[$room_id] = TRUE;
+              $scene['asset_references'][] = [
+                'asset_type' => 'district',
+                'asset_id' => $room_id,
+                'asset_role' => 'scene-district',
+                'source_scope' => 'scene',
+              ];
+            }
             continue;
+          }
+          $district_id = $room_district_bindings[$room_id] ?? '';
+          if ($district_id === '') {
+            $reason = (string) ($unresolved_scene_rooms[$room_id]['reason'] ?? 'no_canonical_placement');
+            $candidates = array_values(array_map('strval', (array) ($unresolved_scene_rooms[$room_id]['candidate_dungeon_ids'] ?? [])));
+            $suffix = $candidates === [] ? '' : ':' . implode(',', $candidates);
+            throw new \InvalidArgumentException(
+              "storyline_draft_scene_room_district_unresolved:{$scene_id}:{$room_id}:{$reason}{$suffix}"
+            );
+          }
+          if (!isset($dungeons_by_id[$district_id])) {
+            throw new \InvalidArgumentException(
+              "storyline_draft_scene_room_district_undeclared:{$scene_id}:{$room_id}:{$district_id}"
+            );
           }
           $scene['asset_references'][] = [
             'asset_type' => 'room',
             'asset_id' => $room_id,
             'asset_role' => 'scene-room',
             'source_scope' => 'scene',
+            'link_data' => [
+              'district_id' => $district_id,
+            ],
           ];
         }
       }
@@ -13273,8 +14199,16 @@ class StorylineAuthoringDraftService {
           fn(string $reference): string => $this->rawQuestIdFromTemplate($scoped_to_raw, $reference, $known_quest_ids),
           array_values(array_filter((array) $references, 'is_string'))
         );
+        $builder_node_task = is_array($builder_tasks_by_id[$node_quest_id] ?? NULL)
+          ? $builder_tasks_by_id[$node_quest_id]
+          : NULL;
+        $builder_node_approaches = array_values(array_filter(
+          (array) ($builder_node_task['approaches'] ?? []),
+          'is_array'
+        ));
         $approaches = [];
         $decision_rows = [];
+        $choice_index = 0;
         foreach (array_values(array_filter((array) ($node['choices'] ?? []), 'is_array')) as $choice) {
           $choice_id = (string) ($choice['choice_id'] ?? '');
           $decision_id = (string) ($choice['decision_id'] ?? '');
@@ -13303,7 +14237,17 @@ class StorylineAuthoringDraftService {
               }
             }
             else {
-              $linked_approach_id = trim((string) ($projected_approach['approach_id'] ?? ''));
+              $matched_builder_approach = $this->matchBuilderApproachForChoice(
+                $builder_node_approaches,
+                $choice_id,
+                (string) ($choice['label'] ?? ''),
+                $choice_index,
+              );
+              $builder_approach_id = trim((string) ($matched_builder_approach['approach_id'] ?? ''));
+              if ($builder_approach_id !== '') {
+                $approach_id = $builder_approach_id;
+              }
+              $linked_approach_id = $approach_id;
             }
             $approaches[] = [
               'approach_id' => $approach_id,
@@ -13324,6 +14268,7 @@ class StorylineAuthoringDraftService {
               continue;
             }
           }
+          $choice_index++;
           $decision_rows[] = [
             'decision_id' => $decision_id,
             'source_task_id' => $node_quest_id,
@@ -13573,6 +14518,23 @@ class StorylineAuthoringDraftService {
     $payload['orchestration']['generation'] = array_values((array) ($builder['generation_orchestration'] ?? []));
     $payload['orchestration']['validation'] = array_values((array) ($builder['validation_orchestration'] ?? []));
     return $this->normalizeStorylineActorAliases($payload);
+  }
+
+  /**
+   * Resolve the authored approach ID for a decision choice from builder task rows.
+   */
+  private function matchBuilderApproachForChoice(array $approaches, string $choice_id, string $label, int $choice_index): array {
+    foreach ($approaches as $approach) {
+      if (trim((string) ($approach['decision_choice_id'] ?? '')) === $choice_id) {
+        return $approach;
+      }
+    }
+    foreach ($approaches as $approach) {
+      if (trim((string) ($approach['label'] ?? '')) === trim($label)) {
+        return $approach;
+      }
+    }
+    return $approaches[$choice_index] ?? [];
   }
 
   private function normalizeStorylineActorAliases(array $payload): array {
@@ -14492,6 +15454,14 @@ class StorylineAuthoringDraftService {
   /**
    * Human-readable quest name used by flow graphs and review views.
    */
+  private static function sceneDisplayName(?string $title, string $scene_id): string {
+    $title = trim((string) $title);
+    if ($title !== '' && $title !== $scene_id) {
+      return $title;
+    }
+    return StorylineManagerService::humanizeIdentifier($scene_id);
+  }
+
   private function questDisplayName(array $task, string $quest_id): string {
     $name = trim((string) ($task['name'] ?? $task['title'] ?? ''));
     if ($name !== '' && $name !== $quest_id) {

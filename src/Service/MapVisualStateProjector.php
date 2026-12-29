@@ -198,7 +198,8 @@ class MapVisualStateProjector {
 
       $room_lighting = $this->normalizeLightingLevel($room['lighting'] ?? 'normal');
       $scoped_cells = $native_scope !== NULL ? ($native_scope['cells_by_room'][$room_id] ?? []) : NULL;
-      $has_visibility_filter = $visible_hex_ids !== [] || $room_id !== $active_room_id;
+      $deliver_full_scope = $native_scope !== NULL && ($native_scope['full_district'] ?? FALSE) === TRUE;
+      $has_visibility_filter = !$deliver_full_scope && ($visible_hex_ids !== [] || $room_id !== $active_room_id);
  
       foreach ($room_hexes as $hex) {
         if (!is_array($hex)) {
@@ -221,13 +222,25 @@ class MapVisualStateProjector {
         $hex_lighting = array_key_exists('lighting', $hex)
           ? $this->normalizeLightingLevel($hex['lighting'])
           : $room_lighting;
-        $is_discovered = $room_state['explored'] || $is_visible || $room_id === $active_room_id;
+        $is_discovered = $deliver_full_scope || $room_state['explored'] || $is_visible || $room_id === $active_room_id;
 
         $authored_objects = $this->normalizeHexObjects($hex, $room_id, $hex_q, $hex_r, $hex_id);
         $derived_objects = array_merge(
           $entity_hex_objects[$room_id]["{$hex_q}:{$hex_r}"] ?? [],
           $obstacle_hex_objects["{$hex_q}:{$hex_r}"] ?? [],
         );
+        $visual_objects = array_merge($authored_objects, $derived_objects);
+        $passable = ($hex['passable'] ?? NULL) !== FALSE
+          && !array_filter(
+            $visual_objects,
+            static fn(array $object): bool => ($object['passable'] ?? TRUE) === FALSE
+              || ($object['blocks_movement'] ?? FALSE) === TRUE,
+          );
+        $blocks_sight = strtolower((string) ($hex['terrain_type'] ?? '')) === 'wall'
+          || (bool) array_filter(
+            $visual_objects,
+            static fn(array $object): bool => ($object['blocks_sight'] ?? FALSE) === TRUE,
+          );
 
         $hex_index["{$hex_q}:{$hex_r}"] = [
           'hex_id' => $hex_id,
@@ -236,6 +249,8 @@ class MapVisualStateProjector {
           'terrain_type' => $this->normalizeTileType($hex),
           'lighting' => $hex_lighting,
           'elevation_ft' => is_numeric($hex['elevation_ft'] ?? NULL) ? (float) $hex['elevation_ft'] : 0.0,
+          'passable' => $passable,
+          'blocks_sight' => $blocks_sight,
           'is_entry' => $entry_q !== NULL && $entry_r !== NULL && $hex_q === $entry_q && $hex_r === $entry_r,
           'is_visible' => $is_visible,
           'is_discovered' => $is_discovered,

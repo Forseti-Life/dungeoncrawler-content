@@ -429,7 +429,8 @@ export class StatusPanel {
         this._el[key].textContent = value;
       }
     });
-    this._renderHexInfoDetails(details);
+    // Hover/hex debug details display disabled by request (code kept).
+    // this._renderHexInfoDetails(details);
   }
 
   updateHoveredHex(q, r) {
@@ -443,9 +444,10 @@ export class StatusPanel {
     // The v2 template ships `[data-status="hex-info"]` but no dedicated
     // hoveredHex element, so without this branch hover coordinates were only
     // ever cleared and never displayed.
-    if (!this._el.hoveredHex) {
-      this._syncHexInfoElement(`Hex (${q}, ${r})`);
-    }
+    // Hover debug hex-info display disabled by request (code kept, commented out).
+    // if (!this._el.hoveredHex) {
+    //   this._syncHexInfoElement(`Hex (${q}, ${r})`);
+    // }
   }
 
   updateHoveredObject(label) {

@@ -217,7 +217,7 @@ console.log('\n=== H3 resolution canvas ===');
   assert(activeCell.q === 1 && activeCell.r === 0, 'preserves active-room tactical coordinates');
   assert(neighborCell.q === 2 && neighborCell.r === -2, 'transforms neighboring cells into the active room frame');
   assert(neighborCell.hex.h3_scope_passive === true, 'marks neighboring-room tactical cells as context only');
-  assert(neighborCell.style.fillAlpha === 0.6 && neighborCell.style.lineAlpha === 0.6, 'visually distinguishes non-interactive neighboring cells');
+  assert(neighborCell.style.fillAlpha === 1 && neighborCell.style.lineAlpha === 1, 'neighboring district cells render without a visibility seam');
   assert(neighborCell.hex.objects[0].object_instance_id === 'neighbor-object', 'retains placed objects in neighboring scoped cells');
   assert(hiddenCell.hex.objects.length === 0, 'hides objects on cells that are not currently visible');
   assert(labels.length === 1 && labels[0].text === 'Neighbor Actor', 'shows visible actors in neighboring scoped rooms');
@@ -377,6 +377,28 @@ console.log('\n=== H3 resolution canvas ===');
     'visible neighboring doors retain their hex identity on click without emitting a movement release');
   const hidden = canvas._createHex(2, -2, 30, null, { ...roomHex, is_visible: false });
   assert(!hidden.interactive, 'hidden neighboring doors remain non-interactive');
+}
+
+{
+  const canvas = Object.create(HexCanvas.prototype);
+  canvas.currentDisplayResolution = 14;
+  canvas.bus = { emit() {} };
+  canvas.config = { showCoordinates: false, interactivePassiveScope: true };
+  canvas.hexContainer = { addChild() {} };
+  canvas.gridContainer = { addChild() {} };
+  canvas._hexVisualOffsets = new Map();
+  canvas._beginHexFill = () => {};
+  canvas._drawHexShape = () => {};
+  canvas._renderHexAttributeIndicators = () => {};
+  canvas.axialToPixel = () => ({ x: 0, y: 0 });
+
+  const fogged = canvas._createHex(2, -2, 30, null, {
+    h3_scope_passive: true,
+    is_visible: false,
+    is_discovered: false,
+  });
+  assert(fogged.interactive && fogged.eventMode === 'static',
+    'fogged adjacent scope cells remain movement-selectable by the exploration harness');
 }
 
 console.log(`\nPassed: ${passed}`);

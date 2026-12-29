@@ -39,19 +39,19 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
     $account->method('hasPermission')->willReturn(TRUE);
     $account->method('id')->willReturn(7);
     $drafts = $this->createMock(StorylineAuthoringDraftService::class);
-    $drafts->method('getDraft')->willReturn(['draft_id' => 'draft-1', 'revision' => 3, 'status' => 'editing']);
+    $drafts->method('getDraft')->willReturn(['draft_id' => '11111111-1111-4111-8111-111111111111', 'revision' => 3, 'status' => 'editing']);
     $drafts->method('validateDraft')->willReturn(['warnings' => ['A warning.'], 'errors' => []]);
     $drafts->expects($this->once())
       ->method('validateAndStoreDraft')
-      ->with('draft-1', 'editing')
+      ->with('11111111-1111-4111-8111-111111111111', 'editing')
       ->willReturn(['warnings' => ['A warning.'], 'errors' => []]);
     $drafts->expects($this->once())
       ->method('persistedDraftStatus')
-      ->with('draft-1')
+      ->with('11111111-1111-4111-8111-111111111111')
       ->willReturn(['completion_percent' => 75]);
     $drafts->expects($this->never())->method('persistCurrentStatus');
     $context = new StorylineBuilderGmToolContext(
-      'draft-1',
+      '11111111-1111-4111-8111-111111111111',
       'editing',
       $drafts,
       $this->createMock(CanonicalDefinitionService::class),
@@ -82,7 +82,7 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
       'message' => 'Institution Village Watch has no seat reference.',
     ];
     $draft = [
-      'draft_id' => 'draft-1',
+      'draft_id' => '11111111-1111-4111-8111-111111111111',
       'revision' => 3,
       'status' => 'editing',
       'payload' => [
@@ -100,7 +100,7 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
     $drafts->expects($this->once())
       ->method('saveDraft')
       ->with(
-        'draft-1',
+        '11111111-1111-4111-8111-111111111111',
         3,
         $this->callback(static function (array $payload): bool {
           $deferred = $payload['process_flow']['narrative_architecture']['deferred_checks'] ?? [];
@@ -109,10 +109,10 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
       );
     $drafts->expects($this->once())
       ->method('validateAndStoreDraft')
-      ->with('draft-1', 'editing')
+      ->with('11111111-1111-4111-8111-111111111111', 'editing')
       ->willReturn(['findings' => [$finding], 'errors' => []]);
     $context = new StorylineBuilderGmToolContext(
-      'draft-1',
+      '11111111-1111-4111-8111-111111111111',
       'editing',
       $drafts,
       $this->createMock(CanonicalDefinitionService::class),
@@ -132,6 +132,67 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
 
     $this->assertSame('accept', $result['decision']);
     $this->assertSame(['completion_percent' => 100], $result['current_state']);
+  }
+
+  public function testAcceptingPrefixedCodeWarningDefersMappedChecklist(): void {
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('hasPermission')->willReturn(TRUE);
+    $account->method('id')->willReturn(7);
+    $finding = [
+      'severity' => 'warning',
+      'stage' => 'world_placement',
+      'code' => '',
+      'message' => '[DCV_NAV_ENTRY_DISTRICT_MISSING] Navigation entry must name an existing district.',
+    ];
+    $draft = [
+      'draft_id' => '11111111-1111-4111-8111-111111111111',
+      'revision' => 3,
+      'status' => 'editing',
+      'payload' => [
+        'process_flow' => [
+          'narrative_architecture' => [
+            'deferred_checks' => ['content_items'],
+          ],
+        ],
+      ],
+    ];
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn($draft);
+    $drafts->method('validateDraft')->willReturn(['findings' => [$finding], 'errors' => []]);
+    $drafts->method('persistedDraftStatus')->willReturn(['completion_percent' => 100]);
+    $drafts->expects($this->once())
+      ->method('saveDraft')
+      ->with(
+        '11111111-1111-4111-8111-111111111111',
+        3,
+        $this->callback(static function (array $payload): bool {
+          $deferred = $payload['process_flow']['narrative_architecture']['deferred_checks'] ?? [];
+          return $deferred === ['content_items', 'flow_validation', 'world_district_placement', 'content_dungeons'];
+        }),
+      );
+    $drafts->expects($this->once())
+      ->method('validateAndStoreDraft')
+      ->with('11111111-1111-4111-8111-111111111111', 'editing')
+      ->willReturn(['findings' => [$finding], 'errors' => []]);
+    $context = new StorylineBuilderGmToolContext(
+      '11111111-1111-4111-8111-111111111111',
+      'editing',
+      $drafts,
+      $this->createMock(CanonicalDefinitionService::class),
+    );
+    $tool = new StorylineWarningReviewTool(
+      new EditorWarningReview(new KeyValueMemoryFactory()),
+      $account,
+      TRUE,
+    );
+
+    $result = $tool->execute([
+      'expected_revision' => 3,
+      'warning_id' => $this->warningId($finding),
+      'decision' => 'accept',
+    ], $context);
+
+    $this->assertSame('accept', $result['decision']);
   }
 
   /**
@@ -177,13 +238,13 @@ final class StorylineWarningReviewToolTest extends UnitTestCase {
     $account->method('hasPermission')->willReturn($allowed);
     $account->method('id')->willReturn(7);
     $drafts = $this->createMock(StorylineAuthoringDraftService::class);
-    $drafts->method('getDraft')->willReturn(['draft_id' => 'draft-1', 'revision' => 3, 'status' => $status]);
+    $drafts->method('getDraft')->willReturn(['draft_id' => '11111111-1111-4111-8111-111111111111', 'revision' => 3, 'status' => $status]);
     $drafts->method('validateDraft')->willReturn(['warnings' => ['A warning.'], 'errors' => ['An error.']]);
     $drafts->method('validateAndStoreDraft')->willReturn(['warnings' => ['A warning.'], 'errors' => ['An error.']]);
     $drafts->method('persistedDraftStatus')->willReturn(['completion_percent' => 50]);
     $drafts->method('summarizeDraftStatus')->willReturn(['completion_percent' => 50]);
     $review = new EditorWarningReview(new KeyValueMemoryFactory());
-    $context = new StorylineBuilderGmToolContext('draft-1', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));
+    $context = new StorylineBuilderGmToolContext('11111111-1111-4111-8111-111111111111', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));
     return [
       new StorylineWarningReviewTool($review, $account, FALSE),
       new StorylineWarningReviewTool($review, $account, TRUE),

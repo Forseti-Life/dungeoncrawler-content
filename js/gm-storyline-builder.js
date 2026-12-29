@@ -6492,13 +6492,15 @@ import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261119
             if (readable.startsWith('[entity_type_contracts:item]')) {
               return 'An item reference is not linked to the canonical item registry. Re-link it in Items Framework.';
             }
-            if (/missing its trigger source_id|names no objective as its trigger source/iu.test(readable)) {
+            if (/missing its trigger source|names no objective as its trigger source|has no objective set as its trigger/iu.test(readable)) {
               const choices = Array.isArray(currentStorylinePayload?.process_flow?.branch_choices)
                 ? currentStorylinePayload.process_flow.branch_choices
                 : [];
+              const quotedLabel = (readable.match(/Choice "([^"]+)"/iu) || [])[1] || '';
               const choice = choices.find((entry) => (
                 readable.includes(String(entry?.choice_id || ''))
                 || readable.includes(String(entry?.decision_id || ''))
+                || (quotedLabel !== '' && String(entry?.label || '') === quotedLabel)
               )) || (choices.length === 1 ? choices[0] : null);
               const task = (Array.isArray(currentStorylinePayload?.process_flow?.tasks)
                 ? currentStorylinePayload.process_flow.tasks

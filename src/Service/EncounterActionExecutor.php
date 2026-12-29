@@ -3,7 +3,6 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
-use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -43,7 +42,6 @@ class EncounterActionExecutor {
   protected ?CachedActorPlacementService $cachedActors = NULL;
   protected ?DismantledItemService $dismantledItems = NULL;
   protected ?GmSpellAdjudicationService $gmSpellAdjudication = NULL;
-  protected ?ForestCaveDistrictQueue $forestCaveDistrictQueue = NULL;
   protected ?NativeHexMovementService $nativeMovement = NULL;
   protected $strikeWeaponResolver = NULL;
 
@@ -80,7 +78,6 @@ class EncounterActionExecutor {
     ?CachedActorPlacementService $cached_actors = NULL,
     ?DismantledItemService $dismantled_items = NULL,
     ?GmSpellAdjudicationService $gm_spell_adjudication = NULL,
-    ?ForestCaveDistrictQueue $forest_cave_district_queue = NULL,
     ?NativeHexMovementService $native_hex_movement = NULL
   ) {
     $this->encounterStore = $encounter_store;
@@ -112,7 +109,6 @@ class EncounterActionExecutor {
     $this->cachedActors = $cached_actors;
     $this->dismantledItems = $dismantled_items;
     $this->gmSpellAdjudication = $gm_spell_adjudication;
-    $this->forestCaveDistrictQueue = $forest_cave_district_queue;
     $this->nativeMovement = $native_hex_movement;
     $this->actionTargetingService = $action_targeting_service ?? new ActionTargetingService();
     $this->unifiedDamageEngine = $unified_damage_engine ?? new UnifiedDamageEngine(
@@ -2149,9 +2145,6 @@ class EncounterActionExecutor {
     }
 
     $fields = ['id', 'instance_id', 'state_data', 'position_world_id', 'position_level_id'];
-    if ($this->forestCaveDistrictQueue !== NULL) {
-      $fields[] = 'type';
-    }
     $rows = $database->select('dc_campaign_characters', 'cc')
       ->fields('cc', $fields)
       ->condition('campaign_id', $campaign_id)
@@ -2263,10 +2256,6 @@ class EncounterActionExecutor {
       ->condition('campaign_id', $campaign_id)
       ->condition('id', (int) $existing_state['id'])
       ->execute();
-    if ($this->forestCaveDistrictQueue !== NULL
-      && strtolower(trim((string) ($existing_state['type'] ?? ''))) === 'pc') {
-      $this->forestCaveDistrictQueue->confirmedPlayerMovement($campaign_id, $world_id, $level_id, [$h3]);
-    }
     return $h3;
   }
 

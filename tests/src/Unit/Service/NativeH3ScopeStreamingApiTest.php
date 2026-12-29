@@ -235,6 +235,10 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
     self::assertStringContainsString("'chunk_status' => TRUE", $source);
     self::assertMatchesRegularExpression("/'streaming_status' => is_array\\(\\\$h3_scope\\['streaming_status'\\] \\?\\? NULL\\)/", $source);
     self::assertMatchesRegularExpression("/'chunk_status' => is_array\\(\\\$h3_scope\\['chunk_status'\\] \\?\\? NULL\\)/", $source);
+    self::assertStringContainsString("'scope_mode' => (\$h3_scope['full_district'] ?? FALSE) ? 'district_ring' : 'chunk'", $source);
+    self::assertStringContainsString("TRUE,\n      TRUE,\n    );", $source);
+    self::assertStringContainsString('H3 scope @delivery origin=@origin mode=@mode', $source);
+    self::assertStringContainsString("'@h14' => $h14_count", $source);
   }
 
   public function testResolvedMovementScopeIncludesAnOutOfNeighborhoodTargetChunk(): void {
@@ -361,6 +365,8 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
             ['stage' => 'ready', 'state' => 'pending'],
           ],
           'canonical_package_action' => 'loading_existing_canonical',
+          'scope_role' => 'ring',
+          'blocking' => FALSE,
         ], $envelope);
       }
       else {
@@ -1041,6 +1047,8 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
     self::assertCount(7, $result['dungeon_ids']);
     self::assertNotContains($plus_two_dungeon, $result['dungeon_ids']);
     self::assertEqualsCanonicalizing($disk, $result['district_r10s']);
+    self::assertTrue($result['full_district']);
+    self::assertSame($origin_r10, $result['district_r10']);
     self::assertSame([self::LEVEL + 1 => ['dungeon-vertical']], $result['adjacent_dungeon_ids']);
     self::assertSame([self::LEVEL + 1 => ['dungeon-vertical' => $vertical_r10]], $result['adjacent_dungeon_districts']);
 
@@ -1055,6 +1063,12 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
       count(H3SpatialHelper::districtTacticalCells($this->roomCell('room-d-' . array_search($origin_r10, $disk, TRUE)))),
       count($result['cells_by_room']['room-d-' . array_search($origin_r10, $disk, TRUE)]),
     );
+    foreach ($disk as $index => $district_r10) {
+      if ($district_r10 === $origin_r10) {
+        continue;
+      }
+      self::assertArrayHasKey('room-d-' . $index, $result['cells_by_room']);
+    }
     // Every scoped room belongs to a scoped district (no +2 rooms).
     $plus_two_cells = array_map('strtolower', array_keys($result['cells_by_room']['room-plus-two'] ?? []));
     self::assertSame([], $plus_two_cells);
@@ -1149,8 +1163,10 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
       $loader = $this->createMock(NativeH3DistrictLoader::class);
       $loader->method('load')->willReturn($entries);
       $result = (new \ReflectionMethod(NativeH3ScopeService::class, 'refreshScopeStreamingStatus'))
-        ->invoke($this->scope(TRUE, $loader), self::CAMPAIGN, self::WORLD, self::LEVEL, self::CONTEXT, [$chunk]);
+        ->invoke($this->scope(TRUE, $loader), self::CAMPAIGN, self::WORLD, self::LEVEL, self::CONTEXT, [$chunk], $r10, $cell);
       $envelope = $result['districts'][$r10];
+      self::assertSame('origin', $envelope['scope_role'], $label);
+      self::assertTrue($envelope['blocking'], $label);
       self::assertSame($case['mode'], $envelope['source_mode'], $label);
       self::assertSame($case['action'], $envelope['canonical_action'], $label);
       self::assertSame(
@@ -1189,6 +1205,43 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
     self::assertSame('ready', $ready['status']);
     self::assertSame('load_existing_canonical', $ready['canonical_action'], 'Ready generated district is loading the already-generated canonical package.');
     self::assertSame(array_fill_keys(DistrictJobLedger::STAGES, 'completed'), array_column($ready['stages'], 'state', 'stage'));
+  }
+
+  public function testRingFailureEnvelopeIsNonBlocking(): void {
+    $origin_cell = $this->targetCell(0);
+    $origin_r10 = H3SpatialHelper::h3CellParent($origin_cell, 10);
+    $ring_r10 = H3SpatialHelper::h3GridDisk($origin_r10, 1)[1];
+    $ring_cell = H3SpatialHelper::h3CellCenterIndex($ring_r10, 14);
+    $origin_chunk = H3SpatialHelper::h3CellCenterIndex($origin_cell, 11);
+    $ring_chunk = H3SpatialHelper::h3CellCenterIndex($ring_cell, 11);
+    $loader = $this->createMock(NativeH3DistrictLoader::class);
+    $loader->method('load')->willReturn([
+      $origin_chunk => ['state' => 'ready', 'district_id' => $origin_r10],
+      $ring_chunk => [
+        'state' => 'failed',
+        'district_id' => $ring_r10,
+        'message' => 'neighbor failed',
+        'retryable' => TRUE,
+      ],
+    ]);
+
+    $result = (new \ReflectionMethod(NativeH3ScopeService::class, 'refreshScopeStreamingStatus'))
+      ->invoke(
+        $this->scope(FALSE, $loader),
+        self::CAMPAIGN,
+        self::WORLD,
+        self::LEVEL,
+        self::CONTEXT,
+        [$origin_chunk, $ring_chunk],
+        $origin_r10,
+        $origin_cell,
+      );
+
+    self::assertSame('origin', $result['districts'][$origin_r10]['scope_role']);
+    self::assertTrue($result['districts'][$origin_r10]['blocking']);
+    self::assertSame('ring', $result['districts'][$ring_r10]['scope_role']);
+    self::assertFalse($result['districts'][$ring_r10]['blocking']);
+    self::assertSame('failed', $result['districts'][$ring_r10]['status']);
   }
 
   private function insertJob(string $r10, string $status, string $readiness, ?string $error = NULL, ?string $stage = NULL): void {

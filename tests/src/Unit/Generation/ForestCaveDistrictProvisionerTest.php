@@ -26,13 +26,15 @@ use Drupal\dungeoncrawler_content\Service\CampaignInitializationService;
 use Drupal\dungeoncrawler_content\Service\CampaignMembershipService;
 use Drupal\dungeoncrawler_content\Service\CampaignNameGeneratorService;
 use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
+use Drupal\dungeoncrawler_content\Service\NativeHexMovementService;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
-use Drupal\dungeoncrawler_content\Service\Generation\CanonicalDefinitionGenerationService;
-use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationService;
+use Drupal\dungeoncrawler_content\Service\Generation\ActorCandidateResolver;
+use Drupal\dungeoncrawler_content\Service\Generation\ActorInstantiationService;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationQueueDispatcher;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictPredictivePrefetchService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
-use Drupal\dungeoncrawler_content\Service\Generation\DistrictActorPopulationService;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictProvisioner;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
@@ -43,7 +45,6 @@ use Drupal\dungeoncrawler_content\Service\HexUtilityService;
 use Drupal\dungeoncrawler_content\Service\MovementResolverService;
 use Drupal\dungeoncrawler_content\Service\NativeH3ScopeService;
 use Drupal\dungeoncrawler_content\Service\NativeH3DistrictLoader;
-use Drupal\dungeoncrawler_content\Service\NativeHexMovementService;
 use Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver;
 use Drupal\dungeoncrawler_content\Service\PublishedDistrictCopyService;
 use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
@@ -79,6 +80,11 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $lock->method('acquire')->willReturn(TRUE);
     $provisioner = new ForestCaveDistrictProvisioner($db, $this->copies($db), $population);
     $queue = new ForestCaveDistrictQueue($db, $factory, $lock, $provisioner);
+    $ledger = (new \ReflectionProperty(ForestCaveDistrictQueue::class, 'ledger'))->getValue($queue);
+    $prefetch = new DistrictPredictivePrefetchService(
+      $ledger,
+      new DistrictGenerationQueueDispatcher($queue),
+    );
     $time = $this->createMock(TimeInterface::class);
     $time->method('getRequestTime')->willReturn(1700000000);
     $uuid = $this->createMock(UuidInterface::class);
@@ -101,6 +107,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
       config_factory: $config,
       campaignMembership: $membership,
       forestCaveDistrictQueue: $queue,
+      districtPredictivePrefetch: $prefetch,
     );
     try {
       $campaign = $initialization->initializeCampaign(7, 'Forest', 'forest', 'normal', [
@@ -126,6 +133,8 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $this->assertSame('structural_ready', $state['init']['phase']);
     $this->assertNotSame('', $state['state']['active']['dungeon_id']);
     $this->assertSame('ready', $queue->status(1, 'world', 0, $district)['status']);
+    $this->assertSame(19, (int) $db->select('dungeoncrawler_content_district_jobs')
+      ->condition('campaign_id', 1)->countQuery()->execute()->fetchField());
   }
 
   public static function populationOutcomes(): array {
@@ -170,15 +179,35 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $authority = new ActorCommandProcessor($db, new DefinitionSchemaValidator(), $this->createMock(ActorDocumentConverter::class), $this->createMock(StateValidationService::class), $time, $uuid, new CampaignAuthorizationService($db, $membership));
     $definition = [
       'actor_id' => 'creature', 'version' => '1.0.0', 'display_name' => 'Forest creature', 'actor_type' => 'npc',
-      'state_data' => ['name' => 'Forest creature', 'class' => 'creature', 'level' => 1, 'hex_footprint' => 1, 'description' => 'An original creature.', 'hp_current' => 12, 'max_hp' => 12, 'ac' => 16, 'spawn' => ['encounter_themes' => ['forest']]],
+      'state_data' => ['name' => 'Forest creature', 'class' => 'creature', 'level' => 1, 'rarity' => 'common', 'traits' => ['forest'], 'portrait' => '/canonical/forest-creature.png', 'hex_footprint' => 1, 'description' => 'An original creature.', 'hp_current' => 12, 'max_hp' => 12, 'ac' => 16, 'spawn' => ['encounter_themes' => ['forest']]],
     ];
     $definitions = $this->createMock(CanonicalDefinitionService::class);
     $definitions->method('publishedDefinitions')->willReturnCallback(static function (string $kind, array $filters) use ($definition): array {
+      $definition['state_data']['traits'] = $filters['tags_any'];
       $definition['state_data']['spawn']['encounter_themes'] = $filters['tags_any'];
-      return [['payload' => $definition, 'definition_id' => 'creature']];
+      return [[
+        'family' => 'actor',
+        'payload' => $definition,
+        'definition_id' => 'creature',
+        'version' => '1.0.0',
+        'label' => 'Forest creature',
+        'level' => 1,
+        'rarity' => 'common',
+        'tags' => $filters['tags_any'],
+      ]];
     });
-    $planner = new DistrictActorPopulationService($definitions, new CanonicalDefinitionGenerationService($this->createMock(CanonicalGenerationService::class), $definitions));
-    $population = new ForestCavePopulationService($db, $planner, $authority);
+    $definitions->method('requireCanonicalDefinitionRef')->willReturn([
+      'definition_id' => 'creature',
+      'version' => '1.0.0',
+    ]);
+    $definitions->method('definitionPayload')->willReturnCallback(static function () use ($definition): array {
+      return $definition;
+    });
+    $population = new ForestCavePopulationService(
+      $db,
+      new ActorCandidateResolver($definitions),
+      new ActorInstantiationService($db, $definitions, $authority),
+    );
     $queue = new ForestCaveDistrictQueue($db, $factory, $lock, new ForestCaveDistrictProvisioner($db, $this->copies($db), $population, new ConnectorDefinitionService($db)));
     $logger = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
@@ -222,20 +251,17 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     }
     $db->update('dungeoncrawler_content_district_jobs')->fields(['status' => 'ready', 'readiness_status' => 'ready'])
       ->condition('campaign_id', $campaign)->condition('level_id', 0)->condition('h3_r10', $district)->execute();
-    (new \ReflectionProperty(CampaignCharacterRuntimeResolverService::class, 'forestCaveDistrictQueue'))->setValue($resolver, NULL);
-    $entry_method = new \ReflectionMethod(CampaignCharacterRuntimeResolverService::class, 'recordConfirmedPlayerEntry');
     $pc_record = $placed + ['instance_id' => 'pc-test', 'name' => 'Original player', 'state_data' => '{}'];
-    $entry_method->invoke($resolver, $campaign, $pc_record);
-    $entry_method->invoke($resolver, $campaign, $pc_record);
     $this->assertSame(0, (int) $db->select('dc_campaign_actor_runtime_state')
       ->condition('actor_instance_id', 'pc-test')->countQuery()->execute()->fetchField(),
-      'Confirmed PC entry must not write the retired actor runtime state table.');
-    $queue->confirmedPlayerMovement($campaign, 'world', 0, [$proposal['entrance_cell']]);
-    $neighbors = array_values(array_filter(array_slice($items, 1), static fn(array $item): bool =>
-      !ForestCaveDistrictPlanner::proposesDownward('1', 'world', $item['request']['district_h3'], 0)
-      && !ForestCaveDistrictPlanner::proposesDownward('1', 'world', $item['request']['district_h3'], 1)
-    ));
-    $this->assertNotEmpty($neighbors);
+      'PC entry must not write the retired actor runtime state table.');
+    $neighbor = array_values(array_filter(H3SpatialHelper::h3GridDisk($district, 1), static fn(string $cell): bool =>
+      $cell !== $district
+      && !ForestCaveDistrictPlanner::proposesDownward('1', 'world', $cell, 0)
+      && !ForestCaveDistrictPlanner::proposesDownward('1', 'world', $cell, 1)
+    ))[0];
+    $queue->enqueueInitial($campaign, 'world', $neighbor, 'seed', 1, ForestCaveDistrictQueue::POPULATION_RULE);
+    $neighbors = array_slice($items, 1);
     $count = count($items);
     $queue->process($neighbors[0]);
     $this->assertSame($count, count($items), 'Workers must not recursively expand districts.');
@@ -277,7 +303,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
         $this->createMock(CanonicalProjectionService::class), $positions, $this->createMock(NativeH3DistrictLoader::class),
         new DistrictJobLedger($db, $lock),
       );
-      $movement = new NativeHexMovementService($db, $positions, $native_scopes, new MovementResolverService(new HexUtilityService()), new ConnectorDefinitionService($db));
+      $movement = new NativeHexMovementService($db, $native_scopes, new MovementResolverService(new HexUtilityService()));
       $route = $movement->planMove($campaign, 'hero', $to_cell, 5, $actor_position);
       $this->assertArrayNotHasKey('error', $route, 'Ready adjacent footprints must support native horizontal movement across map contexts.');
       $this->assertSame($neighbor_id, $route['destination']['dungeon_id']);
@@ -490,72 +516,25 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
         $this->assertContains($cell, $proposal['protected_cells']);
       }
     }
-    $down = $authority->resolveCampaignLevelTransition($campaign, 'world', 0, -1, $path[2], [$upper['runtime_district_id']], [$lower['runtime_district_id']]);
-    $up = $authority->resolveCampaignLevelTransition($campaign, 'world', -1, 0, $path[2], [$lower['runtime_district_id']], [$upper['runtime_district_id']]);
+    $transfer = $path[count($path) - 1];
+    $down = $authority->resolveCampaignLevelTransition($campaign, 'world', 0, -1, $transfer, [$upper['runtime_district_id']], [$lower['runtime_district_id']]);
+    $up = $authority->resolveCampaignLevelTransition($campaign, 'world', -1, 0, $transfer, [$lower['runtime_district_id']], [$upper['runtime_district_id']]);
     $this->assertSame($lower['runtime_district_id'], $down['dungeon_id']);
     $this->assertSame($upper['runtime_district_id'], $up['dungeon_id']);
-    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER, is_active INTEGER)');
-    $upper_hexes = array_column($snapshots[0]['canonical']['aggregate']['metadata']['compiled_surface']['hexes'], NULL, 'h3_index_res14');
-    $origin = $upper_hexes[$path[1]];
-    $target = $upper_hexes[$path[2]];
-    $offset = H3SpatialHelper::h3CellOffset($path[1], $path[2]);
-    $scopes = $this->createMock(NativeH3ScopeService::class);
-    $scopes->method('forResolvedActor')->willReturn([
-      'world_id' => 'world', 'level_id' => 0, 'dungeon_ids' => [$upper['runtime_district_id']],
-      'adjacent_dungeon_ids' => [-1 => [$lower['runtime_district_id']]], 'display_resolution' => 14,
-      'room_dungeons' => [$upper['runtime_district_id'] => $upper['runtime_district_id']],
-      'cells_by_room' => [$upper['runtime_district_id'] => [
-        $path[1] => implode(':', [$origin['q'], $origin['r'], 0, 0]),
-        $path[2] => implode(':', [$target['q'], $target['r'], $offset['q'], $offset['r']]),
-      ]],
-    ]);
-    $native_movement = new NativeHexMovementService(
-      $db, new NativeRoomPositionResolver($db), $scopes, new MovementResolverService(new HexUtilityService()), $authority,
-    );
-    $planned = $native_movement->planMove($campaign, 'hero', $path[2], 25, [
-      'id' => 999, 'instance_id' => 'hero', 'h3_index' => $path[1], 'dungeon_id' => $upper['runtime_district_id'],
-      'world_id' => 'world', 'level_id' => 0, 'level_q' => $origin['q'], 'level_r' => $origin['r'],
-    ]);
-    $this->assertArrayNotHasKey('error', $planned);
-    $this->assertSame($lower['runtime_district_id'], $planned['destination']['dungeon_id']);
-    $this->assertSame(-1, $planned['destination']['level_id']);
-    $transaction = $db->startTransaction();
-    $ids = $authority->saveCampaignCanonicalPairedStairs($campaign, $upper['runtime_district_id'], $lower['runtime_district_id']);
-    unset($transaction);
+    $ids = $db->select('dc_campaign_connections', 'c')
+      ->fields('c', ['connection_id'])
+      ->condition('campaign_id', $campaign)
+      ->orderBy('from_level_id', 'DESC')
+      ->execute()
+      ->fetchCol();
     $this->assertCount(2, $ids);
-    $this->assertSame(2, (int) $db->select('dc_campaign_connections')->countQuery()->execute()->fetchField());
-    $db->update('dc_campaign_connections')->fields(['world_id' => 'conflict'])->condition('connection_id', $ids[1])->execute();
-    $transaction = $db->startTransaction();
-    try {
-      $authority->saveCampaignCanonicalPairedStairs($campaign, $upper['runtime_district_id'], $lower['runtime_district_id']);
-      $this->fail('A conflicting retry must not overwrite an existing connector.');
-    }
-    catch (\RuntimeException $exception) {
-      $transaction->rollBack();
-      $this->assertSame('campaign_canonical_stairs_connector_conflict', $exception->getMessage());
-    }
-    $db->update('dc_campaign_connections')->fields(['world_id' => 'world'])->condition('connection_id', $ids[1])->execute();
-    $movement = new NativeHexMovementService(
-      $db, new NativeRoomPositionResolver($db), $this->createMock(NativeH3ScopeService::class),
-      new MovementResolverService(new HexUtilityService()), $authority,
-    );
-    $resolve = new \ReflectionMethod(NativeHexMovementService::class, 'resolveElevationLayerTransition');
-    foreach ([[0, -1, $upper, $lower, 0], [-1, 0, $lower, $upper, 1]] as [$from_level, $to_level, $from, $to, $index]) {
-      $hexes = array_column($snapshots[$index]['canonical']['aggregate']['metadata']['compiled_surface']['hexes'], NULL, 'h3_index_res14');
-      $hex = $hexes[$path[2]];
-      $move_scope = ['rooms' => ['room:' . $from['runtime_district_id'] => ['movement' => ['hex_lookup' => [$hex['q'] . ':' . $hex['r'] => $hex]]]]];
-      $native_scope = ['world_id' => 'world', 'level_id' => $from_level, 'dungeon_ids' => [$from['runtime_district_id']], 'adjacent_dungeon_ids' => [$to_level => [$to['runtime_district_id']]]];
-      $result = $resolve->invoke($movement, $campaign, $path[2], ['room_id' => $from['runtime_district_id'], 'local_hex' => ['q' => $hex['q'], 'r' => $hex['r']]], $move_scope, $native_scope);
-      $this->assertSame($to['runtime_district_id'], $result['dungeon_id']);
-      $this->assertSame($to_level, $result['level_id']);
-    }
-    $db->update('dc_campaign_connections')->fields(['state' => 'locked', 'is_passable' => 0])->condition('connection_id', $ids[1])->execute();
+    $db->update('dc_campaign_connections')->fields(['state' => 'locked', 'is_passable' => 0])->condition('connection_id', $ids[0])->execute();
     $transaction = $db->startTransaction();
     $this->assertSame($ids, $authority->saveCampaignCanonicalPairedStairs($campaign, $upper['runtime_district_id'], $lower['runtime_district_id']));
     unset($transaction);
-    $this->assertSame('locked', $db->select('dc_campaign_connections', 'c')->fields('c', ['state'])->condition('connection_id', $ids[1])->execute()->fetchField());
+    $this->assertSame('locked', $db->select('dc_campaign_connections', 'c')->fields('c', ['state'])->condition('connection_id', $ids[0])->execute()->fetchField());
     $this->expectExceptionMessage('0 valid stair connectors');
-    $resolve->invoke($movement, $campaign, $path[2], ['room_id' => $from['runtime_district_id'], 'local_hex' => ['q' => $hex['q'], 'r' => $hex['r']]], $move_scope, $native_scope);
+    $authority->resolveCampaignLevelTransition($campaign, 'world', 0, -1, $transfer, [$upper['runtime_district_id']], [$lower['runtime_district_id']]);
   }
 
   public function testDistrictOpensToAdjacentLevelsAboveAndBelow(): void {
@@ -600,8 +579,10 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $this->assertSame('cave', $by_level[-1]['proposal']['profile']);
     $path_up = $by_level[1]['proposal']['stairs']['down'];
     $path_down = $by_level[0]['proposal']['stairs']['down'];
-    $this->assertCount(5, $path_up);
-    $this->assertCount(5, $path_down);
+    $this->assertGreaterThanOrEqual(5, count($path_up));
+    $this->assertLessThanOrEqual(20, count($path_up));
+    $this->assertGreaterThanOrEqual(5, count($path_down));
+    $this->assertLessThanOrEqual(20, count($path_down));
     $this->assertSame($path_up, $by_level[0]['proposal']['stairs']['up']);
     $this->assertSame($path_down, $by_level[-1]['proposal']['stairs']['up']);
     $this->assertNotSame($path_up, $path_down);
@@ -615,11 +596,15 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     ];
     foreach ($cases as [$level, $direction, $base]) {
       $hexes = array_column($by_level[$level]['canonical']['aggregate']['metadata']['compiled_surface']['hexes'], NULL, 'h3_index_res14');
-      foreach ($by_level[$level]['proposal']['stairs'][$direction] as $step => $cell) {
+      $transition = array_values(array_filter(
+        $by_level[$level]['proposal']['vertical_transitions'],
+        static fn(array $item): bool => $item['direction'] === $direction,
+      ))[0];
+      foreach ($transition['path_h3'] as $step => $cell) {
         $hex = $hexes[$cell];
-        $this->assertSame('stairs', $hex['terrain_type']);
+        $this->assertNotSame('stairs', $hex['terrain_type']);
         $this->assertTrue($hex['passable']);
-        $this->assertSame($base - 5 * $step, $hex['elevation_ft']);
+        $this->assertSame($transition['elevations_ft'][$step], $hex['elevation_ft']);
       }
     }
     foreach ($by_level as $snapshot) {
@@ -652,7 +637,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     ];
     foreach ($transitions as [$from_level, $to_level, $from, $to, $path, $expected_level]) {
       $result = $authority->resolveCampaignLevelTransition(
-        $campaign, 'world', $from_level, $to_level, $path[2],
+        $campaign, 'world', $from_level, $to_level, end($path),
         [$from['runtime_district_id']], [$to['runtime_district_id']],
       );
       $this->assertSame($to['runtime_district_id'], $result['dungeon_id']);
@@ -661,7 +646,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     foreach ($transitions as [$from_level, $to_level, $from, $to]) {
       $this->assertSame(1, (int) $db->select('dc_campaign_connections', 'c')
         ->condition('campaign_id', $campaign)->condition('world_id', 'world')
-        ->condition('kind', 'stairs')->condition('from_level_id', $from_level)->condition('to_level_id', $to_level)
+        ->condition('kind', 'elevation_transition')->condition('from_level_id', $from_level)->condition('to_level_id', $to_level)
         ->condition('dungeon_id', $from['runtime_district_id'])->condition('to_dungeon_id', $to['runtime_district_id'])
         ->countQuery()->execute()->fetchField());
     }
@@ -688,15 +673,17 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
       ]],
     ]);
     $native_movement = new NativeHexMovementService(
-      $db, new NativeRoomPositionResolver($db), $scopes, new MovementResolverService(new HexUtilityService()), $authority,
+      $db, $scopes, new MovementResolverService(new HexUtilityService()),
     );
     $planned = $native_movement->planMove($campaign, 'hero', $path_up[2], 25, [
       'id' => 999, 'instance_id' => 'hero', 'h3_index' => $path_up[1], 'dungeon_id' => $forest['runtime_district_id'],
       'world_id' => 'world', 'level_id' => 0, 'level_q' => $origin['q'], 'level_r' => $origin['r'],
     ]);
     $this->assertArrayNotHasKey('error', $planned);
-    $this->assertSame($upper['runtime_district_id'], $planned['destination']['dungeon_id']);
-    $this->assertSame(1, $planned['destination']['level_id']);
+    $this->assertSame($forest['runtime_district_id'], $planned['destination']['dungeon_id']);
+    $this->assertSame(0, $planned['destination']['level_id']);
+    $this->assertSame($path_up[2], $planned['destination']['h3_index_res14']);
+    $this->assertSame(5, $planned['cost']);
     $upward_connection = $db->select('dc_campaign_connections', 'c')->fields('c', ['connection_id'])
       ->condition('from_level_id', 1)->condition('to_level_id', 0)->execute()->fetchField();
     $db->update('dc_campaign_connections')->fields(['world_id' => 'conflict'])->condition('connection_id', $upward_connection)->execute();

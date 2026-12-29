@@ -58,10 +58,12 @@ final class DistrictPredictivePrefetchService {
     'profile',
     'source_kind',
     'seed',
+    'private_policy',
   ];
 
   public function __construct(
     private readonly DistrictJobLedger $districtJobs,
+    private readonly ?DistrictGenerationQueueDispatcherInterface $queueDispatcher = NULL,
   ) {}
 
   /**
@@ -253,8 +255,9 @@ final class DistrictPredictivePrefetchService {
         $created = $this->districtJobs->createOrResume($request)['created'];
       }
       else {
-        if ($level_id === 0 || ($base_request['profile_id'] ?? NULL) === 'forest_cave_private') {
-          // Surface and generated forest districts require explicit approval.
+        $forest_prefetch = ($base_request['profile_id'] ?? NULL) === ForestCaveDistrictQueue::PROFILE_ID
+          && ($base_request['source_kind'] ?? NULL) === DistrictJobLedger::SOURCE_KIND_CAMPAIGN_PRIVATE;
+        if (!$forest_prefetch && $level_id === 0) {
           $summary['skipped']++;
           continue;
         }
@@ -265,7 +268,14 @@ final class DistrictPredictivePrefetchService {
         $request['h3_r10'] = $h3;
         unset($request['h3_r8']);
         $request['urgency'] = (string) $entry['urgency'];
-        $created = $this->districtJobs->createOrResume($request)['created'];
+        $result = $this->districtJobs->createOrResume($request);
+        $created = $result['created'];
+        if ($created && $forest_prefetch && $this->queueDispatcher !== NULL) {
+          $this->queueDispatcher->enqueue($result['job']);
+        }
+        elseif ($created && $forest_prefetch) {
+          throw new \LogicException('district_generation_queue_dispatcher_unavailable');
+        }
       }
       $summary['processed']++;
       if ($created) {
@@ -589,6 +599,9 @@ final class DistrictPredictivePrefetchService {
     }
     if (array_key_exists('source_version_id', $stored) && $stored['source_version_id'] !== NULL) {
       $template['source_version_id'] = $stored['source_version_id'];
+    }
+    if (array_key_exists('private_policy', $stored) && is_array($stored['private_policy'])) {
+      $template['private_policy'] = $stored['private_policy'];
     }
     return $template;
   }

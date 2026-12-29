@@ -287,7 +287,9 @@ export class GameShellFetchBridge {
       if (entries.length > 0) {
         this.clearRoomViewRetryWindow(viewKey);
         this.clearRoomViewRetry();
-      } else if (Date.now() < retryDeadline && (generationAvailable || dataStatus === 'pending' || dataStatus === 'unavailable')) {
+      } else if (shell.activeGameShellTab === 'view'
+        && Date.now() < retryDeadline
+        && (generationAvailable || dataStatus === 'pending' || dataStatus === 'unavailable')) {
         this.scheduleRoomViewRetry(roomId, viewKey);
       } else {
         this.clearRoomViewRetryWindow(viewKey);

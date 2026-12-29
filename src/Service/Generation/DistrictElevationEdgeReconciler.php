@@ -28,7 +28,7 @@ final class DistrictElevationEdgeReconciler {
 
   public const POLICY = 'locked-transition-or-border-component-minimum';
 
-  private const STEP_FT = 5;
+  public const CANDIDATE_CANON_SCHEMA_VERSION = 'district-elevation-candidate-canon-plan-v1';
 
   /**
    * Build a deterministic elevation edge adjustment plan for districts.
@@ -390,6 +390,365 @@ final class DistrictElevationEdgeReconciler {
     ];
   }
 
+  /**
+   * Reconcile a new candidate against immutable campaign canon.
+   *
+   * Only passable-to-passable same-level edges are constrained. Impassable
+   * endpoints represent cliffs or walls and retain arbitrary elevations.
+   *
+   * @param array<string,array<string,mixed>> $candidate_hexes
+   *   Candidate H14 cells keyed by H3.
+   * @param array<string,array<string,mixed>> $canonical_hexes
+   *   Committed canon H14 cells keyed by H3.
+   *
+   * @return array<string,mixed>
+   *   Candidate-only deterministic adjustment plan.
+   */
+  public function reconcileCandidateToCanon(
+    string $candidate_r10,
+    array $candidate_hexes,
+    array $canonical_hexes,
+  ): array {
+    $candidate_r10 = strtolower(trim($candidate_r10));
+    if (H3SpatialHelper::h3CellResolution($candidate_r10) !== H3SpatialHelper::DISTRICT_RESOLUTION) {
+      throw new \InvalidArgumentException('district_elevation_candidate_r10_invalid');
+    }
+    $candidate = [];
+    foreach ($candidate_hexes as $key => $hex) {
+      $h3 = strtolower(trim((string) $key));
+      if (!is_array($hex)
+        || strtolower(trim((string) ($hex['h3_index_res14'] ?? $h3))) !== $h3
+        || H3SpatialHelper::h3CellResolution($h3) !== H3SpatialHelper::TACTICAL_RESOLUTION
+        || H3SpatialHelper::h3CellParent($h3, H3SpatialHelper::DISTRICT_RESOLUTION) !== $candidate_r10
+        || !is_int($hex['q'] ?? NULL)
+        || !is_int($hex['r'] ?? NULL)
+        || !is_int($hex['elevation_ft'] ?? NULL)
+        || $hex['elevation_ft'] % 5 !== 0
+        || $hex['elevation_ft'] < DistrictTransitionRules::ELEVATION_MIN
+        || $hex['elevation_ft'] > DistrictTransitionRules::ELEVATION_MAX
+        || !is_bool($hex['passable'] ?? NULL)
+        || !is_bool($hex['locked'] ?? NULL)) {
+        throw new \InvalidArgumentException('district_elevation_candidate_hex_invalid:' . $h3);
+      }
+      $candidate[$h3] = $hex;
+    }
+    if ($candidate === []) {
+      throw new \InvalidArgumentException('district_elevation_candidate_hexes_empty');
+    }
+    ksort($candidate, SORT_STRING);
+
+    $canon = [];
+    foreach ($canonical_hexes as $key => $hex) {
+      $h3 = strtolower(trim((string) $key));
+      if (!is_array($hex)
+        || H3SpatialHelper::h3CellResolution($h3) !== H3SpatialHelper::TACTICAL_RESOLUTION
+        || !is_int($hex['elevation_ft'] ?? NULL)
+        || $hex['elevation_ft'] % 5 !== 0
+        || $hex['elevation_ft'] < DistrictTransitionRules::ELEVATION_MIN
+        || $hex['elevation_ft'] > DistrictTransitionRules::ELEVATION_MAX
+        || !is_bool($hex['passable'] ?? NULL)) {
+        throw new \InvalidArgumentException('district_elevation_canon_hex_invalid:' . $h3);
+      }
+      $canon[$h3] = $hex;
+    }
+    ksort($canon, SORT_STRING);
+
+    $domains = [];
+    foreach ($candidate as $h3 => $hex) {
+      if (!$hex['passable']) {
+        continue;
+      }
+      $domains[$h3] = $hex['locked']
+        ? [$hex['elevation_ft']]
+        : range(
+          DistrictTransitionRules::ELEVATION_MIN,
+          DistrictTransitionRules::ELEVATION_MAX,
+          5,
+        );
+    }
+
+    $frontier = [];
+    $canon_edges = [];
+    $conflicts = [];
+    foreach ($candidate as $h3 => $hex) {
+      if (!$hex['passable']) {
+        continue;
+      }
+      $neighbors = H3SpatialHelper::h3GridDisk($h3, 1);
+      array_shift($neighbors);
+      sort($neighbors, SORT_STRING);
+      $canon_neighbors = [];
+      foreach ($neighbors as $neighbor) {
+        if (!isset($canon[$neighbor]) || !$canon[$neighbor]['passable']) {
+          continue;
+        }
+        $canon_neighbors[$neighbor] = [
+          'h3_index_res14' => $neighbor,
+          'elevation_ft' => $canon[$neighbor]['elevation_ft'],
+          'locked' => (bool) ($canon[$neighbor]['locked'] ?? FALSE),
+        ];
+      }
+      if ($canon_neighbors === []) {
+        continue;
+      }
+      ksort($canon_neighbors, SORT_STRING);
+      $canon_values = array_column($canon_neighbors, 'elevation_ft');
+      $low = max(DistrictTransitionRules::ELEVATION_MIN, max($canon_values) - 10);
+      $high = min(DistrictTransitionRules::ELEVATION_MAX, min($canon_values) + 10);
+      $frontier_domain = array_values(array_filter(
+        $domains[$h3],
+        static fn(int $value): bool => $value >= $low && $value <= $high,
+      ));
+      $domains[$h3] = $frontier_domain;
+      foreach ($canon_neighbors as $neighbor => $canon_hex) {
+        $canon_edges[$h3 . '|' . $neighbor] = [$h3, $neighbor];
+      }
+      $frontier[$h3] = [
+        'domain_ft' => $frontier_domain,
+        'canon_neighbors' => array_values($canon_neighbors),
+      ];
+      if ($frontier_domain === []) {
+        $conflicts[] = [
+          'code' => 'candidate_domain_empty',
+          'candidate_h3' => $h3,
+          'neighbor_h3' => NULL,
+          'candidate_domain_ft' => [],
+          'neighbor_domain_ft' => array_values(array_unique($canon_values)),
+        ];
+      }
+    }
+    ksort($frontier, SORT_STRING);
+    ksort($canon_edges, SORT_STRING);
+
+    $candidate_edges = [];
+    $graph = [];
+    foreach ($candidate as $h3 => $hex) {
+      if (!$hex['passable']) {
+        continue;
+      }
+      $neighbors = H3SpatialHelper::h3GridDisk($h3, 1);
+      array_shift($neighbors);
+      sort($neighbors, SORT_STRING);
+      foreach ($neighbors as $neighbor) {
+        if (!isset($candidate[$neighbor]) || !$candidate[$neighbor]['passable'] || strcmp($h3, $neighbor) >= 0) {
+          continue;
+        }
+        $candidate_edges[$h3 . '|' . $neighbor] = [$h3, $neighbor];
+        $graph[$h3][$neighbor] = TRUE;
+        $graph[$neighbor][$h3] = TRUE;
+      }
+    }
+    ksort($candidate_edges, SORT_STRING);
+
+    if ($conflicts === []) {
+      $changed = TRUE;
+      while ($changed) {
+        $changed = FALSE;
+        foreach ($candidate_edges as [$a, $b]) {
+          $domain_a = $domains[$a];
+          $domain_b = $domains[$b];
+          $next_a = array_values(array_filter(
+            $domain_a,
+            static fn(int $value): bool => count(array_filter(
+              $domain_b,
+              static fn(int $other): bool => abs($value - $other) <= 10,
+            )) > 0,
+          ));
+          $next_b = array_values(array_filter(
+            $domain_b,
+            static fn(int $value): bool => count(array_filter(
+              $next_a,
+              static fn(int $other): bool => abs($value - $other) <= 10,
+            )) > 0,
+          ));
+          if ($next_a === [] || $next_b === []) {
+            $conflicts[] = [
+              'code' => 'candidate_constraint_unsatisfiable',
+              'candidate_h3' => $a,
+              'neighbor_h3' => $b,
+              'candidate_domain_ft' => $next_a,
+              'neighbor_domain_ft' => $next_b,
+            ];
+            $changed = FALSE;
+            break;
+          }
+          if ($next_a !== $domains[$a]) {
+            $domains[$a] = $next_a;
+            $changed = TRUE;
+          }
+          if ($next_b !== $domains[$b]) {
+            $domains[$b] = $next_b;
+            $changed = TRUE;
+          }
+        }
+      }
+    }
+
+    $assigned = [];
+    if ($conflicts === [] && $canon_edges !== []) {
+      $original_valid = TRUE;
+      foreach ($domains as $h3 => $domain) {
+        if (!in_array($candidate[$h3]['elevation_ft'], $domain, TRUE)) {
+          $original_valid = FALSE;
+          break;
+        }
+      }
+      if ($original_valid) {
+        foreach ($candidate_edges as [$a, $b]) {
+          if (abs($candidate[$a]['elevation_ft'] - $candidate[$b]['elevation_ft']) > 10) {
+            $original_valid = FALSE;
+            break;
+          }
+        }
+      }
+      if ($original_valid) {
+        foreach ($canon_edges as [$candidate_h3, $canon_h3]) {
+          if (abs($candidate[$candidate_h3]['elevation_ft'] - $canon[$canon_h3]['elevation_ft']) > 10) {
+            $original_valid = FALSE;
+            break;
+          }
+        }
+      }
+      $assigned = $original_valid
+        ? array_map(
+          static fn(array $hex): int => $hex['elevation_ft'],
+          array_intersect_key($candidate, $domains),
+        )
+        : $this->assignCandidateDomains($candidate, $domains, $graph);
+      if ($assigned === NULL) {
+        $conflicts[] = [
+          'code' => 'candidate_constraint_unsatisfiable',
+          'candidate_h3' => NULL,
+          'neighbor_h3' => NULL,
+          'candidate_domain_ft' => [],
+          'neighbor_domain_ft' => [],
+        ];
+      }
+    }
+
+    $changes = [];
+    if ($conflicts === [] && $assigned !== []) {
+      foreach ($assigned as $h3 => $value) {
+        $hex = $candidate[$h3];
+        if ($hex['elevation_ft'] === $value) {
+          continue;
+        }
+        $changes[$h3] = [
+          'from_ft' => $hex['elevation_ft'],
+          'to_ft' => $value,
+          'q' => $hex['q'],
+          'r' => $hex['r'],
+          'reason' => isset($frontier[$h3]) ? 'canon_frontier' : 'internal_domain',
+        ];
+      }
+      ksort($changes, SORT_STRING);
+
+      foreach ($canon_edges as [$candidate_h3, $canon_h3]) {
+        if (abs($assigned[$candidate_h3] - $canon[$canon_h3]['elevation_ft']) > 10) {
+          $conflicts[] = [
+            'code' => 'candidate_locked_edge_invalid',
+            'candidate_h3' => $candidate_h3,
+            'neighbor_h3' => $canon_h3,
+            'candidate_domain_ft' => [$assigned[$candidate_h3]],
+            'neighbor_domain_ft' => [$canon[$canon_h3]['elevation_ft']],
+          ];
+          break;
+        }
+      }
+      if ($conflicts === []) {
+        foreach ($candidate_edges as [$a, $b]) {
+          if (abs($assigned[$a] - $assigned[$b]) > 10) {
+            $conflicts[] = [
+              'code' => 'candidate_locked_edge_invalid',
+              'candidate_h3' => $a,
+              'neighbor_h3' => $b,
+              'candidate_domain_ft' => [$assigned[$a]],
+              'neighbor_domain_ft' => [$assigned[$b]],
+            ];
+            break;
+          }
+        }
+      }
+    }
+
+    return [
+      'schema_version' => self::CANDIDATE_CANON_SCHEMA_VERSION,
+      'candidate_r10' => $candidate_r10,
+      'changes' => $changes,
+      'frontier' => $frontier,
+      'conflicts' => $conflicts,
+      'counts' => [
+        'candidate_hexes' => count($candidate),
+        'frontier_cells' => count($frontier),
+        'canon_edges' => count($canon_edges),
+        'candidate_edges' => count($candidate_edges),
+        'changes' => count($changes),
+        'conflicts' => count($conflicts),
+      ],
+    ];
+  }
+
+  /**
+   * @param array<string,array<string,mixed>> $candidate
+   * @param array<string,list<int>> $domains
+   * @param array<string,array<string,bool>> $graph
+   *
+   * @return array<string,int>|null
+   */
+  private function assignCandidateDomains(array $candidate, array $domains, array $graph): ?array {
+    $assigned = [];
+    $remaining = array_fill_keys(array_keys($domains), TRUE);
+    $visits = 0;
+    $search = function () use (&$search, &$assigned, &$remaining, &$visits, $candidate, $domains, $graph): bool {
+      if ($remaining === []) {
+        return TRUE;
+      }
+      if (++$visits > 250000) {
+        return FALSE;
+      }
+      $next = NULL;
+      $next_values = [];
+      foreach (array_keys($remaining) as $h3) {
+        $values = array_values(array_filter(
+          $domains[$h3],
+          static function (int $value) use ($h3, $graph, $assigned): bool {
+            foreach (array_keys($graph[$h3] ?? []) as $neighbor) {
+              if (isset($assigned[$neighbor]) && abs($value - $assigned[$neighbor]) > 10) {
+                return FALSE;
+              }
+            }
+            return TRUE;
+          },
+        ));
+        usort($values, static fn(int $a, int $b): int =>
+          abs($a - $candidate[$h3]['elevation_ft']) <=> abs($b - $candidate[$h3]['elevation_ft'])
+          ?: $a <=> $b);
+        if ($values === []) {
+          return FALSE;
+        }
+        if ($next === NULL || count($values) < count($next_values)
+          || (count($values) === count($next_values) && strcmp($h3, $next) < 0)) {
+          $next = $h3;
+          $next_values = $values;
+        }
+      }
+      if ($next === NULL) {
+        return FALSE;
+      }
+      unset($remaining[$next]);
+      foreach ($next_values as $value) {
+        $assigned[$next] = $value;
+        if ($search()) {
+          return TRUE;
+        }
+        unset($assigned[$next]);
+      }
+      $remaining[$next] = TRUE;
+      return FALSE;
+    };
+    return $search() ? $assigned : NULL;
+  }
+
 
   /**
    * Resolve effective elevation cells and transition locks for one district.
@@ -553,26 +912,7 @@ final class DistrictElevationEdgeReconciler {
    * Normalize an elevation to a bounded 5-ft step.
    */
   private function normalizeElevationFt(mixed $value): ?int {
-    if (is_int($value)) {
-      $numeric = (float) $value;
-    }
-    elseif (is_float($value)) {
-      if (!is_finite($value)) {
-        return NULL;
-      }
-      $numeric = $value;
-    }
-    elseif (is_string($value) && is_numeric($value)) {
-      $numeric = (float) $value;
-      if (!is_finite($numeric)) {
-        return NULL;
-      }
-    }
-    else {
-      return NULL;
-    }
-    $stepped = (int) round($numeric / self::STEP_FT) * self::STEP_FT;
-    return max(DistrictTransitionRules::ELEVATION_MIN, min(DistrictTransitionRules::ELEVATION_MAX, $stepped));
+    return DistrictTransitionRules::normalizeElevationFt($value);
   }
 
   /**

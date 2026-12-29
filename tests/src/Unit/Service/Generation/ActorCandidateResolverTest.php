@@ -296,6 +296,7 @@ final class ActorCandidateResolverTest extends UnitTestCase {
           'class' => CanonicalDefinitionService::CREATURE_CLASS,
           'level' => $level,
           'rarity' => $rarity,
+          'portrait' => '/canonical/' . $id . '.png',
           'hex_footprint' => $hex_footprint,
           'description' => $description,
           'traits' => $traits,

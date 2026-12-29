@@ -43,6 +43,35 @@ final class DistrictProfileRegistry {
     'forest',
   ];
 
+  public const DOWNWARD_OPENING_PROBABILITY_BY_PROFILE = [
+    'dungeon' => 0,
+    'cave' => 5,
+    'underground' => 0,
+    'crypt' => 0,
+    'underdark' => 0,
+    'demonic' => 0,
+    'ruins' => 0,
+    'mine' => 0,
+    'sewer' => 0,
+    'city' => 0,
+    'fortress' => 0,
+    'outpost' => 0,
+    'forest' => 20,
+  ];
+
+  public const TRANSITION_PATH_MIN_LENGTH = 5;
+
+  public const TRANSITION_PATH_MAX_LENGTH = 20;
+
+  public static function downwardOpeningProbability(string $profile): int {
+    $profile = self::canonicalize($profile);
+    return self::DOWNWARD_OPENING_PROBABILITY_BY_PROFILE[$profile];
+  }
+
+  public static function profileForLevel(int $level): string {
+    return $level === 0 ? 'forest' : 'cave';
+  }
+
   /**
    * Non-canonical aliases accepted during profile resolution.
    */

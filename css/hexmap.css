@@ -1673,9 +1673,22 @@
   white-space: pre-line;
 }
 
+.hexmap-hud__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
 .hexmap-hud__refocus {
   pointer-events: auto;
   cursor: pointer;
+}
+
+.hexmap-hud__refocus:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .hexmap-hud__target-pick {

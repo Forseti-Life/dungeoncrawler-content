@@ -24,6 +24,9 @@ function dungeoncrawler_content_cron(): void {
     && \Drupal::hasService('dungeoncrawler_content.forest_cave_district_queue')) {
     \Drupal::service('dungeoncrawler_content.forest_cave_district_queue')->requeueStalePending();
   }
+  if (\Drupal::hasService('dungeoncrawler_content.native_h3_district_loader')) {
+    \Drupal::service('dungeoncrawler_content.native_h3_district_loader')->drainPendingAuthoredCopies();
+  }
 }
 
 /**
@@ -279,6 +282,7 @@ function dungeoncrawler_content_theme(array $existing, string $type, string $the
     'storyline_management_list' => [
       'variables' => [
         'storylines' => [],
+        'standalone_draft_storylines' => [],
         'drafts' => [],
         'metrics' => [],
         'campaigns' => [],

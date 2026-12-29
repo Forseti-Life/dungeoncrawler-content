@@ -15,6 +15,7 @@ use Drupal\dungeoncrawler_content\Service\HazardService;
 use Drupal\dungeoncrawler_content\Service\NativeHexMovementService;
 use Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver;
 use Drupal\dungeoncrawler_content\Service\RoomStateService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -120,7 +121,39 @@ class CampaignEntityController extends ControllerBase {
         return new JsonResponse(['success' => FALSE, 'error' => 'Generation is unavailable for this actor or level.'], 409);
       }
       $district = $this->nativeScope->resolveTargetH3DistrictForActor($campaign_id, $world, $level, $data['targetH3'], $actor_h3);
-      if (($district['status'] ?? '') !== 'missing' || ($district['generation_required'] ?? FALSE) !== TRUE) {
+      $district_status = (string) ($district['status'] ?? '');
+      $already_queued = in_array($district_status, ['missing', 'loading', 'queued', 'generating'], TRUE)
+        && ($district['source_mode'] ?? NULL) === 'generated'
+        && ($district['generation_path'] ?? NULL) === 'forest_level0'
+        && ($district['generation_required'] ?? FALSE) !== TRUE;
+      if ($already_queued) {
+        return new JsonResponse(['success' => TRUE, 'district' => $district, 'queued' => TRUE], 202);
+      }
+      if ($district_status === 'failed'
+        && ($district['retryable'] ?? FALSE) === TRUE
+        && ($district['source_mode'] ?? NULL) === 'generated'
+        && ($district['generation_path'] ?? NULL) === 'forest_level0') {
+        $this->forestCaveDistrictQueue->retryFailed(
+          $campaign_id,
+          $world,
+          $level,
+          (string) ($district['h3_r10'] ?? ''),
+        );
+        $district = $this->nativeScope->resolveTargetH3DistrictForActor(
+          $campaign_id,
+          $world,
+          $level,
+          $data['targetH3'],
+          $actor_h3,
+        );
+        return new JsonResponse([
+          'success' => TRUE,
+          'district' => $district,
+          'queued' => TRUE,
+          'retried' => TRUE,
+        ], 202);
+      }
+      if ($district_status !== 'missing' || ($district['generation_required'] ?? FALSE) !== TRUE) {
         return new JsonResponse(['success' => FALSE, 'error' => 'This district does not require generation.', 'district' => $district], 409);
       }
       $this->forestCaveDistrictQueue->enqueueInitial(
@@ -132,6 +165,9 @@ class CampaignEntityController extends ControllerBase {
     }
     catch (\InvalidArgumentException $exception) {
       return new JsonResponse(['success' => FALSE, 'error' => 'Invalid district target.'], 400);
+    }
+    catch (\Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException $exception) {
+      return new JsonResponse(['success' => TRUE, 'message' => $exception->getMessage(), 'queued' => TRUE], 202);
     }
     catch (\Throwable $exception) {
       return new JsonResponse(['success' => FALSE, 'error' => 'Unable to queue district generation.'], 503);
@@ -543,12 +579,15 @@ class CampaignEntityController extends ControllerBase {
             $target_h3,
           );
           $target_status = (string) ($target_district['status'] ?? '');
-          if ($target_status === 'loading') {
+          if ($target_status === 'loading' || $target_status === 'generating') {
             $retry_after = max(1, (int) ($target_district['retryAfter'] ?? 2));
+            $generating = $target_status === 'generating' || !empty($target_district['generating']);
             return new JsonResponse([
               'success' => FALSE,
-              'code' => 'district_loading',
-              'error' => 'The destination district is loading. Try this move again shortly.',
+              'code' => $generating ? 'district_generating' : 'district_loading',
+              'error' => $generating
+                ? \Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException::MESSAGE
+                : 'The destination district is loading. Try this move again shortly.',
               'retryable' => TRUE,
               'retryAfter' => $retry_after,
               'retryCursor' => $target_district['retryCursor'] ?? NULL,
@@ -794,6 +833,8 @@ class CampaignEntityController extends ControllerBase {
           'moveId' => (string) ($move_context['move_id'] ?? ''),
           'requestedTargetH3' => (string) ($requested_target_h3 ?? $target_h3),
           'targetH3' => (string) $target_h3,
+          'mapId' => (string) ($destination['dungeon_id'] ?? $authoritative_position['dungeon_id'] ?? ''),
+          'districtR10' => (string) H3SpatialHelper::h3CellParent((string) $target_h3, 10),
           'worldId' => (string) ($native_position['world_id'] ?? ''),
           'levelId' => (int) ($native_position['level_id'] ?? 0),
           'path' => $response_path,

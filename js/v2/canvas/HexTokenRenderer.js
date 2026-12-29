@@ -307,8 +307,9 @@ export class HexTokenRenderer {
     this._setStatusIndicator(container, entity, hexSize);
 
     container.on('pointerdown', (event) => this._handleTokenPointerDown(container, entity, event));
-    container.on('pointerover', () => this._showEntityTooltip(container, entity));
-    container.on('pointerout', () => this._hideEntityTooltip(container));
+    // Hover debug token tooltip disabled by request (code kept, commented out).
+    // container.on('pointerover', () => this._showEntityTooltip(container, entity));
+    // container.on('pointerout', () => this._hideEntityTooltip(container));
 
     return container;
   }

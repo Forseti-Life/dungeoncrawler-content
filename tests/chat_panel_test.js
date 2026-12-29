@@ -197,6 +197,30 @@ console.log('\n=== ChatPanel — destroy unsubscribes ===');
   assert(container._elements['log'].children.length === 0, 'destroyed panel appends nothing');
 }
 
+console.log('\n=== ChatPanel — generation prompt renders in action log and chat ===');
+{
+  const { container, panel } = mountChatPanel();
+  const chosen = [];
+  const promptPayload = () => ({
+    speaker: 'System',
+    text: 'A nearby district has not been created yet. Generate it? Cost is not yet available.',
+    choices: [{ id: 'generate', label: 'Generate' }, { id: 'cancel', label: 'Cancel' }],
+    onChoice: (id) => chosen.push(id),
+  });
+  panel.handleChoicePrompt(promptPayload());
+  const mapLog = container._elements['map-initiative-chat-log'];
+  const chatLog = container._elements['log'];
+  assert(mapLog.querySelectorAll('button').length === 2, 'action log renders Generate and Cancel buttons');
+  assert(chatLog.querySelectorAll('button').length === 2, 'chat log renders Generate and Cancel buttons');
+  panel.activeSessionView = 'system-log';
+  panel.handleChoicePrompt(promptPayload());
+  assert(chatLog.querySelectorAll('button').length === 4, 'chat log renders prompt even when another session view is active');
+  mapLog.querySelectorAll('button')[0].dispatch('click');
+  assert(chosen.length === 1 && chosen[0] === 'generate', 'clicking Generate invokes the choice callback');
+  assert(mapLog.querySelectorAll('button').slice(0, 2).every((b) => b.disabled === true), 'clicked prompt disables its buttons');
+  assert(chatLog.querySelectorAll('button').slice(0, 2).every((b) => b.disabled === true), 'clicked prompt disables its chat buttons');
+}
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

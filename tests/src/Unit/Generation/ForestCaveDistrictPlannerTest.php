@@ -159,8 +159,8 @@ final class ForestCaveDistrictPlannerTest extends TestCase {
       $results[] = ForestCaveDistrictPlanner::proposesDownward('campaign-' . $i, 'world', $cell, 0);
     }
     $count = count(array_filter($results));
-    $this->assertGreaterThan(20, $count);
-    $this->assertLessThan(80, $count);
+    $this->assertGreaterThan(150, $count);
+    $this->assertLessThan(250, $count);
     $this->assertSame($results[23], ForestCaveDistrictPlanner::proposesDownward('campaign-23', 'world', $cell, 0));
     $this->assertNotSame(
       $results,
@@ -189,6 +189,55 @@ final class ForestCaveDistrictPlannerTest extends TestCase {
     $this->assertIsBool(ForestCaveDistrictPlanner::proposesDownward('campaign-1', 'world', $cell, PHP_INT_MAX));
     $this->expectException(\InvalidArgumentException::class);
     ForestCaveDistrictPlanner::proposesDownward(' ', 'world', $cell, 0);
+  }
+
+  public function testProfileOpeningProbabilityAndVariablePathLength(): void {
+    $cell = H3SpatialHelper::latLngToH3Index(0.0, 0.0, 10);
+    $forest = count(array_filter(array_map(
+      static fn(int $i): bool => ForestCaveDistrictPlanner::proposesDownward(
+        'campaign-' . $i,
+        'world',
+        $cell,
+        0,
+        'forest',
+      ),
+      range(0, 999),
+    )));
+    $cave = count(array_filter(array_map(
+      static fn(int $i): bool => ForestCaveDistrictPlanner::proposesDownward(
+        'campaign-' . $i,
+        'world',
+        $cell,
+        -1,
+        'cave',
+      ),
+      range(0, 999),
+    )));
+    $this->assertGreaterThan(150, $forest);
+    $this->assertLessThan(250, $forest);
+    $this->assertGreaterThan(20, $cave);
+    $this->assertLessThan(80, $cave);
+    $this->assertFalse(ForestCaveDistrictPlanner::proposesDownward(
+      'campaign-1',
+      'world',
+      $cell,
+      0,
+      'city',
+    ));
+    $lengths = [];
+    foreach (range(0, 200) as $i) {
+      $lengths[] = ForestCaveDistrictPlanner::transitionPathLength(
+        'campaign-' . $i,
+        'world',
+        $cell,
+        0,
+        'forest',
+      );
+    }
+    $this->assertGreaterThanOrEqual(5, min($lengths));
+    $this->assertLessThanOrEqual(20, max($lengths));
+    $this->assertContains(5, $lengths);
+    $this->assertContains(20, $lengths);
   }
 
   /**

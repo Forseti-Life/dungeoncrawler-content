@@ -17,16 +17,40 @@ For a fast directory and subsystem lookup, use the
 Fresh campaigns can opt into forest-first district generation through the
 standard campaign initializer and creation form. Campaign-owned canonical
 snapshots are projected through the district copy authority; existing campaigns
-and published districts are not regenerated. Confirmed player entry queues one
-native adjacent ring through the existing background worker, with deduplicated
-readiness records. Forest/cave jobs use a dedicated queue that inherits the
-existing worker dispatch, so its bounded minute consumer does not process legacy
-district-copy jobs. Workers do not recursively expand horizontal neighbors.
+and published districts are not regenerated. Initial district readiness queues
+two native R10 rings through the predictive prefetch planner. Forest/cave jobs
+use a dedicated FIFO queue and six bounded consumers, so unrelated districts
+can run concurrently without processing legacy district-copy jobs. Workers do
+not recursively expand horizontal neighbors.
 See [Forest/cave runtime](docs/FOREST_CAVE_RUNTIME.md) for the contract and operations.
-On the deployed server, `scripts/run-forest-cave-queue.sh` loads the configured
-provider credential from the encrypted vault and runs that consumer with an
-overlap lock. Failed jobs retain canonical findings and require an explicit
-retry, which preserves their saved request and seed.
+On the deployed server, `scripts/run-forest-cave-queue.sh` serially admits queue
+items to parallel one-item consumers under a scheduler lock. Procedural district
+work has no model-provider credential dependency. Failed jobs retain canonical
+findings and require an explicit retry, which preserves their saved request and
+seed.
+
+Missing canonical districts are never generated merely by viewing the map. The
+hexmap HUD offers a `Generate Districts` button beside `Refocus on Player`;
+pressing it selects the closest ungenerated district to the player that is
+available for generation and queues it directly. The action log/chat surface
+also offers `Generate` / `Cancel` when the player moves into range of a missing
+district. Both paths post the district's representative R14 `targetH3` with
+`acknowledge: true` to the idempotent generation endpoint. The Map Status strip
+and Diagnostics panel remain in the template commented out, so their telemetry
+internals keep running without adding player-facing controls.
+Repeated clicks and transient ledger/queue lock contention return `202` with
+`queued: true` and the message `District Generating — please wait.` rather than
+surfacing an error. Canonical authored-district copies load through the
+dedicated `dungeoncrawler_content.authored_district_copy` queue
+(`AuthoredDistrictCopyQueueWorker`), drained on the same five-minute schedule
+by `scripts/run-authored-copy-queue.sh`; `hook_cron()` also drains pending
+authored-copy rows as a safety net. Busy-token failures
+(`district_job_busy` / `forest_cave_district_busy`) are retryable in-progress
+states, never `FAILED` or `BLOCKED`; queue workers re-deliver them after a
+short delay. Moving into a district that is still loading or generating returns
+a retryable `503` (`district_loading` / `district_generating`, with
+`Retry-After`), which the map UI treats as loading and the chat/action log
+surfaces as `District Generating — please wait.`.
 
 `ForestCaveDistrictPlanner::plan()` is a pure, unpublished generation proposal
 over a supplied connected native R14 footprint. It produces forest ground and
@@ -169,7 +193,10 @@ level-qualified H3 endpoint to another, so source A and destination B may be
 the same H3 cell or native neighbors on adjacent signed levels. Horizontal
 travel between districts uses native H3 adjacency on the same world/level:
 no special connector or shared map context is required. Terrain and occupancy
-still govern passability. Inter-district connectors authorize level changes only.
+still govern passability. On the horizontal route planner, adjacent cells whose
+elevation differs by more than 5 ft form a blocked elevation border; movement
+cost is base `hex_distance * 5` ft plus terrain surcharge. Inter-district
+connectors authorize level changes only.
 The connector owner checks both endpoints belong to the declared districts
 and world/level before saving or copying the edge. Campaign copying never
 shifts a district to conceal an invalid connector. Elevation identifies when

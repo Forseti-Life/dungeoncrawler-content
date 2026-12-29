@@ -1508,23 +1508,34 @@ class AgentHarnessManagementService {
     $finding = is_array($selected['finding'] ?? NULL) ? $selected['finding'] : [];
     $process_flow = (array) ($context_snapshot['storyline']['process_flow'] ?? []);
     $raw_message = (string) ($selected['message'] ?? '');
-    if (preg_match('/missing its trigger source_id|names no objective as its trigger source/i', $raw_message) === 1) {
+    if (preg_match('/missing its trigger source|names no objective as its trigger|has no objective set as its trigger/i', $raw_message) === 1) {
       $choice_label = '';
       $objective_label = '';
+      $parsed_label = '';
+      if (preg_match('/Choice "([^"]+)"/i', $raw_message, $label_match) === 1) {
+        $parsed_label = trim((string) $label_match[1]);
+      }
       foreach ((array) ($process_flow['branch_choices'] ?? []) as $choice) {
         if (!is_array($choice)) {
           continue;
         }
-        if ($raw_message !== '' && (
+        $matched_choice = FALSE;
+        if ($parsed_label !== '' && trim((string) ($choice['label'] ?? '')) === $parsed_label) {
+          $choice_label = $parsed_label;
+          $matched_choice = TRUE;
+        }
+        elseif ($raw_message !== '' && (
           str_contains($raw_message, (string) ($choice['choice_id'] ?? ''))
           || str_contains($raw_message, (string) ($choice['decision_id'] ?? ''))
         )) {
           $choice_label = trim((string) ($choice['label'] ?? ''));
+          $matched_choice = TRUE;
         }
-        if ($choice_label === '' && count((array) ($process_flow['branch_choices'] ?? [])) === 1) {
+        elseif ($choice_label === '' && $parsed_label === '' && count((array) ($process_flow['branch_choices'] ?? [])) === 1) {
           $choice_label = trim((string) ($choice['label'] ?? ''));
+          $matched_choice = TRUE;
         }
-        if ($choice_label !== '') {
+        if ($matched_choice && $choice_label !== '') {
           $approach_id = trim((string) ($choice['approach_id'] ?? ''));
           foreach ((array) ($process_flow['tasks'] ?? []) as $task) {
             if (!is_array($task)) {

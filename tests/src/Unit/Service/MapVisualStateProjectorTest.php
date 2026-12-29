@@ -4,6 +4,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\MapVisualStateProjector;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -300,6 +301,44 @@ class MapVisualStateProjectorTest extends UnitTestCase {
     $this->assertSame(['in-scope-actor'], array_column($result['actor_roster']['entries'], 'runtime_instance_id'));
     $this->assertSame('boundary-exit', $result['topology']['connections'][0]['connection_id']);
     $this->assertSame($b, $result['topology']['rooms']['a']['exits'][0]['target_hex']['hex_id']);
+  }
+
+  public function testFullDistrictProjectionKeepsUnseenScopedH14Geometry(): void {
+    $origin = '8e754e64992d6df';
+    $neighbor = H3SpatialHelper::h3CellAtOffset($origin, 1, 0);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'district',
+      'rooms' => [
+        'district' => [
+          'room_id' => 'district',
+          'metadata' => $marker,
+          'gameplay_state' => ['visible_hex_ids' => [$origin]],
+          'hexes' => [
+            ['q' => 0, 'r' => 0, 'h3_index_res14' => $origin, 'terrain_type' => 'grass'],
+            ['q' => 1, 'r' => 0, 'h3_index_res14' => $neighbor, 'terrain_type' => 'grass'],
+          ],
+        ],
+      ],
+      'connections' => [],
+      'entities' => [],
+    ], [], [], [
+      'full_district' => TRUE,
+      'cells_by_room' => [
+        'district' => [
+          $origin => '0:0:0:0',
+          $neighbor => '1:0:1:0',
+        ],
+      ],
+    ]);
+
+    $hexes = array_column($result['topology']['rooms']['district']['hexes'], NULL, 'hex_id');
+    $this->assertCount(2, $hexes);
+    $this->assertTrue($hexes[$origin]['is_visible']);
+    $this->assertFalse($hexes[$neighbor]['is_visible']);
+    $this->assertTrue($hexes[$neighbor]['is_discovered']);
+    $this->assertTrue($hexes[$neighbor]['passable']);
+    $this->assertFalse($hexes[$neighbor]['blocks_sight']);
   }
 
   public function testNativeScopeAllowsAnEntryOutsideTheLoadedRoomCells(): void {

@@ -7,6 +7,7 @@ namespace Drupal\dungeoncrawler_content\Service\Generation;
 use Drupal\dungeoncrawler_content\Geometry\DistrictLevelTransition;
 use Drupal\dungeoncrawler_content\Geometry\DistrictTransitionRules;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
+use Drupal\dungeoncrawler_content\Geometry\RoomPortEdgePolicy;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
@@ -51,8 +52,9 @@ final class DistrictCompileValidationService {
    * @param array<string, mixed> $options
    *   Optional surface_id, skip_editor_validation, editor_findings,
    *   r14_elevations, base_overrides, placed_overrides, upper, and
-   *   neighbor_r14_elevations (R14 h3_index => elevation_ft for the ring just
-   *   outside the district, used by the boundary continuity check).
+   *   neighbor_r14_elevations (R14 h3_index => elevation_ft for committed
+   *   canon outside the district), neighbor_r14_passable, and
+   *   neighbor_r14_locked, used by the boundary continuity check.
    *
    * @return array<string, mixed>
    *   Blocker receipt without writes.
@@ -861,7 +863,104 @@ final class DistrictCompileValidationService {
       return;
     }
 
+    $metadata_paths = [];
+    $legacy_markers = [];
     foreach ($markers as $marker) {
+      if (is_array($marker) && ($marker['source'] ?? NULL) === 'vertical_transition_metadata') {
+        $transition_id = (string) ($marker['transition_id'] ?? '');
+        if ($transition_id === '') {
+          $h3 = (string) ($marker['h3_index_res14'] ?? '');
+          $blockers[] = $this->blocker(
+            'error',
+            'district_compile_vertical_transition_invalid',
+            'vertical_transitions',
+            'Elevation transition marker is missing transition_id: ' . $h3,
+            [$h3],
+            'vertical_transitions',
+          );
+          continue;
+        }
+        $metadata_paths[$transition_id][] = $marker;
+        continue;
+      }
+      $legacy_markers[] = $marker;
+    }
+
+    foreach ($metadata_paths as $transition_id => $path) {
+      usort($path, static fn(array $a, array $b): int =>
+        (int) ($a['transition_index'] ?? PHP_INT_MAX) <=> (int) ($b['transition_index'] ?? PHP_INT_MAX)
+      );
+      $length = (int) ($path[0]['path_length'] ?? 0);
+      if ($length < 5 || $length > 20 || count($path) !== $length) {
+        $blockers[] = $this->blocker(
+          'error',
+          'district_compile_vertical_transition_invalid',
+          'vertical_transitions',
+          'Elevation transition path must contain 5-20 unique cells and match its declared length: ' . $transition_id,
+          [$transition_id],
+          'vertical_transitions',
+        );
+        continue;
+      }
+      $upper = (int) ($path[0]['elevation_ft'] ?? 0) <= 0;
+      $expected = DistrictTransitionRules::elevationProfileForLength($upper, $length);
+      $transfer_h3 = (string) ($path[0]['transfer_h3'] ?? '');
+      $seen = [];
+      foreach ($path as $index => $marker) {
+        $h3 = (string) ($marker['h3_index_res14'] ?? '');
+        $actual_index = $marker['transition_index'] ?? NULL;
+        if ($actual_index !== $index || isset($seen[$h3])) {
+          $blockers[] = $this->blocker(
+            'error',
+            'district_compile_vertical_transition_invalid',
+            'vertical_transitions',
+            'Elevation transition path index or identity is invalid at ' . $h3 . '.',
+            [$transition_id, $h3, 'index:' . (string) $actual_index],
+            'vertical_transitions',
+          );
+        }
+        $seen[$h3] = TRUE;
+        if ((int) ($marker['path_length'] ?? 0) !== $length
+          || (int) ($marker['elevation_ft'] ?? PHP_INT_MIN) !== $expected[$index]) {
+          $blockers[] = $this->blocker(
+            'error',
+            'district_compile_elevation_mismatch',
+            'elevation',
+            'Elevation transition profile mismatch at ' . $h3 . '.',
+            [$transition_id, $h3, 'expected_elevation_ft:' . $expected[$index]],
+            'vertical_transitions',
+          );
+        }
+        if ($index > 0) {
+          $distance = RoomPortEdgePolicy::hexDistance(
+            ['q' => (int) $path[$index - 1]['q'], 'r' => (int) $path[$index - 1]['r']],
+            ['q' => (int) $marker['q'], 'r' => (int) $marker['r']],
+          );
+          if ($distance !== 1 || abs((int) $marker['elevation_ft'] - (int) $path[$index - 1]['elevation_ft']) > 5) {
+            $blockers[] = $this->blocker(
+              'error',
+              'district_compile_vertical_transition_invalid',
+              'vertical_transitions',
+              'Elevation transition path must be contiguous and change at most 5 ft per H14 edge.',
+              [$transition_id, (string) ($path[$index - 1]['h3_index_res14'] ?? ''), $h3],
+              'vertical_transitions',
+            );
+          }
+        }
+      }
+      if ((string) ($path[$length - 1]['h3_index_res14'] ?? '') !== $transfer_h3) {
+        $blockers[] = $this->blocker(
+          'error',
+          'district_compile_vertical_transition_invalid',
+          'vertical_transitions',
+          'Elevation transition transfer_h3 must be the terminal path cell: ' . $transition_id,
+          [$transition_id, $transfer_h3],
+          'vertical_transitions',
+        );
+      }
+    }
+
+    foreach ($legacy_markers as $marker) {
       $h3 = is_array($marker) && is_string($marker['h3_index_res14'] ?? NULL) ? $marker['h3_index_res14'] : '';
       if (!is_array($marker)) {
         continue;
@@ -885,7 +984,7 @@ final class DistrictCompileValidationService {
     // partition the markers into disjoint elevation-ordered paths. Elevations
     // may repeat across paths, never inside a single path.
     $paths = [];
-    foreach (DistrictTransitionRules::orderByElevation($markers) as $marker) {
+    foreach (DistrictTransitionRules::orderByElevation($legacy_markers) as $marker) {
       $elevation = (int) ($marker['elevation_ft'] ?? 0);
       $placed = FALSE;
       foreach ($paths as $index => $path) {
@@ -1027,6 +1126,11 @@ final class DistrictCompileValidationService {
     if (!is_array($neighbor_elevations) || $neighbor_elevations === []) {
       return;
     }
+    $neighbor_passable = $options['neighbor_r14_passable'] ?? NULL;
+    $neighbor_locked = $options['neighbor_r14_locked'] ?? NULL;
+    if (!is_array($neighbor_passable) || !is_array($neighbor_locked)) {
+      throw new \RuntimeException('district_compile_boundary_canon_context_missing');
+    }
     $hexes_by_r14 = [];
     $passable_r14 = [];
     $district_r10 = NULL;
@@ -1036,7 +1140,7 @@ final class DistrictCompileValidationService {
       }
       $r14 = $hex['h3_index_res14'];
       $hexes_by_r14[$r14] = $hex;
-      if ($this->hexIsPassable($hex)) {
+      if (self::hexIsPassable($hex)) {
         $passable_r14[$r14] = TRUE;
       }
       if ($district_r10 === NULL) {
@@ -1052,15 +1156,20 @@ final class DistrictCompileValidationService {
       return;
     }
 
+    ksort($hexes_by_r14, SORT_STRING);
     $stairs = $this->legalStairCells($surface, $hexes_by_r14);
     $reported = [];
     foreach ($hexes_by_r14 as $r14 => $hex) {
+      if (!isset($passable_r14[$r14])) {
+        continue;
+      }
       try {
         $neighbors = H3SpatialHelper::h3GridDisk($r14, 1);
       }
       catch (\Throwable) {
-        continue;
+        throw new \RuntimeException('district_compile_boundary_candidate_h3_invalid:' . $r14);
       }
+      sort($neighbors, SORT_STRING);
       $district_elev = is_int($hex['elevation_ft'] ?? NULL) ? (int) $hex['elevation_ft'] : 0;
       foreach ($neighbors as $neighbor) {
         if (isset($hexes_by_r14[$neighbor])) {
@@ -1069,15 +1178,27 @@ final class DistrictCompileValidationService {
         if (!array_key_exists($neighbor, $neighbor_elevations)) {
           continue;
         }
-        $neighbor_elev = $neighbor_elevations[$neighbor];
-        if (!is_int($neighbor_elev) && !is_float($neighbor_elev)) {
+        if (!is_bool($neighbor_passable[$neighbor] ?? NULL)
+          || !is_bool($neighbor_locked[$neighbor] ?? NULL)) {
+          throw new \RuntimeException('district_compile_boundary_canon_context_invalid:' . $neighbor);
+        }
+        if (!$neighbor_passable[$neighbor]) {
           continue;
+        }
+        $neighbor_elev = $neighbor_elevations[$neighbor];
+        if ((!is_int($neighbor_elev) && !is_float($neighbor_elev))
+          || !is_finite((float) $neighbor_elev)
+          || (float) (int) round((float) $neighbor_elev) !== (float) $neighbor_elev
+          || (int) round((float) $neighbor_elev) % 5 !== 0
+          || $neighbor_elev < DistrictTransitionRules::ELEVATION_MIN
+          || $neighbor_elev > DistrictTransitionRules::ELEVATION_MAX) {
+          throw new \RuntimeException('district_compile_boundary_canon_elevation_invalid:' . $neighbor);
         }
         $delta = abs($district_elev - (int) round((float) $neighbor_elev));
-        if ($delta < 10) {
+        if ($delta <= 10) {
           continue;
         }
-        if (isset($stairs[$r14]) || isset($stairs[$neighbor])) {
+        if (isset($stairs[$r14]) || $neighbor_locked[$neighbor]) {
           continue;
         }
         if (isset($reported[$r14])) {
@@ -1128,7 +1249,7 @@ final class DistrictCompileValidationService {
   /**
    * Returns whether a compiled surface hex is passable under movement rules.
    */
-  private function hexIsPassable(array $hex): bool {
+  public static function hexIsPassable(array $hex): bool {
     if (($hex['passable'] ?? NULL) === FALSE) {
       return FALSE;
     }

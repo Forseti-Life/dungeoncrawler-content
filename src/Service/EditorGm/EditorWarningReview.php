@@ -31,6 +31,7 @@ final class EditorWarningReview {
         'message' => $message,
         'code' => is_array($finding) ? (string) ($finding['code'] ?? '') : '',
         'path' => is_array($finding) ? (string) ($finding['path'] ?? '') : '',
+        'stage' => is_array($finding) ? (string) ($finding['stage'] ?? '') : '',
         'accepted' => isset($accepted[$id]),
       ];
     }

@@ -5126,6 +5126,40 @@ class StorylineManagerServiceTest extends UnitTestCase {
     );
   }
 
+  public function testBranchTriggerMessagesArePlainLanguageWithoutInternalIdentifiers(): void {
+    $service = $this->getMockBuilder(StorylineManagerService::class)
+      ->disableOriginalConstructor()
+      ->getMock();
+    $method = new \ReflectionMethod(StorylineManagerService::class, 'validateStorylineBranchTrigger');
+
+    $valid = $method->invoke($service, [
+      'type' => 'objective_result',
+      'condition' => 'after the gate opens',
+      'source_id' => 'objective-internal-123',
+    ], 'Push into the wilderness');
+    $this->assertSame([], $valid);
+
+    $missing_source = $method->invoke($service, [
+      'type' => 'objective_result',
+      'condition' => 'after the gate opens',
+    ], 'Push into the wilderness');
+    $this->assertSame([
+      'Choice "Push into the wilderness" is missing its trigger source. Choose the objective, event, or state that triggers it.',
+    ], $missing_source);
+    $this->assertStringNotContainsString('source_id', implode(' ', $missing_source));
+
+    $invalid = $method->invoke($service, [
+      'type' => 'mystery_kind',
+      'condition' => '',
+    ], '');
+    $this->assertStringContainsString('This branching choice has an unrecognized trigger type "mystery_kind". Choose a trigger type from:', $invalid[0]);
+    $this->assertStringContainsString('This branching choice is missing its trigger condition. Describe when this choice should become available.', $invalid[1]);
+    $this->assertStringContainsString('This branching choice is missing its trigger source. Choose the objective, event, or state that triggers it.', $invalid[2]);
+    $joined = implode(' ', $invalid);
+    $this->assertStringNotContainsString('source_id', $joined);
+    $this->assertStringNotContainsString('choice_key', $joined);
+  }
+
   /**
    * Builds a validator mock for storyline contract stages.
    */

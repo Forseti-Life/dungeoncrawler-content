@@ -15,6 +15,7 @@ use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationReceiptRepository;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobRecoveryQueryService;
+use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
 use Drupal\dungeoncrawler_content\Service\GeographicRegionResolver;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -54,6 +55,7 @@ class WorldController extends ControllerBase {
   protected ?DistrictJobLedger $districtJobLedger;
   protected ?ElevationJobLedger $elevationJobLedger;
   protected ?DistrictGenerationReceiptRepository $districtReceiptRepository;
+  protected ?ForestCaveDistrictQueue $forestCaveDistrictQueue;
 
   /**
    * Constructs the world controller.
@@ -67,6 +69,7 @@ class WorldController extends ControllerBase {
     ?DistrictJobLedger $district_job_ledger = NULL,
     ?ElevationJobLedger $elevation_job_ledger = NULL,
     ?DistrictGenerationReceiptRepository $district_receipt_repository = NULL,
+    ?ForestCaveDistrictQueue $forest_cave_district_queue = NULL,
   ) {
     $this->imageRepository = $image_repository;
     $this->csrfToken = $csrf_token;
@@ -76,6 +79,7 @@ class WorldController extends ControllerBase {
     $this->districtJobLedger = $district_job_ledger;
     $this->elevationJobLedger = $elevation_job_ledger;
     $this->districtReceiptRepository = $district_receipt_repository;
+    $this->forestCaveDistrictQueue = $forest_cave_district_queue;
   }
 
   /**
@@ -100,6 +104,9 @@ class WorldController extends ControllerBase {
         : NULL,
       $container->has('dungeoncrawler_content.district_generation_receipts')
         ? $container->get('dungeoncrawler_content.district_generation_receipts')
+        : NULL,
+      $container->has('dungeoncrawler_content.forest_cave_district_queue')
+        ? $container->get('dungeoncrawler_content.forest_cave_district_queue')
         : NULL,
     );
   }
@@ -872,7 +879,22 @@ class WorldController extends ControllerBase {
 
     $retried = [];
     foreach ($requests as $candidate => $request) {
-      if ($recovery->retryFailed($candidate, $request)) {
+      if ($candidate === DistrictJobRecoveryQueryService::SCOPE_DISTRICT
+        && ($request['source_kind'] ?? NULL) === DistrictJobLedger::SOURCE_KIND_CAMPAIGN_PRIVATE) {
+        if (!$this->forestCaveDistrictQueue instanceof ForestCaveDistrictQueue) {
+          throw new \RuntimeException('forest_cave_district_queue_unavailable');
+        }
+        $retried_job = $this->forestCaveDistrictQueue->retryFailed(
+          (int) ($request['campaign_id'] ?? 0),
+          (string) ($request['world_id'] ?? ''),
+          (int) ($request['level_id'] ?? 0),
+          (string) ($request['h3_r10'] ?? ($request['district_h3'] ?? '')),
+        );
+      }
+      else {
+        $retried_job = $recovery->retryFailed($candidate, $request);
+      }
+      if ($retried_job) {
         $retried[] = $candidate;
       }
     }

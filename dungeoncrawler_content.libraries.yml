@@ -271,7 +271,7 @@ character-step-8:
 # All js/v2/** modules are imported inside hexmap-v2.js (ES module imports);
 # only the entry point is listed here.
 hexmap-v2:
-  version: 20261227-movement-overlay-dispose-1
+  version: 20261229-player-ring-los-1
   js:
     # PixiJS CDN (version locked — same as hexmap library)
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
@@ -289,7 +289,7 @@ hexmap-v2:
     - core/once
 
 room-editor:
-  version: 20261227-movement-overlay-dispose-1
+  version: 20261229-player-ring-los-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/room-editor.js: { attributes: { type: module } }
@@ -362,7 +362,7 @@ module-explorer:
     - core/once
 
 dungeon-editor:
-  version: 20261227-movement-overlay-dispose-1
+  version: 20261229-player-ring-los-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/dungeon-editor.js: { attributes: { type: module } }
@@ -477,7 +477,7 @@ dungeoncrawler_roadmap:
     - core/drupal
 
 dungeon-analysis:
-  version: 20261227-movement-overlay-dispose-1
+  version: 20261229-player-ring-los-1
   css:
     theme:
       css/dungeon-analysis.css: {}
@@ -485,7 +485,7 @@ dungeon-analysis:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/hexmap-render-contract.js: {}
     js/dungeon-analysis.js: {}
-    js/dungeon-analysis-v2-bridge.js?v=20261227-movement-overlay-dispose-1: { attributes: { type: module } }
+    js/dungeon-analysis-v2-bridge.js?v=20261229-generate-districts-1: { attributes: { type: module } }
   dependencies:
     - dungeoncrawler_content/diagram-framework
     - core/drupal
@@ -527,3 +527,8 @@ admin-overview:
   css:
     theme:
       css/dungeoncrawler-content-admin-overview.css: {}
+
+terrain-tile-review:
+  css:
+    theme:
+      css/terrain-tile-review.css: {}

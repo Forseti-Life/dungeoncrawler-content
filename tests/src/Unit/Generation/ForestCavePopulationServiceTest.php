@@ -12,9 +12,8 @@ use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignMembershipService;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
-use Drupal\dungeoncrawler_content\Service\Generation\CanonicalDefinitionGenerationService;
-use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationService;
-use Drupal\dungeoncrawler_content\Service\Generation\DistrictActorPopulationService;
+use Drupal\dungeoncrawler_content\Service\Generation\ActorCandidateResolver;
+use Drupal\dungeoncrawler_content\Service\Generation\ActorInstantiationService;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCavePopulationService;
@@ -33,8 +32,10 @@ final class ForestCavePopulationServiceTest extends UnitTestCase {
     $row = $db->select('dc_forest_cave_population', 'p')->fields('p')->execute()->fetchAssoc();
     $snapshot = json_decode($row['population_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame(hash('sha256', $row['population_payload']), $row['payload_hash']);
-    $this->assertSame($definition, $snapshot['definition_payloads']['creature:1.0.0']);
     $this->assertSame($snapshot['target']['actor_count'], $snapshot['population']['actor_count']);
+    $this->assertSame(0, $snapshot['metrics']['model_calls']);
+    $this->assertSame(0, $snapshot['metrics']['runtime_only_count']);
+    $this->assertSame($definition['actor_id'], $snapshot['candidate_receipt']['candidates'][0]['actor_id']);
     $this->assertGreaterThanOrEqual(0.75, $snapshot['target']['secondary_multiplier']);
     $this->assertLessThanOrEqual(5, $snapshot['target']['secondary_multiplier']);
     $actors = $db->select('dc_campaign_characters', 'c')->fields('c')->execute()->fetchAll(\PDO::FETCH_ASSOC);
@@ -74,6 +75,21 @@ final class ForestCavePopulationServiceTest extends UnitTestCase {
     $this->assertSame(0, (int) $db->select('dc_campaign_actor_runtime_state')->countQuery()->execute()->fetchField());
   }
 
+  public function testCanonicalCoverageMissFailsBeforeActorPopulation(): void {
+    [$db, $service, $request, $proposal] = $this->fixture(FALSE);
+    $transaction = $db->startTransaction();
+    try {
+      $service->populate($request, 'runtime', $proposal);
+      $this->fail('Canonical coverage failure must propagate.');
+    }
+    catch (\DomainException $exception) {
+      $transaction->rollBack();
+      $this->assertSame('canonical_coverage_required:forest:3', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->select('dc_campaign_characters')->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_forest_cave_population')->countQuery()->execute()->fetchField());
+  }
+
   public function testOccupiedCellsAndCorruptSnapshotsAreRejected(): void {
     [$db, $service, $request, $proposal] = $this->fixture();
     $available = array_values(array_filter($proposal['cells'], static fn(array $cell): bool =>
@@ -102,7 +118,7 @@ final class ForestCavePopulationServiceTest extends UnitTestCase {
     }
   }
 
-  private function fixture(): array {
+  private function fixture(bool $has_canonical_coverage = TRUE): array {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY, uid INTEGER)');
@@ -121,11 +137,24 @@ final class ForestCavePopulationServiceTest extends UnitTestCase {
     $request = ['campaign_id' => 1, 'world_id' => 'world', 'level_id' => 0, 'district_h3' => H3SpatialHelper::h3CellParent($anchor, 10), 'seed' => 'seed', 'party_level' => 3, 'population_rule' => ForestCaveDistrictQueue::POPULATION_RULE];
     $definition = [
       'actor_id' => 'creature', 'version' => '1.0.0', 'display_name' => 'Forest creature', 'actor_type' => 'npc',
-      'state_data' => ['name' => 'Forest creature', 'class' => 'creature', 'level' => 3, 'hex_footprint' => 1, 'description' => 'An original creature.', 'hp_current' => 12, 'max_hp' => 12, 'ac' => 16, 'spawn' => ['encounter_themes' => ['forest']]],
+      'state_data' => ['name' => 'Forest creature', 'class' => 'creature', 'level' => 3, 'rarity' => 'common', 'traits' => ['forest'], 'portrait' => '/canonical/forest-creature.png', 'hex_footprint' => 1, 'description' => 'An original creature.', 'hp_current' => 12, 'max_hp' => 12, 'ac' => 16, 'spawn' => ['encounter_themes' => ['forest']]],
     ];
     $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->method('publishedDefinitions')->willReturn([['payload' => $definition, 'definition_id' => 'creature']]);
-    $planner = new DistrictActorPopulationService($definitions, new CanonicalDefinitionGenerationService($this->createMock(CanonicalGenerationService::class), $definitions));
+    $definitions->method('publishedDefinitions')->willReturn($has_canonical_coverage ? [[
+      'family' => 'actor',
+      'definition_id' => 'creature',
+      'version' => '1.0.0',
+      'label' => 'Forest creature',
+      'level' => 3,
+      'rarity' => 'common',
+      'tags' => ['forest'],
+      'payload' => $definition,
+    ]] : []);
+    $definitions->method('requireCanonicalDefinitionRef')->willReturn([
+      'definition_id' => 'creature',
+      'version' => '1.0.0',
+    ]);
+    $definitions->method('definitionPayload')->willReturn($definition);
     $membership = $this->createMock(CampaignMembershipService::class);
     $membership->method('isMember')->willReturn(TRUE);
     $time = $this->createMock(TimeInterface::class);
@@ -134,7 +163,12 @@ final class ForestCavePopulationServiceTest extends UnitTestCase {
     $i = 0;
     $uuid->method('generate')->willReturnCallback(static function () use (&$i): string { return 'uuid-' . ++$i; });
     $authority = new ActorCommandProcessor($db, new DefinitionSchemaValidator(), $this->createMock(ActorDocumentConverter::class), $this->createMock(StateValidationService::class), $time, $uuid, new CampaignAuthorizationService($db, $membership));
-    return [$db, new ForestCavePopulationService($db, $planner, $authority), $request, $proposal, $definition];
+    $service = new ForestCavePopulationService(
+      $db,
+      new ActorCandidateResolver($definitions),
+      new ActorInstantiationService($db, $definitions, $authority),
+    );
+    return [$db, $service, $request, $proposal, $definition];
   }
 
 }

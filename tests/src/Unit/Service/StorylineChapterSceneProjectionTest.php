@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
+use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -362,5 +363,139 @@ class StorylineChapterSceneProjectionTest extends UnitTestCase {
     $this->assertSame('storyline-narrative-authoring-v1', $template['metadata']['storyline_analysis']['schema_version']);
     $this->assertArrayHasKey('scene-a', $template['metadata']['storyline_analysis']['scene_annotations']);
   }
+
+  public function testSceneRoomReferencesCarryResolvedDistrictBinding(): void {
+    $captured = [];
+    $service = $this->serviceWithRoomResolver(
+      static function (array $rooms, array $dungeons) use (&$captured): array {
+        $captured['rooms'] = $rooms;
+        $captured['dungeons'] = $dungeons;
+        return [
+          'rooms' => [['room_id' => 'hall', 'dungeon_id' => 'district-b']],
+          'resolved' => [['index' => 0, 'room_id' => 'hall', 'dungeon_id' => 'district-b', 'evidence' => 'unique_canonical_placement']],
+          'unresolved' => [],
+        ];
+      }
+    );
+    $payload = $this->explicitPayload([
+      'tasks' => [],
+      'chapters' => [['chapter_id' => 'chapter-one', 'order' => 1, 'title' => 'One']],
+      'scenes' => [[
+        'chapter_id' => 'chapter-one',
+        'scene_id' => 'scene-a',
+        'order' => 1,
+        'title' => 'A',
+        'summary' => 'A.',
+        'room_ids' => ['district-a', 'hall', 'district-a'],
+      ]],
+    ], []);
+    $payload['objects']['dungeons'] = [
+      'generation_specs' => [
+        ['dungeon_id' => 'district-a'],
+        ['dungeon_id' => 'district-b'],
+      ],
+    ];
+    $payload['objects']['rooms'] = [
+      'generation_specs' => [
+        ['room_id' => 'hall', 'dungeon_id' => 'district-b'],
+      ],
+    ];
+    $chapters = $this->chapters($service, $payload, []);
+    $references = $chapters[0]['scenes'][0]['asset_references'];
+    $this->assertSame([
+      [
+        'asset_type' => 'district',
+        'asset_id' => 'district-a',
+        'asset_role' => 'scene-district',
+        'source_scope' => 'scene',
+      ],
+      [
+        'asset_type' => 'room',
+        'asset_id' => 'hall',
+        'asset_role' => 'scene-room',
+        'source_scope' => 'scene',
+        'link_data' => ['district_id' => 'district-b'],
+      ],
+    ], $references);
+    $this->assertSame([['room_id' => 'hall', 'dungeon_id' => 'district-b']], $captured['rooms']);
+    $this->assertSame(['district-a', 'district-b'], array_column($captured['dungeons'], 'dungeon_id'));
+  }
+
+  /**
+   * @dataProvider unresolvedSceneRoomProvider
+   */
+  public function testUnresolvedSceneRoomDistrictFailsWithProducerContext(
+    array $resolution,
+    string $expected_suffix,
+  ): void {
+    $service = $this->serviceWithRoomResolver(
+      static fn(array $rooms, array $dungeons): array => $resolution
+    );
+    $payload = $this->explicitPayload([
+      'tasks' => [],
+      'chapters' => [['chapter_id' => 'chapter-one', 'order' => 1, 'title' => 'One']],
+      'scenes' => [[
+        'chapter_id' => 'chapter-one',
+        'scene_id' => 'scene-a',
+        'order' => 1,
+        'title' => 'A',
+        'summary' => 'A.',
+        'room_ids' => ['hall'],
+      ]],
+    ], []);
+    $payload['objects']['dungeons'] = [
+      'generation_specs' => [
+        ['dungeon_id' => 'district-a'],
+        ['dungeon_id' => 'district-b'],
+      ],
+    ];
+    try {
+      $this->chapters($service, $payload, []);
+      $this->fail('Expected unresolved scene room district failure.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertSame('storyline_draft_scene_room_district_' . $expected_suffix, $exception->getMessage());
+    }
+  }
+
+  public static function unresolvedSceneRoomProvider(): array {
+    return [
+      'multiple candidates' => [[
+        'rooms' => [['room_id' => 'hall', 'dungeon_id' => '']],
+        'resolved' => [],
+        'unresolved' => [[
+          'index' => 0,
+          'room_id' => 'hall',
+          'candidate_dungeon_ids' => ['district-a', 'district-b'],
+          'reason' => 'multiple_canonical_sites',
+        ]],
+      ], 'unresolved:scene-a:hall:multiple_canonical_sites:district-a,district-b'],
+      'no placement' => [[
+        'rooms' => [['room_id' => 'hall', 'dungeon_id' => '']],
+        'resolved' => [],
+        'unresolved' => [[
+          'index' => 0,
+          'room_id' => 'hall',
+          'candidate_dungeon_ids' => [],
+          'reason' => 'no_canonical_placement',
+        ]],
+      ], 'unresolved:scene-a:hall:no_canonical_placement'],
+      'undeclared owner' => [[
+        'rooms' => [['room_id' => 'hall', 'dungeon_id' => 'district-z']],
+        'resolved' => [],
+        'unresolved' => [],
+      ], 'undeclared:scene-a:hall:district-z'],
+    ];
+  }
+
+  private function serviceWithRoomResolver(callable $resolver): StorylineAuthoringDraftService {
+    $service = $this->service();
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('resolveAuthoredRoomDungeonBindings')->willReturnCallback($resolver);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))
+      ->setValue($service, $manager);
+    return $service;
+  }
+
 
 }

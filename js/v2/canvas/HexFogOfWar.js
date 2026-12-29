@@ -125,6 +125,13 @@ export class HexFogOfWar {
 
     const visibleSet = this._computeVisibleSet(entity, actorPos, hexContainer);
     const fogOverlay = this._buildFogOverlay(hexContainer, visibleSet);
+    console.info('[HexFogOfWar] H14 visibility refreshed', {
+      actorQ: actorPos.q,
+      actorR: actorPos.r,
+      renderedHexes: hexContainer.children.filter((hex) => hex?.hexData).length,
+      visibleHexes: visibleSet.size,
+      fullDistrictScope: this.hexCanvas?.currentMapVisualState?.map_meta?.h3_scope?.full_district === true,
+    });
 
     fxContainer.addChild(fogOverlay);
     this._fogOverlay = fogOverlay;
@@ -192,7 +199,8 @@ export class HexFogOfWar {
     const canonical = this._resolveSightKeys
       ? this._resolveSightKeys(entity)
       : null;
-    if (canonical && Array.isArray(canonical.sight_hex_keys)) {
+    const fullDistrictScope = this.hexCanvas?.currentMapVisualState?.map_meta?.h3_scope?.full_district === true;
+    if (!fullDistrictScope && canonical && Array.isArray(canonical.sight_hex_keys)) {
       const h3Keys = new Set(canonical.sight_hex_keys.map((key) => String(key).trim().toLowerCase()).filter(Boolean));
       const legacyKeys = new Set(canonical.sight_hex_keys.map((key) => {
         const match = /^(-?\d+):(-?\d+)$/.exec(String(key).trim());

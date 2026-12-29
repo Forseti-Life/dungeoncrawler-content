@@ -37,19 +37,26 @@ dungeoncrawler_content.generated_image_browser:
   parent: dungeoncrawler_content.dashboard
   weight: 7
 
+dungeoncrawler_content.terrain_tile_review:
+  title: 'Terrain Tile Review'
+  description: 'Review each terrain tile as a single image and 3x3 tiled preview.'
+  route_name: dungeoncrawler_content.terrain_tile_review
+  parent: dungeoncrawler_content.dashboard
+  weight: 8
+
 dungeoncrawler_content.room_turn_log_browser:
   title: 'Room Turn Logs'
   description: 'Inspect structured room turn sequencing logs for troubleshooting.'
   route_name: dungeoncrawler_content.room_turn_log_browser
   parent: dungeoncrawler_content.dashboard
-  weight: 8
+  weight: 9
 
 dungeoncrawler_content.institution_review_browser:
   title: 'Institution Review Queue'
   description: 'Inspect unresolved institution normalization and backfill rows.'
   route_name: dungeoncrawler_content.institution_review_browser
   parent: dungeoncrawler_content.dashboard
-  weight: 9
+  weight: 10
 
 dungeoncrawler_content.text_to_speech_interface:
   title: 'Text-to-Speech'
@@ -336,19 +343,26 @@ dungeoncrawler_content.menu.dc_administration_generated_images:
   parent: dungeoncrawler_content.menu.dc_administration
   weight: 3
 
+dungeoncrawler_content.menu.dc_administration_terrain_tiles:
+  title: 'Terrain Tile Review'
+  description: 'Review single terrain tiles and 3x3 tiled previews for seams/artifacts.'
+  route_name: dungeoncrawler_content.terrain_tile_review
+  parent: dungeoncrawler_content.menu.dc_administration
+  weight: 4
+
 dungeoncrawler_content.menu.dc_administration_text_to_speech:
   title: 'Text-to-Speech'
   description: 'Run a smoke test through the optional Forseti TTS integration module.'
   route_name: dungeoncrawler_content.text_to_speech_interface
   parent: dungeoncrawler_content.menu.dc_administration
-  weight: 4
+  weight: 5
 
 dungeoncrawler_content.menu.dc_administration_settings:
   title: 'Dungeon Settings'
   description: 'Configure Dungeon Crawler content settings and integrations.'
   route_name: dungeoncrawler_content.settings
   parent: dungeoncrawler_content.menu.dc_administration
-  weight: 5
+  weight: 6
 
 dungeoncrawler_content.menu.dc_administration_testing:
   title: 'Testing Dashboard'

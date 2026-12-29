@@ -504,11 +504,36 @@ class StorylineDraftPatchTest extends UnitTestCase {
       ['chapter_id' => 'chapter-1', 'scene_id' => 'bound', 'order' => 2, 'title' => 'Bound'],
       ['chapter_id' => 'chapter-1', 'scene_id' => 'unassigned', 'order' => 3, 'title' => 'Unassigned'],
     ];
+    $payload['objects']['dungeons']['generation_specs'] = [
+      ['dungeon_id' => 'district-a'],
+    ];
     $payload['objects']['rooms']['generation_specs'] = [
       ['room_id' => 'cave', 'scene_id' => 'bound'],
     ];
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('resolveAuthoredRoomDungeonBindings')->willReturn([
+      'rooms' => [['room_id' => 'hall', 'dungeon_id' => 'district-a']],
+      'resolved' => [['room_id' => 'hall', 'dungeon_id' => 'district-a']],
+      'unresolved' => [],
+    ]);
+    $manager_property = new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager');
+    $manager_property->setAccessible(TRUE);
+    $manager_property->setValue($service, $manager);
     $builder = new \ReflectionMethod($service, 'buildTemplateDefinitionFromDraftPayload');
     $definition = $builder->invoke($service, $payload);
+    $direct_refs = $definition['chapters'][0]['scenes'][0]['asset_references'] ?? [];
+    $direct_room_refs = array_values(array_filter(
+      $direct_refs,
+      static fn(array $reference): bool => ($reference['asset_type'] ?? '') === 'room'
+    ));
+    $this->assertSame('hall', $direct_room_refs[0]['asset_id'] ?? NULL);
+    $this->assertSame('district-a', $direct_room_refs[0]['link_data']['district_id'] ?? NULL);
+    foreach ($definition['chapters'][0]['scenes'] as &$scene) {
+      if (($scene['scene_id'] ?? '') === 'unassigned') {
+        $scene['asset_references'] = [];
+      }
+    }
+    unset($scene);
     $findings = (new \ReflectionMethod($service, 'roomSceneFindings'))->invoke(NULL, $payload, $definition);
 
     $this->assertSame(['unassigned'], array_column($findings, 'scene_id'));
@@ -578,6 +603,205 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ]]));
   }
 
+  public function testDeferrableCheckLabelsMatchSchemaEnumExactly(): void {
+    $labels = StorylineAuthoringDraftService::deferrableCheckLabels();
+    $schema = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/config/schemas/storyline_authoring_draft.schema.json'), TRUE);
+    $enum = $schema['$defs']['narrative_architecture']['properties']['deferred_checks']['items']['enum'] ?? [];
+    $this->assertEqualsCanonicalizing($enum, array_keys($labels));
+    $this->assertSame(count($enum), count($labels));
+    $this->assertSame(count($enum), count(array_unique($labels)));
+    foreach ($labels as $label) {
+      $this->assertNotSame('', trim($label));
+    }
+  }
+
+  public function testDeferredCheckFiltersPlainLanguageFlowAndDefinitionFindings(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'filterDeferredFindings');
+    $flow_message = 'Choice "Find the path" is missing its trigger source.';
+    $definition_message = 'The storyline synopsis is required.';
+    $stages = [
+      'questline_progression' => [
+        'errors' => [$flow_message, 'An unrelated objective problem remains.'],
+        'warnings' => [],
+        'findings' => [
+          ['severity' => 'error', 'code' => 'choice_trigger_source_missing', 'message' => $flow_message],
+          ['severity' => 'error', 'code' => 'other', 'message' => 'An unrelated objective problem remains.'],
+        ],
+        'error_count' => 2,
+        'warning_count' => 0,
+        'valid' => FALSE,
+      ],
+      'definition_completeness' => [
+        'errors' => [$definition_message],
+        'warnings' => [],
+        'findings' => [
+          ['severity' => 'error', 'code' => 'definition_synopsis_missing', 'message' => $definition_message],
+        ],
+        'error_count' => 1,
+        'warning_count' => 0,
+        'valid' => FALSE,
+      ],
+    ];
+
+    $filtered = $method->invoke(NULL, $stages, [
+      'flow_branch_triggers' => TRUE,
+      'definition_synopsis' => TRUE,
+    ]);
+
+    $this->assertSame(['An unrelated objective problem remains.'], $filtered['questline_progression']['errors']);
+    $this->assertCount(1, $filtered['questline_progression']['findings']);
+    $this->assertSame(1, $filtered['questline_progression']['error_count']);
+    $this->assertFalse($filtered['questline_progression']['valid']);
+    $this->assertSame([], $filtered['definition_completeness']['errors']);
+    $this->assertSame([], $filtered['definition_completeness']['findings']);
+    $this->assertSame(0, $filtered['definition_completeness']['error_count']);
+    $this->assertTrue($filtered['definition_completeness']['valid']);
+  }
+
+  public function testDeferringSceneLinkCheckClearsPlainLanguageSceneFindings(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'filterDeferredFindings');
+    $message = 'Scene "Scene One" is not linked to a district. Link it to an existing district, or create a new district for it.';
+    $filtered = $method->invoke(NULL, [
+      'world_placement' => [
+        'errors' => [$message],
+        'warnings' => [],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'scene_location_missing',
+          'scene_id' => 'scene-one',
+          'message' => $message,
+        ]],
+        'error_count' => 1,
+        'warning_count' => 0,
+        'valid' => FALSE,
+      ],
+    ], ['content_scene_district_links' => TRUE]);
+
+    $this->assertSame([], $filtered['world_placement']['errors']);
+    $this->assertSame([], $filtered['world_placement']['findings']);
+    $this->assertSame(0, $filtered['world_placement']['error_count']);
+    $this->assertTrue($filtered['world_placement']['valid']);
+  }
+
+  public function testDeferredCheckFiltersPrefixedValidationCodeWithoutFindingCode(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'filterDeferredFindings');
+    $message = '[DCV_NAV_ENTRY_DISTRICT_MISSING] Navigation entry must name an existing district.';
+    $filtered = $method->invoke(NULL, [
+      'cross_references' => [
+        'errors' => [$message, 'The cast reference is missing.'],
+        'warnings' => [],
+        'findings' => [
+          ['severity' => 'error', 'code' => '', 'message' => $message],
+          ['severity' => 'error', 'code' => 'other', 'message' => 'The cast reference is missing.'],
+        ],
+        'error_count' => 2,
+        'warning_count' => 0,
+        'valid' => FALSE,
+      ],
+    ], ['world_district_placement' => TRUE]);
+
+    $this->assertSame(['The cast reference is missing.'], $filtered['cross_references']['errors']);
+    $this->assertCount(1, $filtered['cross_references']['findings']);
+    $this->assertSame('other', $filtered['cross_references']['findings'][0]['code']);
+    $this->assertSame(1, $filtered['cross_references']['error_count']);
+    $this->assertFalse($filtered['cross_references']['valid']);
+  }
+
+  public function testDeferredCheckFiltersRawObjectiveItemAndQuestCodeMappings(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'filterDeferredFindings');
+    $stages = [
+      'questline_progression' => [
+        'errors' => ['Objective has no actor or target.'],
+        'warnings' => [],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'objective_actor_spec_missing',
+          'message' => 'Objective has no actor or target.',
+        ]],
+        'error_count' => 1,
+        'warning_count' => 0,
+        'valid' => FALSE,
+      ],
+      'items' => [
+        'errors' => ['Item use is not referenced.'],
+        'warnings' => [],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'item_flow_use_missing',
+          'message' => 'Item use is not referenced.',
+        ]],
+        'error_count' => 1,
+        'warning_count' => 0,
+        'valid' => FALSE,
+      ],
+      'narrative_analysis' => [
+        'errors' => ['Quest metadata defaulted.'],
+        'warnings' => [],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => 'quest_metadata_default_used',
+          'message' => 'Quest metadata defaulted.',
+        ]],
+        'error_count' => 1,
+        'warning_count' => 0,
+        'valid' => FALSE,
+      ],
+    ];
+
+    $filtered = $method->invoke(NULL, $stages, [
+      'flow_objective_actions' => TRUE,
+      'content_items' => TRUE,
+      'flow_validation' => TRUE,
+    ]);
+
+    foreach (['questline_progression', 'items', 'narrative_analysis'] as $stage_key) {
+      $this->assertSame([], $filtered[$stage_key]['errors']);
+      $this->assertSame([], $filtered[$stage_key]['findings']);
+      $this->assertSame(0, $filtered[$stage_key]['error_count']);
+      $this->assertTrue($filtered[$stage_key]['valid']);
+    }
+  }
+
+  public function testStageBasedDeferralClearsCodelessFindings(): void {
+    $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'filterDeferredFindings');
+    $filtered = $method->invoke(NULL, [
+      'cross_references' => [
+        'errors' => ['Chapter reference is missing.'],
+        'warnings' => [],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => '',
+          'message' => 'Chapter reference is missing.',
+        ]],
+        'error_count' => 1,
+        'warning_count' => 0,
+        'valid' => FALSE,
+      ],
+      'district_contracts' => [
+        'errors' => ['Scene "opening" is not linked to a district.'],
+        'warnings' => [],
+        'findings' => [[
+          'severity' => 'error',
+          'code' => '',
+          'message' => 'Scene "opening" is not linked to a district.',
+        ]],
+        'error_count' => 1,
+        'warning_count' => 0,
+        'valid' => FALSE,
+      ],
+    ], [
+      'definition_chapter' => TRUE,
+      'content_scene_district_links' => TRUE,
+    ]);
+
+    $this->assertSame([], $filtered['cross_references']['errors']);
+    $this->assertSame([], $filtered['cross_references']['findings']);
+    $this->assertTrue($filtered['cross_references']['valid']);
+    $this->assertSame([], $filtered['district_contracts']['errors']);
+    $this->assertSame([], $filtered['district_contracts']['findings']);
+    $this->assertTrue($filtered['district_contracts']['valid']);
+  }
+
   public function testProgressDeferralLabelsNormalizeToCanonicalCheckIds(): void {
     $method = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'normalizeProgressDeferralOperations');
     $operations = [[
@@ -587,6 +811,9 @@ class StorylineDraftPatchTest extends UnitTestCase {
         'At least one conflict',
         'Inciting incident',
         'Mentor or guide',
+        'Scene district links',
+        'Branch triggers',
+        'Canonical validation',
         'At least one conflict',
       ],
     ]];
@@ -597,6 +824,9 @@ class StorylineDraftPatchTest extends UnitTestCase {
       'content_conflicts',
       'narrative_beat_inciting_incident',
       'adventure_requirement_mentor_guide',
+      'content_scene_district_links',
+      'flow_branch_triggers',
+      'canonical_validation',
     ], $normalized[0]['value']);
   }
 
@@ -7399,9 +7629,9 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $task_check = $this->placementCheckById($unlocated['tasks'][0]['validation_checks'], 'placement:task:task-rock');
     $objective_check = $this->placementCheckById($unlocated['objectives'][0]['validation_checks'], 'placement:objective:objective-rock');
     $this->assertSame('fail', $task_check['state']);
-    $this->assertSame("Scene 'scene-one' is not linked to a district. Select an existing district and link it to this scene, or create and link a new district.", $task_check['detail']);
+    $this->assertSame('Scene "Scene One" is not linked to a district. Link it to an existing district, or create a new district for it.', $task_check['detail']);
     $this->assertSame('fail', $objective_check['state']);
-    $this->assertSame("Scene 'scene-one' is not linked to a district. Select an existing district and link it to this scene, or create and link a new district.", $objective_check['detail']);
+    $this->assertSame('Scene "Scene One" is not linked to a district. Link it to an existing district, or create a new district for it.', $objective_check['detail']);
 
     $two_scenes = $this->placementFlow(['scene_id' => 'scene-two']);
     $two_scenes['scenes'][] = [

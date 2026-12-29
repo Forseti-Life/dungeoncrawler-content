@@ -43,6 +43,7 @@ class StorylineManagementController extends ControllerBase {
   public function listStorylines(): array {
     $uid = (int) $this->currentUser()->id();
     $storylines = [];
+    $standalone_draft_storylines = [];
     $draft_records = [];
     $listed_draft_ids = [];
     $template_names = [];
@@ -239,7 +240,7 @@ class StorylineManagementController extends ControllerBase {
       $counts = $this->storylineCardCounts(
         is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [],
       );
-      $storylines[] = [
+      $standalone_draft_storylines[] = [
         'name' => $draft['title'],
         'status' => 'draft',
         'draft_status' => $draft['status'],
@@ -265,6 +266,7 @@ class StorylineManagementController extends ControllerBase {
     return [
       '#theme' => 'storyline_management_list',
       '#storylines' => $storylines,
+      '#standalone_draft_storylines' => $standalone_draft_storylines,
       '#metrics' => $metrics,
       '#builder_url' => Url::fromRoute('dungeoncrawler_content.gm_storyline_builder')->toString(),
       '#storyline_explorer_url' => Url::fromRoute('dungeoncrawler_content.storyline_explorer')->toString(),

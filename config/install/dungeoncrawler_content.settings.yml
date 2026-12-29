@@ -13,8 +13,8 @@ rarity_tiers: |-
   Legendary
 room_persistence: true
 monster_permadeath: true
-encounter_ai_npc_autoplay_enabled: false
-encounter_ai_narration_enabled: false
+encounter_ai_npc_autoplay_enabled: true
+encounter_ai_narration_enabled: true
 encounter_ai_retry_attempts: 2
 encounter_ai_recommendation_max_tokens: 800
 encounter_ai_narration_max_tokens: 500

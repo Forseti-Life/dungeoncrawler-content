@@ -25,7 +25,7 @@ class TerrainImagePromptBuilder {
     $entity_type = $this->stringValue($payload['entity_type'] ?? 'floortile');
 
     $lines = [
-      'Create a hexmap-ready terrain image for a tactical RPG.',
+      'Create a seamless terrain tile image.',
       'No text, logos, watermarks, or copyrighted characters.',
       'Readable at 64-128 px with clean, consistent lighting.',
       'Keep surface detail controlled and game-ready.',

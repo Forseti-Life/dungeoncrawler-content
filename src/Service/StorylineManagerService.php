@@ -6413,7 +6413,7 @@ class StorylineManagerService {
           if ($label === '') {
             $errors[] = "Branch choice '{$choice_key}' on quest '{$quest_id}' is missing its player-facing label.";
           }
-          $errors = array_merge($errors, $this->validateStorylineBranchTrigger($trigger, $choice_key, $quest_id));
+          $errors = array_merge($errors, $this->validateStorylineBranchTrigger($trigger, $label));
           $errors = array_merge($errors, $this->validateStorylineBranchEffects($effects, $trigger, $choice_key, $quest_id, $storyline_data));
           $errors = array_merge($errors, $this->branchChoiceDestinationErrors($terminal, $target_quest_id, $target_scene_id, $choice_key, "on quest '{$quest_id}'"));
           $signature = implode('|', [
@@ -6496,13 +6496,14 @@ class StorylineManagerService {
       $terminal = ($choice['terminal'] ?? FALSE) === TRUE;
       $target_quest_id = trim((string) ($choice['target_quest_id'] ?? ''));
       $target_scene_id = trim((string) ($choice['target_scene_id'] ?? ''));
-      if (trim((string) ($choice['label'] ?? '')) === '') {
+      $storyline_choice_label = trim((string) ($choice['label'] ?? ''));
+      if ($storyline_choice_label === '') {
         $errors[] = "Storyline-wide choice '{$choice_key}' is missing its player-facing label.";
       }
       if (is_array($choice['approach'] ?? NULL)) {
         $errors[] = "Storyline-wide choice '{$choice_key}' is marked as an approach, but an approach achieves the goal of one task.";
       }
-      $errors = array_merge($errors, $this->validateStorylineBranchTrigger($trigger, $choice_key, 'the whole storyline'));
+      $errors = array_merge($errors, $this->validateStorylineBranchTrigger($trigger, $storyline_choice_label));
       $errors = array_merge($errors, $this->validateStorylineBranchEffects(
         is_array($choice['effects'] ?? NULL) ? $choice['effects'] : [],
         $trigger,
@@ -7030,35 +7031,39 @@ class StorylineManagerService {
   /**
    * Validate one branch trigger contract.
    */
-  protected function validateStorylineBranchTrigger(array $trigger, string $choice_key, string $quest_id): array {
+  protected function validateStorylineBranchTrigger(array $trigger, string $choice_label = ''): array {
     $errors = [];
+    $label = trim($choice_label);
+    $subject = $label !== '' ? "Choice \"{$label}\"" : 'This branching choice';
     $type = trim((string) ($trigger['type'] ?? ''));
     $allowed = self::STORYLINE_BRANCH_TRIGGER_TYPES;
     if (!in_array($type, $allowed, TRUE)) {
-      $errors[] = "Branch choice '{$choice_key}' on quest '{$quest_id}' has invalid trigger type '{$type}'. Allowed: " . implode(', ', $allowed) . '.';
+      $errors[] = "{$subject} has an unrecognized trigger type \"{$type}\". Choose a trigger type from: " . implode(', ', array_map(static fn(string $item): string => str_replace('_', ' ', $item), $allowed)) . '.';
     }
     if (trim((string) ($trigger['condition'] ?? '')) === '') {
-      $errors[] = "Branch choice '{$choice_key}' on quest '{$quest_id}' is missing its trigger condition.";
+      $errors[] = "{$subject} is missing its trigger condition. Describe when this choice should become available.";
     }
     if (trim((string) ($trigger['source_id'] ?? '')) === '') {
-      $errors[] = "Branch choice '{$choice_key}' on quest '{$quest_id}' is missing its trigger source_id.";
+      $errors[] = "{$subject} is missing its trigger source. Choose the objective, event, or state that triggers it.";
     }
     $interaction = trim((string) ($trigger['interaction'] ?? ''));
     if ($type === 'action' && !in_array($interaction, self::STORYLINE_BRANCH_INTERACTIONS, TRUE)) {
-      $errors[] = "Branch choice '{$choice_key}' on quest '{$quest_id}' action trigger must classify interaction as one of: " . implode(', ', self::STORYLINE_BRANCH_INTERACTIONS) . '.';
+      $errors[] = "{$subject} has an action trigger without a valid interaction. Choose one of: " . implode(', ', self::STORYLINE_BRANCH_INTERACTIONS) . '.';
     }
     if (array_key_exists('when', $trigger)) {
       $when = is_array($trigger['when']) ? $trigger['when'] : [];
       $subject_type = (string) ($when['subject_type'] ?? '');
       $measure = (string) ($when['measure'] ?? '');
       if (!isset(self::STORY_STATE_MEASURES[$subject_type]) || trim((string) ($when['subject_id'] ?? '')) === '') {
-        $errors[] = "Branch choice '{$choice_key}' has a story-state condition without a subject. Name an institution, actor or task.";
+        $errors[] = "{$subject} has a story-state condition without a subject. Name an institution, actor, or task.";
       }
       elseif (!in_array($measure, self::STORY_STATE_MEASURES[$subject_type], TRUE)) {
-        $errors[] = "Branch choice '{$choice_key}' measures '{$measure}' on a {$subject_type}. Allowed for a {$subject_type}: " . implode(', ', self::STORY_STATE_MEASURES[$subject_type]) . '.';
+        $measure_label = str_replace('_', ' ', $measure);
+        $allowed_measures = implode(', ', array_map(static fn(string $item): string => str_replace('_', ' ', $item), self::STORY_STATE_MEASURES[$subject_type]));
+        $errors[] = "{$subject} measures \"{$measure_label}\" on a {$subject_type}. Allowed for a {$subject_type}: {$allowed_measures}.";
       }
       elseif ($measure === 'members_lost' && !(is_numeric($when['at_least'] ?? NULL) && $when['at_least'] > 0 && $when['at_least'] <= 1)) {
-        $errors[] = "Branch choice '{$choice_key}' measures members_lost without at_least. Set at_least to the share of members lost that triggers it, above 0 and up to 1 (1 means all).";
+        $errors[] = "{$subject} measures members lost without a threshold. Set the share of members lost that triggers it, above 0 and up to 1 (1 means all).";
       }
     }
     return $errors;

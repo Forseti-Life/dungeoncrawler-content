@@ -133,7 +133,7 @@ final class DistrictJobLedger {
     $job_key = $this->jobKey($canonical);
     $name = $this->lockName($job_key);
     if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('district_job_busy');
+      throw DistrictJobBusyException::fromToken();
     }
     try {
       $existing = $this->loadByKey($job_key);
@@ -192,15 +192,41 @@ final class DistrictJobLedger {
    * @return list<array<string,mixed>>
    *   Journal rows eligible for requeue by the owning queue.
    */
-  public function staleJobs(int $stale_after = self::STALE_AFTER_SECONDS, int $limit = 100): array {
+  public function staleJobs(int $stale_after = self::STALE_AFTER_SECONDS, int $limit = 100, ?string $source_kind = NULL): array {
     if ($stale_after < 1 || $limit < 1) {
       throw new \InvalidArgumentException('district_job_stale_config_invalid');
     }
+    if ($source_kind !== NULL) {
+      $source_kind = $this->resolveSourceKind($source_kind);
+    }
     $limit = min($limit, 100);
     $cutoff = time() - $stale_after;
-    return $this->database->select(self::TABLE, 'j')->fields('j')
+    $query = $this->database->select(self::TABLE, 'j')->fields('j')
       ->condition('status', [self::STATUS_PENDING, self::STATUS_RUNNING], 'IN')
       ->condition('updated', $cutoff, '<=')
+      ->orderBy('updated')
+      ->range(0, $limit);
+    if ($source_kind !== NULL) {
+      $query->condition('source_kind', $source_kind);
+    }
+    return $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
+  }
+
+  /**
+   * Lists pending jobs for a source kind, oldest first.
+   *
+   * @return list<array<string,mixed>>
+   *   Pending journal rows owned by a queue worker.
+   */
+  public function pendingJobsBySourceKind(string $source_kind, int $limit = 100): array {
+    $source_kind = $this->resolveSourceKind($source_kind);
+    if ($limit < 1) {
+      throw new \InvalidArgumentException('district_job_stale_config_invalid');
+    }
+    $limit = min($limit, 100);
+    return $this->database->select(self::TABLE, 'j')->fields('j')
+      ->condition('status', self::STATUS_PENDING)
+      ->condition('source_kind', $source_kind)
       ->orderBy('updated')
       ->range(0, $limit)
       ->execute()->fetchAll(\PDO::FETCH_ASSOC);
@@ -225,7 +251,7 @@ final class DistrictJobLedger {
     }
     $name = $this->lockName($job_key);
     if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('district_job_busy');
+      throw DistrictJobBusyException::fromToken();
     }
     try {
       $row = $this->loadByKey($job_key);
@@ -270,6 +296,38 @@ final class DistrictJobLedger {
       ->execute() === 1;
   }
 
+  /**
+   * Returns a busy-claimed running job to pending without counting an attempt.
+   *
+   * Used when lock contention aborts a worker claim before any copy work ran,
+   * so the job stays queued instead of being failed or lost.
+   */
+  public function releaseClaim(array $request): bool {
+    $material = $this->requestMaterial($request);
+    $existing = $this->status($material['canonical']['campaign_id'], $material['canonical']['world_id'], $material['canonical']['level_id'], $material['canonical']['h3_r10']);
+    if ($existing === NULL) {
+      return FALSE;
+    }
+    $this->assertRequestMatches($existing, $material['hash'], $material['json']);
+    if ($existing['status'] !== self::STATUS_RUNNING || ($existing['receipt_ref'] ?? NULL) !== NULL) {
+      return FALSE;
+    }
+    $attempts = max(0, (int) ($existing['attempts'] ?? 0) - 1);
+    $fields = [
+      'status' => self::STATUS_PENDING,
+      'readiness_status' => self::READINESS_PENDING,
+      'stage' => self::STAGE_QUEUED,
+      'attempts' => $attempts,
+      'updated' => time(),
+    ];
+    $this->clearStartedAt($fields);
+    $updated = $this->database->update(self::TABLE)->fields($fields)
+      ->condition('job_key', $existing['job_key'])
+      ->condition('status', self::STATUS_RUNNING)
+      ->execute();
+    return (int) $updated === 1;
+  }
+
   public function status(int $campaign_id, string $world_id, int $level_id, string $h3_r10): ?array {
     $this->assertCampaignId($campaign_id);
     $this->assertWorldId($world_id);
@@ -296,7 +354,7 @@ final class DistrictJobLedger {
     $job_key = $this->jobKey($material['canonical']);
     $name = $this->lockName($job_key);
     if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('district_job_busy');
+      throw DistrictJobBusyException::fromToken();
     }
     try {
       $row = $this->loadByKey($job_key);
@@ -321,12 +379,16 @@ final class DistrictJobLedger {
    */
   public function markRunning(array $request): void {
     $material = $this->requestMaterial($request);
-    $this->mutate($material, [self::STATUS_PENDING], self::STATUS_RUNNING, [
+    $fields = [
       'readiness_status' => self::READINESS_PENDING,
       'stage' => self::STAGE_COPYING,
       'receipt_ref' => NULL,
       'last_error' => NULL,
-    ], TRUE);
+    ];
+    if ($this->supportsStartedAt()) {
+      $fields['started_at'] = time();
+    }
+    $this->mutate($material, [self::STATUS_PENDING], self::STATUS_RUNNING, $fields, TRUE);
   }
 
   /**
@@ -343,7 +405,7 @@ final class DistrictJobLedger {
     $job_key = $this->jobKey($material['canonical']);
     $name = $this->lockName($job_key);
     if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('district_job_busy');
+      throw DistrictJobBusyException::fromToken();
     }
     try {
       $row = $this->loadByKey($job_key);
@@ -396,7 +458,7 @@ final class DistrictJobLedger {
     $job_key = $this->jobKey($material['canonical']);
     $name = $this->lockName($job_key);
     if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('district_job_busy');
+      throw DistrictJobBusyException::fromToken();
     }
     try {
       $row = $this->loadByKey($job_key);
@@ -471,7 +533,7 @@ final class DistrictJobLedger {
     $job_key = $this->jobKey($material['canonical']);
     $name = $this->lockName($job_key);
     if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('district_job_busy');
+      throw DistrictJobBusyException::fromToken();
     }
     try {
       $row = $this->loadByKey($job_key);
@@ -482,14 +544,16 @@ final class DistrictJobLedger {
       if ($row['status'] !== self::STATUS_FAILED || $row['readiness_status'] !== self::READINESS_BLOCKED) {
         throw new \RuntimeException('district_job_retry_requires_blocked_status');
       }
-      $updated = $this->database->update(self::TABLE)->fields([
+      $fields = [
         'status' => self::STATUS_PENDING,
         'stage' => self::STAGE_QUEUED,
         'readiness_status' => self::READINESS_PENDING,
         'receipt_ref' => NULL,
         'last_error' => NULL,
         'updated' => time(),
-      ])
+      ];
+      $this->clearStartedAt($fields);
+      $updated = $this->database->update(self::TABLE)->fields($fields)
         ->condition('job_key', $job_key)
         ->condition('status', self::STATUS_FAILED)
         ->condition('readiness_status', self::READINESS_BLOCKED)
@@ -591,7 +655,7 @@ final class DistrictJobLedger {
     $job_key = $this->jobKey($material['canonical']);
     $name = $this->lockName($job_key);
     if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('district_job_busy');
+      throw DistrictJobBusyException::fromToken();
     }
     try {
       $row = $this->loadByKey($job_key);
@@ -602,13 +666,16 @@ final class DistrictJobLedger {
       if ($row['status'] !== self::STATUS_FAILED) {
         throw new \RuntimeException('district_job_retry_requires_failed_status');
       }
-      $updated = $this->database->update(self::TABLE)->fields([
+      $fields = [
         'status' => self::STATUS_PENDING,
         'readiness_status' => self::READINESS_PENDING,
+        'stage' => self::STAGE_QUEUED,
         'receipt_ref' => NULL,
         'last_error' => NULL,
         'updated' => time(),
-      ])
+      ];
+      $this->clearStartedAt($fields);
+      $updated = $this->database->update(self::TABLE)->fields($fields)
         ->condition('job_key', $job_key)
         ->condition('status', self::STATUS_FAILED)
         ->execute();
@@ -657,6 +724,7 @@ final class DistrictJobLedger {
           $fields['readiness_status'] = self::READINESS_PENDING;
           $fields['receipt_ref'] = NULL;
           $fields['last_error'] = NULL;
+          $this->clearStartedAt($fields);
         }
         $this->database->update(self::TABLE)->fields($fields)
           ->condition('job_key', $job_key)
@@ -679,8 +747,9 @@ final class DistrictJobLedger {
     $job_key = $this->jobKey($material['canonical']);
     $name = $this->lockName($job_key);
     if (!$this->lock->acquire($name, 900.0)) {
-      throw new \RuntimeException('district_job_busy');
+      throw DistrictJobBusyException::fromToken();
     }
+
     try {
       $row = $this->loadByKey($job_key);
       if ($row === NULL) {
@@ -704,6 +773,17 @@ final class DistrictJobLedger {
     }
     finally {
       $this->lock->release($name);
+    }
+  }
+
+  private function supportsStartedAt(): bool {
+    return $this->database->schema()->tableExists(self::TABLE)
+      && $this->database->schema()->fieldExists(self::TABLE, 'started_at');
+  }
+
+  private function clearStartedAt(array &$fields): void {
+    if ($this->supportsStartedAt()) {
+      $fields['started_at'] = NULL;
     }
   }
 

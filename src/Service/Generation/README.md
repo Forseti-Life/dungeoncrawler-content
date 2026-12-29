@@ -10,7 +10,24 @@ district-oriented pipeline and its boundaries.
 - `DistrictGenerationCoordinator` provides read-only preview/readiness and
   creates or resumes persisted generation receipts.
 - `DistrictJobLedger` and the job executor/dispatcher track durable job state
-  and route work to the appropriate executor.
+  and route work to the appropriate executor. A transient ledger/queue lock
+  contention raises `DistrictJobBusyException` (`district_job_busy` or
+  `forest_cave_district_busy`), which is always a retryable in-progress state
+  (message `District Generating — please wait.`) and is never persisted as
+  `FAILED` or `BLOCKED`.
+- `ForestCaveDistrictQueue` owns campaign-private forest/cave generation on the
+  dedicated `dungeoncrawler_content.forest_cave_district` queue, including
+  `enqueueInitial()`, `process()`, status reads, stale-pending recovery, and
+  explicit `retryFailed()`.
+- Authored canonical district copies load through
+  `NativeH3DistrictLoader`'s queued authored-copy path
+  (`dungeoncrawler_content.authored_district_copy` /
+  `AuthoredDistrictCopyQueueWorker`): `materialize()` enqueues instead of
+  copying inline, `processQueuedJob()` validates the source and dispatches with
+  `defer_ready=TRUE`, and `drainPendingAuthoredCopies()` runs from `hook_cron()`
+  as a lost-item safety net. Busy items are re-delivered with
+  `DelayedRequeueException(5)` by the authored-copy, forest-cave, and adjacent-copy
+  workers.
 - `DistrictProfileRegistry` resolves validated profile options from the
   `district_profile` schema.
 - `DistrictSurfaceCompiler` combines profile and geographic/elevation inputs

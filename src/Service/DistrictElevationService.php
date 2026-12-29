@@ -7,6 +7,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\dungeoncrawler_content\Geometry\DistrictTransitionRules;
 use Drupal\dungeoncrawler_content\Service\Elevation\ElevationCacheRepository;
 use Drupal\dungeoncrawler_content\Service\Elevation\ElevationPointResult;
 use Drupal\dungeoncrawler_content\Service\Elevation\ElevationProviderInterface;
@@ -170,7 +171,10 @@ final class DistrictElevationService {
   }
 
   private function relativeElevationFt(float $delta_ft): int {
-    $rounded_ft = (int) (round($delta_ft / 5.0) * 5);
-    return max(-20, min(20, $rounded_ft));
+    $normalized = DistrictTransitionRules::normalizeElevationFt($delta_ft);
+    if ($normalized === NULL) {
+      throw new \RuntimeException('district_elevation_normalization_failed');
+    }
+    return $normalized;
   }
 }

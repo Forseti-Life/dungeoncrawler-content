@@ -45,7 +45,8 @@ final class DistrictLevelTransition {
       return [];
     }
     $dungeon_id = (string) ($dungeon['dungeon_id'] ?? '');
-    $markers = self::effectiveTerrainMarkers($dungeon, $dungeon_id, $origin, $roomVersion);
+    $markers = self::metadataTransitionMarkers($dungeon, $origin);
+    $markers += self::effectiveTerrainMarkers($dungeon, $dungeon_id, $origin, $roomVersion);
     foreach ((array) ($dungeon['room_placements'] ?? []) as $placement) {
       $version_id = (string) ($placement['version_id'] ?? '');
       $room = $roomVersion($version_id);
@@ -77,6 +78,57 @@ final class DistrictLevelTransition {
             'instance_id' => (string) ($object['instance_id'] ?? ''),
           ]);
         }
+      }
+    }
+    return $markers;
+  }
+
+  /**
+   * @return array<string,array<string,mixed>>
+   */
+  private static function metadataTransitionMarkers(array $dungeon, array $origin): array {
+    $transitions = $dungeon['metadata']['vertical_transitions'] ?? NULL;
+    if (!is_array($transitions)) {
+      return [];
+    }
+    $origin_h3 = H3SpatialHelper::latLngToH3Index(
+      (float) $origin['latitude'],
+      (float) $origin['longitude'],
+      H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    $markers = [];
+    foreach ($transitions as $transition) {
+      if (!is_array($transition) || !is_array($transition['path_h3'] ?? NULL)
+        || !is_array($transition['elevations_ft'] ?? NULL)) {
+        continue;
+      }
+      $path = array_values($transition['path_h3']);
+      $elevations = array_values($transition['elevations_ft']);
+      if (count($path) !== count($elevations)) {
+        continue;
+      }
+      foreach ($path as $index => $h3) {
+        if (!is_string($h3) || $h3 === '') {
+          continue;
+        }
+        $offset = H3SpatialHelper::h3CellOffset($origin_h3, $h3);
+        $markers[$h3] = [
+          'h3_index_res14' => $h3,
+          'q' => (int) $offset['q'],
+          'r' => (int) $offset['r'],
+          'local_q' => (int) $offset['q'],
+          'local_r' => (int) $offset['r'],
+          'level_id' => (int) ($dungeon['metadata']['level_id'] ?? 0),
+          'source' => 'vertical_transition_metadata',
+          'transition_id' => (string) ($transition['transition_id'] ?? ''),
+          'transition_kind' => (string) ($transition['kind'] ?? 'elevation_transition'),
+          'transition_index' => $index,
+          'path_length' => count($path),
+          'transfer_h3' => (string) ($transition['transfer_h3'] ?? ''),
+          'to_level_id' => (int) ($transition['to_level_id'] ?? 0),
+          'allowed_movement_modes' => array_values((array) ($transition['allowed_movement_modes'] ?? [])),
+          'elevation_ft' => (int) ($elevations[$index] ?? 0),
+        ];
       }
     }
     return $markers;

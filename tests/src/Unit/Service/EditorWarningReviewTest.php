@@ -54,6 +54,25 @@ final class EditorWarningReviewTest extends UnitTestCase {
     $this->assertNull($review->summary('storyline', $draft, $validation)['first_open_warning']);
   }
 
+  public function testWarningRowsExposeStageAndPresentationFields(): void {
+    $review = new EditorWarningReview(new KeyValueMemoryFactory());
+    $warning = [
+      'severity' => 'warning',
+      'code' => 'DCV_NAV_ENTRY_DISTRICT_MISSING',
+      'message' => 'Navigation entry must name an existing district.',
+      'path' => '/navigation/0/district',
+      'stage' => 'world_placement',
+    ];
+    $items = $review->warnings('storyline', 'draft-a', ['findings' => [$warning]]);
+    $row = reset($items);
+
+    $this->assertSame('world_placement', $row['stage']);
+    $this->assertSame('DCV_NAV_ENTRY_DISTRICT_MISSING', $row['code']);
+    $this->assertSame('/navigation/0/district', $row['path']);
+    $this->assertSame('Navigation entry must name an existing district.', $row['message']);
+    $this->assertFalse($row['accepted']);
+  }
+
   public function testPublishedDistrictWarningsRemainReviewableWithoutEditingContent(): void {
     $this->assertTrue(EditorWarningReview::isEditable(
       'dungeon',

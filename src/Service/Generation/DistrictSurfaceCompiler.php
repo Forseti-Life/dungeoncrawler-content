@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Service\Generation;
 
+use Drupal\dungeoncrawler_content\Geometry\DistrictTransitionRules;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
@@ -594,17 +595,7 @@ final class DistrictSurfaceCompiler {
   }
 
   private static function normalizeR14ElevationFt(mixed $value): ?int {
-    if (is_int($value) || is_float($value)) {
-      $numeric = (float) $value;
-    }
-    elseif (is_string($value) && is_numeric($value)) {
-      $numeric = (float) $value;
-    }
-    else {
-      return NULL;
-    }
-    $rounded = (int) (round($numeric / 5.0) * 5);
-    return max(-20, min(20, $rounded));
+    return DistrictTransitionRules::normalizeElevationFt($value);
   }
 
   /**

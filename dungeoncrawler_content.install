@@ -9790,6 +9790,7 @@ function _dungeoncrawler_content_elevation_jobs_schema(): array {
       'result_ref' => ['type' => 'varchar', 'length' => 100, 'not null' => FALSE],
       'last_error' => ['type' => 'varchar', 'length' => 1000, 'not null' => FALSE],
       'attempts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'started_at' => ['type' => 'int', 'not null' => FALSE],
       'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
       'updated' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
     ],
@@ -10123,4 +10124,22 @@ function dungeoncrawler_content_update_10310(): string {
     $backfilled++;
   }
   return sprintf('Added district copy package R10 identity columns; backfilled %d packages.', $backfilled);
+}
+
+/**
+ * Adds forward-only district queue start timing.
+ */
+function dungeoncrawler_content_update_10311(): string {
+  $schema = \Drupal::database()->schema();
+  $table = 'dungeoncrawler_content_district_jobs';
+  if (!$schema->tableExists($table)) {
+    return 'District job storage does not exist.';
+  }
+  if (!$schema->fieldExists($table, 'started_at')) {
+    $schema->addField($table, 'started_at', [
+      'type' => 'int',
+      'not null' => FALSE,
+    ]);
+  }
+  return 'Added nullable forward-only district queue start timing.';
 }

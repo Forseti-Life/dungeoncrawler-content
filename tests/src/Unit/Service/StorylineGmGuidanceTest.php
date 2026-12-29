@@ -1036,6 +1036,56 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     );
   }
 
+  public function testPlainLanguageTriggerSourceFindingResolvesChoiceAndObjectiveNames(): void {
+    $management = new AgentHarnessManagementService();
+    $snapshot = [
+      'current_state' => ['error_count' => 1, 'warning_count' => 0],
+      'validation_summary' => [
+        'error_count' => 1,
+        'stages' => [[
+          'stage' => 'questline',
+          'route' => 'draft_operation',
+          'errors' => ['The choice "Push into the wilderness" waits on an objective result but has no objective set as its trigger. Choose the objective that completes it.'],
+          'findings' => [[
+            'severity' => 'error',
+            'message' => 'The choice "Push into the wilderness" waits on an objective result but has no objective set as its trigger. Choose the objective that completes it.',
+          ]],
+        ]],
+      ],
+      'storyline' => [
+        'process_flow' => [
+          'branch_choices' => [[
+            'decision_id' => 'internal-decision',
+            'choice_id' => 'internal-choice',
+            'source_task_id' => 'task-explore',
+            'approach_id' => 'approach-push',
+            'label' => 'Push into the wilderness',
+          ]],
+          'tasks' => [[
+            'task_id' => 'task-explore',
+            'goal' => ['text' => 'Explore the frontier.'],
+            'approaches' => [[
+              'approach_id' => 'approach-push',
+              'objective_ids' => ['objective-arrive'],
+            ]],
+          ]],
+          'objectives' => [[
+            'objective_id' => 'objective-arrive',
+            'description' => 'Visit District D9FFFF.',
+          ]],
+        ],
+      ],
+    ];
+
+    $step = $management->storylineNextStepFromSavedState($snapshot)[0];
+    $this->assertSame(
+      'Validation finding: Choice "Push into the wilderness" is missing the objective that completes it. Next action: set its trigger source to objective "Visit District D9FFFF". Options: ask the GM to fix this finding now, skip to the next finding, or switch focus to warnings.',
+      $step,
+    );
+    $this->assertStringNotContainsString('internal-decision', $step);
+    $this->assertStringNotContainsString('internal-choice', $step);
+  }
+
   public function testTriggerSourceFindingHasReadableFallbackWithoutIdentifiers(): void {
     $management = new AgentHarnessManagementService();
     $raw = "Branch choice 'draft-storyline-internal-decision:internal-choice' on quest 'internal-quest' is missing its trigger source_id.";

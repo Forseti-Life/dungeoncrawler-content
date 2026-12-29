@@ -495,14 +495,14 @@ export function classifyH3ScopeDetailed(sources = []) {
  * Normalizes a move endpoint district failure payload into a scope status.
  *
  * @param {object|null} payload
- *   Server move failure payload (code: district_loading|district_failed|district_blocked|district_missing).
+ *   Server move failure payload (code: district_loading|district_generating|district_failed|district_blocked|district_missing).
  * @return {object|null}
  */
 export function classifyDistrictMoveFailure(payload) {
   if (!payload || typeof payload !== 'object') return null;
   const code = String(payload.code || '').trim().toLowerCase();
   let status = '';
-  if (code === 'district_loading') status = 'loading';
+  if (code === 'district_loading' || code === 'district_generating') status = 'loading';
   else if (code === 'district_failed') status = 'failed';
   else if (code === 'district_blocked') status = 'blocked';
   else if (code === 'district_missing') status = 'missing';

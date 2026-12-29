@@ -12,6 +12,7 @@ use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Exception\QuestTemplateReferenceIntegrityException;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictPredictivePrefetchService;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalContentResolver;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionReleaseService;
@@ -117,6 +118,7 @@ class CampaignInitializationService {
     ?StorylineInstitutionRealizationService $storyline_institution_realization = NULL,
     ?PublishedDistrictCopyService $published_district_copy = NULL,
     protected ?\Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue $forestCaveDistrictQueue = NULL,
+    protected ?\Drupal\dungeoncrawler_content\Service\Generation\DistrictPredictivePrefetchService $districtPredictivePrefetch = NULL,
   ) {
     $this->database = $database;
     $this->uuid = $uuid;
@@ -446,6 +448,18 @@ class CampaignInitializationService {
           [$source_dungeon_id => $runtime],
           ['tactical_hex_id' => $tactical_hex_id],
         );
+      }
+      if ($this->districtPredictivePrefetch !== NULL) {
+        $prefetch = $this->districtPredictivePrefetch->prefetchAfterMovement(
+          $campaign_id,
+          (string) $source['world_id'],
+          0,
+          [H3SpatialHelper::districtRepresentativeCell((string) $source['district_h3'])],
+          DistrictPredictivePrefetchService::MAX_RINGS,
+        );
+        if (($prefetch['status'] ?? NULL) !== 'planned') {
+          throw new \RuntimeException('forest_cave_initial_prefetch_blocked');
+        }
       }
       unset($transaction);
       return $campaign_id;

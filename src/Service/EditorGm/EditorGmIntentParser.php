@@ -1929,6 +1929,9 @@ Hard rules:
   /process_flow/narrative_architecture, preserve the existing deferred_checks
   and unrelated keys, then set the complete authoritative object in one
   operation instead of emitting one match-based patch per beat or requirement.
+  Any allowed check ID in the grounded optional_progress_checks list may be added
+  to deferred_checks when the author asks to defer optional content, flow,
+  definition, placement, institution, actor, item or canonical checks.
   A match field such as "id" is invalid when the target is an associative
   object, not a list. In a bounded work step, previous_rejected_attempt is
   producer feedback: correct that exact operation shape in the retry rather

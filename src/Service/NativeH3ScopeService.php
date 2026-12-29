@@ -3,6 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
 use Drupal\dungeoncrawler_content\Support\H3ScopeBudget;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
@@ -321,6 +322,7 @@ class NativeH3ScopeService {
         $streaming_context,
         $chunks,
         H3SpatialHelper::h3CellParent($cell, 10),
+        $cell,
       )
       : ['districts' => [], 'chunks' => []];
     $budget ??= new H3ScopeBudget();
@@ -405,7 +407,7 @@ class NativeH3ScopeService {
           continue;
         }
       }
-      elseif ($row_chunk !== $center) {
+      elseif ($combat_scope_tactical && $row_chunk !== $center) {
         continue;
       }
       if ($full_district
@@ -450,7 +452,9 @@ class NativeH3ScopeService {
       'world_id' => $scoped_dungeons['world_id'],
       'map_context_id' => $scoped_dungeons['map_context_id'],
       'dungeon_ids' => $dungeon_ids,
-      'district_r10s' => array_keys($scoped_district_r10s),
+      'district_r10s' => $full_district
+        ? H3SpatialHelper::h3GridDisk($district_r10, 1)
+        : array_keys($scoped_district_r10s),
       'adjacent_dungeon_ids' => $scoped_dungeons['adjacent'],
       'adjacent_dungeon_districts' => $scoped_dungeons['adjacent_districts'],
       'display_resolution' => $display_resolution,
@@ -488,6 +492,7 @@ class NativeH3ScopeService {
     string $map_context_id,
     array $chunks,
     ?string $origin_r10 = NULL,
+    ?string $actor_r14 = NULL,
   ): array {
     if (!$this->database->schema()->tableExists('dungeoncrawler_content_dungeons')) {
       return ['districts' => [], 'chunks' => []];
@@ -525,6 +530,19 @@ class NativeH3ScopeService {
         $district_id,
         $entry,
       );
+      if (!empty($status['generation_required']) && $district_id !== '') {
+        $target_h3 = H3SpatialHelper::districtRepresentativeCell($district_id);
+        $status['targetH3'] = $target_h3;
+        if ($actor_r14 !== NULL) {
+          $offset = H3SpatialHelper::h3CellOffset($actor_r14, $target_h3);
+          $status['q'] = $offset['q'];
+          $status['r'] = $offset['r'];
+        }
+      }
+      if ($district_id !== '') {
+        $status['scope_role'] = $origin_r10 !== NULL && $district_id === $origin_r10 ? 'origin' : 'ring';
+        $status['blocking'] = $status['scope_role'] === 'origin';
+      }
       if ($district_id !== '') {
         $districts[$district_id] = $status;
       }
@@ -701,6 +719,14 @@ class NativeH3ScopeService {
         $status[$key] = $provenance[$key];
       }
     }
+    if ($state === self::STREAM_STATUS_MISSING) {
+      try {
+        $status['targetH3'] = H3SpatialHelper::districtRepresentativeCell($district_id);
+      }
+      catch (\Throwable) {
+        // Leave targetH3 absent when no representative cell can be derived.
+      }
+    }
     if ($state === self::STREAM_STATUS_MISSING && $job === NULL) {
       $status['generation_required'] = TRUE;
       $status['generation_available'] = $level_id === 0;
@@ -735,17 +761,19 @@ class NativeH3ScopeService {
       return $status;
     }
     $status['job_key'] = (string) ($job['job_key'] ?? '');
-    if (($job['last_error'] ?? NULL) !== NULL && $job['last_error'] !== '') {
-      $status['message'] = $job['last_error'];
+    $last_error = (string) ($job['last_error'] ?? '');
+    $busy = $last_error !== '' && DistrictJobBusyException::isBusy($last_error);
+    if ($last_error !== '' && !$busy) {
+      $status['message'] = $last_error;
     }
-    if ($readiness === DistrictJobLedger::READINESS_BLOCKED) {
+    if ($readiness === DistrictJobLedger::READINESS_BLOCKED && !$busy) {
       $status['status'] = self::STREAM_STATUS_BLOCKED;
       $status['retryable'] = FALSE;
       $status['retryAfter'] = NULL;
       $status['stages'] = $this->stageProgress(self::STREAM_STATUS_BLOCKED, $job_status, $readiness, $stage);
       return $status;
     }
-    if ($job_status === DistrictJobLedger::STATUS_FAILED || $readiness === DistrictJobLedger::READINESS_FAILED) {
+    if (!$busy && ($job_status === DistrictJobLedger::STATUS_FAILED || $readiness === DistrictJobLedger::READINESS_FAILED)) {
       $status['status'] = self::STREAM_STATUS_FAILED;
       $status['retryable'] = TRUE;
       $status['retryAfter'] = NULL;
@@ -763,6 +791,12 @@ class NativeH3ScopeService {
     $status['status'] = self::STREAM_STATUS_LOADING;
     $status['retryable'] = TRUE;
     $status['retryAfter'] = 2;
+    $generated_job = ($job['profile_id'] ?? NULL) === 'forest_cave_private'
+      || ($job['source_kind'] ?? NULL) === DistrictJobLedger::SOURCE_KIND_CAMPAIGN_PRIVATE;
+    if ($busy || $generated_job) {
+      $status['generating'] = TRUE;
+      $status['message'] = DistrictJobBusyException::MESSAGE;
+    }
     $status['stages'] = $this->stageProgress(self::STREAM_STATUS_LOADING, $job_status, $readiness, $stage);
     return $status;
   }

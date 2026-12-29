@@ -522,7 +522,8 @@ export class ChatPanel {
     };
     const mapLog = this._el?.mapInitiativeChatLog || document.getElementById('map-initiative-chat-log');
     if (mapLog) render(mapLog);
-    if (this._el?.chatLog && this.activeSessionView === 'room') render(this._el.chatLog);
+    const chatLog = this._el?.chatLog || document.getElementById('chat-log');
+    if (chatLog) render(chatLog);
   }
 
   setupChatLog() {

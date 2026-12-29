@@ -448,7 +448,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       $positions, $this->createMock(NativeH3DistrictLoader::class),
     );
     $movement = new NativeHexMovementService(
-      $database, $positions, $scopes, new MovementResolverService(new HexUtilityService()),
+      $database, $scopes, new MovementResolverService(new HexUtilityService()),
     );
     $transaction = $database->startTransaction();
     $actor_position = $positions->resolveH3(1, $first['h3_index']) + [
@@ -648,7 +648,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       ];
     });
     $native_movement = new NativeHexMovementService(
-      $database, new NativeRoomPositionResolver($database), $scope,
+      $database, $scope,
       new MovementResolverService(new HexUtilityService()),
     );
     $visible_nested = FALSE;

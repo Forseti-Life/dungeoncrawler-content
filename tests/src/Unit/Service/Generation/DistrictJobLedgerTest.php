@@ -23,7 +23,7 @@ final class DistrictJobLedgerTest extends UnitTestCase {
     parent::setUp();
     $options = ['database' => ':memory:'];
     $this->database = new Connection(Connection::open($options), $options);
-    $this->database->query('CREATE TABLE {dungeoncrawler_content_district_jobs} (job_key TEXT PRIMARY KEY, campaign_id INTEGER NOT NULL, world_id TEXT NOT NULL, level_id INTEGER NOT NULL, h3_r8 TEXT NOT NULL, h3_r10 TEXT NOT NULL, profile_id TEXT NOT NULL, source_kind TEXT NOT NULL, seed INTEGER NOT NULL, urgency TEXT NOT NULL, request_hash TEXT NOT NULL, request_json TEXT NOT NULL, status TEXT NOT NULL, readiness_status TEXT NOT NULL, stage TEXT, receipt_ref TEXT, last_error TEXT, attempts INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL)');
+    $this->database->query('CREATE TABLE {dungeoncrawler_content_district_jobs} (job_key TEXT PRIMARY KEY, campaign_id INTEGER NOT NULL, world_id TEXT NOT NULL, level_id INTEGER NOT NULL, h3_r8 TEXT NOT NULL, h3_r10 TEXT NOT NULL, profile_id TEXT NOT NULL, source_kind TEXT NOT NULL, seed INTEGER NOT NULL, urgency TEXT NOT NULL, request_hash TEXT NOT NULL, request_json TEXT NOT NULL, status TEXT NOT NULL, readiness_status TEXT NOT NULL, stage TEXT, receipt_ref TEXT, last_error TEXT, attempts INTEGER NOT NULL, started_at INTEGER, created INTEGER NOT NULL, updated INTEGER NOT NULL)');
     $lock = $this->createMock(LockBackendInterface::class);
     $lock->method('acquire')->willReturn(TRUE);
     $this->ledger = new DistrictJobLedger($this->database, $lock);
@@ -59,6 +59,7 @@ final class DistrictJobLedgerTest extends UnitTestCase {
     $this->assertSame('pending', $state['readiness_status']);
     $this->assertNull($state['receipt_ref']);
     $this->assertNull($state['last_error']);
+    $this->assertNull($state['started_at']);
     $this->assertSame(0, (int) $state['attempts']);
     $this->assertSame($hash, $state['request_hash']);
     $this->assertStringNotContainsString('"urgency"', $state['request_json']);
@@ -96,6 +97,7 @@ final class DistrictJobLedgerTest extends UnitTestCase {
     $state = $this->ledger->status(1, 'Forseti', 0, $this->district);
     $this->assertSame('running', $state['status']);
     $this->assertSame(1, (int) $state['attempts']);
+    $this->assertGreaterThanOrEqual((int) $state['created'], (int) $state['started_at']);
 
     $this->assertInvalidReceipt('district_job_receipt_invalid', $request, '');
     $this->ledger->markReady($request, 'receipt:district:1');
@@ -142,9 +144,11 @@ final class DistrictJobLedgerTest extends UnitTestCase {
     $this->assertSame('pending', $state['readiness_status']);
     $this->assertNull($state['receipt_ref']);
     $this->assertNull($state['last_error']);
+    $this->assertNull($state['started_at']);
     $this->assertSame(1, (int) $state['attempts']);
     $this->ledger->markRunning($failed_request);
     $this->assertSame(2, (int) $this->ledger->status(2, 'Forseti', 0, $this->district)['attempts']);
+    $this->assertNotNull($this->ledger->status(2, 'Forseti', 0, $this->district)['started_at']);
 
     $pending_fail = $this->request(3, ['source_kind' => 'shared-generated']);
     $this->ledger->enqueue($pending_fail);

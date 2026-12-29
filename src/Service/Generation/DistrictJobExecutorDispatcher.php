@@ -102,13 +102,6 @@ final class DistrictJobExecutorDispatcher {
         );
       }
 
-      $execution_context['transaction_runner'] = $this->copyTransactionRunner(
-        $request,
-        $job,
-        $document,
-        $execution_context,
-        $context,
-      );
       $atomic_receipt = FALSE;
       $uses_copy_service = in_array($route['executor'] ?? NULL, [
         DistrictSourceScopeRouter::EXECUTOR_PROMOTED,
@@ -176,6 +169,15 @@ final class DistrictJobExecutorDispatcher {
       );
     }
     catch (\Throwable $exception) {
+      if (DistrictJobBusyException::isBusy($exception)) {
+        try {
+          $this->ledger->releaseClaim($request);
+        }
+        catch (\Throwable) {
+          // Leave recovery to the stale-job sweeper if the release is busy.
+        }
+        throw $exception;
+      }
       if (($context['throw_on_failure'] ?? FALSE) === TRUE) {
         throw $exception;
       }
@@ -212,11 +214,21 @@ final class DistrictJobExecutorDispatcher {
       if ($receipt_ref === NULL) {
         throw new \RuntimeException('district_job_receipt_missing');
       }
-      if (($context['defer_ready'] ?? FALSE) === TRUE) {
-        $this->ledger->markCopied($request, $receipt_ref);
+      try {
+        if (($context['defer_ready'] ?? FALSE) === TRUE) {
+          $this->ledger->markCopied($request, $receipt_ref);
+        }
+        else {
+          $this->ledger->markReady($request, $receipt_ref);
+        }
       }
-      else {
-        $this->ledger->markReady($request, $receipt_ref);
+      catch (\Throwable $exception) {
+        if (DistrictJobBusyException::isBusy($exception)) {
+          throw $exception instanceof DistrictJobBusyException
+            ? $exception
+            : DistrictJobBusyException::fromToken();
+        }
+        throw $exception;
       }
       return $result;
     };

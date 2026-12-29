@@ -333,6 +333,44 @@ final class H3SpatialHelper {
   }
 
   /**
+   * Return a deterministic resolution 14 cell inside a resolution 10 district.
+   */
+  public static function districtRepresentativeCell(string $district_r10): string {
+    if (self::h3CellResolution($district_r10) !== self::DISTRICT_RESOLUTION) {
+      throw new \InvalidArgumentException('A representative cell requires an H3 resolution 10 district.');
+    }
+    $canonical = strtolower(ltrim(trim($district_r10), '0'));
+    $center = self::h3CellCenterIndex($canonical, self::TACTICAL_RESOLUTION);
+    if (self::h3CellParent($center, self::DISTRICT_RESOLUTION) === $canonical) {
+      return $center;
+    }
+    $ffi = self::getH3Ffi();
+    $parent = self::parseCanonicalH3Index($canonical);
+    $size = $ffi->new('long long[1]');
+    $error = (int) $ffi->cellToChildrenSize($parent[0], self::TACTICAL_RESOLUTION, $size);
+    $count = (int) $size[0];
+    if ($error !== 0 || $count <= 0) {
+      throw new \RuntimeException(sprintf('H3 representative child count failed for %s (error %d).', $canonical, $error));
+    }
+    $children = $ffi->new('H3Index[' . $count . ']');
+    $error = (int) $ffi->cellToChildren($parent[0], self::TACTICAL_RESOLUTION, $children);
+    if ($error !== 0) {
+      throw new \RuntimeException(sprintf('H3 representative child enumeration failed for %s (error %d).', $canonical, $error));
+    }
+    for ($i = 0; $i < $count; $i++) {
+      if ($ffi->isValidCell($children[$i]) !== 1 || $ffi->getResolution($children[$i]) !== self::TACTICAL_RESOLUTION) {
+        continue;
+      }
+      $raw = \FFI::string($ffi->cast('char *', \FFI::addr($children[$i])), 8);
+      $index = ltrim(bin2hex(strrev($raw)), '0');
+      if (self::h3CellParent($index, self::DISTRICT_RESOLUTION) === $canonical) {
+        return $index;
+      }
+    }
+    throw new \RuntimeException(sprintf('H3 district %s has no resolution 14 representative cell.', $canonical));
+  }
+
+  /**
    * Compare local R14 footprints using corresponding native child positions.
    *
    * This is a geometry check only, not a content or publication validation.

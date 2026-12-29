@@ -15,9 +15,9 @@
  * During Phase 10 parallel testing it runs alongside the old hexmap library.
  */
 
-import { GameShell } from './v2/GameShell.js?v=20261227-movement-overlay-dispose-1';
+import { GameShell } from './v2/GameShell.js?v=20261229-player-ring-los-1';
 
-const HEXMAP_V2_ENTRY_VERSION = '20261227-movement-overlay-dispose-1';
+const HEXMAP_V2_ENTRY_VERSION = '20261229-generate-districts-1';
 
 function enforceBackendWaitDock(wrapper) {
   if (!(wrapper instanceof HTMLElement)) {

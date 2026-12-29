@@ -899,7 +899,7 @@ export class HexCanvas {
       const incoming = status && typeof status === 'object' ? { ...status } : null;
       const state = String(incoming?.status || 'ready').toLowerCase();
       const alreadyReady = this._h3ScopeStatus === null && state === 'ready';
-      this._h3ScopeStatus = incoming && state !== 'ready' ? incoming : null;
+      this._h3ScopeStatus = incoming;
       // Only redraw the overlay when the status actually changes; emitting
       // ready during normal rendering must not recurse into a new grid render.
       if (alreadyReady && !this.nativeScopeRefreshPending) return;
@@ -923,6 +923,10 @@ export class HexCanvas {
     this._clearH3DistrictOverlay();
     const layer = this._h3DistrictLayer;
     if (!layer) return;
+    if (this.currentMapVisualState?.map_meta?.h3_scope?.full_district === true) {
+      this._renderH3StatusDistrictOverlays(layer);
+      return;
+    }
     const districts = this._collectRenderedDistrictOverlays();
     this._h3RenderedDistricts = new Map();
     if (districts.length > 0) {
@@ -1064,7 +1068,9 @@ export class HexCanvas {
 
   /** Renderer-owned counts for the currently visible H3 scope. */
   getRenderStats() {
-    const hexes = Array.isArray(this.hexContainer?.children) ? this.hexContainer.children : [];
+    const children = Array.isArray(this.hexContainer?.children) ? this.hexContainer.children : [];
+    const hexes = children.filter((child) => child?.roomHexData);
+    const fogBatches = children.filter((child) => child?.h3ScopePassiveFogBatch === true);
     const chunks = new Set();
     const districts = new Set();
     const roomIds = new Set();
@@ -1090,6 +1096,22 @@ export class HexCanvas {
         renderedByDistrict.set(key, counts);
       }
     });
+    let batchedHexCount = 0;
+    fogBatches.forEach((batch) => {
+      batchedHexCount += Number(batch.h3ScopePassiveFogCellCount || 0);
+      (batch.h3ScopePassiveFogChunks || []).forEach((chunk) => chunks.add(String(chunk)));
+      Object.entries(batch.h3ScopePassiveFogDistrictCounts || {}).forEach(([district, count]) => {
+        if (!district) return;
+        districts.add(district);
+        const counts = renderedByDistrict.get(district) || { cellCount: 0, roomIds: new Set(), missingRoomId: false };
+        counts.cellCount += Number(count || 0);
+        (batch.h3ScopePassiveFogRoomIds || []).forEach((roomId) => {
+          counts.roomIds.add(String(roomId));
+          roomIds.add(String(roomId));
+        });
+        renderedByDistrict.set(district, counts);
+      });
+    });
     const status = this._h3ScopeStatus || {};
     const districtStates = Array.isArray(status.districtStates) ? status.districtStates : [];
     const stateDistricts = districtStates
@@ -1105,7 +1127,9 @@ export class HexCanvas {
       };
     });
     return {
-      hexCount: hexes.length,
+      hexCount: hexes.length + batchedHexCount,
+      individualHexCount: hexes.length,
+      batchedHexCount,
       chunkCount: chunks.size,
       districtCount: districts.size + stateDistricts.filter((id) => !districts.has(id)).length,
       renderedRoomCount: missingRoomId ? null : roomIds.size,
@@ -1224,6 +1248,7 @@ export class HexCanvas {
     if (!scope || !rooms || typeof rooms !== 'object') {
       throw new Error('h3_tactical_scope_contract_violation:topology_rooms');
     }
+    this._renderedTacticalCells = new Map();
 
     const actorCell = String(scope.h3_index_res14 || '').trim().toLowerCase();
     const activeRoomId = String(mapVisualState?.map_meta?.active_room_id || '').trim();
@@ -1338,12 +1363,17 @@ export class HexCanvas {
     });
 
     renderedCells.forEach(({ q, r, roomHex }) => {
+      const positionKey = `${q}:${r}`;
+      this._renderedTacticalCells.set(positionKey, roomHex);
       const style = this._resolveTerrainHexStyle(roomHex);
-      if (roomHex.h3_scope_passive) {
-        style.fillAlpha *= 0.6;
-        style.lineAlpha *= 0.6;
-      }
       this._createHex(q, r, hexSize, style, roomHex);
+    });
+    console.info('[HexCanvas] H3 tactical scope rendered', {
+      origin: String(scope?.district_r10 || scope?.h3_r10 || ''),
+      roomCount: Object.keys(rooms).length,
+      tacticalHexes: renderedCells.size,
+      individualHexes: renderedCells.size,
+      batchedFogHexes: 0,
     });
     this._renderH3TacticalConnections(mapVisualState, roomCells, renderedCells, hexSize);
     this._renderH3ElevationBoundaries(mapVisualState, renderedCells, hexSize);
@@ -1407,6 +1437,10 @@ export class HexCanvas {
     } else if (activeRoomFullyScoped && sourceRoomHexes.length && sourceMap?.display_mode === 'illustrative_background') {
       this._renderOriginalBackground(sourceMap, sourceRoomHexes, mapSerial);
     }
+  }
+
+  getTacticalRoomHex(q, r) {
+    return this._renderedTacticalCells?.get(`${Number(q)}:${Number(r)}`) || null;
   }
 
   _renderH3TacticalConnections(mapVisualState, roomCells, renderedCells, hexSize) {
@@ -2696,7 +2730,7 @@ export class HexCanvas {
       && Array.isArray(roomHex?.objects)
       && roomHex.objects.some((object) => object?.category === 'door');
     const interactive = !passiveScopeHex || visibleDoor
-      || Boolean(this.config?.interactivePassiveScope && roomHex?.is_visible !== false);
+      || Boolean(this.config?.interactivePassiveScope);
     hex.eventMode = interactive ? 'static' : 'none';
     hex.cursor = interactive ? 'pointer' : 'default';
     hex.interactive = interactive;
@@ -3112,6 +3146,8 @@ export class HexCanvas {
     outline.y = pos.y;
     outline.visible = true;
 
+    // Hover debug tooltip disabled by request (code kept, commented out).
+    /*
     const fallbackHexId = this.currentRoomId ? `${this.currentRoomId}:${qNum}:${rNum}` : `${qNum}:${rNum}`;
     const hexId = String(roomHex?.h3_index_res9 || roomHex?.hex_id || fallbackHexId);
     const terrainType = String(roomHex?.terrain_type || 'unknown').trim().toLowerCase() || 'unknown';
@@ -3165,6 +3201,7 @@ export class HexCanvas {
     tooltip.x = pos.x + hexSize * 0.65;
     tooltip.y = pos.y - hexSize * 0.75;
     tooltip.visible = true;
+    */
   }
 
   _hideHexHoverInfo() {
@@ -3474,9 +3511,9 @@ function _resolveRoomHexStyle(roomHex = {}) {
   if (!isDiscovered) {
     return {
       fillColor: 0x0b1020,
-      fillAlpha: 0.98,
-      lineColor: 0x0b1020,
-      lineAlpha: 0.7,
+      fillAlpha: 0.82,
+      lineColor: 0x64748b,
+      lineAlpha: 0.85,
       lineWidth: Math.max(0.5, style.lineWidth ?? 1),
       showCoordinates: false,
     };

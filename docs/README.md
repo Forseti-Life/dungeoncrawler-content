@@ -79,6 +79,14 @@ Never treat these as one subsystem: runtime progression validation is for active
   Original offline projection fixtures, repeatable measurements and the
   client resource-measurement protocol.
 
+- **[H3_SPATIAL_UI_CONTRACT.md](H3_SPATIAL_UI_CONTRACT.md)**
+  Resolution selection, placement workflow, loading/error behavior and the
+  queued missing-district generation UI contract.
+
+- **[FOREST_CAVE_RUNTIME.md](FOREST_CAVE_RUNTIME.md)**
+  Generated forest/cave campaign runtime, queue workers, cron wrappers,
+  busy/retry semantics and the missing-district move gate.
+
 - **CANONICAL_ACTION_EXECUTOR_REGISTRY.md**  
   Canonical action execution registry and contract boundaries.
 

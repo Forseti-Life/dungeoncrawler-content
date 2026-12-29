@@ -112,6 +112,7 @@ final class DistrictJobExecutorDispatcherTest extends UnitTestCase {
       'seed' => '1234',
       'party_level' => 3,
       'population_rule' => ForestCaveDistrictQueue::POPULATION_RULE,
+      'vertical_rule' => ForestCaveDistrictQueue::VERTICAL_RULE_PLANNER,
     ];
     $provisioner = $this->createMock(ForestCaveDistrictProvisionerInterface::class);
     $provisioner->expects(self::once())->method('provision')->with($expected)->willReturn('runtime-private-9');

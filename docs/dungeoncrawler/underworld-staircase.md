@@ -16,6 +16,14 @@ Same-level membership or H3 adjacency alone does not guarantee that movement
 is possible. The resolver must check that both cells have floors, terrain is
 passable, and the elevation change is allowed by the movement rules. Use
 `20 * level_id + local_elevation_ft` to compare physical heights across levels.
+For district generation, candidate terrain decides whether a boundary is
+smoothed: passable-to-passable ground is reconciled to a traversable surface,
+while a cliff, wall, or chasm with an impassable endpoint keeps its elevation.
+The generator never guesses a cliff from a large DEM delta and never rewrites
+an already-materialized neighboring district. Authored stair cells remain
+locked transition values and fail explicitly if a candidate cannot satisfy
+them.
+
 A shared H3 cell on two levels is not itself a vertical connection: crossing
 levels requires authored stair/slope geometry or an existing navigation
 connector. The campaign connector uses separate source and destination map
@@ -57,21 +65,27 @@ The map's derived arrow points uphill toward the higher neighbor; on this
 east-descending run, it points west. The arrow is shown where the adjacent
 elevations identify one unambiguous slope.
 
-Procedurally generated forest/cave districts use the same paired-stair model.
-Level zero is forest, and any nonzero signed level is cave, so a generated
-district can expose an opening to an adjacent level above zero or below zero
-(and a vertical component can cross zero). For every generated opening, the
-upper layer carries a five-cell `stairs` run descending from `0` to `-20` ft and
-the lower layer carries the matching ascending run from `+20` to `0` ft. Both
-directions are projected as reciprocal canonical one-way stair connectors, so
-movement can climb or descend through the same opening once both layers are
-materialized.
+Procedurally generated forest/cave districts use a generalized paired-transition
+metadata model. Level zero is forest, and any nonzero signed level is cave, so a
+generated district can expose an opening to an adjacent level above zero or
+below zero (and a vertical component can cross zero). Generated paths contain
+5–20 contiguous H14 cells: the upper layer descends from `0` to `-20` ft and the
+lower layer ascends from `+20` to `0` ft, with adjacent elevation changes no
+greater than 5 ft. The cells retain normal profile terrain instead of being
+rewritten as `stairs`. Their transition ID, path, terminal transfer H3,
+elevations, and allowed movement modes are stored in `vertical_transitions`.
+Both directions are projected as reciprocal canonical one-way
+`elevation_transition` connectors at the terminal H3. Movement enforces those
+connector capabilities before changing layers.
 
 ## District level transition validation and remediation
 
 District validation treats every vertical transition defect as an error, not
-a warning, so it blocks publication. For each pair of adjacent-level districts
-in the same world it checks that:
+a warning, so it blocks publication. Generated metadata transitions are
+validated independently of authored legacy stairs: their 5–20 cells must be
+unique, contiguous, indexed consistently, have the exact variable-length
+elevation profile, and identify the terminal transfer H3. For authored legacy
+stair pairs, validation checks that:
 
 - Both layers have exactly five contiguous `stairs` terrain cells (no ladder,
   rope, port, or object placement may substitute for the canonical path).

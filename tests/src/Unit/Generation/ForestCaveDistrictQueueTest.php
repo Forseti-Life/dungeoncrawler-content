@@ -16,6 +16,7 @@ use Drupal\dungeoncrawler_content\Service\EncounterActionExecutor;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationException;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictProvisionerInterface;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
@@ -58,7 +59,7 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
     $this->district = H3SpatialHelper::h3CellParent($this->entry, 10);
   }
 
-  public function testConfirmedEntrySchedulesOnlyOneRingAndWorkerDoesNotExpand(): void {
+  public function testWorkerDoesNotExpandTheQueue(): void {
     $this->provisioner->expects($this->once())->method('provision')->willReturn('runtime-district');
     $this->provisioner->expects($this->once())->method('populate')->with(
       $this->callback(fn(array $request): bool => $request['party_level'] === 3 && $request['population_rule'] === ForestCaveDistrictQueue::POPULATION_RULE),
@@ -70,25 +71,30 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
     $worker->processItem($this->items[0]);
     $this->assertCount(1, $this->items);
     $this->assertSame('ready', $this->service->status(1, 'world', 0, $this->district)['status']);
-    $expected = array_values(array_diff(H3SpatialHelper::h3GridDisk($this->district, 1), [$this->district]));
-    $this->assertSame(count($expected), $this->service->confirmedPlayerMovement(1, 'world', 0, [$this->entry]));
-    $this->assertSame(0, $this->service->confirmedPlayerMovement(1, 'world', 0, [$this->entry, $this->entry]));
-    $actual = array_column(array_column(array_slice($this->items, 1), 'request'), 'district_h3');
-    sort($expected);
-    sort($actual);
-    $this->assertSame($expected, $actual);
-    foreach (array_slice($this->items, 1) as $item) {
-      $this->assertSame('world', $item['request']['world_id']);
-      $this->assertSame(0, $item['request']['level_id']);
-    }
   }
 
-  public function testApprovedPickupDistrictDoesNotAutoGenerateNeighborsOnEntry(): void {
-    $this->provisioner->method('provision')->willReturn('runtime-district');
-    $this->service->enqueueInitial(1, 'world', $this->district, 'pickup-rocks:world', 1, ForestCaveDistrictQueue::POPULATION_RULE);
-    $this->service->process($this->items[0]);
-    self::assertSame(0, $this->service->confirmedPlayerMovement(1, 'world', 0, [$this->entry]));
-    self::assertCount(1, $this->items);
+  public function testPlannedPrefetchEnqueuesLedgerJobOnForestQueue(): void {
+    $job = [
+      'campaign_id' => 1,
+      'world_id' => 'world',
+      'level_id' => 0,
+      'profile_id' => ForestCaveDistrictQueue::PROFILE_ID,
+      'source_kind' => DistrictJobLedger::SOURCE_KIND_CAMPAIGN_PRIVATE,
+      'h3_r10' => $this->district,
+      'private_policy' => [
+        'seed_text' => 'seed',
+        'party_level' => 3,
+        'population_rule' => ForestCaveDistrictQueue::POPULATION_RULE,
+        'vertical_rule' => ForestCaveDistrictQueue::VERTICAL_RULE_PLANNER,
+      ],
+    ];
+    $ledger = $this->serviceLedger();
+    $ledger->enqueue($job);
+    $row = $ledger->status(1, 'world', 0, $this->district);
+
+    $this->assertTrue($this->service->enqueuePlanned($row));
+    $this->assertCount(1, $this->items);
+    $this->assertSame($this->district, $this->items[0]['request']['district_h3']);
   }
 
   public function testPopulationFailureIsNotReadyOrExpanded(): void {
@@ -112,8 +118,6 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
     $this->assertNull($state['runtime_district_id']);
     $this->assertSame(0, (int) $this->database->select('test_generated_district')->countQuery()->execute()->fetchField());
     $this->assertCount(1, $this->items);
-    $this->expectExceptionMessage('forest_cave_entered_district_not_ready');
-    $this->service->enqueueNeighbors(2, 'world', 0, $this->entry);
   }
 
   public function testCanonicalFailureFindingsAndExplicitRetryPreservePolicy(): void {
@@ -172,6 +176,61 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
     $this->assertNotEmpty(json_decode($json, TRUE, 512, JSON_THROW_ON_ERROR)['findings']);
   }
 
+  public function testLayerLocksAcquireInSortedOrderAndReleaseOnContention(): void {
+    $acquired = [];
+    $released = [];
+    $attempts = 0;
+    $lock = $this->createMock(LockBackendInterface::class);
+    $lock->method('acquire')->willReturnCallback(
+      static function (string $name) use (&$acquired, &$attempts): bool {
+        $acquired[] = $name;
+        return ++$attempts !== 2;
+      },
+    );
+    $lock->method('release')->willReturnCallback(
+      static function (string $name) use (&$released): void {
+        $released[] = $name;
+      },
+    );
+    $service = new ForestCaveDistrictQueue(
+      $this->database,
+      $this->createMock(QueueFactory::class),
+      $lock,
+      $this->createMock(ForestCaveDistrictProvisionerInterface::class),
+    );
+    $method = new \ReflectionMethod($service, 'acquireLayerLocks');
+    $base = [
+      'campaign_id' => 1,
+      'world_id' => 'world',
+      'district_h3' => $this->district,
+    ];
+
+    try {
+      $method->invoke($service, [
+        $base + ['level_id' => 2],
+        $base + ['level_id' => -1],
+        $base + ['level_id' => 0],
+      ]);
+      $this->fail('Layer lock contention must return busy.');
+    }
+    catch (\ReflectionException) {
+      throw new \RuntimeException('Layer lock test invocation failed.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertTrue(DistrictJobBusyException::isBusy($exception));
+    }
+
+    $this->assertCount(2, $acquired);
+    $this->assertSame([$acquired[0]], $released);
+    $minus_one = 'forest_cave.layer.' . hash('sha256', json_encode([
+      1, 'world', -1, $this->district,
+    ], JSON_THROW_ON_ERROR));
+    $zero = 'forest_cave.layer.' . hash('sha256', json_encode([
+      1, 'world', 0, $this->district,
+    ], JSON_THROW_ON_ERROR));
+    $this->assertSame([$minus_one, $zero], $acquired);
+  }
+
   public function testRequiresExplicitPopulationConfiguration(): void {
     $this->expectExceptionMessage('forest_cave_district_request_invalid');
     $this->service->enqueueInitial(1, 'world', $this->district, 'seed', 0, '');
@@ -221,7 +280,7 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
     $this->assertSame($this->items[0], $this->items[1]);
   }
 
-  public function testCombatPlacementQueuesOnlyPlayerEntry(): void {
+  public function testCombatPlacementDoesNotExpandDistrictQueue(): void {
     $this->provisioner->method('provision')->willReturn('runtime-district');
     $this->service->enqueueInitial(1, 'world', $this->district, 'seed', 2, ForestCaveDistrictQueue::POPULATION_RULE);
     $this->service->process($this->items[0]);
@@ -241,7 +300,6 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
       ])->execute();
     }
     $executor = (new \ReflectionClass(EncounterActionExecutor::class))->newInstanceWithoutConstructor();
-    (new \ReflectionProperty(EncounterActionExecutor::class, 'forestCaveDistrictQueue'))->setValue($executor, $this->service);
     $sync = new \ReflectionMethod(EncounterActionExecutor::class, 'syncCampaignCharacterPlacement');
     $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
     $container = new ContainerBuilder();
@@ -251,7 +309,7 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
       $this->assertSame($this->entry, $sync->invoke($executor, 1, 'npc', $this->entry));
       $this->assertCount(1, $this->items);
       $this->assertSame($this->entry, $sync->invoke($executor, 1, 'pc', $this->entry));
-      $this->assertCount(count(H3SpatialHelper::h3GridDisk($this->district, 1)), $this->items);
+      $this->assertCount(1, $this->items);
     }
     finally {
       if ($previous !== NULL) {
@@ -382,23 +440,15 @@ final class ForestCaveDistrictQueueTest extends UnitTestCase {
     $this->assertSame('runtime:1', $this->service->status($campaign, 'world', 1, $this->district)['runtime_district_id']);
     $this->assertSame('runtime:2', $this->service->status($campaign, 'world', 2, $this->district)['runtime_district_id']);
     $this->assertNull($this->service->status($campaign, 'world', 3, $this->district));
-    $expected = array_values(array_diff(H3SpatialHelper::h3GridDisk($this->district, 1), [$this->district]));
-    $this->assertSame(count($expected), $this->service->enqueueNeighbors($campaign, 'world', 1, $this->entry));
-    $this->assertCount(count($expected), $this->items);
-    $actual = array_column(array_column($this->items, 'request'), 'district_h3');
-    sort($expected);
-    sort($actual);
-    $this->assertSame($expected, $actual);
-    foreach ($this->items as $item) {
-      $this->assertSame(1, $item['request']['level_id']);
-      $this->assertSame('world', $item['request']['world_id']);
-    }
-    $this->assertSame(0, $this->service->confirmedPlayerMovement($campaign, 'world', 1, [$this->entry]));
-    $this->assertCount(count($expected), $this->items);
+    $this->assertCount(0, $this->items);
   }
 
   private function selected(int $campaign, int $level): bool {
     return ForestCaveDistrictPlanner::proposesDownward((string) $campaign, 'world', $this->district, $level);
+  }
+
+  private function serviceLedger(): DistrictJobLedger {
+    return (new \ReflectionProperty(ForestCaveDistrictQueue::class, 'ledger'))->getValue($this->service);
   }
 
   private function findCampaign(callable $predicate): int {

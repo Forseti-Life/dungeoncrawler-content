@@ -18,9 +18,8 @@ assert(canvas.includes('${roomId}:${Number(hex.q)}:${Number(hex.r)}'));
 assert(canvas.includes('0xef4444'));
 assert(canvas.includes('Math.abs(neighborElevation - fromElevation) < 10'));
 assert(resolver.includes('abs($nextElevation - $currentElevation) > 5'));
-assert(resolver.includes("block_elevation_threshold_cells"));
-assert(resolver.includes("abs($nextElevation) >= 10.0"));
-assert(resolver.includes("allow_target_elevation_transition"));
-assert(resolver.includes('non-traversable elevation border'));
+assert(resolver.includes('Movement crosses an elevation border greater than 5 ft.'));
+assert(!resolver.includes('block_elevation_threshold_cells'));
+assert(!resolver.includes('allow_target_elevation_transition'));
 
 console.log('elevation boundary contract passed');

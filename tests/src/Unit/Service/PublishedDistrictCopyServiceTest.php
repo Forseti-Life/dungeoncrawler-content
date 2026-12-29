@@ -20,6 +20,67 @@ use Drupal\Tests\UnitTestCase;
  */
 final class PublishedDistrictCopyServiceTest extends UnitTestCase {
 
+  public function testCampaignDistrictSurfaceCanonReadsMaterializedPassabilityAndCliffs(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, world_id TEXT, level_id INTEGER, dungeon_data TEXT)');
+    $entry = H3SpatialHelper::latLngToH3Index(35.0, -80.0, 14);
+    $district_r10 = H3SpatialHelper::h3CellParent($entry, 10);
+    $hexes = [];
+    $index = 0;
+    $cliff_h3 = NULL;
+    foreach (H3SpatialHelper::districtTacticalCells($entry) as $h3) {
+      $offset = H3SpatialHelper::h3CellOffset($entry, $h3);
+      $is_cliff = $index++ === 0;
+      if ($is_cliff) {
+        $cliff_h3 = $h3;
+      }
+      $hexes[] = [
+        'h3_index_res14' => $h3,
+        'q' => $offset['q'],
+        'r' => $offset['r'],
+        'terrain_type' => $is_cliff ? 'chasm' : 'dirt',
+        'passable' => !$is_cliff,
+        'elevation_ft' => $is_cliff ? -20 : 20,
+      ];
+    }
+    $database->insert('dc_campaign_maps')->fields([
+      'campaign_id' => 1559,
+      'dungeon_id' => $district_r10 . ':runtime',
+      'source_dungeon_id' => 'generated-source',
+      'world_id' => 'Forseti',
+      'level_id' => 0,
+      'dungeon_data' => json_encode([
+        'district' => [
+          'district_id' => $district_r10,
+          'surface_id' => 'surface-1559',
+          'hexes' => $hexes,
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $service = new PublishedDistrictCopyService(
+      $database,
+      $this->createMock(CanonicalRoomProjectionService::class),
+      $this->createMock(QueueFactory::class),
+      $this->createMock(InventoryManagementService::class),
+      $this->createMock(ConnectorDefinitionService::class),
+    );
+
+    $canon = $service->campaignDistrictSurfaceCanon(1559, 'Forseti', 0, [$district_r10]);
+
+    self::assertSame(2401, $canon['districts'][$district_r10]['hex_count']);
+    self::assertNotNull($cliff_h3);
+    self::assertFalse($canon['hexes'][$cliff_h3]['passable']);
+    self::assertSame('chasm', $canon['hexes'][$cliff_h3]['terrain_type']);
+    self::assertSame(-20, $canon['hexes'][$cliff_h3]['elevation_ft']);
+    self::assertSame([], $service->campaignDistrictSurfaceCanon(
+      1559,
+      'Forseti',
+      1,
+      [$district_r10],
+    )['districts']);
+  }
+
   public function testNormalizeDistrictRuntimeBackfillsIdentityAndGroupLocations(): void {
     $service = new PublishedDistrictCopyService(
       $this->createMock(Connection::class),

@@ -207,6 +207,15 @@ actor/attachment height is an explicit offset when its owner supports it.
 Do not infer vertical separation from depth or flatten stacked levels into
 one H3 scope.
 
+Generated campaign district surfaces make H14 `elevation_ft` canonical once
+materialized. A later district conforms only its own candidate passable
+frontier to adjacent committed canon on the same world and `level_id`;
+existing canon is never rewritten by neighbor generation. Elevation
+differences are not inherently discontinuities: a passable-to-passable
+ground edge must be traversable under the movement contract, while an
+impassable cliff, wall, or chasm may retain any valid local elevation
+difference. Legal stairs/connectors are authored locked transitions.
+
 Unbound or vertically distinct levels stay isolated. Explicitly bound,
 coplanar district contexts in one authorized city are an exception: their
 current-plus-neighbor r11 scope is shared, without merging owner identities.

@@ -7,8 +7,7 @@ namespace Drupal\dungeoncrawler_content\Plugin\QueueWorker;
  *
  * @QueueWorker(
  *   id = "dungeoncrawler_content.forest_cave_district",
- *   title = @Translation("Dungeoncrawler forest and cave districts"),
- *   cron = {"time" = 30}
+ *   title = @Translation("Dungeoncrawler forest and cave districts")
  * )
  */
 final class ForestCaveDistrictQueueWorker extends AdjacentDistrictCopyQueueWorker {}

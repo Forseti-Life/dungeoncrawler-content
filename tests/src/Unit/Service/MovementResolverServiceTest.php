@@ -556,19 +556,30 @@ class MovementResolverServiceTest extends UnitTestCase {
       )['path'] ?? [],
     );
 
+    $stepFive['elevation_ft'] = 15;
+    $stepFifteen = $this->hex(2, 0);
+    $stepFifteen['elevation_ft'] = 20;
+    $scope = $this->dungeonWithHexes([$start, $stepFive, $stepFifteen]);
+    $this->assertSame(
+      [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0], ['q' => 2, 'r' => 0]],
+      $this->resolver->findMovementPath(
+        ['q' => 0, 'r' => 0],
+        ['q' => 2, 'r' => 0],
+        $scope,
+        20,
+      )['path'] ?? [],
+    );
+
     $stepTen = $this->hex(1, 1);
     $stepTen['elevation_ft'] = 10;
     $scope = $this->dungeonWithHexes([$start, $stepTen]);
-    $this->assertArrayHasKey(
-      'error',
-      $this->resolver->findMovementPath(
-        ['q' => 0, 'r' => 0],
-        ['q' => 1, 'r' => 1],
-        $scope,
-        20,
-      ),
-      'Only 5-foot elevation borders are traversable; 10-foot borders require a level transport edge.',
+    $blocked = $this->resolver->findMovementPath(
+      ['q' => 0, 'r' => 0],
+      ['q' => 1, 'r' => 1],
+      $scope,
+      20,
     );
+    $this->assertSame('Movement crosses an elevation border greater than 5 ft.', $blocked['error'] ?? NULL);
   }
 
   public function testMovementPathRejectsInvalidOrBlockedSteps(): void {

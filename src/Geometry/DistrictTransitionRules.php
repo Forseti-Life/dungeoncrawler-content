@@ -27,6 +27,42 @@ final class DistrictTransitionRules {
 
   public const ELEVATION_MAX = 20;
 
+  public const MIN_PATH_LENGTH = 5;
+
+  public const MAX_PATH_LENGTH = 20;
+
+  public static function elevationProfileForLength(bool $upper, int $length): array {
+    if ($length < 5 || $length > 20) {
+      throw new \InvalidArgumentException('district_transition_path_length_invalid');
+    }
+    $profile = [];
+    for ($index = 0; $index < $length; $index++) {
+      $step = intdiv($index * 4, $length - 1);
+      $upper_value = -5 * $step;
+      $profile[] = $upper ? $upper_value : 20 + $upper_value;
+    }
+    $profile[0] = $upper ? 0 : 20;
+    $profile[$length - 1] = $upper ? -20 : 0;
+    return $profile;
+  }
+
+  public static function normalizeElevationFt(mixed $value): ?int {
+    if (is_int($value) || is_float($value)) {
+      $numeric = (float) $value;
+    }
+    elseif (is_string($value) && is_numeric($value)) {
+      $numeric = (float) $value;
+    }
+    else {
+      return NULL;
+    }
+    if (!is_finite($numeric)) {
+      return NULL;
+    }
+    $rounded = (int) round($numeric / 5.0) * 5;
+    return max(self::ELEVATION_MIN, min(self::ELEVATION_MAX, $rounded));
+  }
+
   /**
    * Expected elevation profile for a layer ordered from higher to lower level.
    *

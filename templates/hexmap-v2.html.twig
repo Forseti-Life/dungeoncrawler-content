@@ -109,12 +109,16 @@
       <!-- PixiJS canvas will be inserted here -->
 
       <div class="hexmap-hud-overlays">
-        <button type="button" id="refocus-player" class="hexmap-hud__refocus">{{ 'Refocus on player'|t }}</button>
+        <div class="hexmap-hud__actions">
+          <button type="button" id="refocus-player" class="hexmap-hud__refocus">{{ 'Refocus on player'|t }}</button>
+          <button type="button" id="generate-districts" class="hexmap-hud__refocus hexmap-hud__generate" disabled>{{ 'Generate Districts'|t }}</button>
+        </div>
         <span data-status="zoom" class="hexmap-hud__zoom" hidden></span>
         <span data-status="hex-info" class="hexmap-hud__hex-info" hidden></span>
         <div id="map-target-pick-prompt" class="hexmap-hud__target-pick" hidden>{{ 'Pick target'|t }}</div>
 
-        {# Persistent nearby-district status strip (h3_scope streaming UX) #}
+        {# Persistent nearby-district status strip (h3_scope streaming UX) — hidden from players for now. #}
+        {#
         <div id="map-h3-nearby-status" class="hexmap-h3-strip" data-h3-nearby-strip data-state="ready" role="status" aria-live="polite">
           <div class="hexmap-h3-strip__head">
             <span class="hexmap-h3-strip__title">{{ 'Map Status'|t }}</span>
@@ -130,7 +134,7 @@
           <p class="hexmap-h3-strip__dependency" data-h3-strip-dependency hidden></p>
         </div>
 
-        {# Diagnostics panel: server contract fields and renderer state #}
+        Diagnostics panel: server contract fields and renderer state
         <div id="map-h3-diagnostics" class="hexmap-h3-diagnostics" data-h3-diagnostics hidden>
           <div class="hexmap-h3-diagnostics__row"><span>{{ 'Scope R10'|t }}</span><code data-h3-diag="r10">—</code></div>
           <div class="hexmap-h3-diagnostics__row"><span>{{ 'Chunk R11'|t }}</span><code data-h3-diag="chunk">—</code></div>
@@ -145,6 +149,7 @@
           <p class="hexmap-h3-strip__details">{{ 'R10 journey tuple: name · canonical source/provenance · stage · realized rooms · realized cells · rendered rooms · rendered cells · retry · recent event'|t }}</p>
           <div class="hexmap-h3-diagnostics__events"><strong>{{ 'Recent map events'|t }}</strong><ol data-h3-events aria-live="polite" aria-relevant="additions text"></ol></div>
         </div>
+        #}
 
       </div>
 

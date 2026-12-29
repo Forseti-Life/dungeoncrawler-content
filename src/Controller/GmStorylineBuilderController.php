@@ -1431,6 +1431,57 @@ TWIG,
 HTML;
   }
 
+  private function buildDeferrableCheckControls(): string {
+    $labels = StorylineAuthoringDraftService::deferrableCheckLabels();
+    $groups = [
+      'Story structure and flow' => [
+        'content_scenes', 'content_tasks', 'content_objectives', 'content_conflicts', 'content_decisions',
+        'definition_synopsis', 'definition_level_range', 'definition_goal', 'definition_chapter', 'definition_scene',
+        'narrative_beat_inciting_incident', 'narrative_beat_threshold_of_no_return', 'narrative_beat_progressive_complications',
+        'narrative_beat_crisis', 'narrative_beat_climax', 'narrative_beat_denouement',
+        'adventure_requirement_physical_quest', 'adventure_requirement_antagonistic_force',
+        'adventure_requirement_mentor_guide', 'adventure_requirement_boon_macguffin',
+        'flow_branch_triggers', 'flow_scene_rows', 'flow_task_rows', 'flow_task_scene_links', 'flow_task_unlocks',
+        'flow_tasks_have_objectives', 'flow_objective_links', 'flow_objective_contracts', 'flow_objective_actions',
+        'flow_choice_contracts', 'flow_validation',
+      ],
+      'Cast and institutions' => [
+        'content_institutions', 'content_institution_members', 'content_institution_seats', 'content_institution_leaders',
+        'content_actors', 'content_actor_institutions', 'content_actor_sheets',
+      ],
+      'Places and items' => [
+        'content_dungeons', 'content_room_bindings', 'content_scene_district_links', 'world_district_placement',
+        'content_items', 'content_items_canonical',
+      ],
+      'Validation' => ['canonical_validation'],
+    ];
+    $assigned = [];
+    $markup = '';
+    foreach ($groups as $heading => $ids) {
+      $items = '';
+      foreach ($ids as $id) {
+        if (!isset($labels[$id])) {
+          continue;
+        }
+        $assigned[$id] = TRUE;
+        $items .= '<label><input type="checkbox" data-defer-check="' . Html::escape($id) . '"> Defer ' . Html::escape($labels[$id]) . '</label>';
+      }
+      if ($items !== '') {
+        $markup .= '<fieldset class="gm-storyline-wizard__defer-group"><legend>' . Html::escape($heading) . '</legend><div class="gm-storyline-wizard__fields">' . $items . '</div></fieldset>';
+      }
+    }
+    $remaining = '';
+    foreach ($labels as $id => $label) {
+      if (!isset($assigned[$id])) {
+        $remaining .= '<label><input type="checkbox" data-defer-check="' . Html::escape($id) . '"> Defer ' . Html::escape($label) . '</label>';
+      }
+    }
+    if ($remaining !== '') {
+      $markup .= '<fieldset class="gm-storyline-wizard__defer-group"><legend>Other checks</legend><div class="gm-storyline-wizard__fields">' . $remaining . '</div></fieldset>';
+    }
+    return $markup;
+  }
+
   private function buildWizardMarkup(): string {
     $editor_suite = '';
     $storyline_explorer = $this->buildToolLinkIfAccessible('Storyline Explorer', 'dungeoncrawler_content.storyline_explorer');
@@ -1491,6 +1542,7 @@ HTML;
       StorylineManagerService::STORYLINE_BRANCH_OPERATIONS[7] => 'Set state',
     ]);
 
+    $defer_controls = $this->buildDeferrableCheckControls();
     $assistant_markup = $this->buildStorylineGmMarkup();
     return <<<HTML
       <div class="gm-storyline-wizard" data-gm-storyline-wizard aria-busy="true" inert>
@@ -1543,24 +1595,11 @@ HTML;
           <div class="gm-storyline-wizard__tools"><strong>Canonical output:</strong> narrative beats, adventure requirements, chapters, scenes, quest dependencies, completion criteria, and conflicts.</div>
           <div class="gm-storyline-wizard__link-chips">{$editor_suite}</div>
           <details class="gm-storyline-wizard__collection">
-            <summary>Defer optional story scaffolding</summary>
-            <p>For a straightforward story, defer any elements you do not need yet. Deferred checks are excluded from progress, not marked complete. Restore them at any time. Scenes, tasks, objectives, validation errors and warnings are unaffected. Save the draft to apply changes.</p>
-            <button type="button" class="btn btn-secondary btn-sm" data-defer-all>Defer all optional elements</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-restore-all>Restore all optional elements</button>
-            <div class="gm-storyline-wizard__fields">
-              <label><input type="checkbox" data-defer-check="content_conflicts"> Defer conflict</label>
-              <label><input type="checkbox" data-defer-check="content_decisions"> Defer branching decision</label>
-              <label><input type="checkbox" data-defer-check="narrative_beat_inciting_incident"> Defer inciting incident</label>
-              <label><input type="checkbox" data-defer-check="narrative_beat_threshold_of_no_return"> Defer threshold of no return</label>
-              <label><input type="checkbox" data-defer-check="narrative_beat_progressive_complications"> Defer progressive complications</label>
-              <label><input type="checkbox" data-defer-check="narrative_beat_crisis"> Defer all-hope-is-lost crisis</label>
-              <label><input type="checkbox" data-defer-check="narrative_beat_climax"> Defer climax</label>
-              <label><input type="checkbox" data-defer-check="narrative_beat_denouement"> Defer denouement</label>
-              <label><input type="checkbox" data-defer-check="adventure_requirement_physical_quest"> Defer physical quest</label>
-              <label><input type="checkbox" data-defer-check="adventure_requirement_antagonistic_force"> Defer antagonistic force</label>
-              <label><input type="checkbox" data-defer-check="adventure_requirement_mentor_guide"> Defer mentor or guide</label>
-              <label><input type="checkbox" data-defer-check="adventure_requirement_boon_macguffin"> Defer boon or MacGuffin</label>
-            </div>
+            <summary>Defer optional validation checks</summary>
+            <p>Every validation check is optional until you publish. Defer any check the draft does not need yet; deferred checks are excluded from progress instead of being marked complete, and they can be restored at any time. Save the draft to apply changes.</p>
+            <button type="button" class="btn btn-secondary btn-sm" data-defer-all>Defer all optional checks</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-restore-all>Restore all optional checks</button>
+            {$defer_controls}
           </details>
           <details class="gm-storyline-wizard__collection gm-storyline-wizard__narrative-section">
             <summary>Optional story framing · narrative beats</summary>

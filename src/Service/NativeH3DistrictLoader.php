@@ -4,8 +4,11 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Queue\QueueFactory;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobExecutorDispatcher;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
+use Drupal\dungeoncrawler_content\Plugin\QueueWorker\AuthoredDistrictCopyQueueWorker;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -17,6 +20,8 @@ use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
  * and explicit connections are never used to discover districts.
  */
 class NativeH3DistrictLoader {
+
+  private const ENDPOINT_PENDING = '__pending__';
 
   public const STATE_QUEUED = 'queued';
   public const STATE_COPYING = 'copying';
@@ -55,6 +60,7 @@ class NativeH3DistrictLoader {
     private readonly ?TimeInterface $time = NULL,
     private readonly ?DistrictJobLedger $jobs = NULL,
     private readonly ?DistrictJobExecutorDispatcher $dispatcher = NULL,
+    private readonly ?QueueFactory $queues = NULL,
   ) {
     $this->connectors = $connectors ?? new ConnectorDefinitionService($this->database);
   }
@@ -999,13 +1005,15 @@ class NativeH3DistrictLoader {
       throw new \RuntimeException('native_h3_district_loader_ledger_missing');
     }
     $version = (string) $row['version_id'];
-    $dungeon_id = (string) $row['dungeon_id'];
     $package = $row['package'];
     $job_key = $this->jobKey($campaign_id, $world_id, $level_id, $context, $district);
     $request = $this->jobRequest($campaign_id, $world_id, $level_id, $district, $version);
 
     try {
       $stored = $this->jobs->createOrResume($request);
+    }
+    catch (DistrictJobBusyException $exception) {
+      return $this->busyEntry($district, $version, $job_key);
     }
     catch (\InvalidArgumentException | \RuntimeException $exception) {
       $message = trim($exception->getMessage());
@@ -1020,6 +1028,37 @@ class NativeH3DistrictLoader {
     $job = $stored['job'];
     $status = (string) $job['status'];
     $readiness = (string) $job['readiness_status'];
+    $should_enqueue = ($stored['created'] ?? FALSE) === TRUE;
+
+    if ($status === DistrictJobLedger::STATUS_FAILED
+      && $readiness !== DistrictJobLedger::READINESS_BLOCKED
+      && DistrictJobBusyException::isBusy((string) ($job['last_error'] ?? ''))) {
+      // Lock contention must never leave a durable failure: revive the job so
+      // the server queue worker retries it.
+      try {
+        $this->jobs->retryFailed($request);
+        $stored = $this->jobs->createOrResume($request);
+        $job = $stored['job'];
+        $status = (string) $job['status'];
+        $readiness = (string) $job['readiness_status'];
+        $should_enqueue = TRUE;
+      }
+      catch (DistrictJobBusyException $exception) {
+        return $this->busyEntry($district, $version, $job_key);
+      }
+      catch (\InvalidArgumentException | \RuntimeException $exception) {
+        $reloaded = $this->jobs->status($campaign_id, $world_id, $level_id, $district);
+        if ($reloaded !== NULL) {
+          $job = $reloaded;
+          $status = (string) $job['status'];
+          $readiness = (string) $job['readiness_status'];
+        }
+      }
+      if ($status === DistrictJobLedger::STATUS_FAILED
+        && DistrictJobBusyException::isBusy((string) ($job['last_error'] ?? ''))) {
+        return $this->busyEntry($district, $version, $job_key);
+      }
+    }
 
     if ($status === DistrictJobLedger::STATUS_FAILED && $readiness !== DistrictJobLedger::READINESS_BLOCKED) {
       $last_error = trim((string) ($job['last_error'] ?? ''));
@@ -1029,7 +1068,12 @@ class NativeH3DistrictLoader {
         // A copy stopped on a stale or conflicting campaign identity keeps
         // the runtime receipt and reports the uncommitted district as blocked.
         $runtime_id = $this->copy->runtimeDistrictId($package, $campaign_id);
-        $this->jobs->markReady($request, $runtime_id);
+        try {
+          $this->jobs->markReady($request, $runtime_id);
+        }
+        catch (DistrictJobBusyException $exception) {
+          return $this->busyEntry($district, $version, $job_key);
+        }
         return $this->blockCopyConflict($request, $district, $version, $job_key, $runtime_id, $kind);
       }
       return $this->contractEntry(
@@ -1046,6 +1090,15 @@ class NativeH3DistrictLoader {
       return $this->emitState($campaign_id, $world_id, $level_id, $context, $district, self::STATE_COPYING, $version, 'District copy in progress.');
     }
 
+    if ($status === DistrictJobLedger::STATUS_PENDING) {
+      // Queued jobs are processed by the server queue worker; read paths never
+      // dispatch copies inline.
+      if ($should_enqueue) {
+        $this->enqueueAuthoredCopy($request);
+      }
+      return $this->busyEntry($district, $version, $job_key);
+    }
+
     $runtime_id = '';
     $previous_error = NULL;
     if ($status === DistrictJobLedger::STATUS_FAILED) {
@@ -1056,58 +1109,15 @@ class NativeH3DistrictLoader {
       }
       if ($previous_receipt === '' || $previous_receipt !== $this->copy->runtimeDistrictId($package, $campaign_id)) {
         $message = 'district_job_receipt_invalid';
-        $this->jobs->markReadyFailed($request, $message);
+        try {
+          $this->jobs->markReadyFailed($request, $message);
+        }
+        catch (DistrictJobBusyException $exception) {
+          return $this->busyEntry($district, $version, $job_key);
+        }
         return $this->contractEntry(self::CONTRACT_FAILED, $district, $version, $job_key, $message);
       }
       $runtime_id = $previous_receipt;
-    }
-    if ($status === DistrictJobLedger::STATUS_PENDING) {
-      $this->emitState($campaign_id, $world_id, $level_id, $context, $district, self::STATE_COPYING, $version, 'Copying district into campaign.');
-      try {
-        $dispatch = $this->dispatcher->dispatch($request, $package, [
-          'package' => $package,
-          'timestamp' => $this->now(),
-          'defer_ready' => TRUE,
-        ]);
-      }
-      catch (\Throwable $exception) {
-        $message = trim($exception->getMessage());
-        $kind = $this->copyConflictKind($message);
-        if ($kind !== NULL) {
-          $runtime_id = $this->copy->runtimeDistrictId($package, $campaign_id);
-          $this->jobs->markReady($request, $runtime_id);
-          return $this->blockCopyConflict($request, $district, $version, $job_key, $runtime_id, $kind);
-        }
-        return $this->contractEntry(
-          self::CONTRACT_FAILED,
-          $district,
-          $version,
-          $job_key,
-          $message !== '' ? $message : 'district_job_dispatch_failed',
-        );
-      }
-      if (($dispatch['status'] ?? NULL) !== DistrictJobLedger::STATUS_READY) {
-        $reloaded = $this->jobs->status($campaign_id, $world_id, $level_id, $district);
-        $blocked = $reloaded !== NULL && ($reloaded['readiness_status'] ?? NULL) === DistrictJobLedger::READINESS_BLOCKED;
-        $message = trim((string) ($dispatch['error'] ?? ''));
-        if ($message === '') {
-          $message = trim((string) ($reloaded['last_error'] ?? ''));
-        }
-        $kind = $this->copyConflictKind($message);
-        if ($kind !== NULL) {
-          $runtime_id = $this->copy->runtimeDistrictId($package, $campaign_id);
-          $this->jobs->markReady($request, $runtime_id);
-          return $this->blockCopyConflict($request, $district, $version, $job_key, $runtime_id, $kind);
-        }
-        return $this->contractEntry(
-          $blocked ? self::CONTRACT_BLOCKED : self::CONTRACT_FAILED,
-          $district,
-          $version,
-          $job_key,
-          $message !== '' ? $message : 'district_job_failed',
-        );
-      }
-      $runtime_id = trim((string) ($dispatch['receipt_ref'] ?? ''));
     }
     elseif ($status === DistrictJobLedger::STATUS_RUNNING) {
       $runtime_id = $copied_receipt;
@@ -1118,7 +1128,12 @@ class NativeH3DistrictLoader {
 
     if ($runtime_id === '' || $runtime_id !== $this->copy->runtimeDistrictId($package, $campaign_id)) {
       $message = 'district_job_receipt_invalid';
-      $this->jobs->markReadyFailed($request, $message);
+      try {
+        $this->jobs->markReadyFailed($request, $message);
+      }
+      catch (DistrictJobBusyException $exception) {
+        return $this->busyEntry($district, $version, $job_key);
+      }
       return $this->contractEntry(self::CONTRACT_FAILED, $district, $version, $job_key, $message);
     }
 
@@ -1128,12 +1143,26 @@ class NativeH3DistrictLoader {
       $this->jobs?->markStage($request, DistrictJobLedger::STAGE_INDEXED);
       $this->emitState($campaign_id, $world_id, $level_id, $context, $district, self::STATE_CONNECTORIZING, $version, 'Materializing applicable district connectors.');
       $this->jobs?->markStage($request, DistrictJobLedger::STAGE_CONNECTORIZING);
-      $this->materializeConnectors($campaign_id, $world_id, $level_id, $context, $package, $runtime_id);
+      if (!$this->materializeConnectors($campaign_id, $world_id, $level_id, $context, $package, $runtime_id)) {
+        return $this->emitState(
+          $campaign_id,
+          $world_id,
+          $level_id,
+          $context,
+          $district,
+          self::STATE_CONNECTORIZING,
+          $version,
+          'Waiting for adjacent district copy to finish.',
+        );
+      }
       $this->assertReady($campaign_id, $runtime_id, $package, $world_id, $level_id, $context, $district);
       $this->jobs?->markStage($request, DistrictJobLedger::STAGE_READY);
     }
     catch (\Throwable $exception) {
-           $blocked = $exception instanceof \RuntimeException && str_starts_with($exception->getMessage(), 'native_h3_district_loader_blocked:');
+      if (DistrictJobBusyException::isBusy($exception)) {
+        return $this->busyEntry($district, $version, $job_key);
+      }
+      $blocked = $exception instanceof \RuntimeException && str_starts_with($exception->getMessage(), 'native_h3_district_loader_blocked:');
       $message = trim($blocked
         ? substr($exception->getMessage(), strlen('native_h3_district_loader_blocked:'))
         : $exception->getMessage());
@@ -1144,11 +1173,16 @@ class NativeH3DistrictLoader {
       if ($blocked && isset($previous_error) && $previous_error === $message) {
         return $this->contractEntry(self::CONTRACT_BLOCKED, $district, $version, $job_key, $message);
       }
-      if ($blocked) {
-        $this->jobs->markReadyBlocked($request, $message);
+      try {
+        if ($blocked) {
+          $this->jobs->markReadyBlocked($request, $message);
+        }
+        else {
+          $this->jobs->markReadyFailed($request, $message);
+        }
       }
-      else {
-        $this->jobs->markReadyFailed($request, $message);
+      catch (DistrictJobBusyException $busy) {
+        return $this->busyEntry($district, $version, $job_key);
       }
       return $this->contractEntry($blocked ? self::CONTRACT_BLOCKED : self::CONTRACT_FAILED, $district, $version, $job_key, $message);
     }
@@ -1158,11 +1192,129 @@ class NativeH3DistrictLoader {
     if ($current === NULL || $current['status'] !== DistrictJobLedger::STATUS_READY
       || ($current['readiness_status'] ?? NULL) !== DistrictJobLedger::READINESS_READY
       || ($current['receipt_ref'] ?? NULL) !== $runtime_id) {
-      $this->jobs->markReady($request, $runtime_id);
+      try {
+        $this->jobs->markReady($request, $runtime_id);
+      }
+      catch (DistrictJobBusyException $exception) {
+        return $this->busyEntry($district, $version, $job_key);
+      }
     }
     $message = 'District ready.';
     $this->emitState($campaign_id, $world_id, $level_id, $context, $district, self::STATE_READY, $version, $message);
     return $this->contractEntry(self::CONTRACT_READY, $district, $version, $job_key, $message);
+  }
+
+  /**
+   * Submits an authored-copy request to the server queue.
+   */
+  public function enqueueAuthoredCopy(array $request): bool {
+    if ($this->queues === NULL) {
+      return FALSE;
+    }
+    try {
+      $this->queues->get(AuthoredDistrictCopyQueueWorker::QUEUE_ID)->createItem([
+        'kind' => AuthoredDistrictCopyQueueWorker::ITEM_KIND,
+        'request' => $request,
+      ]);
+      return TRUE;
+    }
+    catch (\Exception) {
+      return FALSE;
+    }
+  }
+
+  /**
+   * Processes one queued authored-copy request.
+   */
+  public function processQueuedJob(array $request): void {
+    if ($this->jobs === NULL || $this->dispatcher === NULL) {
+      throw new \RuntimeException('native_h3_district_loader_ledger_missing');
+    }
+    $stored = $this->jobs->createOrResume($request);
+    $job = $stored['job'];
+    if ((string) ($job['source_kind'] ?? '') !== DistrictJobLedger::SOURCE_KIND_AUTHORED_COPY
+      || (string) ($job['profile_id'] ?? '') !== self::JOB_PROFILE_ID) {
+      throw new \InvalidArgumentException('native_h3_district_loader_request_invalid');
+    }
+    if ((string) $job['status'] !== DistrictJobLedger::STATUS_PENDING) {
+      return;
+    }
+    $campaign_id = (int) $job['campaign_id'];
+    $world_id = (string) $job['world_id'];
+    $level_id = (int) $job['level_id'];
+    $district = (string) $job['h3_r10'];
+    $discovered = $this->discover($world_id, $level_id, '', [$district]);
+    $row = $discovered[$district] ?? NULL;
+    if ($row === NULL) {
+      $this->jobs->markFailed($request, 'canonical_district_missing');
+      return;
+    }
+    if (isset($row['blocked'])) {
+      $this->jobs->markFailed($request, (string) $row['blocked']);
+      return;
+    }
+    $decoded = json_decode((string) ($job['request_json'] ?? ''), TRUE);
+    $pinned = is_array($decoded) ? trim((string) ($decoded['source_version_id'] ?? '')) : '';
+    if ($pinned === '' || $pinned !== (string) $row['version_id']) {
+      $this->jobs->markFailed($request, 'canonical_district_version_changed');
+      return;
+    }
+    $context = (string) $row['map_context_id'];
+    $this->emitState(
+      $campaign_id,
+      $world_id,
+      $level_id,
+      $context,
+      $district,
+      self::STATE_COPYING,
+      (string) $row['version_id'],
+      'District copy queued.',
+    );
+    $this->dispatcher->dispatch(
+      $request,
+      $row['package'],
+      [
+        'package' => $row['package'],
+        'timestamp' => $this->now(),
+        'defer_ready' => TRUE,
+      ],
+    );
+  }
+
+  /**
+   * Re-enqueues pending authored-copy jobs whose queue item was lost.
+   */
+  public function drainPendingAuthoredCopies(int $limit = 25): int {
+    if ($this->jobs === NULL || $this->queues === NULL) {
+      return 0;
+    }
+    $count = 0;
+    foreach ($this->jobs->pendingJobsBySourceKind(DistrictJobLedger::SOURCE_KIND_AUTHORED_COPY, $limit) as $row) {
+      $request = json_decode((string) ($row['request_json'] ?? ''), TRUE);
+      if (!is_array($request) || $request === []) {
+        continue;
+      }
+      if ($this->enqueueAuthoredCopy($request)) {
+        $count++;
+      }
+    }
+    return $count;
+  }
+
+  /**
+   * Builds a loading entry for queued work or transient lock contention.
+   *
+   * @return array{state:string,district_id:string,version:?string,job_key:string,retryAfter:?int,message:string}
+   *   Contract entry.
+   */
+  private function busyEntry(string $district, string $version, string $job_key): array {
+    return $this->contractEntry(
+      self::CONTRACT_LOADING,
+      $district,
+      $version,
+      $job_key,
+      DistrictJobBusyException::MESSAGE,
+    );
   }
 
   /**
@@ -1203,7 +1355,12 @@ class NativeH3DistrictLoader {
     string $kind,
   ): array {
     $message = $kind . ':' . $runtime_id;
-    $this->jobs->markReadyBlocked($request, $message);
+    try {
+      $this->jobs->markReadyBlocked($request, $message);
+    }
+    catch (DistrictJobBusyException $exception) {
+      return $this->busyEntry($district, $version, $job_key);
+    }
     return $this->contractEntry(self::CONTRACT_BLOCKED, $district, $version, $job_key, $message);
   }
 
@@ -1307,10 +1464,10 @@ class NativeH3DistrictLoader {
     string $context,
     array $package,
     string $runtime_id,
-  ): void {
+  ): bool {
     $rows = $this->applicableCanonicalConnectors($campaign_id, $world_id, $level_id, $context, (string) $package['source_dungeon_id'], $runtime_id);
     if ($rows === []) {
-      return;
+      return TRUE;
     }
     $candidate_sources = [];
     foreach ($rows as $row) {
@@ -1322,6 +1479,9 @@ class NativeH3DistrictLoader {
       $endpoints = $this->materializeConnectorEndpoints($campaign_id, $row, $runtime_by_source, $world_id, $level_id, $context);
       if ($endpoints === NULL) {
         throw new \RuntimeException('native_h3_district_loader_blocked:connector_endpoint_not_materialized:' . (string) $row['connection_id']);
+      }
+      if (isset($endpoints[self::ENDPOINT_PENDING])) {
+        return FALSE;
       }
       $from_source = (string) $row['dungeon_id'];
       $to_source = (string) $row['to_dungeon_id'];
@@ -1352,6 +1512,7 @@ class NativeH3DistrictLoader {
         'is_discovered_default' => (int) ($row['is_discovered_default'] ?? 1),
       ]);
     }
+    return TRUE;
   }
 
   /**
@@ -1451,6 +1612,9 @@ class NativeH3DistrictLoader {
         'entry_h3_index_res14' => $entry_h3,
         'package' => $payload,
       ]);
+      if ($entry['state'] === self::CONTRACT_LOADING) {
+        return [self::ENDPOINT_PENDING => ''];
+      }
       if ($entry['state'] !== self::CONTRACT_READY) {
         return NULL;
       }

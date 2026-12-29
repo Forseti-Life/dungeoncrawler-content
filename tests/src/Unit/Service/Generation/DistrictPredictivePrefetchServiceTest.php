@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service\Generation;
 
 use Drupal\Core\Lock\LockBackendInterface;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationQueueDispatcherInterface;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictPredictivePrefetchService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
@@ -165,6 +166,42 @@ final class DistrictPredictivePrefetchServiceTest extends UnitTestCase {
       fn(string $cell): bool => $cell !== $this->origin,
     ));
     self::assertNull($this->ledger->status(7, 'Forseti', 0, $ring1[0]));
+  }
+
+  public function testForestPrefetchCreatesAndDispatchesTwoRingJobs(): void {
+    $dispatcher = $this->createMock(DistrictGenerationQueueDispatcherInterface::class);
+    $dispatcher->expects($this->exactly(18))->method('enqueue')
+      ->with($this->callback(static fn(array $job): bool =>
+        ($job['source_kind'] ?? NULL) === DistrictJobLedger::SOURCE_KIND_CAMPAIGN_PRIVATE
+        && ($job['profile_id'] ?? NULL) === 'forest_cave_private'
+      ))
+      ->willReturn(TRUE);
+    $this->prefetch = new DistrictPredictivePrefetchService($this->ledger, $dispatcher);
+    $source = $this->request($this->origin, [
+      'profile_id' => 'forest_cave_private',
+      'source_kind' => DistrictJobLedger::SOURCE_KIND_CAMPAIGN_PRIVATE,
+      'private_policy' => [
+        'seed_text' => 'seed',
+        'party_level' => 1,
+        'population_rule' => 'party_level_1_5_seeded_0_75_to_5',
+        'vertical_rule' => 'planner',
+      ],
+    ]);
+    $this->ledger->enqueue($source);
+    $this->ledger->markRunning($source);
+    $this->ledger->markReady($source, 'receipt-ready');
+
+    $result = $this->prefetch->prefetchAfterMovement(
+      7,
+      'Forseti',
+      0,
+      [$this->pathR14],
+      2,
+    );
+
+    self::assertSame(18, $result['created']);
+    self::assertSame(1, $result['skipped']);
+    self::assertNotNull($this->ledger->status(7, 'Forseti', 0, $this->ring1()[0]));
   }
 
   public function testEnqueuePlanReconcilesExistingRowsAndNeverCreatesMissingCold(): void {

@@ -163,8 +163,10 @@ class ActorAutoplayCoordinator {
 
     $context = $build_actor_context($entity_id, $game_state, $dungeon_data);
 
-    $ai_enabled = (bool) $this->configFactory->get('dungeoncrawler_content.settings')
-      ->get('encounter_ai_npc_autoplay_enabled');
+    $settings = $this->configFactory->get('dungeoncrawler_content.settings');
+    $ai_enabled = (bool) $settings->get('encounter_ai_npc_autoplay_enabled');
+    $ai_narration_enabled = $ai_enabled
+      && (bool) $settings->get('encounter_ai_narration_enabled');
     $ai_seed_action = NULL;
 
     if ($ai_enabled) {
@@ -180,7 +182,9 @@ class ActorAutoplayCoordinator {
       $ai_seed_action = [
         'type' => is_string($action['type'] ?? NULL) ? $action['type'] : '',
         'target_instance_id' => $action['target_instance_id'] ?? ($action['target'] ?? NULL),
-        'narration' => is_string($rec['narration'] ?? NULL) ? $rec['narration'] : NULL,
+        'narration' => $ai_narration_enabled && is_string($rec['narration'] ?? NULL)
+          ? $rec['narration']
+          : NULL,
         'rationale' => is_string($rec['rationale'] ?? NULL) ? $rec['rationale'] : '',
         'decision_reason' => is_string($rec['decision_reason'] ?? NULL) ? $rec['decision_reason'] : '',
         'decision_basis' => is_array($rec['decision_basis'] ?? NULL) ? $rec['decision_basis'] : [],

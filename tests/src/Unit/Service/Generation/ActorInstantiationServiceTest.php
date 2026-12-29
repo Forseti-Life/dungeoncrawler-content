@@ -753,6 +753,7 @@ final class ActorInstantiationServiceTest extends UnitTestCase {
           'role' => 'brute',
           'ancestry' => 'bat',
           'class' => 'animal',
+          'portrait' => 'cave-bat.png',
         ],
       ],
     ];

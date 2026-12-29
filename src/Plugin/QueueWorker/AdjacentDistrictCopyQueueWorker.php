@@ -3,8 +3,10 @@
 namespace Drupal\dungeoncrawler_content\Plugin\QueueWorker;
 
 use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
+use Drupal\Core\Queue\DelayedRequeueException;
 use Drupal\Core\Queue\QueueWorkerBase;
 use Drupal\dungeoncrawler_content\Service\PublishedDistrictCopyService;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -56,14 +58,22 @@ class AdjacentDistrictCopyQueueWorker extends QueueWorkerBase implements Contain
     if (!is_array($data)) {
       throw new \InvalidArgumentException('Adjacent district copy requires an array payload.');
     }
-    if (($data['kind'] ?? NULL) === ForestCaveDistrictQueue::ITEM_KIND) {
-      if ($this->generatedDistricts === NULL) {
-        throw new \RuntimeException('forest_cave_district_provisioner_unavailable');
+    try {
+      if (($data['kind'] ?? NULL) === ForestCaveDistrictQueue::ITEM_KIND) {
+        if ($this->generatedDistricts === NULL) {
+          throw new \RuntimeException('forest_cave_district_provisioner_unavailable');
+        }
+        $this->generatedDistricts->process($data);
+        return;
       }
-      $this->generatedDistricts->process($data);
-      return;
+      $this->districtCopies->processAdjacentDistrictCopy($data);
     }
-    $this->districtCopies->processAdjacentDistrictCopy($data);
+    catch (\Throwable $exception) {
+      if (DistrictJobBusyException::isBusy($exception)) {
+        throw new DelayedRequeueException(5, DistrictJobBusyException::MESSAGE, 0, $exception);
+      }
+      throw $exception;
+    }
   }
 
 }

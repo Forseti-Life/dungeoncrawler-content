@@ -201,7 +201,8 @@ final class ObjectImageService {
         'entity_type' => 'floortile',
         'terrain_type' => $object_id,
         'tile_id' => $object_id,
-        'notes' => $prompt,
+        'notes' => '',
+        'prompt_override' => $prompt,
         'requested_by_uid' => $owner_uid,
         'tileable' => TRUE,
         'link_context' => [

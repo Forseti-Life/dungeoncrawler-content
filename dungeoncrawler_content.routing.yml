@@ -1048,6 +1048,44 @@ dungeoncrawler_content.generated_image_browser:
   requirements:
     _permission: 'access content overview'
 
+dungeoncrawler_content.terrain_tile_review:
+  path: '/admin/content/dungeoncrawler/terrain-tiles'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\TerrainTileReviewController::content'
+    _title: 'Terrain Tile Review'
+  methods: [GET]
+  requirements:
+    _permission: 'access content overview'
+
+dungeoncrawler_content.terrain_tile_regenerate:
+  path: '/admin/content/dungeoncrawler/terrain-tiles/{terrain_id}/generate'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\TerrainTileReviewController::regenerate'
+  methods: [GET]
+  requirements:
+    _permission: 'access content overview'
+    terrain_id: '[A-Za-z0-9][A-Za-z0-9._-]{0,190}'
+
+dungeoncrawler_content.terrain_tile_prompt_form:
+  path: '/admin/content/dungeoncrawler/terrain-tiles/{terrain_id}/prompt'
+  defaults:
+    _form: '\Drupal\dungeoncrawler_content\Form\TerrainTilePromptRegenerateForm'
+    _title: 'Edit Terrain Prompt'
+  methods: [GET, POST]
+  requirements:
+    _permission: 'access content overview'
+    terrain_id: '[A-Za-z0-9][A-Za-z0-9._-]{0,190}'
+
+dungeoncrawler_content.terrain_tile_promote_version:
+  path: '/admin/content/dungeoncrawler/terrain-tiles/{terrain_id}/versions/{image_uuid}/select'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\TerrainTileReviewController::promoteVersion'
+  methods: [GET]
+  requirements:
+    _permission: 'access content overview'
+    terrain_id: '[A-Za-z0-9][A-Za-z0-9._-]{0,190}'
+    image_uuid: '[0-9a-fA-F-]{36}'
+
 dungeoncrawler_content.room_turn_log_browser:
   path: '/admin/content/dungeoncrawler/room-turn-logs'
   defaults:

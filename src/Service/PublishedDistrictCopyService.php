@@ -7,6 +7,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Queue\QueueFactory;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictCompileValidationService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -55,6 +56,157 @@ final class PublishedDistrictCopyService {
       $package['level_id'],
     ], JSON_THROW_ON_ERROR);
     return strtolower($district_id) . ':' . hash('sha256', $namespace);
+  }
+
+  /**
+   * Read committed campaign district elevations for adjacent canon surfaces.
+   *
+   * @param list<string> $district_h3s
+   *   Adjacent R10 district identities to read.
+   *
+   * @return array<string,mixed>
+   *   Canon surface identity and H14 elevation facts.
+   */
+  public function campaignDistrictSurfaceCanon(
+    int $campaign_id,
+    string $world_id,
+    int $level_id,
+    array $district_h3s,
+  ): array {
+    if ($campaign_id <= 0 || trim($world_id) === '') {
+      throw new \InvalidArgumentException('published_district_copy_canon_identity_invalid');
+    }
+    $requested = [];
+    foreach ($district_h3s as $district_h3) {
+      $normalized = strtolower(trim((string) $district_h3));
+      if (H3SpatialHelper::h3CellResolution($normalized) !== H3SpatialHelper::DISTRICT_RESOLUTION) {
+        throw new \InvalidArgumentException('published_district_copy_canon_h3_invalid:' . $normalized);
+      }
+      $requested[$normalized] = TRUE;
+    }
+    ksort($requested, SORT_STRING);
+    $result = [
+      'campaign_id' => $campaign_id,
+      'world_id' => trim($world_id),
+      'level_id' => $level_id,
+      'districts' => [],
+      'hexes' => [],
+    ];
+    if ($requested === []) {
+      return $result;
+    }
+
+    $rows = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['dungeon_id', 'source_dungeon_id', 'world_id', 'level_id', 'dungeon_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('world_id', trim($world_id))
+      ->condition('level_id', $level_id)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $matches = [];
+    foreach ($rows as $row) {
+      try {
+        $payload = json_decode((string) ($row['dungeon_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+      }
+      catch (\JsonException $exception) {
+        $runtime_hint = strtolower(trim((string) strstr((string) ($row['dungeon_id'] ?? ''), ':', TRUE)));
+        if ($runtime_hint !== '' && isset($requested[$runtime_hint])) {
+          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $runtime_hint . ':payload_invalid', 0, $exception);
+        }
+        continue;
+      }
+      $district = is_array($payload['district'] ?? NULL) ? $payload['district'] : [];
+      $hexes = is_array($district['hexes'] ?? NULL) ? $district['hexes'] : [];
+      $parents = [];
+      foreach ($hexes as $hex) {
+        $h3 = is_array($hex) ? strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) : '';
+        if ($h3 === '') {
+          continue;
+        }
+        try {
+          $parents[H3SpatialHelper::h3CellParent($h3, H3SpatialHelper::DISTRICT_RESOLUTION)] = TRUE;
+        }
+        catch (\Throwable $exception) {
+          continue;
+        }
+      }
+      $matching = array_values(array_intersect(array_keys($parents), array_keys($requested)));
+      if ($matching === []) {
+        $runtime_hint = strtolower(trim((string) strstr((string) ($row['dungeon_id'] ?? ''), ':', TRUE)));
+        if ($runtime_hint !== '' && isset($requested[$runtime_hint])) {
+          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $runtime_hint . ':district_hexes_missing');
+        }
+        continue;
+      }
+      foreach ($matching as $district_h3) {
+        $matches[$district_h3][] = ['row' => $row, 'district' => $district];
+      }
+    }
+
+    ksort($matches, SORT_STRING);
+    foreach ($matches as $district_h3 => $entries) {
+      if (count($entries) !== 1) {
+        throw new \RuntimeException('forest_cave_canon_identity_ambiguous:' . $district_h3);
+      }
+      $entry = $entries[0];
+      $row = $entry['row'];
+      $district = $entry['district'];
+      $surface_hexes = is_array($district['hexes'] ?? NULL) ? $district['hexes'] : [];
+      $indexed = [];
+      foreach ($surface_hexes as $hex) {
+        if (!is_array($hex)) {
+          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':hex_invalid');
+        }
+        $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
+        if ($h3 === '' || H3SpatialHelper::h3CellResolution($h3) !== H3SpatialHelper::TACTICAL_RESOLUTION) {
+          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':h14_invalid');
+        }
+        try {
+          $parent = H3SpatialHelper::h3CellParent($h3, H3SpatialHelper::DISTRICT_RESOLUTION);
+        }
+        catch (\Throwable $exception) {
+          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':h14_parent_invalid', 0, $exception);
+        }
+        if ($parent !== $district_h3 || isset($indexed[$h3])) {
+          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':h14_identity');
+        }
+        $elevation = $hex['elevation_ft'] ?? NULL;
+        if (!is_int($elevation) || $elevation % 5 !== 0
+          || $elevation < -20 || $elevation > 20) {
+          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':elevation_invalid:' . $h3);
+        }
+        $terrain = strtolower(trim((string) ($hex['terrain_type'] ?? '')));
+        $passable = DistrictCompileValidationService::hexIsPassable($hex);
+        $indexed[$h3] = [
+          'district_r10' => $district_h3,
+          'elevation_ft' => $elevation,
+          'terrain_type' => $terrain,
+          'passable' => $passable,
+          'locked' => $terrain === 'stairs',
+          'lock_kind' => $terrain === 'stairs' ? 'stairs' : NULL,
+        ];
+      }
+      $first_h3 = array_key_first($indexed);
+      if (!is_string($first_h3) || $first_h3 === '') {
+        throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':hexes_empty');
+      }
+      $expected = count(H3SpatialHelper::districtTacticalCells($first_h3));
+      if ($expected !== 2401 || count($indexed) !== $expected) {
+        throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':footprint_count');
+      }
+      ksort($indexed, SORT_STRING);
+      $result['districts'][$district_h3] = [
+        'runtime_dungeon_id' => (string) ($row['dungeon_id'] ?? ''),
+        'source_dungeon_id' => (string) ($row['source_dungeon_id'] ?? ''),
+        'surface_id' => (string) ($district['surface_id'] ?? $district['district_id'] ?? $row['dungeon_id'] ?? ''),
+        'hex_count' => count($indexed),
+      ];
+      foreach ($indexed as $h3 => $hex) {
+        $result['hexes'][$h3] = $hex;
+      }
+    }
+    ksort($result['hexes'], SORT_STRING);
+    return $result;
   }
 
   /**

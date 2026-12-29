@@ -8,6 +8,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\UserSession;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\CanonicalActorPortraitService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -59,6 +60,7 @@ final class ActorInstantiationService {
     private readonly Connection $database,
     private readonly CanonicalDefinitionService $definitions,
     private readonly ActorCommandProcessor $actors,
+    private readonly ?CanonicalActorPortraitService $portraits = NULL,
   ) {}
 
   /**
@@ -470,6 +472,13 @@ final class ActorInstantiationService {
       if (!is_int($state[$field] ?? NULL)) {
         throw new \UnexpectedValueException('actor_instantiation_definition_stat_missing:' . $key . ':' . $field);
       }
+    }
+    if (trim((string) ($state['portrait'] ?? $state['portrait_url'] ?? '')) === '') {
+      $portrait = $this->portraits?->resolve((string) $placement['actor_id']);
+      if ($portrait === NULL) {
+        throw new \UnexpectedValueException('actor_instantiation_definition_portrait_missing:' . $key);
+      }
+      $state['portrait'] = $portrait;
     }
     return $state;
   }

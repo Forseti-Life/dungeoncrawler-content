@@ -487,14 +487,13 @@ services:
     class: Drupal\dungeoncrawler_content\Service\NativeHexMovementService
     arguments:
       - '@database'
-      - '@dungeoncrawler_content.native_room_position_resolver'
       - '@dungeoncrawler_content.native_h3_scope'
       - '@dungeoncrawler_content.movement_resolver'
       - '@dungeoncrawler_content.connector_definition_service'
 
   dungeoncrawler_content.native_h3_district_loader:
     class: Drupal\dungeoncrawler_content\Service\NativeH3DistrictLoader
-    arguments: ['@database', '@dungeoncrawler_content.published_district_copy', '@dungeoncrawler_content.connector_definition_service', '@datetime.time', '@dungeoncrawler_content.district_jobs', '@dungeoncrawler_content.district_job_executor_dispatcher']
+    arguments: ['@database', '@dungeoncrawler_content.published_district_copy', '@dungeoncrawler_content.connector_definition_service', '@datetime.time', '@dungeoncrawler_content.district_jobs', '@dungeoncrawler_content.district_job_executor_dispatcher', '@queue']
 
   dungeoncrawler_content.campaign_runtime_mutation_service:
     class: Drupal\dungeoncrawler_content\Service\CampaignRuntimeMutationService
@@ -893,7 +892,20 @@ services:
 
   dungeoncrawler_content.district_predictive_prefetch:
     class: Drupal\dungeoncrawler_content\Service\Generation\DistrictPredictivePrefetchService
-    arguments: ['@dungeoncrawler_content.district_jobs']
+    arguments:
+      - '@dungeoncrawler_content.district_jobs'
+      - '@dungeoncrawler_content.district_generation_queue_dispatcher'
+
+  dungeoncrawler_content.district_generation_queue_dispatcher:
+    class: Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationQueueDispatcher
+    arguments:
+      - '@dungeoncrawler_content.forest_cave_district_queue'
+
+  dungeoncrawler_content.readiness_metrics:
+    class: Drupal\dungeoncrawler_content\Service\Generation\ReadinessMetricsService
+    arguments:
+      - '@database'
+      - '@datetime.time'
 
   dungeoncrawler_content.district_generation_receipt_adapter:
     class: Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationReceiptAdapter
@@ -998,18 +1010,18 @@ services:
       - '@dungeoncrawler_content.district_source_scope_router'
       - '@dungeoncrawler_content.district_copy_executor_adapter'
 
-  dungeoncrawler_content.district_actor_population:
-    class: Drupal\dungeoncrawler_content\Service\Generation\DistrictActorPopulationService
+  dungeoncrawler_content.actor_candidate_resolver:
+    class: Drupal\dungeoncrawler_content\Service\Generation\ActorCandidateResolver
     arguments:
       - '@dungeoncrawler_content.canonical_definitions'
-      - '@dungeoncrawler_content.canonical_definition_generation'
+      - '@dungeoncrawler_content.canonical_actor_portrait'
 
   dungeoncrawler_content.forest_cave_population:
     class: Drupal\dungeoncrawler_content\Service\Generation\ForestCavePopulationService
     arguments:
       - '@database'
-      - '@dungeoncrawler_content.district_actor_population'
-      - '@dungeoncrawler_content.actor_command_processor'
+      - '@dungeoncrawler_content.actor_candidate_resolver'
+      - '@dungeoncrawler_content.actor_instantiation'
 
   dungeoncrawler_content.actor_instantiation:
     class: Drupal\dungeoncrawler_content\Service\Generation\ActorInstantiationService
@@ -1017,6 +1029,21 @@ services:
       - '@database'
       - '@dungeoncrawler_content.canonical_definitions'
       - '@dungeoncrawler_content.actor_command_processor'
+      - '@dungeoncrawler_content.canonical_actor_portrait'
+
+  dungeoncrawler_content.canonical_actor_portrait:
+    class: Drupal\dungeoncrawler_content\Service\CanonicalActorPortraitService
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.generated_image_repository'
+
+  dungeoncrawler_content.canonical_actor_coverage:
+    class: Drupal\dungeoncrawler_content\Service\Generation\CanonicalActorCoverageService
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.actor_candidate_resolver'
+      - '@dungeoncrawler_content.canonical_definition_generation'
+      - '@dungeoncrawler_content.character_portrait_generator'
 
   dungeoncrawler_content.forest_cave_district_queue:
     class: Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue
@@ -1349,7 +1376,6 @@ services:
       - '@dungeoncrawler_content.campaign_membership'
       - '@dungeoncrawler_content.actor_command_processor'
       - '@current_user'
-      - '@dungeoncrawler_content.forest_cave_district_queue'
 
   dungeoncrawler_content.player_agent_runtime_adapter:
     class: Drupal\dungeoncrawler_content\Service\PlayerAgentRuntimeAdapter
@@ -1858,7 +1884,6 @@ services:
       - '@dungeoncrawler_content.cached_actor_placement'
       - '@dungeoncrawler_content.dismantled_item'
       - '@dungeoncrawler_content.gm_spell_adjudication'
-      - '@?dungeoncrawler_content.forest_cave_district_queue'
       - '@?dungeoncrawler_content.native_hex_movement'
 
   dungeoncrawler_content.encounter_intent_router:
@@ -2587,6 +2612,7 @@ services:
       - '@dungeoncrawler_content.storyline_institution_realization'
       - '@dungeoncrawler_content.published_district_copy'
       - '@dungeoncrawler_content.forest_cave_district_queue'
+      - '@dungeoncrawler_content.district_predictive_prefetch'
 
   dungeoncrawler_content.room_state_service:
     class: Drupal\dungeoncrawler_content\Service\RoomStateService

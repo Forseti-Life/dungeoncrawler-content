@@ -7,12 +7,16 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Controller;
 use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Core\Database\Connection as CoreConnection;
 use Drupal\Core\Lock\NullLockBackend;
+use Drupal\Core\Queue\QueueFactory;
+use Drupal\Core\Queue\QueueInterface;
 use Drupal\dungeoncrawler_content\Controller\WorldController;
 use Drupal\dungeoncrawler_content\Service\Elevation\ElevationJobLedger;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationReceiptRepository;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobRecoveryQueryService;
+use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictProvisionerInterface;
+use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\sqlite\Driver\Database\sqlite\Connection;
 use Drupal\Tests\UnitTestCase;
@@ -144,6 +148,16 @@ final class WorldControllerReadinessTest extends UnitTestCase {
     $elevation_jobs = new ElevationJobLedger($database, $lock);
     $recovery = new DistrictJobRecoveryQueryService($district_jobs, $elevation_jobs, $database);
     $receipts = new DistrictGenerationReceiptRepository($database, $lock);
+    $queue_backend = $this->createMock(QueueInterface::class);
+    $queue_backend->expects($this->exactly(2))->method('createItem')->willReturn(1);
+    $queue_factory = $this->createMock(QueueFactory::class);
+    $queue_factory->method('get')->with(ForestCaveDistrictQueue::QUEUE_ID)->willReturn($queue_backend);
+    $forest_queue = new ForestCaveDistrictQueue(
+      $database,
+      $queue_factory,
+      $lock,
+      $this->createMock(ForestCaveDistrictProvisionerInterface::class),
+    );
     $controller = new class(
       $this->createMock(GeneratedImageRepository::class),
       $this->createMock(CsrfTokenGenerator::class),
@@ -153,6 +167,7 @@ final class WorldControllerReadinessTest extends UnitTestCase {
       $district_jobs,
       $elevation_jobs,
       $receipts,
+      $forest_queue,
     ) extends WorldController {
       public function inspect(array $identity): array {
         return $this->inspectDistrictJobIdentity($identity);
@@ -164,17 +179,25 @@ final class WorldControllerReadinessTest extends UnitTestCase {
     };
 
     $cell = H3SpatialHelper::latLngToH3Index(30.2672, -97.7431, 10);
-    $request = [
-      'campaign_id' => 7,
-      'world_id' => 'Forseti',
-      'level_id' => 0,
-      'profile_id' => 'default',
-      'source_kind' => 'campaign_private',
-      'h3_r10' => $cell,
-      'h3_r8' => H3SpatialHelper::h3CellParent($cell, 8),
-      'seed' => 42,
-    ];
-    $district_jobs->enqueue($request);
+    $this->assertTrue($forest_queue->enqueueInitial(
+      7,
+      'Forseti',
+      $cell,
+      'seed',
+      1,
+      ForestCaveDistrictQueue::POPULATION_RULE,
+    ));
+    $request = json_decode(
+      (string) $database->select('dungeoncrawler_content_district_jobs', 'j')
+        ->fields('j', ['request_json'])
+        ->condition('campaign_id', 7)
+        ->condition('h3_r10', $cell)
+        ->execute()
+        ->fetchField(),
+      TRUE,
+      512,
+      JSON_THROW_ON_ERROR,
+    );
     $district_jobs->markRunning($request);
     $district_jobs->markFailed($request, 'provider unavailable');
 

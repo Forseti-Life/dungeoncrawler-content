@@ -253,7 +253,10 @@ class TerrainImageGenerationService {
     $prompt_payload = $merged;
     $prompt_payload['entity_type'] = $entity_type;
 
-    $prompt = $this->promptBuilder->buildTerrainPrompt($prompt_payload);
+    $prompt_override = $this->stringValue($merged['prompt_override'] ?? '');
+    $prompt = $prompt_override !== ''
+      ? $prompt_override
+      : $this->promptBuilder->buildTerrainPrompt($prompt_payload);
 
     $campaign_context = $this->stringValue($merged['campaign_context'] ?? '');
     if ($campaign_context === '') {

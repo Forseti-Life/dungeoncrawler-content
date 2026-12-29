@@ -197,6 +197,7 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
       $scope_property = new \ReflectionProperty(CampaignEntityController::class, 'nativeScope');
       $cases = [
         'loading' => [503, 'district_loading', TRUE, 2],
+        'generating' => [503, 'district_generating', TRUE, 2],
         'failed' => [503, 'district_failed', TRUE, NULL],
         'blocked' => [409, 'district_blocked', FALSE, NULL],
         'missing' => [404, 'district_missing', FALSE, NULL],
@@ -213,7 +214,7 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
           'retryAfter' => $retry_after,
           'message' => 'destination ' . $status,
         ];
-        if ($status === 'loading') {
+        if (in_array($status, ['loading', 'generating'], TRUE)) {
           $envelope['retryCursor'] = ['h3' => $target, 'districtId' => $envelope['h3_r10'], 'retryAfter' => 2];
         }
         $scope = $this->createMock(NativeH3ScopeService::class);
@@ -238,7 +239,7 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
         self::assertFalse($payload['success'], $status);
         self::assertSame($code, $payload['code'], $status);
         self::assertSame($envelope, $payload['district'], $status);
-        if ($status === 'loading') {
+        if (in_array($status, ['loading', 'generating'], TRUE)) {
           self::assertSame(2, $payload['retryAfter']);
           self::assertSame($envelope['retryCursor'], $payload['retryCursor']);
           self::assertSame('2', $response->headers->get('Retry-After'));
@@ -250,7 +251,10 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
         if (in_array($status, ['blocked', 'missing'], TRUE)) {
           self::assertNull($response->headers->get('Retry-After'));
         }
-        if ($status !== 'loading') {
+        if ($status === 'generating') {
+          self::assertSame(\Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException::MESSAGE, $payload['error']);
+        }
+        elseif ($status !== 'loading') {
           self::assertSame('destination ' . $status, $payload['error'], $status);
         }
       }
@@ -315,10 +319,43 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
     (new \ReflectionProperty(CampaignEntityController::class, 'forestCaveDistrictQueue'))->setValue($controller, $generator);
     $r10 = H3SpatialHelper::h3CellParent($origin, 10);
     $scope = $this->createMock(NativeH3ScopeService::class);
-    $scope->method('resolveTargetH3DistrictForActor')->willReturnOnConsecutiveCalls(
-      ['status' => 'not_applicable'],
-      ['status' => 'missing', 'generation_required' => TRUE, 'h3_r10' => $r10],
-      ['status' => 'loading', 'h3_r10' => $r10, 'retryAfter' => 2],
+    $resolves = 0;
+    $scope->method('resolveTargetH3DistrictForActor')->willReturnCallback(
+      static function () use (&$resolves, $r10): array {
+        $resolves++;
+        return match ($resolves) {
+          1 => ['status' => 'not_applicable'],
+          2 => ['status' => 'missing', 'generation_required' => TRUE, 'h3_r10' => $r10],
+          3 => ['status' => 'loading', 'h3_r10' => $r10, 'retryAfter' => 2],
+          4 => [
+            'status' => 'loading',
+            'source_mode' => 'generated',
+            'generation_path' => 'forest_level0',
+            'generation_required' => FALSE,
+            'h3_r10' => $r10,
+            'retryAfter' => 2,
+          ],
+          5 => throw new \Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException(\Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException::MESSAGE),
+          6 => [
+            'status' => 'failed',
+            'source_mode' => 'generated',
+            'generation_path' => 'forest_level0',
+            'generation_required' => FALSE,
+            'retryable' => TRUE,
+            'h3_r10' => $r10,
+            'retryAfter' => 2,
+          ],
+          7 => [
+            'status' => 'loading',
+            'source_mode' => 'generated',
+            'generation_path' => 'forest_level0',
+            'generation_required' => FALSE,
+            'h3_r10' => $r10,
+            'retryAfter' => 2,
+          ],
+          default => throw new \Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException(\Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException::MESSAGE),
+        };
+      },
     );
     (new \ReflectionProperty(CampaignEntityController::class, 'nativeScope'))->setValue($controller, $scope);
     $request = static fn(array $body): Request => Request::create('/', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($body, JSON_THROW_ON_ERROR));
@@ -332,6 +369,27 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
     self::assertCount(1, $items);
     self::assertSame($r10, $items[0]['request']['district_h3']);
     self::assertSame(0, $items[0]['request']['level_id']);
+    $repeat = $controller->generateDistrict($request(['targetH3' => $r10, 'acknowledge' => TRUE]), 7, 'actor-1');
+    self::assertSame(202, $repeat->getStatusCode());
+    self::assertTrue(json_decode($repeat->getContent(), TRUE)['queued'] ?? FALSE);
+    self::assertCount(1, $items);
+    $busy = $controller->generateDistrict($request(['targetH3' => $r10, 'acknowledge' => TRUE]), 7, 'actor-1');
+    self::assertSame(202, $busy->getStatusCode());
+    $busy_payload = json_decode($busy->getContent(), TRUE);
+    self::assertTrue($busy_payload['success'] ?? FALSE);
+    self::assertSame(\Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException::MESSAGE, $busy_payload['message'] ?? NULL);
+    self::assertCount(1, $items);
+    $database->update('dungeoncrawler_content_district_jobs')
+      ->fields(['status' => 'failed', 'readiness_status' => 'failed', 'last_error' => 'generation failed'])
+      ->condition('campaign_id', 7)
+      ->condition('h3_r10', $r10)
+      ->execute();
+    $retry = $controller->generateDistrict($request(['targetH3' => $r10, 'acknowledge' => TRUE]), 7, 'actor-1');
+    self::assertSame(202, $retry->getStatusCode());
+    $retry_payload = json_decode($retry->getContent(), TRUE);
+    self::assertTrue($retry_payload['retried'] ?? FALSE);
+    self::assertSame('loading', $retry_payload['district']['status'] ?? NULL);
+    self::assertCount(2, $items);
   }
 
   private function buildMoveController(SqliteConnection $database, string $target, string $status): array {
@@ -446,6 +504,69 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
       // Planner rejection must not persist a move or enqueue prefetch jobs.
       $row = $database->select('dc_campaign_characters', 'c')->fields('c', ['position_h3', 'updated'])->execute()->fetchAssoc();
       self::assertSame(1, (int) $row['updated']);
+    }
+    finally {
+      if ($previous === NULL) {
+        \Drupal::unsetContainer();
+      }
+      else {
+        \Drupal::setContainer($previous);
+      }
+    }
+  }
+
+  public function testSuccessfulMoveReturnsDestinationMapIdentityForScopeRefresh(): void {
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $container->set('logger.factory', $logger_factory);
+    \Drupal::setContainer($container);
+    try {
+      $options = ['database' => ':memory:'];
+      $database = new SqliteConnection(SqliteConnection::open($options), $options);
+      [$controller, $origin] = $this->buildMoveController($database, '', 'ready');
+      $target = strtolower(H3SpatialHelper::latLngToH3Index(29.66, -82.31, 14));
+      $scope = $this->createMock(NativeH3ScopeService::class);
+      $scope->method('resolveTargetH3District')->willReturn([
+        'status' => 'ready',
+        'h3' => $target,
+        'h3_r10' => H3SpatialHelper::h3CellParent($target, 10),
+        'world_id' => 'floran',
+        'level_id' => 2,
+      ]);
+      $scope->method('materializeTargetDistrict');
+      (new \ReflectionProperty(CampaignEntityController::class, 'nativeScope'))->setValue($controller, $scope);
+      $movement = $this->createMock(NativeHexMovementService::class);
+      $movement->method('planMove')->willReturn([
+        'path' => [],
+        'h3_path' => [['h3_index_res14' => $target]],
+        'destination' => [
+          'dungeon_id' => 'dungeon-neighbor',
+          'room_id' => 'room-neighbor',
+          'h3_index_res14' => $target,
+          'world_id' => 'floran',
+          'level_id' => 2,
+          'passable' => TRUE,
+        ],
+        'stage_timings_ms' => [],
+      ]);
+      (new \ReflectionProperty(CampaignEntityController::class, 'nativeMovement'))->setValue($controller, $movement);
+      $request = Request::create(
+        '/api/campaign/7/entity/actor-1/move',
+        'POST',
+        [],
+        [],
+        [],
+        ['CONTENT_TYPE' => 'application/json'],
+        json_encode(['moveId' => 'move-map', 'actorId' => 'actor-1', 'targetH3' => $target], JSON_THROW_ON_ERROR),
+      );
+
+      $response = $controller->moveEntity(7, 'actor-1', $request);
+      $payload = json_decode((string) $response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
+      self::assertSame(200, $response->getStatusCode());
+      self::assertSame('dungeon-neighbor', $payload['data']['mapId']);
+      self::assertSame(H3SpatialHelper::h3CellParent($target, 10), $payload['data']['districtR10']);
     }
     finally {
       if ($previous === NULL) {

@@ -25,10 +25,10 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261227-movement-overlay-dispose-1';
-import { classifyH3Scope, classifyDistrictMoveFailure } from './utils/h3-scope-status-utils.js?v=20261227-district-approval-1';
-import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261225-pixi-destroy-safety-1';
-import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261225-pixi-destroy-safety-1';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261229-player-ring-los-1';
+import { classifyH3Scope, classifyDistrictMoveFailure, h3CanonicalActionLabel, h3StageProgressSummary, h3JourneyTuple } from './utils/h3-scope-status-utils.js?v=20261227-district-approval-1';
+import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261229-player-ring-scope-1';
+import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261229-cross-district-los-1';
 import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261225-move-trace-1';
 import { EncounterSystem } from './systems/EncounterSystem.js?v=20261225-unified-combat-move-1';
 import { NavigationSystem } from './systems/NavigationSystem.js?v=20261211-hydration-simplify-1';
@@ -42,11 +42,11 @@ import { QuestPanel } from './panels/QuestPanel.js?v=20261115-quest-goals-4';
 import { InventoryPanel } from './panels/InventoryPanel.js?v=20260909-tab-runtime-consistency-1';
 import { CharacterPanel } from './panels/CharacterPanel.js?v=20261208-campaign-ownership-1';
 import { RoomViewPanel } from './panels/RoomViewPanel.js?v=20261204-level-up-instance-links-1';
-import { StatusPanel } from './panels/StatusPanel.js?v=20261109-visible-runtime-sync-1';
+import { StatusPanel } from './panels/StatusPanel.js?v=20261229-player-ring-scope-1';
 import { normalizeInventoryState } from './utils/inventory-utils.js';
 import { normalizeQuestSummaryPayload } from './utils/quest-utils.js?v=20261115-quest-goals-4';
 import { normalizeAuthoritativeStateActorRef } from './utils/authoritative-state-utils.js';
-import { GameShellFetchBridge } from './shell/GameShellFetchBridge.js?v=20261213-room-id-canonical-1';
+import { GameShellFetchBridge } from './shell/GameShellFetchBridge.js?v=20261229-player-ring-scope-2';
 import { GameShellCampaignSettingsCoordinator } from './shell/GameShellCampaignSettingsCoordinator.js?v=20261207-storyline-attachment-1';
 import { GameShellTargetPickController } from './shell/GameShellTargetPickController.js';
 import { GameShellQuestCoordinator } from './shell/GameShellQuestCoordinator.js?v=20261214-district-visibility-1';
@@ -120,7 +120,7 @@ const DEFAULT_CANVAS_CONFIG = {
   backgroundColor: 0x1a1a2e,
   serverStateSyncIntervalMs: 3000,
 };
-const HEXMAP_UI_BUILD_VERSION = '20261227-movement-overlay-dispose-1';
+const HEXMAP_UI_BUILD_VERSION = '20261229-player-ring-los-1';
 export class GameShell {
   /**
    * @param {HTMLElement} container - Root DOM container for hexmap-v2
@@ -184,6 +184,7 @@ export class GameShell {
     this._h3LastRuntimeQuery = null;
     this._h3StatusShown = false;
     this._h3LastStageByDistrict = new Map();
+    this._undefinedDistrictPromptDismissed = new Set();
     this._h3RecentEvents = [];
     this._h3VisitedR10s = new Set();
     this._h3ExpectedR10s = null;
@@ -568,6 +569,7 @@ export class GameShell {
       timestamp: Date.now(),
     };
     this._chatHistoryLoaded = false;
+    this._undefinedDistrictPromptDismissed?.clear?.();
     this.activeRoomId = normalizedRoomId;
     this._synchronizePartyOccupantsToRoom(normalizedRoomId);
     if (this.mapVisualState && typeof this.mapVisualState === 'object') {
@@ -1671,6 +1673,7 @@ export class GameShell {
       if (!_isPlainObject(visualState)) {
         return;
       }
+      this._reportH3ScopeDelivery?.(visualState);
       const mapMeta = _isPlainObject(visualState.map_meta) ? visualState.map_meta : {};
       const topology = _isPlainObject(visualState.topology) ? visualState.topology : {};
       const districtId = String(mapMeta.district_id ?? '').trim();
@@ -2018,8 +2021,7 @@ export class GameShell {
       drag = null;
       if (view.hasPointerCapture(event.pointerId)) view.releasePointerCapture(event.pointerId);
       if (event.type === 'pointerup' && !completed.moved && this.isLiveCombatEncounterActive()
-        && canvas.currentDisplayResolution !== 9 && completed.hex?.hexData
-        && !completed.hex.roomHexData?.h3_scope_passive) {
+        && canvas.currentDisplayResolution !== 9 && completed.hex?.hexData) {
         this.bus.emit('canvas:hex-clicked', {
           ...completed.hex.hexData,
           roomHex: completed.hex.roomHexData,
@@ -2046,23 +2048,166 @@ export class GameShell {
     });
   }
 
+  _promptMissingDistrictFromScope(normalized = null, districtRows = null) {
+    const rows = Array.isArray(districtRows)
+      ? districtRows
+      : (Array.isArray(normalized?.districtStates) ? normalized.districtStates : []);
+    const missingRow = rows.find((entry) => {
+      const raw = entry?.raw && typeof entry.raw === 'object' ? entry.raw : entry;
+      return String(entry?.status || '').trim().toLowerCase() === 'missing'
+        && (entry?.generation_required === true || raw?.generation_required === true);
+    }) || null;
+    if (!missingRow && String(normalized?.status || '').trim().toLowerCase() !== 'missing') return;
+    const missingRaw = missingRow?.raw && typeof missingRow.raw === 'object'
+      ? missingRow.raw
+      : (missingRow || normalized?.district || normalized);
+    const actorId = normalized?.actorId
+      || this.launchCharacter?.instanceId
+      || this.launchCharacter?.instance_id
+      || null;
+    const targetH3 = String(
+      missingRow?.targetH3 || missingRaw?.targetH3 || normalized?.targetH3 || ''
+    ).trim() || null;
+    this._promptUndefinedDistrict?.({
+      ...(normalized || {}),
+      auto: true,
+      status: 'missing',
+      district: {
+        ...missingRaw,
+        generation_required: missingRaw?.generation_required ?? missingRow?.generation_required,
+        generation_available: missingRaw?.generation_available ?? missingRow?.generation_available,
+        provisional_cost: missingRaw?.provisional_cost ?? missingRow?.provisional_cost,
+      },
+      actorId,
+      targetH3,
+    });
+  }
+
+  _resolveMapActorId(normalized = null) {
+    return String(
+      normalized?.actorId
+      || this.launchCharacter?.instanceId
+      || this.launchCharacter?.instance_id
+      || this._h3ScopeStatus?.actorId
+      || ''
+    ).trim() || null;
+  }
+
+  _closestUngeneratedDistrict() {
+    const rows = Array.isArray(this._h3DistrictStates) ? this._h3DistrictStates : [];
+    let best = null;
+    let bestDistance = Infinity;
+    rows.forEach((entry) => {
+      if (!entry || typeof entry !== 'object') return;
+      const raw = entry.raw && typeof entry.raw === 'object' ? entry.raw : entry;
+      if (String(entry.status || '').trim().toLowerCase() !== 'missing') return;
+      if (entry.generation_required !== true && raw.generation_required !== true) return;
+      if (entry.generation_available !== true && raw.generation_available !== true) return;
+      const targetH3 = String(entry.targetH3 || raw.targetH3 || '').trim();
+      if (!/^[0-9a-f]{15}$/i.test(targetH3)) return;
+      const qValue = entry.q ?? raw.q;
+      const rValue = entry.r ?? raw.r;
+      const q = qValue === null || qValue === undefined || qValue === '' ? NaN : Number(qValue);
+      const r = rValue === null || rValue === undefined || rValue === '' ? NaN : Number(rValue);
+      const distance = Number.isFinite(q) && Number.isFinite(r)
+        ? (Math.abs(q) + Math.abs(r) + Math.abs(q + r)) / 2
+        : Infinity;
+      if (best === null || distance < bestDistance) {
+        best = { ...entry, raw, targetH3, q, r, distance };
+        bestDistance = distance;
+      }
+    });
+    return best;
+  }
+
+  _syncGenerateDistrictsButton() {
+    if (typeof document === 'undefined') return;
+    const button = document.getElementById('generate-districts');
+    if (!button) return;
+    const actorId = this._resolveMapActorId?.();
+    const candidate = this._closestUngeneratedDistrict?.();
+    const busy = this._districtGenerationPending === true;
+    const loading = typeof this._isH3ScopeLoading === 'function' && this._isH3ScopeLoading();
+    button.disabled = busy || loading || !actorId || !candidate;
+    button.setAttribute?.('aria-busy', busy ? 'true' : 'false');
+    if (busy) button.title = 'Queuing district generation…';
+    else if (loading) button.title = this._h3ScopeWaitingMessage?.() || 'District Generating — please wait.';
+    else if (!candidate) button.title = 'No ungenerated district is in range.';
+    else button.title = `Generate ${candidate.name || candidate.district || 'nearest district'}`;
+  }
+
+  async _generateClosestUngeneratedDistrict() {
+    if (this._districtGenerationPending) return;
+    const actorId = this._resolveMapActorId?.();
+    const candidate = this._closestUngeneratedDistrict?.();
+    if (!actorId || !candidate) {
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'info',
+        text: actorId ? 'No ungenerated district is in range.' : 'Unable to generate a district: the player actor is unavailable.',
+      });
+      this._syncGenerateDistrictsButton?.();
+      return;
+    }
+    this._districtGenerationPending = true;
+    this._syncGenerateDistrictsButton?.();
+    try {
+      const campaignId = this.resolveCampaignId();
+      const response = await fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(actorId)}/district/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ targetH3: candidate.targetH3, acknowledge: true }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result?.success) throw new Error(result?.error || 'Unable to queue generation.');
+      this._applyH3ScopeStatus?.({
+        status: 'loading',
+        district: result.district,
+        retryAfter: result.district?.retryAfter ?? 2,
+        message: 'District Generating — please wait.',
+        h3_r10: result.district?.h3_r10,
+        actorId,
+        targetH3: result.district?.targetH3 || candidate.targetH3,
+      });
+    } catch (error) {
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'error',
+        text: error.message || 'Unable to queue generation.',
+      });
+    } finally {
+      this._districtGenerationPending = false;
+      this._syncGenerateDistrictsButton?.();
+    }
+  }
+
   _promptUndefinedDistrict(scope = null) {
     const district = scope?.district;
     if (this._undefinedDistrictPromptOpen || scope?.status !== 'missing'
       || district?.generation_required !== true || district?.generation_available === false
       || !scope?.actorId || !scope?.targetH3) return;
+    const autoPrompt = scope?.auto === true;
+    const promptKey = String(scope.targetH3 || district?.h3_r10 || '').trim();
+    if (autoPrompt && promptKey && this._undefinedDistrictPromptDismissed?.has(promptKey)) return;
     this._undefinedDistrictPromptOpen = true;
     const cost = String(district.provisional_cost?.label || 'Cost is not yet available');
     this.bus.emit('chat:choice-prompt', {
       speaker: 'System',
-      text: `This area has not been created yet. Generate it? ${cost}.`,
+      text: `A nearby district has not been created yet. Generate it? ${cost}.`,
       choices: [
         { id: 'generate', label: 'Generate' },
         { id: 'cancel', label: 'Cancel' },
       ],
       onChoice: async (choice) => {
         this._undefinedDistrictPromptOpen = false;
-        if (choice !== 'generate') return;
+        if (choice !== 'generate') {
+          if (autoPrompt && promptKey) {
+            if (!this._undefinedDistrictPromptDismissed) this._undefinedDistrictPromptDismissed = new Set();
+            this._undefinedDistrictPromptDismissed.add(promptKey);
+          }
+          return;
+        }
         try {
           const campaignId = this.resolveCampaignId();
           const response = await fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(scope.actorId)}/district/generate`, {
@@ -2074,7 +2219,7 @@ export class GameShell {
           const result = await response.json();
           if (!response.ok || !result?.success) throw new Error(result?.error || 'Unable to queue generation.');
           this._applyH3ScopeStatus?.({ status: 'loading', district: result.district, retryAfter: result.district?.retryAfter ?? 2,
-            message: 'Generating this area. Please wait.', h3_r10: result.district?.h3_r10 });
+            message: 'District Generating — please wait.', h3_r10: result.district?.h3_r10 });
         } catch (error) {
           this.bus.emit('chat:system-message', { speaker: 'System', kind: 'error', text: error.message || 'Unable to queue generation.' });
         }
@@ -2139,6 +2284,7 @@ export class GameShell {
   }
 
   _clearH3ScopePoll() {
+    this._h3ScopePollActive = false;
     if (this._h3ScopePollTimer) {
       globalThis.clearTimeout(this._h3ScopePollTimer);
       this._h3ScopePollTimer = null;
@@ -2147,23 +2293,55 @@ export class GameShell {
 
   _scheduleH3ScopePoll(delayMs = 2000) {
     this._clearH3ScopePoll?.();
+    this._h3ScopePollActive = true;
     const wait = Math.max(0, Number(delayMs));
     const timeout = Number.isFinite(wait) ? wait : 2000;
     this._h3ScopePollTimer = globalThis.setTimeout(() => {
       this._h3ScopePollTimer = null;
       if (this._nativeScopeDestroyed) return;
-      if (this._isH3ScopeLoading?.() !== true) return;
+      if (this._h3ScopePollActive !== true && this._isH3ScopeLoading?.() !== true) return;
       const query = { ...(this._h3LastRuntimeQuery || {}) };
       Promise.resolve()
         .then(() => this.loadRuntimeStateBundle(query))
         .catch((error) => {
           console.warn('[GameShell] H3 scope status poll failed', error);
-          if (this._isH3ScopeLoading?.() === true) {
+          if (this._h3ScopePollActive === true || this._isH3ScopeLoading?.() === true) {
             this._scheduleH3ScopePoll(timeout);
           }
         });
     }, timeout);
     return this._h3ScopePollTimer;
+  }
+
+  _reportH3ScopeDelivery(visualState) {
+    const scope = visualState?.map_meta?.h3_scope;
+    if (!scope || typeof scope !== 'object') return;
+    const states = Object.values(scope.streaming_status || {});
+    const deliveredHexCount = Object.values(visualState?.topology?.rooms || {})
+      .reduce((total, room) => total + (Array.isArray(room?.hexes) ? room.hexes.length : 0), 0);
+    const readyCount = states.filter((entry) => entry?.status === 'ready').length;
+    const missingCount = states.filter((entry) => entry?.status === 'missing').length;
+    const deliveryKey = [
+      scope.district_r10 || '',
+      scope.full_district === true ? 'full' : 'chunk',
+      states.length,
+      deliveredHexCount,
+      readyCount,
+      missingCount,
+    ].join('|');
+    if (this._h3LastDeliveryKey === deliveryKey) return;
+    this._h3LastDeliveryKey = deliveryKey;
+    const delivery = {
+      origin: scope.district_r10 || null,
+      scopeMode: scope.scope_mode || (scope.full_district === true ? 'district_ring' : 'chunk'),
+      districtCount: states.length,
+      readyCount,
+      missingCount,
+      roomCount: Object.keys(visualState?.topology?.rooms || {}).length,
+      h14Count: deliveredHexCount,
+    };
+    console.info('[GameShell] H3 scope delivered', delivery);
+    this.bus?.emit?.('map:h3-scope-delivery', delivery);
   }
 
   _applyH3ScopeStatus(status) {
@@ -2173,6 +2351,22 @@ export class GameShell {
       : { ...status };
     const state = String(normalized.status || '').trim().toLowerCase() || 'ready';
     normalized.status = state;
+    const scopeOrigin = String(
+      this.mapVisualState?.map_meta?.h3_scope?.district_r10
+      || this.mapVisualState?.map_meta?.h3_scope?.h3_r10
+      || '',
+    ).trim();
+    const directDistrict = String(
+      normalized.h3_r10
+      || normalized.district_id
+      || normalized.district?.h3_r10
+      || normalized.district?.district_id
+      || '',
+    ).trim();
+    const blocking = typeof normalized.blocking === 'boolean'
+      ? normalized.blocking
+      : (scopeOrigin && directDistrict ? directDistrict === scopeOrigin : true);
+    normalized.blocking = blocking;
     if (!Array.isArray(normalized.districtStates) && normalized.district && typeof normalized.district === 'object') {
       const serverDistrict = normalized.district;
       const districtId = serverDistrict.h3_r10 || serverDistrict.district_id || '';
@@ -2186,7 +2380,7 @@ export class GameShell {
       }];
     }
     const previous = this._h3ScopeStatus;
-    this._h3ScopeStatus = state === 'ready' ? null : normalized;
+    this._h3ScopeStatus = state === 'ready' || !blocking ? null : normalized;
     this._showH3ScopeStatus?.(normalized);
     this._renderH3ScopeStrip?.(normalized, normalized.districtStates || normalized.districts || null);
     this.bus?.emit?.('map:h3-scope-status', normalized);
@@ -2247,13 +2441,13 @@ export class GameShell {
         kind: 'error',
         view: 'room',
         channel: 'room',
-        text: `${verb}${message ? `: ${message}` : '.'} Map actions are paused.`,
+        text: `${verb}${message ? `: ${message}` : '.'}${blocking ? ' Map actions are paused.' : ' Nearby districts remain available.'}`,
       });
     } else if (state === 'missing') {
       this._clearH3ScopePoll?.();
       this._stopH3RetryCountdown?.();
       this._h3ScopeStatusKey = '';
-      this._promptUndefinedDistrict?.(normalized);
+      this._promptMissingDistrictFromScope?.(normalized, districtRows);
     } else if (state === 'not_applicable') {
       this._clearH3ScopePoll?.();
       this._stopH3RetryCountdown?.();
@@ -2328,15 +2522,33 @@ export class GameShell {
   }
 
   _renderH3ScopeStrip(status = null, districtStates = null) {
-    if (typeof document === 'undefined') return;
-    const strip = document.getElementById('map-h3-nearby-status');
-    if (!strip) return;
     const state = String(status?.status || 'ready').trim().toLowerCase() || 'ready';
-    strip.dataset.state = state;
     const states = Array.isArray(districtStates)
       ? districtStates
       : Object.values(status?.districts && typeof status.districts === 'object' ? status.districts : {});
     if (states.length === 0 && (status?.h3_r10 || status?.district_id)) states.push(status);
+    const replace = status?.replaceDistrictStates === true
+      || (state === 'ready' && Array.isArray(districtStates));
+    const merged = new Map();
+    states.forEach((entry) => {
+      const raw = entry?.raw && typeof entry.raw === 'object' ? entry.raw : entry;
+      const key = String(entry?.district || entry?.h3_r10 || raw?.h3_r10 || raw?.district_id || '').trim();
+      if (key) merged.set(key, entry);
+    });
+    if (!replace) {
+      (Array.isArray(this._h3DistrictStates) ? this._h3DistrictStates : []).forEach((entry) => {
+        const raw = entry?.raw && typeof entry.raw === 'object' ? entry.raw : entry;
+        const key = String(entry?.district || entry?.h3_r10 || raw?.h3_r10 || raw?.district_id || '').trim();
+        if (key && !merged.has(key)) merged.set(key, entry);
+      });
+    }
+    states.splice(0, states.length, ...merged.values());
+    this._h3DistrictStates = states.slice();
+    this._syncGenerateDistrictsButton?.();
+    if (typeof document === 'undefined') return;
+    const strip = document.getElementById('map-h3-nearby-status');
+    if (!strip) return;
+    strip.dataset.state = state;
     const labels = {
       discover: 'Discover', queued: 'Queued', loading: 'Loading', copying: 'Copying',
       indexed: 'Indexed', connectorizing: 'Connectorizing', ready: 'Ready',
@@ -2507,16 +2719,46 @@ export class GameShell {
         row.appendChild(inspect);
 
         const actorId = this.launchCharacter?.instanceId || this.launchCharacter?.instance_id;
-        if (entryState === 'missing' && raw.generation_required === true
-          && raw.generation_available === true && actorId && district) {
+        const generationRequired = raw.generation_required === true || entry.generation_required === true;
+        const generationAvailable = raw.generation_available ?? entry.generation_available;
+        const targetH3 = String(entry.targetH3 || raw.targetH3 || '').trim();
+        if (entryState === 'missing' && generationRequired) {
+          const canGenerate = generationAvailable === true && Boolean(actorId) && Boolean(targetH3);
           const generate = document.createElement('button');
           generate.type = 'button';
+          generate.className = 'hexmap-h3-strip__action';
           generate.textContent = 'Generate…';
-          generate.setAttribute('data-h3-strip-generate', district);
-          generate.addEventListener('click', () => this._promptUndefinedDistrict?.({
-            status: 'missing', district: raw, actorId, targetH3: district,
-          }));
+          generate.setAttribute('data-h3-strip-generate', targetH3 || district);
+          generate.disabled = !canGenerate;
+          if (canGenerate) {
+            generate.addEventListener('click', () => this._promptUndefinedDistrict?.({
+              status: 'missing',
+              district: {
+                ...raw,
+                generation_required: true,
+                generation_available: true,
+                provisional_cost: raw.provisional_cost ?? entry.provisional_cost,
+              },
+              actorId,
+              targetH3,
+            }));
+          }
           row.appendChild(generate);
+          if (!canGenerate) {
+            let blockedReason = 'Generate unavailable: waiting on the server for the generation target.';
+            if (generationAvailable === false) {
+              blockedReason = 'Generate unavailable: the server reports generation is not available for this district (requires a level 0 campaign district with no active encounter).';
+            } else if (!actorId) {
+              blockedReason = 'Generate unavailable: waiting on the active character.';
+            } else if (!targetH3) {
+              blockedReason = 'Generate unavailable: waiting on the server generation target.';
+            }
+            const blocked = document.createElement('p');
+            blocked.className = 'hexmap-h3-strip__dependency';
+            blocked.setAttribute('data-h3-strip-generate-blocked', district || '');
+            blocked.textContent = blockedReason;
+            row.appendChild(blocked);
+          }
         }
 
         if (gaps.length) {
@@ -2788,6 +3030,11 @@ export class GameShell {
       }
     });
 
+    bindClick('generate-districts', () => {
+      void this._generateClosestUngeneratedDistrict?.();
+    });
+    this._syncGenerateDistrictsButton?.();
+
     this._bindRightDragPan();
     this._bindCanvasResizeObserver();
     if (typeof this._bindH3ScopeStripControls === 'function') {
@@ -3000,7 +3247,7 @@ export class GameShell {
           return;
         }
 
-        if (roomHex?.h3_scope_passive && (this._targetPickSession || this.isLiveCombatEncounterActive())) {
+        if (roomHex?.h3_scope_passive && this._targetPickSession) {
           return;
         }
 
@@ -3045,7 +3292,8 @@ export class GameShell {
         }
 
         if (Number(button) === 0 && !this._targetPickSession
-          && hexEntities.length === 0 && hex?.is_visible !== false) {
+          && hexEntities.length === 0
+          && (hex?.is_visible !== false || roomHex?.h3_scope_passive === true)) {
           if (this.isLiveCombatEncounterActive()) {
             const actor = this.findLaunchPlayerEntity?.() || null;
             const position = actor?.getComponent?.('PositionComponent') || null;
@@ -4068,7 +4316,14 @@ export class GameShell {
     if (bundle?.h3_scope_status) {
       collectScopeEnvelopes(bundle.h3_scope_status);
     }
+    const originR10 = String(rawScope?.district_r10 || '').trim();
+    const blockingEnvelope = (envelope) => {
+      if (typeof envelope?.blocking === 'boolean') return envelope.blocking;
+      const district = String(envelope?.h3_r10 || envelope?.district_id || envelope?.district || '').trim();
+      return Boolean(originR10 && district && district === originR10);
+    };
     const envelopeStatuses = scopeEnvelopes
+      .filter((envelope) => blockingEnvelope(envelope))
       .filter((envelope) => !(envelope?.status === 'missing' && envelope?.generation_required === true))
       .map((envelope) => String(envelope?.status || '').trim().toLowerCase())
       .filter(Boolean);
@@ -4080,6 +4335,11 @@ export class GameShell {
       if (supplied === null || supplied === undefined || supplied === '') return null;
       const value = Number(supplied);
       return Number.isFinite(value) && value >= 0 ? value : null;
+    };
+    const explicitCoord = (value) => {
+      if (value === null || value === undefined || value === '') return null;
+      const number = Number(value);
+      return Number.isFinite(number) ? number : null;
     };
     const isExplicitVertical = (envelope) => envelope?.vertical === true || envelope?.is_vertical === true || envelope?.vertical === 'vertical';
     const districtStates = scopeEnvelopes
@@ -4107,6 +4367,8 @@ export class GameShell {
           canonical_action: envelope.canonical_action ?? null,
           canonical_package_action: envelope.canonical_package_action ?? null,
           generation_path: envelope.generation_path ?? null,
+          scope_role: envelope.scope_role ?? null,
+          blocking: typeof envelope.blocking === 'boolean' ? envelope.blocking : blockingEnvelope(envelope),
           canonical_source_reason: envelope.canonical_source_reason ?? null,
           storyline_refs: Array.isArray(envelope.storyline_refs) ? envelope.storyline_refs : null,
           storyline_attachment_ids: Array.isArray(envelope.storyline_attachment_ids) ? envelope.storyline_attachment_ids : null,
@@ -4117,13 +4379,25 @@ export class GameShell {
           realized_cell_count: envelope.realized_cell_count ?? null,
           stage: envelope.stage ?? null,
           stages: Array.isArray(envelope.stages) ? envelope.stages : null,
+          generation_required: envelope.generation_required === true,
+          generation_available: typeof envelope.generation_available === 'boolean' ? envelope.generation_available : null,
+          provisional_cost: envelope.provisional_cost && typeof envelope.provisional_cost === 'object' ? envelope.provisional_cost : null,
+          targetH3: typeof envelope.targetH3 === 'string' ? envelope.targetH3.trim() : null,
+          q: explicitCoord(envelope.q),
+          r: explicitCoord(envelope.r),
           h3_chunk_res11: envelope.h3_chunk_res11 ?? null,
           raw: envelope,
         };
       })
       .filter(Boolean);
+    if (rawScope) this._reportH3ScopeDelivery?.(visualState);
     if (rawScope && scopeStatus !== 'ready') {
-      const pickEnvelope = () => scopeEnvelopes.find((envelope) => String(envelope?.status || '').trim().toLowerCase() === scopeStatus) || scopeEnvelopes[0] || {};
+      const pickEnvelope = () => scopeEnvelopes
+        .filter(blockingEnvelope)
+        .find((envelope) => String(envelope?.status || '').trim().toLowerCase() === scopeStatus)
+        || scopeEnvelopes.find(blockingEnvelope)
+        || scopeEnvelopes[0]
+        || {};
       const envelope = pickEnvelope();
       const picked = districtStates.find((entry) => entry.raw === envelope) || null;
       const scopeStatusObject = {
@@ -4145,6 +4419,10 @@ export class GameShell {
         source_mode: envelope?.source_mode ?? null,
         canonical_source_kind: envelope?.canonical_source_kind ?? null,
         generation_path: envelope?.generation_path ?? null,
+        scope_role: envelope?.scope_role ?? null,
+        blocking: typeof envelope?.blocking === 'boolean' ? envelope.blocking : blockingEnvelope(envelope),
+        actorId: this.launchCharacter?.instanceId || this.launchCharacter?.instance_id || null,
+        targetH3: typeof envelope?.targetH3 === 'string' ? envelope.targetH3.trim() : null,
         districtStates,
       };
       this._applyH3ScopeStatus?.(scopeStatusObject);
@@ -4162,8 +4440,20 @@ export class GameShell {
         this._h3ScopeStatusKey = '';
         this._showH3ScopeStatus?.({ status: 'ready' });
       }
-      this._renderH3ScopeStrip?.({ status: 'ready', districtStates }, districtStates);
+      this._renderH3ScopeStrip?.({ status: 'ready', districtStates, replaceDistrictStates: true }, districtStates);
       this._updateH3ScopeDiagnostics?.({ status: 'ready', districtStates }, rawScope);
+      this._promptMissingDistrictFromScope?.({ districtStates }, districtStates);
+      this.bus?.emit?.('map:h3-scope-status', { status: 'ready', districtStates });
+      const pendingRing = districtStates.find((entry) => (
+        entry?.blocking === false
+        && ['discover', 'queued', 'loading', 'copying', 'indexed', 'connectorizing'].includes(String(entry?.status || ''))
+      ));
+      if (pendingRing) {
+        const retryAfter = Number(pendingRing.retryAfter);
+        this._scheduleH3ScopePoll?.(
+          Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter * 1000 : 2000,
+        );
+      }
     }
 
     this.launchContext = {
@@ -4567,6 +4857,32 @@ export class GameShell {
 
   // --- ported from hexmap.js ---
   hasLineOfSight(fromQ, fromR, toQ, toR) {
+    const canvas = this.canvas?.app;
+    if (canvas?.currentMapVisualState?.map_meta?.h3_scope?.full_district === true
+      && typeof canvas.getTacticalRoomHex === 'function') {
+      const line = this.getAxialLine(fromQ, fromR, toQ, toR);
+      let previous = canvas.getTacticalRoomHex(fromQ, fromR);
+      for (let index = 1; index < line.length; index += 1) {
+        const point = line[index];
+        const hex = canvas.getTacticalRoomHex(point.q, point.r);
+        if (!hex) return false;
+        const isTarget = index === line.length - 1;
+        const previousElevation = Number(previous?.elevation_ft ?? 0);
+        const elevation = Number(hex.elevation_ft ?? 0);
+        if (Math.abs(elevation - previousElevation) > 10) {
+          return false;
+        }
+        if (!isTarget && (
+          hex.blocks_sight === true
+          || String(hex.terrain_type || '').toLowerCase() === 'wall'
+          || hex.passable === false
+        )) {
+          return false;
+        }
+        previous = hex;
+      }
+      return true;
+    }
     return _hasLineOfSight(
       fromQ,
       fromR,
@@ -5429,7 +5745,8 @@ export class GameShell {
           ? this.getActiveRoomHex(position.q, position.r)
           : null;
         const sameRoom = String(position.roomId ?? '') === String(this.resolveActiveRoomId() || '');
-        const chunkChanged = Boolean(target?.h3_chunk_res11)
+        const fullDistrictScope = scope.full_district === true || scope.scope_mode === 'district_ring';
+        const chunkChanged = !fullDistrictScope && Boolean(target?.h3_chunk_res11)
           && target.h3_chunk_res11 !== scope.h3_chunk_res11;
         if (!destinationScope
           && !this._h3ForceRefresh
@@ -5496,7 +5813,7 @@ export class GameShell {
           }
           const refreshFailurePayload = error?.payload && typeof error.payload === 'object' ? error.payload : null;
           const refreshFailureCode = String(error?.code || refreshFailurePayload?.code || '').trim().toLowerCase();
-          if (refreshFailureCode === 'district_loading' || refreshFailureCode === 'district_queued') {
+          if (refreshFailureCode === 'district_loading' || refreshFailureCode === 'district_queued' || refreshFailureCode === 'district_generating') {
             const waitingStatus = refreshFailureCode === 'district_queued' ? 'queued' : 'loading';
             const serverRetryAfter = error?.retryAfter ?? refreshFailurePayload?.retryAfter ?? refreshFailurePayload?.retry_after;
             const retryAfterValue = Number(serverRetryAfter);
@@ -5505,8 +5822,24 @@ export class GameShell {
             const waitSeconds = suppliedRetryAfter ? retryAfterValue : 2;
             const waitingMessage = String(refreshFailurePayload?.message || refreshFailurePayload?.error || error?.message || '').trim();
             const waitingDistrict = refreshFailurePayload?.district || {};
+            const scopeOrigin = String(
+              this.mapVisualState?.map_meta?.h3_scope?.district_r10
+              || this.mapVisualState?.map_meta?.h3_scope?.h3_r10
+              || '',
+            ).trim();
+            const waitingR10 = String(
+              waitingDistrict?.h3_r10
+              || waitingDistrict?.district_id
+              || refreshFailurePayload?.district_id
+              || '',
+            ).trim();
+            const waitingBlocking = typeof waitingDistrict?.blocking === 'boolean'
+              ? waitingDistrict.blocking
+              : (!scopeOrigin || !waitingR10 || waitingR10 === scopeOrigin);
+            waitingDistrict.blocking = waitingBlocking;
             const waitingEnvelope = {
               status: waitingStatus,
+              blocking: waitingBlocking,
               message: waitingMessage,
               ...(suppliedRetryAfter ? { retryAfter: retryAfterValue } : {}),
               ...(typeof refreshFailurePayload?.retryable === 'boolean' ? { retryable: refreshFailurePayload.retryable } : {}),
@@ -5531,10 +5864,10 @@ export class GameShell {
               this._enterH3ScopeLoading?.(waitingEnvelope);
             }
             this._setNativeScopeRefreshPending(
-              true,
+              waitingBlocking,
               waitingStatus === 'queued'
-                ? 'District queued; map actions are paused until the destination district is ready.'
-                : 'District loading; map actions are paused until the destination district is ready.',
+                ? `District queued; ${waitingBlocking ? 'map actions are paused until the destination district is ready.' : 'the current district remains available.'}`
+                : `District loading; ${waitingBlocking ? 'map actions are paused until the destination district is ready.' : 'the current district remains available.'}`,
             );
             return;
           }
@@ -5542,8 +5875,23 @@ export class GameShell {
             const nextStatus = refreshFailureCode === 'district_blocked' ? 'blocked' : 'failed';
             const failureMessage = String(refreshFailurePayload?.message || refreshFailurePayload?.error || error?.message || '').trim();
             const failedDistrict = refreshFailurePayload?.district && typeof refreshFailurePayload.district === 'object' ? refreshFailurePayload.district : null;
+            const scopeOrigin = String(
+              this.mapVisualState?.map_meta?.h3_scope?.district_r10
+              || this.mapVisualState?.map_meta?.h3_scope?.h3_r10
+              || '',
+            ).trim();
+            const failedR10 = String(
+              failedDistrict?.h3_r10
+              || failedDistrict?.district_id
+              || refreshFailurePayload?.district_id
+              || '',
+            ).trim();
+            const failureBlocking = typeof failedDistrict?.blocking === 'boolean'
+              ? failedDistrict.blocking
+              : (!scopeOrigin || !failedR10 || failedR10 === scopeOrigin);
             this._applyH3ScopeStatus?.({
               status: nextStatus,
+              blocking: failureBlocking,
               message: failureMessage,
               ...(typeof refreshFailurePayload?.retryable === 'boolean' ? { retryable: refreshFailurePayload.retryable } : {}),
               source: refreshFailurePayload?.district?.source_id ?? null,
@@ -5557,10 +5905,10 @@ export class GameShell {
             this._h3PendingDestinationScope = null;
             this._h3ForceRefresh = true;
             this._setNativeScopeRefreshPending(
-              true,
+              failureBlocking,
               nextStatus === 'blocked'
-                ? 'District blocked; map actions are paused.'
-                : 'District failed to load; map actions are paused. Change resolution to retry.',
+                ? `District blocked; ${failureBlocking ? 'map actions are paused.' : 'the current district remains available.'}`
+                : `District failed to load; ${failureBlocking ? 'map actions are paused.' : 'the current district remains available.'} Retry when ready.`,
             );
             return;
           }
@@ -6054,7 +6402,7 @@ export class GameShell {
         const retryable = payload?.retryable === true;
         const rejectionCode = String(payload?.code || '').trim().toLowerCase();
         const districtEnvelope = payload?.district && typeof payload.district === 'object' ? payload.district : {};
-        if (rejectionCode === 'district_loading') {
+        if (rejectionCode === 'district_loading' || rejectionCode === 'district_generating') {
           const retryAfterValue = payload?.retryAfter ?? payload?.retry_after ?? districtEnvelope?.retryAfter;
           const retryAfterNumber = Number(retryAfterValue);
           const suppliedRetryAfter = retryAfterValue !== undefined && retryAfterValue !== null
@@ -6072,7 +6420,9 @@ export class GameShell {
             kind: 'info',
             text: rejection
               ? `Move paused (${response.status}): ${rejection}`
-              : `Move paused (${response.status}): the destination district is loading.`,
+              : (rejectionCode === 'district_generating'
+                ? `Move paused (${response.status}): District Generating — please wait.`
+                : `Move paused (${response.status}): the destination district is loading.`),
           });
           return false;
         }
@@ -6234,8 +6584,8 @@ export class GameShell {
           const stepH3 = String(step || '').trim().toLowerCase();
           const renderedHex = this.canvas?.app?.findHexByH3(stepH3);
           const stepData = renderedHex?.roomHexData || null;
-          const stepQ = Number(stepData?.q ?? renderedHex?.hexData?.q);
-          const stepR = Number(stepData?.r ?? renderedHex?.hexData?.r);
+          const stepQ = Number(renderedHex?.hexData?.q ?? stepData?.q);
+          const stepR = Number(renderedHex?.hexData?.r ?? stepData?.r);
           const stepRoomId = String(stepData?.room_id || roomId).trim();
           if (!stepH3) {
             throw new Error(`The movement path hex ${stepH3 || 'unknown'} is not loaded.`);
@@ -6270,8 +6620,8 @@ export class GameShell {
       } else {
         const renderedHex = this.canvas?.app?.findHexByH3(finalH3);
         const finalData = renderedHex?.roomHexData || null;
-        const finalQ = Number(finalData?.q ?? renderedHex?.hexData?.q);
-        const finalR = Number(finalData?.r ?? renderedHex?.hexData?.r);
+        const finalQ = Number(renderedHex?.hexData?.q ?? finalData?.q);
+        const finalR = Number(renderedHex?.hexData?.r ?? finalData?.r);
         if (!finalData || !Number.isFinite(finalQ) || !Number.isFinite(finalR)) {
           requiresAuthoritativeRefresh = true;
           moveLog('destination-skipped-unloaded', { h3: finalH3 });

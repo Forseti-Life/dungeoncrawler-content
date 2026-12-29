@@ -1,0 +1,89 @@
+.dc-terrain-preview-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.dc-terrain-preview-block {
+  display: inline-block;
+}
+
+.dc-terrain-preview-label {
+  font-size: 12px;
+  margin-bottom: 4px;
+  color: #374151;
+}
+
+.dc-terrain-single-tile {
+  display: block;
+  width: 96px;
+  height: 96px;
+  max-width: 96px;
+  max-height: 96px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #0f172a;
+}
+
+.dc-terrain-tile-grid {
+  border-collapse: collapse !important;
+  border-spacing: 0 !important;
+  border: 1px solid #1f2937;
+  background: #0f172a;
+  margin: 0;
+  padding: 0;
+}
+
+.dc-terrain-tile-grid tbody,
+.dc-terrain-tile-grid tr,
+.dc-terrain-tile-grid td {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  line-height: 0 !important;
+  font-size: 0 !important;
+}
+
+.dc-terrain-tile-cell {
+  width: 64px;
+  height: 64px;
+}
+
+.dc-terrain-tile-img {
+  display: block !important;
+  width: 64px !important;
+  height: 64px !important;
+  max-width: 64px !important;
+  max-height: 64px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+
+.dc-terrain-version-thumb-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.dc-terrain-version-thumb-link {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  text-decoration: none;
+}
+
+.dc-terrain-version-thumb-img {
+  display: block;
+  width: 56px;
+  height: 56px;
+  border: 1px solid #cbd5e1;
+}
+
+.dc-terrain-version-thumb-label {
+  font-size: 11px;
+  color: #374151;
+  margin-top: 2px;
+}

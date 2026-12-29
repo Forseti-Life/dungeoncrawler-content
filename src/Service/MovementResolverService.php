@@ -718,18 +718,9 @@ class MovementResolverService {
         $nextElevation = is_array($nextHex)
           ? (float) ($nextHex['elevation_ft'] ?? 0)
           : NULL;
-        $nextAtLayerThreshold = !empty($scope['block_elevation_threshold_cells'])
-          && $nextElevation !== NULL
-          && abs($nextElevation) >= 10.0;
-        if ($nextAtLayerThreshold
-          && ($next_key !== $end || empty($scope['allow_target_elevation_transition']))) {
-          $elevationBorderBlocked = TRUE;
-          continue;
-        }
         if ($currentElevation !== NULL
           && $nextElevation !== NULL
-          && abs($nextElevation - $currentElevation) > 5
-          && !($next_key === $end && !empty($scope['allow_target_elevation_transition']))) {
+          && abs($nextElevation - $currentElevation) > 5) {
           $elevationBorderBlocked = TRUE;
           continue;
         }
@@ -747,7 +738,7 @@ class MovementResolverService {
       }
     }
     return $elevationBorderBlocked
-      ? ['error' => 'Movement crosses a non-traversable elevation border (10 ft or more).']
+      ? ['error' => 'Movement crosses an elevation border greater than 5 ft.']
       : ['error' => 'No passable route is available within the movement range.'];
   }
 

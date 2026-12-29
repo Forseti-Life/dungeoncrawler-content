@@ -8,6 +8,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
 use Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext;
+use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 
 /** Inspects or records an explicitly requested storyline warning decision. */
 final class StorylineWarningReviewTool implements EditorGmToolInterface {
@@ -81,12 +82,13 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
       throw new \DomainException('storyline_draft_not_editable');
     }
     $this->review->save('storyline', $context->draftId, [$id => $decision === 'accept'], (int) $this->account->id());
-    $deferred_check_ids = match ((string) ($warnings[$id]['code'] ?? '')) {
-      'storyline_optional_items_missing' => ['content_items'],
-      'institution_seat_missing', 'institution_seat_unknown' => ['content_institution_seats'],
-      'institution_leader_missing', 'institution_leader_unknown', 'institution_leader_not_member' => ['content_institution_leaders'],
-      default => [],
-    };
+    $deferred_check_ids = $decision === 'accept'
+      ? StorylineAuthoringDraftService::deferredChecksForWarningFinding(
+        (string) ($warnings[$id]['stage'] ?? ''),
+        (string) ($warnings[$id]['message'] ?? ''),
+        (string) ($warnings[$id]['code'] ?? ''),
+      )
+      : [];
     if ($decision === 'accept' && $deferred_check_ids !== []) {
       $payload = $draft['payload'] ?? [];
       $architecture = is_array($payload['process_flow']['narrative_architecture'] ?? NULL)
