@@ -29,7 +29,19 @@ class NativeHexMovementService {
     string $movement_type = 'land',
     int $diagonal_count = 0,
     ?array $participant = NULL,
+    ?array $client_h3_path = NULL,
+    ?array $client_destination = NULL,
   ): array {
+    if ($client_h3_path !== NULL) {
+      return $this->acceptClientPath(
+        $campaign_id,
+        $actor_id,
+        $target_h3,
+        $actor_position,
+        $client_h3_path,
+        $client_destination,
+      );
+    }
     $this->expandNativeH3MemoryBudget();
     $stage_started = hrtime(TRUE);
     $stage_timings = [];
@@ -74,6 +86,7 @@ class NativeHexMovementService {
       $scope_actor,
       full_district: TRUE,
       additional_h3_cells: [$target_h3],
+      refresh_streaming: FALSE,
     );
     $mark('native_scope');
     if ($native_scope === NULL) {
@@ -152,59 +165,13 @@ class NativeHexMovementService {
       if ($status !== '' && $status !== 'ready') {
         return $this->districtStatusFailure($district);
       }
-      $actor_level = (int) (($native_scope['level_id'] ?? 0));
-      $reload = TRUE;
-      try {
-        $this->scopes->materializeTargetDistrict(
-          $campaign_id,
-          (string) ($authoritative_position['world_id'] ?? ''),
-          $actor_level,
-          $target_h3,
-        );
-      }
-      catch (\Throwable $materialize_error) {
-        return $this->districtStatusFailure([
-          'status' => 'failed',
-          'retryable' => TRUE,
-          'retryAfter' => NULL,
-          'message' => $materialize_error->getMessage(),
-        ]);
-      }
-    }
-    else {
-      $reload = FALSE;
-    }
-    if (!empty($reload)) {
-      $reloaded_scope = $this->scopes->forResolvedActor(
-        $campaign_id,
-        $scope_actor,
-        full_district: TRUE,
-        additional_h3_cells: [$target_h3],
-      );
-      if ($reloaded_scope === NULL) {
-        throw new \RuntimeException('Native movement scope does not match the actor hex.');
-      }
-      $room_ids = array_keys($reloaded_scope['cells_by_room']);
-      sort($room_ids, SORT_STRING);
-      $rooms = $room_ids === [] ? [] : $this->loadDistrictRooms($campaign_id, $room_ids, $reloaded_scope);
-      $scope = $this->movement->buildNativeH3MovementScope($reloaded_scope, array_values($rooms), TRUE);
-      if ($participant !== NULL) {
-        $scope['participant'] = $participant;
-      }
-      $positions_by_h3 = [];
-      foreach ($scope['indexed_owners'] as $key => $owner) {
-        if (!isset($needed_cells[$owner['h3_index_res14']])) {
-          continue;
-        }
-        [$q, $r] = array_map('intval', explode(':', $key, 2));
-        $positions_by_h3[$owner['h3_index_res14']] = ['q' => $q, 'r' => $r];
-        if ($owner['h3_index_res14'] === $target_h3) {
-          $target = ['q' => $q, 'r' => $r];
-        }
-      }
-      if ($target === NULL) {
-        return ['error' => 'The destination hex is not loaded.'];
-      }
+      return [
+        'error' => 'The destination hex is not available in the published gameplay scope.',
+        'code' => 'destination_not_indexed',
+        'retryable' => FALSE,
+        'retryAfter' => NULL,
+        'district' => $district,
+      ];
     }
     $occupied = [];
     foreach ($occupants as $occupant) {
@@ -295,6 +262,65 @@ class NativeHexMovementService {
       'h3_path' => $h3_path,
       'destination' => $destination,
       'stage_timings_ms' => $stage_timings,
+    ];
+  }
+
+  /**
+   * Accept the client-calculated path and resolve only its destination tuple.
+   */
+  private function acceptClientPath(
+    int $campaign_id,
+    string $actor_id,
+    string $target_h3,
+    array $actor_position,
+    array $client_h3_path,
+    ?array $client_destination,
+  ): array {
+    $target_h3 = strtolower(trim($target_h3));
+    $normalized_path = [];
+    foreach ($client_h3_path as $step) {
+      if (!is_string($step)) {
+        throw new \InvalidArgumentException('Client movement path entries must be H3 strings.');
+      }
+      $h3 = strtolower(trim($step));
+      if (!preg_match('/^[0-9a-f]{15}$/', $h3)) {
+        throw new \InvalidArgumentException('Client movement path contains an invalid H3 cell.');
+      }
+      $normalized_path[] = $h3;
+    }
+    if ($normalized_path === [] || end($normalized_path) !== $target_h3) {
+      throw new \InvalidArgumentException('Client movement path must end at targetH3.');
+    }
+    $destination_world_id = trim((string) ($client_destination['worldId'] ?? ($actor_position['world_id'] ?? '')));
+    $destination_level_id = array_key_exists('levelId', (array) $client_destination)
+      ? (int) $client_destination['levelId']
+      : (int) ($actor_position['level_id'] ?? 0);
+    $destination = (new NativeRoomPositionResolver($this->database))->findTuple(
+      $campaign_id,
+      $destination_world_id,
+      $destination_level_id,
+      $target_h3,
+    );
+    if ($destination === NULL) {
+      return [
+        'error' => 'The destination hex is not available in the authoritative position index.',
+        'code' => 'destination_not_indexed',
+        'retryable' => FALSE,
+        'retryAfter' => NULL,
+      ];
+    }
+    $destination['h3_index_res14'] = $target_h3;
+    $destination['world_id'] = $destination_world_id;
+    $destination['level_id'] = $destination_level_id;
+    $destination['passable'] = TRUE;
+    return [
+      'path' => [],
+      'h3_path' => array_map(
+        static fn(string $h3): array => ['h3_index_res14' => $h3],
+        $normalized_path,
+      ),
+      'destination' => $destination,
+      'stage_timings_ms' => ['client_path_accept_ms' => 0.0],
     ];
   }
 

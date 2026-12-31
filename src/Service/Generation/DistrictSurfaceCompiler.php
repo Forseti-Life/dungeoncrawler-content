@@ -484,9 +484,8 @@ final class DistrictSurfaceCompiler {
    * Merge R14 relative elevation with district and placed-room overrides.
    *
    * Pure precedence (lowest to highest):
-   * 1. DEM/profile ground: R14 relative elevation in feet keyed "q:r",
-   *    normalized to the district movement model (5-ft steps clamped to
-   *    -20..20 ft).
+   * 1. DEM/profile ground: R14 relative elevation in whole feet keyed "q:r",
+   *    clamped to -20..20 ft.
    * 2. District base overrides keyed "q:r".
    * 3. Explicit vertical/stair elevation authored on the hex: a non-zero
    *    integer elevation_ft, or any integer elevation_ft on stairs terrain.

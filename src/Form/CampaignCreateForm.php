@@ -241,9 +241,14 @@ class CampaignCreateForm extends FormBase {
       return;
     }
 
-    $this->messenger()->addStatus($this->t('Campaign created! Your adventure awaits at @start_location.', [
-      '@start_location' => $this->resolveStarterLaunchLocationLabel($theme),
-    ]));
+    if ($theme === 'forest') {
+      $this->messenger()->addStatus($this->t('Campaign created. Your starting district is being prepared; refresh the campaign page shortly.'));
+    }
+    else {
+      $this->messenger()->addStatus($this->t('Campaign created! Your adventure awaits at @start_location.', [
+        '@start_location' => $this->resolveStarterLaunchLocationLabel($theme),
+      ]));
+    }
 
     $form_state->setRedirect('dungeoncrawler_content.campaign_tavernentrance', [
       'campaign_id' => $campaign_id,

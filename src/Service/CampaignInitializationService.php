@@ -119,6 +119,7 @@ class CampaignInitializationService {
     ?PublishedDistrictCopyService $published_district_copy = NULL,
     protected ?\Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue $forestCaveDistrictQueue = NULL,
     protected ?\Drupal\dungeoncrawler_content\Service\Generation\DistrictPredictivePrefetchService $districtPredictivePrefetch = NULL,
+    protected ?\Drupal\dungeoncrawler_content\Service\Generation\DistrictQueueSubmission $districtQueueSubmission = NULL,
   ) {
     $this->database = $database;
     $this->uuid = $uuid;
@@ -383,8 +384,8 @@ class CampaignInitializationService {
    * Create a fresh opt-in campaign, failing closed until its district is ready.
    */
   private function initializeForestCaveCampaign(int $uid, string $name, string $difficulty, array $source): int {
-    if ($this->forestCaveDistrictQueue === NULL) {
-      throw new \RuntimeException('forest_cave_district_queue_unavailable');
+    if ($this->forestCaveDistrictQueue === NULL || $this->districtQueueSubmission === NULL) {
+      throw new \RuntimeException('forest_cave_campaign_queue_unavailable');
     }
     $now = (int) $this->time->getRequestTime();
     $campaign_name = trim($name) !== '' ? trim($name) : 'Forest Campaign';
@@ -402,11 +403,82 @@ class CampaignInitializationService {
         throw new \RuntimeException('forest_cave_campaign_creation_failed');
       }
       $this->claimInitializationStep($campaign_id, $operation, self::INIT_STEP_BOOTSTRAP, $now);
+      $this->districtQueueSubmission->enqueue([
+        'kind' => \Drupal\dungeoncrawler_content\Plugin\QueueWorker\ForestCaveCampaignInitializationQueueWorker::ITEM_KIND,
+        'campaign_id' => $campaign_id,
+        'operation_uuid' => $operation,
+        'created' => $now,
+        'campaign_name' => $campaign_name,
+        'difficulty' => $difficulty,
+        'source' => $source,
+      ]);
+      unset($transaction);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+
+    return $campaign_id;
+  }
+
+  /**
+   * Runs the queued forest/cave campaign bootstrap outside the web request.
+   */
+  public function processForestCaveCampaignInitialization(array $item): void {
+    if (($item['kind'] ?? NULL) !== \Drupal\dungeoncrawler_content\Plugin\QueueWorker\ForestCaveCampaignInitializationQueueWorker::ITEM_KIND
+      || !is_int($item['campaign_id'] ?? NULL) || $item['campaign_id'] <= 0
+      || !is_string($item['operation_uuid'] ?? NULL) || $item['operation_uuid'] === ''
+      || !is_int($item['created'] ?? NULL)
+      || !is_string($item['campaign_name'] ?? NULL) || $item['campaign_name'] === ''
+      || !is_string($item['difficulty'] ?? NULL) || $item['difficulty'] === ''
+      || !is_array($item['source'] ?? NULL)) {
+      throw new \InvalidArgumentException('forest_cave_campaign_init_item_invalid');
+    }
+    if ($this->forestCaveDistrictQueue === NULL) {
+      throw new \RuntimeException('forest_cave_district_queue_unavailable');
+    }
+    $campaign_id = $item['campaign_id'];
+    $operation = $item['operation_uuid'];
+    $now = $item['created'];
+    $campaign_name = $item['campaign_name'];
+    $difficulty = $item['difficulty'];
+    $source = $item['source'];
+    $step = $this->database->select('dc_campaign_initialization_steps', 's')
+      ->fields('s', ['step_status'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('operation_uuid', $operation)
+      ->condition('step_name', self::INIT_STEP_BOOTSTRAP)
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
+    if ($step === 'completed') {
+      return;
+    }
+    if ($step !== 'in_progress') {
+      throw new \RuntimeException('forest_cave_campaign_init_step_unavailable:' . $campaign_id);
+    }
+    $campaign_data_json = $this->database->select('dc_campaigns', 'c')
+      ->fields('c', ['campaign_data'])
+      ->condition('id', $campaign_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
+    $campaign_data = is_string($campaign_data_json)
+      ? json_decode($campaign_data_json, TRUE, 512, JSON_THROW_ON_ERROR)
+      : NULL;
+    $profile = is_array($campaign_data) ? ($campaign_data['profile'] ?? NULL) : NULL;
+    if (!is_array($profile) || ($profile['content_profile_id'] ?? NULL) !== 'forest-cave-generated-v1') {
+      throw new \RuntimeException('forest_cave_campaign_profile_invalid:' . $campaign_id);
+    }
+
+    try {
       $status = $this->forestCaveDistrictQueue->provisionInitial(
         $campaign_id, $source['world_id'], $source['district_h3'], $source['seed'],
         $source['party_level'], $source['population_rule'],
         $source['vertical_rule'] ?? ForestCaveDistrictQueue::VERTICAL_RULE_PLANNER,
       );
+      $transaction = $this->database->startTransaction('forest_cave_campaign_materialize');
       $runtime = (string) $status['runtime_district_id'];
       $profile['starter_runtime_room_id'] = $runtime;
       $profile['launch_policy']['default_active_dungeon_id'] = $runtime;
@@ -462,11 +534,51 @@ class CampaignInitializationService {
         }
       }
       unset($transaction);
-      return $campaign_id;
     }
     catch (\Throwable $exception) {
-      $transaction->rollBack();
+      if (isset($transaction)) {
+        $transaction->rollBack();
+      }
+      if (!\Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException::isBusy($exception)) {
+        $this->markForestCaveInitializationFailed($campaign_id, $operation, $now, $exception);
+      }
       throw $exception;
+    }
+  }
+
+  private function markForestCaveInitializationFailed(
+    int $campaign_id,
+    string $operation,
+    int $timestamp,
+    \Throwable $exception,
+  ): void {
+    $transaction = $this->database->startTransaction('forest_cave_campaign_failure');
+    try {
+      $details = [
+        'error' => mb_strcut($exception->getMessage(), 0, 1000, 'UTF-8'),
+        'operation_uuid' => $operation,
+      ];
+      $this->database->update('dc_campaign_initialization_steps')
+        ->fields([
+          'step_status' => 'failed',
+          'details' => json_encode($details, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+          'updated' => $timestamp,
+        ])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('operation_uuid', $operation)
+        ->condition('step_name', self::INIT_STEP_BOOTSTRAP)
+        ->condition('step_status', 'in_progress')
+        ->execute();
+      $this->persistCampaignInitPhase($campaign_id, 'structural_failed', $details, $timestamp);
+      unset($transaction);
+    }
+    catch (\Throwable $failure) {
+      $transaction->rollBack();
+      throw new \RuntimeException(
+        'forest_cave_campaign_failure_state_persist_failed:' . $campaign_id . ':' . $failure->getMessage(),
+        0,
+        $exception,
+      );
     }
   }
 
@@ -2136,6 +2248,7 @@ class CampaignInitializationService {
         'theme' => $theme,
         'dungeon_data' => $encoded,
         'source_dungeon_id' => (string) $published['source']['dungeon_id'],
+        'source_version_id' => (string) $published['source']['version_id'],
         'world_id' => is_string($aggregate['metadata']['world_id'] ?? NULL)
           ? $aggregate['metadata']['world_id']
           : NULL,

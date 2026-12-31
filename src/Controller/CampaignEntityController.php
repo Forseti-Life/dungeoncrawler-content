@@ -11,6 +11,7 @@ use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\ActorPerceptionLifecycleService;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
+use Drupal\dungeoncrawler_content\Service\GameEventLogger;
 use Drupal\dungeoncrawler_content\Service\HazardService;
 use Drupal\dungeoncrawler_content\Service\NativeHexMovementService;
 use Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver;
@@ -49,6 +50,7 @@ class CampaignEntityController extends ControllerBase {
     private ?\Drupal\dungeoncrawler_content\Service\NativeH3ScopeService $nativeScope = NULL,
     private ?\Drupal\dungeoncrawler_content\Service\Generation\DistrictPredictivePrefetchService $districtPredictivePrefetch = NULL,
     private ?\Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue $forestCaveDistrictQueue = NULL,
+    private ?GameEventLogger $gameEventLogger = NULL,
   ) {
     $this->database = $database;
     $this->campaignAccessCheck = $campaign_access_check;
@@ -86,6 +88,9 @@ class CampaignEntityController extends ControllerBase {
       $container->has('dungeoncrawler_content.forest_cave_district_queue')
         ? $container->get('dungeoncrawler_content.forest_cave_district_queue')
         : NULL,
+      $container->has('dungeoncrawler_content.game_event_logger')
+        ? $container->get('dungeoncrawler_content.game_event_logger')
+        : NULL,
     );
   }
 
@@ -118,14 +123,22 @@ class CampaignEntityController extends ControllerBase {
     try {
       $position = (new NativeRoomPositionResolver($this->database))->findTuple($campaign_id, $world, $level, $actor_h3);
       if ($position === NULL || $level !== 0 || $this->isEntityInActiveEncounter($campaign_id, $instance_id)) {
-        return new JsonResponse(['success' => FALSE, 'error' => 'Generation is unavailable for this actor or level.'], 409);
+        return new JsonResponse([
+          'success' => FALSE,
+          'code' => 'district_generation_unavailable',
+          'error' => 'Generation is unavailable for this actor or level.',
+        ], 409);
       }
       $district = $this->nativeScope->resolveTargetH3DistrictForActor($campaign_id, $world, $level, $data['targetH3'], $actor_h3);
       $district_status = (string) ($district['status'] ?? '');
-      $already_queued = in_array($district_status, ['missing', 'loading', 'queued', 'generating'], TRUE)
-        && ($district['source_mode'] ?? NULL) === 'generated'
-        && ($district['generation_path'] ?? NULL) === 'forest_level0'
-        && ($district['generation_required'] ?? FALSE) !== TRUE;
+      if ($district_status === 'ready') {
+        return new JsonResponse([
+          'success' => TRUE,
+          'district' => $district,
+          'queued' => FALSE,
+        ], 202);
+      }
+      $already_queued = in_array($district_status, ['loading', 'queued', 'generating'], TRUE);
       if ($already_queued) {
         return new JsonResponse(['success' => TRUE, 'district' => $district, 'queued' => TRUE], 202);
       }
@@ -154,7 +167,12 @@ class CampaignEntityController extends ControllerBase {
         ], 202);
       }
       if ($district_status !== 'missing' || ($district['generation_required'] ?? FALSE) !== TRUE) {
-        return new JsonResponse(['success' => FALSE, 'error' => 'This district does not require generation.', 'district' => $district], 409);
+        return new JsonResponse([
+          'success' => FALSE,
+          'code' => 'district_generation_ineligible',
+          'error' => 'This district no longer requires generation.',
+          'district' => $district,
+        ], 409);
       }
       $this->forestCaveDistrictQueue->enqueueInitial(
         $campaign_id, $world, $district['h3_r10'], 'pickup-rocks:' . $world, 1,
@@ -425,8 +443,8 @@ class CampaignEntityController extends ControllerBase {
   /**
    * POST /api/campaign/{campaignId}/entity/{instanceId}/move
    *
-   * Native movement body: moveId, actorId, targetH3.
-   * The server validates the loaded H3 route and returns an ordered H3 path.
+   * Native movement body: moveId, actorId, targetH3, path.
+   * The server trusts the client-planned ordered H3 path.
    */
   public function moveEntity(int $campaign_id, string $instance_id, Request $request): JsonResponse {
      return $this->handleEntityMove($campaign_id, $instance_id, $request);
@@ -471,8 +489,9 @@ class CampaignEntityController extends ControllerBase {
     $target_h3 = NULL;
     $start_h3 = NULL;
     $dungeon_id = NULL;
+    $delta_event = NULL;
     if (array_key_exists('targetH3', $data)) {
-      $expected_keys = ['moveId', 'actorId', 'targetH3'];
+      $expected_keys = ['moveId', 'actorId', 'targetH3', 'path', 'destination'];
       $unexpected_keys = array_values(array_diff(array_keys($data), $expected_keys));
       if ($unexpected_keys !== []
         || !is_string($data['moveId'] ?? NULL)
@@ -480,11 +499,18 @@ class CampaignEntityController extends ControllerBase {
         || !is_string($data['actorId'] ?? NULL)
         || trim((string) $data['actorId']) !== $instance_id
         || !is_string($data['targetH3'] ?? NULL)
-        || trim((string) $data['targetH3']) === '') {
+        || trim((string) $data['targetH3']) === ''
+        || !is_array($data['path'] ?? NULL)
+        || $data['path'] === []
+        || (array_key_exists('destination', $data)
+          && (!is_array($data['destination'])
+            || !is_string($data['destination']['worldId'] ?? NULL)
+            || trim((string) $data['destination']['worldId']) === ''
+            || !is_int($data['destination']['levelId'] ?? NULL)))) {
         return new JsonResponse([
           'success' => FALSE,
           'code' => 'invalid_move',
-          'error' => 'H3 movement requires moveId, actorId, and targetH3.',
+          'error' => 'H3 movement requires moveId, actorId, targetH3, and a client-planned path.',
         ], 400);
       }
       $target_h3 = strtolower(trim($data['targetH3']));
@@ -499,6 +525,29 @@ class CampaignEntityController extends ControllerBase {
         'target_h3' => $target_h3,
         'dungeon_id' => '',
       ];
+      $existing_move = $this->gameEventLogger?->findCommittedEvent($campaign_id, $move_context['move_id']);
+      if ($existing_move !== NULL) {
+        $delta = $existing_move['data'] ?? [];
+        return new JsonResponse([
+          'success' => TRUE,
+          'data' => [
+            'actorId' => $instance_id,
+            'moveId' => $move_context['move_id'],
+            'requestedTargetH3' => $target_h3,
+            'targetH3' => (string) ($delta['to_h3'] ?? $target_h3),
+            'mapId' => (string) ($delta['dungeon_id'] ?? ''),
+            'districtR10' => (string) H3SpatialHelper::h3CellParent((string) ($delta['to_h3'] ?? $target_h3), 10),
+            'worldId' => (string) ($delta['world_id'] ?? ''),
+            'levelId' => (int) ($delta['level_id'] ?? 0),
+            'path' => (array) ($delta['path'] ?? []),
+            'delta' => $existing_move,
+            'stateRevision' => (int) ($delta['state_revision'] ?? 0),
+            'idempotentReplay' => TRUE,
+            'stageTimingsMs' => [],
+            'perceptionSync' => NULL,
+          ],
+        ]);
+      }
       $movement_log(
         'notice',
         'Move accepted for processing: @move_id campaign=@campaign_id actor=@actor_id target=@target_h3',
@@ -571,86 +620,6 @@ class CampaignEntityController extends ControllerBase {
         $authoritative_position['instance_id'] = $instance_id;
         $authoritative_position['world_id'] = (string) ($entity['position_world_id'] ?? '');
         $authoritative_position['level_id'] = (int) ($entity['position_level_id'] ?? 0);
-        if ($this->nativeScope !== NULL) {
-          $target_district = $this->nativeScope->resolveTargetH3District(
-            $campaign_id,
-            (string) $authoritative_position['world_id'],
-            (int) $authoritative_position['level_id'],
-            $target_h3,
-          );
-          $target_status = (string) ($target_district['status'] ?? '');
-          if ($target_status === 'loading' || $target_status === 'generating') {
-            $retry_after = max(1, (int) ($target_district['retryAfter'] ?? 2));
-            $generating = $target_status === 'generating' || !empty($target_district['generating']);
-            return new JsonResponse([
-              'success' => FALSE,
-              'code' => $generating ? 'district_generating' : 'district_loading',
-              'error' => $generating
-                ? \Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException::MESSAGE
-                : 'The destination district is loading. Try this move again shortly.',
-              'retryable' => TRUE,
-              'retryAfter' => $retry_after,
-              'retryCursor' => $target_district['retryCursor'] ?? NULL,
-              'district' => $target_district,
-            ], 503, ['Retry-After' => (string) $retry_after]);
-          }
-          if ($target_status === 'failed') {
-            $retry_after = max(1, (int) ($target_district['retryAfter'] ?? 2));
-            return new JsonResponse([
-              'success' => FALSE,
-              'code' => 'district_failed',
-              'error' => (string) ($target_district['message'] ?? 'The destination district failed to generate.'),
-              'retryable' => (bool) ($target_district['retryable'] ?? TRUE),
-              'retryAfter' => $retry_after,
-              'district' => $target_district,
-            ], 503, ['Retry-After' => (string) $retry_after]);
-          }
-          if ($target_status === 'blocked') {
-            return new JsonResponse([
-              'success' => FALSE,
-              'code' => 'district_blocked',
-              'error' => (string) ($target_district['message'] ?? 'The destination district is blocked.'),
-              'retryable' => FALSE,
-              'district' => $target_district,
-            ], 409);
-          }
-          if ($target_status === 'missing') {
-            return new JsonResponse([
-              'success' => FALSE,
-              'code' => 'district_missing',
-              'error' => (string) ($target_district['message'] ?? 'No canonical district package exists for the destination.'),
-              'retryable' => FALSE,
-              'district' => $target_district,
-            ], 404);
-          }
-          if ($target_status === 'not_applicable') {
-            $vertical = !empty($target_district['vertical']) || !empty($target_district['is_vertical']);
-            return new JsonResponse([
-              'success' => FALSE,
-              'code' => $vertical ? 'district_not_applicable_vertical' : 'district_not_applicable',
-              'error' => (string) ($target_district['message'] ?? 'The destination is outside the active neighborhood.'),
-              'retryable' => FALSE,
-              'district' => $target_district,
-            ], 409);
-          }
-          if ($target_status === 'ready') {
-            try {
-              $this->nativeScope->materializeTargetDistrict(
-                $campaign_id,
-                (string) $authoritative_position['world_id'],
-                (int) $authoritative_position['level_id'],
-                $target_h3,
-              );
-            }
-            catch (\Throwable $materialize_error) {
-              $movement_log(
-                'warning',
-                'Target district materialization failed: @move_id campaign=@campaign_id actor=@actor_id error=@error',
-                ['error' => $materialize_error->getMessage()]
-              );
-            }
-          }
-        }
         $planned_route = $this->nativeMovement->planMove(
           $campaign_id,
           $instance_id,
@@ -660,6 +629,8 @@ class CampaignEntityController extends ControllerBase {
           'land',
           0,
           NULL,
+          $data['path'],
+          $data['destination'] ?? NULL,
         );
         if (isset($planned_route['error'])) {
           $code = (string) ($planned_route['code'] ?? 'invalid_route');
@@ -679,16 +650,16 @@ class CampaignEntityController extends ControllerBase {
             }
           }
           $planner_status = match (TRUE) {
-            str_starts_with($code, 'district_') && !empty($planned_route['retryable']) => 503,
-            $code === 'district_blocked', str_ends_with($code, 'scope'), str_ends_with($code, 'position') => 409,
+            str_starts_with($code, 'district_') && !empty($planned_route['retryable']) => 202,
+            $code === 'district_blocked', str_starts_with($code, 'district_not_applicable'), str_ends_with($code, 'scope'), str_ends_with($code, 'position') => 409,
             $code === 'district_missing' => 404,
             default => 422,
           };
-          if ($planner_status === 503) {
+          if ($planner_status === 202) {
             $planner_retry_after = max(1, (int) ($planned_route['retryAfter'] ?? 2));
             $planner_headers = ['Retry-After' => (string) $planner_retry_after];
             $planner_payload['retryAfter'] = $planner_retry_after;
-            return new JsonResponse($planner_payload, 503, $planner_headers);
+            return new JsonResponse($planner_payload, $planner_status, $planner_headers);
           }
           return new JsonResponse($planner_payload, $planner_status);
         }
@@ -746,10 +717,38 @@ class CampaignEntityController extends ControllerBase {
           ->fields($update_fields)
           ->condition('campaign_id', $campaign_id)
           ->condition('id', (int) $entity['id'])
+          ->condition('position_h3', (string) ($entity['position_h3'] ?? ''))
+          ->condition('updated', (int) ($entity['updated'] ?? 0))
           ->execute();
         if ($updated !== 1) {
           throw new \RuntimeException('Actor placement update failed.');
         }
+        if ($this->gameEventLogger === NULL) {
+          throw new \RuntimeException('game_event_logger_unavailable');
+        }
+        $move_revision = (int) $update_fields['updated'];
+        $delta_event = $this->gameEventLogger->logCommittedEvent(
+          $campaign_id,
+          GameEventLogger::buildEvent(
+            'actor_moved',
+            'campaign',
+            $instance_id,
+            [
+              'schema_version' => 'campaign-delta-v1',
+              'delta_type' => 'actor_move',
+              'idempotency_key' => (string) ($move_context['move_id'] ?? ''),
+              'actor_id' => $instance_id,
+              'from_h3' => $start_h3,
+              'to_h3' => strtolower((string) $target_h3),
+              'world_id' => (string) ($native_position['world_id'] ?? ''),
+              'level_id' => (int) ($native_position['level_id'] ?? 0),
+              'dungeon_id' => (string) ($native_position['dungeon_id'] ?? ''),
+              'local_hex' => (array) ($native_position['local_hex'] ?? []),
+              'path' => $response_path,
+              'state_revision' => $move_revision,
+            ],
+          ),
+        );
       }
       catch (\Throwable $exception) {
         $move_transaction->rollBack();
@@ -838,6 +837,8 @@ class CampaignEntityController extends ControllerBase {
           'worldId' => (string) ($native_position['world_id'] ?? ''),
           'levelId' => (int) ($native_position['level_id'] ?? 0),
           'path' => $response_path,
+          'delta' => $delta_event ?? NULL,
+          'stateRevision' => (int) ($update_fields['updated'] ?? 0),
           'stageTimingsMs' => $timings,
           'perceptionSync' => $perception_sync,
         ],
@@ -863,7 +864,7 @@ class CampaignEntityController extends ControllerBase {
           'error' => 'The destination district is loading. Try this move again shortly.',
           'retryable' => TRUE,
           'retryAfter' => $transition_retry_after,
-        ], 503, ['Retry-After' => (string) $transition_retry_after]);
+        ], 202, ['Retry-After' => (string) $transition_retry_after]);
       }
       return new JsonResponse([
         'success' => FALSE,

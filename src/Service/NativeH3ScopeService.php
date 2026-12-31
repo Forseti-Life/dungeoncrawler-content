@@ -7,6 +7,7 @@ use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger;
 use Drupal\dungeoncrawler_content\Support\H3ScopeBudget;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 /**
@@ -24,6 +25,7 @@ class NativeH3ScopeService {
     private readonly NativeH3DistrictLoader $districts,
     private readonly ?DistrictJobLedger $jobs = NULL,
     private readonly ?PublishedDistrictCopyService $copies = NULL,
+    private readonly ?LoggerInterface $logger = NULL,
   ) {}
 
   /**
@@ -55,7 +57,19 @@ class NativeH3ScopeService {
     if (count($allowed) !== 1 || !$this->authorization->canPlayAsCharacter($campaign_id, $uid, $actor_id)) {
       throw new AccessDeniedHttpException('The selected actor is not an authorized campaign principal.');
     }
-    return $this->buildActorScope($campaign_id, $dungeon_id, $actor_id, $display_resolution, $budget, TRUE, $follow_actor_dungeon, $full_district);
+    return $this->buildActorScope(
+      $campaign_id,
+      $dungeon_id,
+      $actor_id,
+      $display_resolution,
+      $budget,
+      TRUE,
+      $follow_actor_dungeon,
+      $full_district,
+      NULL,
+      [],
+      FALSE,
+    );
   }
 
   /**
@@ -78,7 +92,19 @@ class NativeH3ScopeService {
     if (!in_array($display_resolution, [9, 14], TRUE)) {
       throw new \InvalidArgumentException(sprintf('Unsupported H3 display resolution %d.', $display_resolution));
     }
-    return $this->buildActorScope($campaign_id, $dungeon_id, $actor_id, $display_resolution, $budget, FALSE, FALSE, $full_district);
+    return $this->buildActorScope(
+      $campaign_id,
+      $dungeon_id,
+      $actor_id,
+      $display_resolution,
+      $budget,
+      FALSE,
+      FALSE,
+      $full_district,
+      NULL,
+      [],
+      FALSE,
+    );
   }
 
   /**
@@ -91,6 +117,7 @@ class NativeH3ScopeService {
     ?H3ScopeBudget $budget = NULL,
     bool $full_district = FALSE,
     array $additional_h3_cells = [],
+    bool $refresh_streaming = FALSE,
   ): ?array {
     $required = ['id', 'instance_id', 'h3_index', 'dungeon_id', 'room_id', 'q', 'r', 'level_q', 'level_r'];
     foreach ($required as $key) {
@@ -109,7 +136,138 @@ class NativeH3ScopeService {
       $full_district,
       $actor_position,
       $additional_h3_cells,
+      $refresh_streaming,
     );
+  }
+
+  /**
+   * Resolve a side-effect-free canonical package manifest for one actor scope.
+   *
+   * @param array{world_id:string,level_id:int,h3_index:string} $actor_identity
+   *   Authoritative actor H3 identity.
+   */
+  public function canonicalScopeManifest(int $campaign_id, array $actor_identity, int $display_resolution = 14): array {
+    if ($campaign_id <= 0 || !in_array($display_resolution, [9, 14], TRUE)) {
+      throw new \InvalidArgumentException('canonical_scope_manifest_identity_invalid');
+    }
+    $world_id = trim((string) ($actor_identity['world_id'] ?? ''));
+    $level_id = (int) ($actor_identity['level_id'] ?? 0);
+    $actor_h3 = strtolower(trim((string) ($actor_identity['h3_index'] ?? '')));
+    if ($world_id === '' || H3SpatialHelper::h3CellResolution($actor_h3) !== 14) {
+      throw new \InvalidArgumentException('canonical_scope_manifest_actor_invalid');
+    }
+    $origin_r10 = strtolower(H3SpatialHelper::h3CellParent($actor_h3, H3SpatialHelper::DISTRICT_RESOLUTION));
+    $ring = H3SpatialHelper::h3GridDisk($origin_r10, 1);
+    $levels = self::adjacentLayerLevels($level_id);
+    $query = $this->database->select('dungeoncrawler_content_dungeons', 'd');
+    $query->innerJoin(
+      'dungeoncrawler_content_district_copy_packages',
+      'p',
+      'p.dungeon_id = d.dungeon_id AND p.version_id = d.published_version_id',
+    );
+    $query->fields('d', [
+      'dungeon_id',
+      'published_version_id',
+      'publication_status',
+      'world_id',
+      'level_id',
+      'district_h3',
+    ]);
+    $query->addExpression('LENGTH(p.package_payload)', 'encoded_bytes');
+    $rows = $query
+      ->condition('d.world_id', $world_id)
+      ->condition('d.level_id', $levels, 'IN')
+      ->condition('d.district_h3', $ring, 'IN')
+      ->condition('d.h3_resolution', H3SpatialHelper::DISTRICT_RESOLUTION)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $by_key = [];
+    foreach ($rows as $row) {
+      $district = strtolower((string) $row['district_h3']);
+      $key = (int) $row['level_id'] . ':' . $district;
+      if (isset($by_key[$key])) {
+        throw new \RuntimeException('canonical_scope_manifest_conflict:' . $key);
+      }
+      $by_key[$key] = $row;
+    }
+    $districts = [];
+    $active_r14 = 0;
+    $cached_r14 = 0;
+    foreach ($ring as $district) {
+      foreach ($levels as $scope_level) {
+        $district = strtolower($district);
+        $key = $scope_level . ':' . $district;
+        $row = $by_key[$key] ?? NULL;
+        if (!is_array($row)
+          || ($row['publication_status'] ?? NULL) !== 'published'
+          || trim((string) ($row['published_version_id'] ?? '')) === '') {
+          continue;
+        }
+        $is_active = $scope_level === $level_id;
+        $anchor = H3SpatialHelper::h3CellCenterIndex($district, 14);
+        $anchor_offset = H3SpatialHelper::h3CellOffset($actor_h3, $anchor);
+        $expected_r14 = count(H3SpatialHelper::districtTacticalCells($anchor));
+        $projection_key = hash('sha256', json_encode([
+          'canonical-client-projection-v1',
+          $world_id,
+          $scope_level,
+          $district,
+          (string) $row['dungeon_id'],
+          (string) $row['published_version_id'],
+        ], JSON_THROW_ON_ERROR));
+        $districts[] = [
+          'district_h3' => $district,
+          'level_id' => $scope_level,
+          'active' => $is_active,
+          'source_dungeon_id' => (string) $row['dungeon_id'],
+          'source_version_id' => (string) $row['published_version_id'],
+          'projection_schema_version' => 'canonical-client-projection-v1',
+          'projection_key' => $projection_key,
+          'expected_r14_count' => $expected_r14,
+          'encoded_bytes' => (int) ($row['encoded_bytes'] ?? 0),
+          'anchor_offset_q' => (int) $anchor_offset['q'],
+          'anchor_offset_r' => (int) $anchor_offset['r'],
+        ];
+        $cached_r14 += $expected_r14;
+        if ($is_active) {
+          $active_r14 += $expected_r14;
+        }
+      }
+    }
+    usort($districts, static fn(array $a, array $b): int =>
+      [$a['level_id'], $a['district_h3']] <=> [$b['level_id'], $b['district_h3']]);
+    $runtime_rows = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['dungeon_id', 'source_dungeon_id', 'source_version_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('world_id', $world_id)
+      ->condition('level_id', $levels, 'IN')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $runtime_by_identity = [];
+    foreach ($runtime_rows as $runtime_row) {
+      $runtime_by_identity[(string) $runtime_row['source_dungeon_id'] . ':' . (string) $runtime_row['source_version_id']]
+        = (string) $runtime_row['dungeon_id'];
+    }
+    foreach ($districts as &$district) {
+      $district['runtime_dungeon_id'] = $runtime_by_identity[
+        $district['source_dungeon_id'] . ':' . $district['source_version_id']
+      ] ?? NULL;
+    }
+    unset($district);
+    $payload = [
+      'manifest_schema_version' => 'canonical-scope-manifest-v1',
+      'campaign_id' => $campaign_id,
+      'world_id' => $world_id,
+      'active_level_id' => $level_id,
+      'origin_r10' => $origin_r10,
+      'actor_h3' => $actor_h3,
+      'display_resolution' => $display_resolution,
+      'active_r14_count' => $active_r14,
+      'cached_r14_count' => $cached_r14,
+      'districts' => $districts,
+    ];
+    $payload['manifest_version'] = hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR));
+    return $payload;
   }
 
   /**
@@ -126,6 +284,7 @@ class NativeH3ScopeService {
     bool $full_district = FALSE,
     ?array $resolved_actor = NULL,
     array $additional_h3_cells = [],
+    bool $refresh_streaming = TRUE,
   ): ?array {
     $dungeons = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['campaign_id', 'dungeon_id', 'world_id', 'level_id', 'map_context_id'])
@@ -313,7 +472,8 @@ class NativeH3ScopeService {
     }
     $streaming_world = (string) ($dungeons[0]['world_id'] ?? '');
     $streaming_context = (string) ($dungeons[0]['map_context_id'] ?? '');
-    $streaming = $streaming_world !== '' && $streaming_context !== ''
+    $streaming = $refresh_streaming
+      && $streaming_world !== '' && $streaming_context !== ''
       && $this->database->schema()->tableExists('dungeoncrawler_content_dungeons')
       ? $this->refreshScopeStreamingStatus(
         $campaign_id,
@@ -330,6 +490,19 @@ class NativeH3ScopeService {
     foreach ($additional_h3_cells as $additional_cell) {
       $additional_districts[H3SpatialHelper::h3CellParent($additional_cell, 10)] = TRUE;
     }
+    $district_load_decisions = $full_district
+      ? $this->ensureCanonicalScopeDistricts(
+        $campaign_id,
+        (string) ($dungeons[0]['world_id'] ?? ''),
+        (int) ($dungeons[0]['level_id'] ?? 0),
+        array_values(H3SpatialHelper::h3GridDisk($district_r10, 1)),
+      )
+      : [[
+        'district_id' => $district_r10,
+        'decision' => 'loaded_current_runtime',
+        'reason' => 'single_chunk_scope',
+        'r14_count' => $this->countRuntimeDistrictCells($dungeon_id),
+      ]];
     $scoped_dungeons = $this->scopedDungeonIds(
       $campaign_id,
       $dungeon_id,
@@ -432,6 +605,20 @@ class NativeH3ScopeService {
       ]);
     }
     $this->assertRoomAuthority($campaign_id, $dungeon_id, $cells, $budget);
+    $r14_hex_count = count($cells) > 0
+      ? array_sum(array_map('count', $cells))
+      : 0;
+    $cached_r14_hex_count = array_sum(array_map(
+      static fn(array $decision): int => (int) ($decision['r14_count'] ?? 0),
+      $district_load_decisions,
+    ));
+    $this->logger?->info('R14 scope resolved campaign=@campaign origin=@origin districts=@districts r14=@r14 decisions=@decisions', [
+      '@campaign' => $campaign_id,
+      '@origin' => $district_r10,
+      '@districts' => count($district_load_decisions),
+      '@r14' => $r14_hex_count,
+      '@decisions' => json_encode($district_load_decisions, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+    ]);
     return [
       'dungeon_id' => $dungeon_id,
       'room_id' => $room_id,
@@ -455,6 +642,9 @@ class NativeH3ScopeService {
       'district_r10s' => $full_district
         ? H3SpatialHelper::h3GridDisk($district_r10, 1)
         : array_keys($scoped_district_r10s),
+      'district_load_decisions' => $district_load_decisions,
+      'r14_hex_count' => $r14_hex_count,
+      'cached_r14_hex_count' => $cached_r14_hex_count,
       'adjacent_dungeon_ids' => $scoped_dungeons['adjacent'],
       'adjacent_dungeon_districts' => $scoped_dungeons['adjacent_districts'],
       'display_resolution' => $display_resolution,
@@ -463,6 +653,172 @@ class NativeH3ScopeService {
       'streaming_status' => $streaming['districts'],
       'chunk_status' => $streaming['chunks'],
     ];
+  }
+
+  /**
+   * Materialize the exact canonical R10 +1 ring without generation or neighbors.
+   *
+   * @param list<string> $district_ids
+   *
+   * @return list<array<string,mixed>>
+   */
+  private function ensureCanonicalScopeDistricts(
+    int $campaign_id,
+    string $world_id,
+    int $level_id,
+    array $district_ids,
+  ): array {
+    if ($campaign_id <= 0 || trim($world_id) === '' || $this->copies === NULL) {
+      return array_map(
+        static fn(string $district_id): array => [
+          'district_id' => $district_id,
+          'decision' => 'blocked',
+          'reason' => 'canonical_copy_service_unavailable',
+          'r14_count' => 0,
+        ],
+        $district_ids,
+      );
+    }
+
+    $district_ids = array_values(array_unique(array_map('strtolower', $district_ids)));
+    $levels = self::adjacentLayerLevels($level_id);
+    $canonical = $this->database->select('dungeoncrawler_content_dungeons', 'd')
+      ->fields('d', ['dungeon_id', 'published_version_id', 'publication_status', 'district_h3', 'level_id'])
+      ->condition('world_id', $world_id)
+      ->condition('level_id', $levels, 'IN')
+      ->condition('district_h3', $district_ids, 'IN')
+      ->condition('h3_resolution', H3SpatialHelper::DISTRICT_RESOLUTION)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $canonical_by_target = [];
+    foreach ($canonical as $row) {
+      $district_id = strtolower((string) $row['district_h3']);
+      $target_key = (string) ((int) $row['level_id']) . ':' . $district_id;
+      if (isset($canonical_by_target[$target_key])) {
+        throw new \RuntimeException('canonical_scope_district_conflict:' . $target_key);
+      }
+      $canonical_by_target[$target_key] = $row;
+    }
+
+    $targets = array_map(
+      static fn(string $district_id): array => ['level_id' => $level_id, 'district_id' => $district_id],
+      $district_ids,
+    );
+    foreach ($canonical_by_target as $target_key => $row) {
+      if ((int) $row['level_id'] === $level_id) {
+        continue;
+      }
+      $targets[] = [
+        'level_id' => (int) $row['level_id'],
+        'district_id' => strtolower((string) $row['district_h3']),
+      ];
+    }
+    $runtime_by_district = [];
+    foreach ($targets as $target) {
+      $district_id = $target['district_id'];
+      $target_level = $target['level_id'];
+      $runtime_id = $this->copies->runtimeDistrictIdForTuple(
+        $campaign_id,
+        $world_id,
+        $target_level,
+        $district_id,
+      );
+      $runtime_by_district[$target_level . ':' . $district_id] = $runtime_id;
+    }
+    $runtime_rows = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['dungeon_id', 'source_dungeon_id', 'source_version_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('dungeon_id', array_values($runtime_by_district), 'IN')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $runtime = array_column($runtime_rows, NULL, 'dungeon_id');
+    $decisions = [];
+    foreach ($targets as $target) {
+      $target_level = $target['level_id'];
+      $district_id = $target['district_id'];
+      $target_key = $target_level . ':' . $district_id;
+      $owner = $canonical_by_target[$target_key] ?? NULL;
+      if (!is_array($owner)
+        || ($owner['publication_status'] ?? NULL) !== 'published'
+        || trim((string) ($owner['published_version_id'] ?? '')) === '') {
+        $decisions[$target_key] = [
+          'district_id' => $district_id,
+          'level_id' => $target_level,
+          'decision' => 'blocked',
+          'reason' => 'canonical_package_missing_no_generation',
+          'r14_count' => 0,
+          'active' => $target_level === $level_id,
+        ];
+        continue;
+      }
+      $runtime_id = $runtime_by_district[$target_key];
+      $source_id = (string) $owner['dungeon_id'];
+      $version_id = (string) $owner['published_version_id'];
+      $stored = $runtime[$runtime_id] ?? NULL;
+      if (is_array($stored)
+        && (string) $stored['source_dungeon_id'] === $source_id
+        && (string) $stored['source_version_id'] === $version_id) {
+        $decisions[$target_key] = [
+          'district_id' => $district_id,
+          'level_id' => $target_level,
+          'decision' => 'loaded',
+          'reason' => 'current_campaign_runtime',
+          'runtime_dungeon_id' => $runtime_id,
+          'source_dungeon_id' => $source_id,
+          'source_version_id' => $version_id,
+          'r14_count' => 0,
+          'active' => $target_level === $level_id,
+        ];
+        continue;
+      }
+      $source = ['dungeon_id' => $source_id, 'version_id' => $version_id];
+      $result = is_array($stored)
+        ? $this->copies->refreshCampaignCopy($campaign_id, $source)
+        : $this->copies->copyIntoCampaign(
+          $campaign_id,
+          $runtime_id,
+          $this->copies->loadPublishedSource($source) ?? throw new \RuntimeException(
+            'canonical_scope_package_missing:' . $district_id,
+          ),
+          time(),
+        );
+      $decisions[$target_key] = [
+        'district_id' => $district_id,
+        'level_id' => $target_level,
+        'decision' => 'loaded',
+        'reason' => is_array($stored) ? 'refreshed_from_canon' : 'copied_from_canon',
+        'runtime_dungeon_id' => (string) ($result['runtime_dungeon_id'] ?? $runtime_id),
+        'source_dungeon_id' => $source_id,
+        'source_version_id' => $version_id,
+        'r14_count' => 0,
+        'active' => $target_level === $level_id,
+      ];
+    }
+
+    $counts = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+      ->fields('c', ['dungeon_id'])
+      ->condition('dungeon_id', array_values($runtime_by_district), 'IN')
+      ->condition('cell_role', 'room_hex')
+      ->condition('h3_resolution', H3SpatialHelper::TACTICAL_RESOLUTION)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $counts_by_runtime = array_count_values(array_column($counts, 'dungeon_id'));
+    foreach ($decisions as &$decision) {
+      $runtime_id = (string) ($decision['runtime_dungeon_id'] ?? '');
+      $decision['r14_count'] = $counts_by_runtime[$runtime_id] ?? 0;
+    }
+    unset($decision);
+    return array_values($decisions);
+  }
+
+  private function countRuntimeDistrictCells(string $runtime_id): int {
+    return (int) $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+      ->condition('dungeon_id', $runtime_id)
+      ->condition('cell_role', 'room_hex')
+      ->condition('h3_resolution', H3SpatialHelper::TACTICAL_RESOLUTION)
+      ->countQuery()
+      ->execute()
+      ->fetchField();
   }
 
 
@@ -530,14 +886,12 @@ class NativeH3ScopeService {
         $district_id,
         $entry,
       );
-      if (!empty($status['generation_required']) && $district_id !== '') {
+      if ($actor_r14 !== NULL && $district_id !== '') {
         $target_h3 = H3SpatialHelper::districtRepresentativeCell($district_id);
         $status['targetH3'] = $target_h3;
-        if ($actor_r14 !== NULL) {
-          $offset = H3SpatialHelper::h3CellOffset($actor_r14, $target_h3);
-          $status['q'] = $offset['q'];
-          $status['r'] = $offset['r'];
-        }
+        $offset = H3SpatialHelper::h3CellOffset($actor_r14, $target_h3);
+        $status['q'] = $offset['q'];
+        $status['r'] = $offset['r'];
       }
       if ($district_id !== '') {
         $status['scope_role'] = $origin_r10 !== NULL && $district_id === $origin_r10 ? 'origin' : 'ring';

@@ -517,6 +517,7 @@ export class HexCanvas {
    */
   generateHexGrid() {
     if (!this.hexContainer) return;
+    if (this.nativeScopeRefreshPending) return;
 
     this.hexContainer.sortableChildren = true;
     this._stairHexesByRoom = new Map();
@@ -541,12 +542,6 @@ export class HexCanvas {
     this._hideHexHoverInfo();
 
     try {
-      if (this.nativeScopeRefreshPending) {
-        // A native scope refresh is streaming in: drop the prior map layers
-        // but keep the old renderer's memory until the new bundle replaces it.
-        this._unloadStaleChunks();
-        return;
-      }
       this._renderHexGrid(mapSerial);
     }
     finally {
@@ -561,32 +556,16 @@ export class HexCanvas {
     this.bus?.emit('canvas:grid-rendered', { mapSerial });
   }
 
-  /**
-   * Token/effect/interaction layers are hidden while a native scope refresh
-   * is pending so stale actors cannot be interacted with. The map hex layer
-   * and the previous renderer stay in place until the accepted bundle lands.
-   */
-  /**
-   * Hide only non-map overlays while a scope refresh streams in; the current
-   * map hexes stay visible until the authoritative scope bundle swaps in.
-   */
+  /** Keep the last accepted scene interactive while a new scope loads. */
   setSceneRefreshPending(pending) {
     const next = Boolean(pending);
     if (this.nativeScopeRefreshPending === next) return;
     this.nativeScopeRefreshPending = next;
-    [this.objectContainer, this.fxContainer, this.uiContainer, this.interactionContainer]
-      .forEach((layer) => {
-        if (layer) layer.visible = !this.nativeScopeRefreshPending;
-      });
     this._syncH3DistrictOverlay();
   }
 
   _setNativeScopeRefreshPending(pending) {
     this.nativeScopeRefreshPending = Boolean(pending);
-    [this.objectContainer, this.fxContainer, this.uiContainer, this.interactionContainer]
-      .forEach((layer) => {
-        if (layer) layer.visible = !this.nativeScopeRefreshPending;
-      });
     this.generateHexGrid();
   }
 
@@ -1152,7 +1131,7 @@ export class HexCanvas {
 
   /**
    * Post-swap renderer memory release: districts visible before the scope
-   * swapped are evicted only when they are farther than R10 + 2 rings from
+   * swapped are evicted when they are outside the R10 + 1 ring from
    * every currently active district. Persistent state is never touched; only
    * renderer-held hexes are dropped from memory.
    */
@@ -1186,7 +1165,7 @@ export class HexCanvas {
       || ''
     );
 
-    // Anything leaving the fade container that is beyond R10+2 from the
+    // Anything leaving the fade container that is beyond R10+1 from the
     // active scope center is released from renderer memory after the swap.
     const leaving = rendered.size > 0
       ? rendered
@@ -1232,13 +1211,15 @@ export class HexCanvas {
     }
     if (evictedCount > 0) {
       this._h3EvictedCount = Number(this._h3EvictedCount || 0) + evictedCount;
-      this.bus?.emit?.('map:h3-stage-event', {
+      const unloadEvent = {
         type: 'renderer-unload',
         cells: evictedCells,
         chunks: [],
         districts: Array.from(evictedDistricts),
-        reason: 'r10_plus_2_eviction',
-      });
+        reason: 'outside_plus_1_r14_scope',
+      };
+      console.info('[HexCanvas] H3 district unload', unloadEvent);
+      this.bus?.emit?.('map:h3-stage-event', unloadEvent);
     }
   }
 
@@ -1325,6 +1306,22 @@ export class HexCanvas {
           const seenObjects = new Set(
             existing.roomHex.objects.map((object) => String(object?.object_instance_id || '').trim()).filter(Boolean),
           );
+          const movementObjects = Array.isArray(existing.roomHex.movementObjects)
+            ? existing.roomHex.movementObjects
+            : [];
+          const seenMovementObjects = new Set(
+            movementObjects.map((object) => String(object?.object_instance_id || '').trim()).filter(Boolean),
+          );
+          (Array.isArray(hex.objects) ? hex.objects : []).forEach((object) => {
+            const objectId = String(object?.object_instance_id || '').trim();
+            if (!objectId || !seenMovementObjects.has(objectId)) {
+              movementObjects.push(object);
+              if (objectId) {
+                seenMovementObjects.add(objectId);
+              }
+            }
+          });
+          existing.roomHex.movementObjects = movementObjects;
           (hex.is_visible === false ? [] : (Array.isArray(hex.objects) ? hex.objects : [])).forEach((object) => {
             const objectId = String(object?.object_instance_id || '').trim();
             if (!objectId || !seenObjects.has(objectId)) {
@@ -1340,6 +1337,7 @@ export class HexCanvas {
             existing.roomHex = {
               ...hex,
               objects: existing.roomHex.objects,
+              movementObjects: existing.roomHex.movementObjects,
               is_visible: existing.roomHex.is_visible,
               is_discovered: existing.roomHex.is_discovered,
               room_id: roomId,
@@ -1354,6 +1352,7 @@ export class HexCanvas {
           r,
           roomHex: {
             ...hex,
+            movementObjects: Array.isArray(hex.objects) ? [...hex.objects] : [],
             objects: hex.is_visible === false ? [] : (Array.isArray(hex.objects) ? [...hex.objects] : []),
             room_id: roomId,
             h3_scope_passive: roomId !== activeRoomId,

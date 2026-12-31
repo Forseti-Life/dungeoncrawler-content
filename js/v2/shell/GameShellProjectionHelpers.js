@@ -820,7 +820,7 @@ export function _buildRenderableEntityBlueprints(dungeonData = {}, activeRoomId 
         });
       });
     });
-    return districtObjects;
+    return _dedupeRenderableActorBlueprints(districtObjects);
   }
 
   const entities = Array.isArray(dungeonData?.entities) ? dungeonData.entities : [];
@@ -1164,7 +1164,46 @@ export function _buildRenderableEntityBlueprints(dungeonData = {}, activeRoomId 
       blueprints.push(blueprint);
     });
 
-  return blueprints;
+  return _dedupeRenderableActorBlueprints(blueprints);
+}
+
+function _dedupeRenderableActorBlueprints(blueprints = []) {
+  const sourcePriority = {
+    'district-actor': 1,
+    'entity': 2,
+    'visual-occupant': 3,
+  };
+  const actorIndex = new Map();
+  const result = [];
+  blueprints.forEach((blueprint) => {
+    const entityType = String(blueprint?.entityType || '').trim().toLowerCase();
+    const actorLike = blueprint?.combatCapable === true
+      || ['player_character', 'pc', 'npc', 'creature', 'character'].includes(entityType);
+    if (!actorLike) {
+      result.push(blueprint);
+      return;
+    }
+    const characterId = Number(blueprint?.characterId || 0) || 0;
+    const instanceId = String(blueprint?.instanceId || blueprint?.entityRef || '').trim().toLowerCase();
+    const identity = characterId > 0 ? `character:${characterId}` : (instanceId ? `instance:${instanceId}` : '');
+    if (!identity) {
+      result.push(blueprint);
+      return;
+    }
+    const existingIndex = actorIndex.get(identity);
+    if (existingIndex === undefined) {
+      actorIndex.set(identity, result.length);
+      result.push(blueprint);
+      return;
+    }
+    const existing = result[existingIndex];
+    const existingPriority = sourcePriority[existing?.sourceKind] || 0;
+    const candidatePriority = sourcePriority[blueprint?.sourceKind] || 0;
+    if (candidatePriority > existingPriority) {
+      result[existingIndex] = blueprint;
+    }
+  });
+  return result;
 }
 
 export function _buildVisualOccupantIndex(mapVisualState = {}) {

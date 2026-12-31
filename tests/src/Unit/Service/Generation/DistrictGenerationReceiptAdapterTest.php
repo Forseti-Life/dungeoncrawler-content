@@ -11,6 +11,7 @@ use Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationCoordinat
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationReceiptAdapter;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationReceiptRepository;
 use Drupal\dungeoncrawler_content\Service\GeographicRegionResolver;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\sqlite\Driver\Database\sqlite\Connection;
 use Drupal\Tests\UnitTestCase;
 use PHPUnit\Framework\Attributes\Group;
@@ -131,6 +132,51 @@ final class DistrictGenerationReceiptAdapterTest extends UnitTestCase {
 
     $this->assertSame(0, $this->countRows('dungeoncrawler_content_elevation_r14_lookup'));
     $this->assertSame(0, $this->countRows('dungeoncrawler_content_elevation_jobs'));
+  }
+
+  public function testPublicationReceiptPreservesOtherBlockers(): void {
+    $receipt = $this->adapter->createPublicationReceipt($this->request());
+    $this->assertSame(['elevation_pending', 'publication_pending'], $receipt['receipt']['readiness']['blockers']);
+    try {
+      $this->adapter->completePublicationReceipt($receipt);
+      $this->fail('A publication artifact is required.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame('district_generation_publication_artifact_missing', $exception->getMessage());
+    }
+    $receipt = $this->adapter->recordChildArtifact($receipt, [
+      'artifact_id' => 'version-1',
+      'artifact_type' => 'publication',
+      'artifact_version' => '1.0.0',
+      'status' => 'ready',
+    ]);
+    $completed = $this->adapter->completePublicationReceipt($receipt);
+    $this->assertSame(['elevation_pending'], $completed['receipt']['readiness']['blockers']);
+    $this->assertFalse($completed['receipt']['readiness']['ready']);
+  }
+
+  public function testPublicationReceiptDoesNotBecomeReadyBeforeArtifact(): void {
+    $center = H3SpatialHelper::h3CellCenter(self::R10);
+    $entry = H3SpatialHelper::latLngToH3Index($center['latitude'], $center['longitude'], 14);
+    $insert = $this->database->insert('dungeoncrawler_content_elevation_r14_lookup')
+      ->fields(['h3_index_r14', 'elevation_meters', 'fetched_at']);
+    foreach (H3SpatialHelper::districtTacticalCells($entry) as $h3) {
+      $insert->values([$h3, 10.0, time()]);
+    }
+    $insert->execute();
+
+    $receipt = $this->adapter->createPublicationReceipt($this->request());
+    $this->assertSame(['publication_pending'], $receipt['receipt']['readiness']['blockers']);
+    $this->assertFalse($receipt['receipt']['readiness']['ready']);
+    $receipt = $this->adapter->recordChildArtifact($receipt, [
+      'artifact_id' => 'version-1',
+      'artifact_type' => 'publication',
+      'artifact_version' => '1.0.0',
+      'status' => 'ready',
+    ]);
+    $completed = $this->adapter->completePublicationReceipt($receipt);
+    $this->assertSame('ready', $completed['receipt']['readiness']['status']);
+    $this->assertTrue($completed['receipt']['readiness']['ready']);
   }
 
   public function testStateMutationsRequireExistingReceiptAndValidPayloads(): void {

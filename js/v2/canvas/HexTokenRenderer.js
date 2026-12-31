@@ -692,7 +692,16 @@ export class HexTokenRenderer {
         motion.token.y,
       );
       motion.token.parent?.sortChildren?.();
-      this.bus.emit('canvas:actor-motion', { entity: motion.entity });
+      const rendered = this.hexCanvas?.pixelToVisualAxial?.(
+        motion.x,
+        motion.y,
+        this.hexCanvas?.config?.hexSize,
+      ) || null;
+      this.bus.emit('canvas:actor-motion', {
+        entity: motion.entity,
+        q: rendered?.q,
+        r: rendered?.r,
+      });
       if (progress === 1) this._finishMotion(key);
     }
     if (this._motions.size) this._motionFrame = window.requestAnimationFrame((next) => this._advanceMotions(next));

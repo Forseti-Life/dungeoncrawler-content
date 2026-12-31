@@ -75,19 +75,18 @@ final class ForestCavePopulationServiceTest extends UnitTestCase {
     $this->assertSame(0, (int) $db->select('dc_campaign_actor_runtime_state')->countQuery()->execute()->fetchField());
   }
 
-  public function testCanonicalCoverageMissFailsBeforeActorPopulation(): void {
+  public function testCanonicalCoverageMissWarnsAndPersistsEmptyPopulation(): void {
     [$db, $service, $request, $proposal] = $this->fixture(FALSE);
     $transaction = $db->startTransaction();
-    try {
-      $service->populate($request, 'runtime', $proposal);
-      $this->fail('Canonical coverage failure must propagate.');
-    }
-    catch (\DomainException $exception) {
-      $transaction->rollBack();
-      $this->assertSame('canonical_coverage_required:forest:3', $exception->getMessage());
-    }
+    $service->populate($request, 'runtime', $proposal);
+    unset($transaction);
     $this->assertSame(0, (int) $db->select('dc_campaign_characters')->countQuery()->execute()->fetchField());
-    $this->assertSame(0, (int) $db->select('dc_forest_cave_population')->countQuery()->execute()->fetchField());
+    $row = $db->select('dc_forest_cave_population', 'p')->fields('p')->execute()->fetchAssoc();
+    $snapshot = json_decode((string) $row['population_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame(0, $snapshot['population']['actor_count']);
+    $this->assertSame([], $snapshot['population']['placements']);
+    $this->assertSame('canonical_coverage_missing:forest:3', $snapshot['warnings'][0]['code']);
+    $this->assertSame(1, $snapshot['metrics']['coverage_warning_count']);
   }
 
   public function testOccupiedCellsAndCorruptSnapshotsAreRejected(): void {

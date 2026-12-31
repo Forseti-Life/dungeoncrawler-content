@@ -77,11 +77,11 @@ final class DistrictElevationEdgeReconcilerTest extends UnitTestCase {
     $this->assertSame(0, $plan['counts']['matched_edges']);
     $mismatch = $plan['mismatches'][0];
     $this->assertSame('district-a', $mismatch['district_a']);
-    $this->assertSame(10, $mismatch['elevation_a_ft']);
+    $this->assertSame(12, $mismatch['elevation_a_ft']);
     $this->assertSame('district-b', $mismatch['district_b']);
-    $this->assertSame(0, $mismatch['elevation_b_ft']);
+    $this->assertSame(2, $mismatch['elevation_b_ft']);
     $this->assertSame(10, $mismatch['elevation_delta_ft']);
-    $this->assertSame(0, $mismatch['proposed_target_ft']);
+    $this->assertSame(2, $mismatch['proposed_target_ft']);
 
     $this->assertCount(1, $plan['adjustments']);
     $adjustment = $plan['adjustments'][0];
@@ -89,18 +89,18 @@ final class DistrictElevationEdgeReconcilerTest extends UnitTestCase {
     $this->assertSame($geometry['cell_a'], $adjustment['h3_index_res14']);
     $this->assertSame(0, $adjustment['q']);
     $this->assertSame(0, $adjustment['r']);
-    $this->assertSame(10, $adjustment['current_elevation_ft']);
-    $this->assertSame(0, $adjustment['proposed_elevation_ft']);
+    $this->assertSame(12, $adjustment['current_elevation_ft']);
+    $this->assertSame(2, $adjustment['proposed_elevation_ft']);
     $this->assertSame(-10, $adjustment['delta_ft']);
     $this->assertSame('border_component_minimum', $adjustment['reason']);
     $this->assertCount(1, $adjustment['neighbors']);
     $this->assertSame('district-b', $adjustment['neighbors'][0]['district_id']);
     $this->assertSame($geometry['cell_b'], $adjustment['neighbors'][0]['h3_index_res14']);
-    $this->assertSame(0, $adjustment['neighbors'][0]['elevation_ft']);
+    $this->assertSame(2, $adjustment['neighbors'][0]['elevation_ft']);
     $this->assertFalse($adjustment['neighbors'][0]['locked']);
 
     foreach ($plan['adjustments'] as $proposal) {
-      $this->assertSame(0, $proposal['proposed_elevation_ft'] % 5);
+      $this->assertIsInt($proposal['proposed_elevation_ft']);
       $this->assertGreaterThanOrEqual(DistrictTransitionRules::ELEVATION_MIN, $proposal['proposed_elevation_ft']);
       $this->assertLessThanOrEqual(DistrictTransitionRules::ELEVATION_MAX, $proposal['proposed_elevation_ft']);
     }
@@ -123,13 +123,13 @@ final class DistrictElevationEdgeReconcilerTest extends UnitTestCase {
 
     $this->assertCount(1, $plan['mismatches']);
     $this->assertSame(-15, $plan['mismatches'][0]['elevation_a_ft']);
-    $this->assertSame(-10, $plan['mismatches'][0]['elevation_b_ft']);
+    $this->assertSame(-12, $plan['mismatches'][0]['elevation_b_ft']);
     $this->assertSame(-15, $plan['mismatches'][0]['proposed_target_ft']);
     $this->assertCount(1, $plan['adjustments']);
     $this->assertSame('district-b', $plan['adjustments'][0]['district_id']);
-    $this->assertSame(-10, $plan['adjustments'][0]['current_elevation_ft']);
+    $this->assertSame(-12, $plan['adjustments'][0]['current_elevation_ft']);
     $this->assertSame(-15, $plan['adjustments'][0]['proposed_elevation_ft']);
-    $this->assertSame(-5, $plan['adjustments'][0]['delta_ft']);
+    $this->assertSame(-3, $plan['adjustments'][0]['delta_ft']);
   }
 
   public function testOutOfRangeElevationsClampToTransitionBounds(): void {

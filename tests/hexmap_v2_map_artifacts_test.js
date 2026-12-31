@@ -77,6 +77,7 @@ ${extractNamedFunctionSource(source, '_isPlainObject')}
 ${extractNamedFunctionSource(source, '_getPresentationObjectDefinitions')}
 ${extractNamedFunctionSource(source, '_getVisualOccupants')}
 ${extractNamedFunctionSource(source, '_isVisualOccupantVisible')}
+${extractNamedFunctionSource(source, '_dedupeRenderableActorBlueprints')}
 ${extractNamedFunctionSource(source, '_buildRenderableEntityBlueprints')}
 ${extractNamedFunctionSource(source, '_buildVisualOccupantIndex')}
 ${extractNamedFunctionSource(source, '_resolveVisualOccupant')}
@@ -575,6 +576,50 @@ console.log('\n=== Hexmap V2 map artifact bootstrap ===');
   assert(blueprints.length === 2, 'dedupes duplicate logical actors from payload entities before map render');
   assert(blueprints[0]?.instanceId === 'pc-816-992', 'keeps the first logical PC instance when duplicates share one source character');
   assert(blueprints[1]?.instanceId === 'familiar-4773', 'keeps the first logical follower instance when duplicates share one follower identity');
+}
+
+{
+  const dungeonData = {
+    entities: [{
+      entity_type: 'player_character',
+      instance_id: 'pc-canonical',
+      entity_ref: { content_id: 'pc-canonical', content_type: 'player_character' },
+      placement: { room_id: 'room_reconcile', hex: { q: 1, r: 0 } },
+      state: {
+        metadata: {
+          display_name: 'Rantalban',
+          team: 'player',
+          character_id: 10050,
+          campaign_character_id: 10050,
+          runtime_entity_id: 'pc-canonical',
+        },
+      },
+    }],
+  };
+  const mapVisualState = {
+    topology: { rooms: { room_reconcile: { hexes: [] } } },
+    occupants: {
+      party: [{
+        occupant_id: 'pc-canonical-visual-alias',
+        occupant_type: 'player_character',
+        character_id: 10050,
+        label: 'Rantalban',
+        room_id: 'room_reconcile',
+        placement: { q: 7, r: 4 },
+        visible: true,
+      }],
+      entities: [],
+    },
+  };
+  const blueprints = _buildRenderableEntityBlueprints(
+    dungeonData,
+    'room_reconcile',
+    { id: 10050, character_id: 10050, name: 'Rantalban' },
+    mapVisualState,
+  );
+  assert(blueprints.length === 1, 'one canonical player blueprint survives payload/occupant reconciliation');
+  assert(blueprints[0]?.sourceKind === 'visual-occupant' && blueprints[0]?.q === 7 && blueprints[0]?.r === 4,
+    'authoritative visual occupant replaces stale payload player placement');
 }
 
 {

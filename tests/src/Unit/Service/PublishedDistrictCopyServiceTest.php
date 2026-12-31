@@ -23,7 +23,7 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
   public function testCampaignDistrictSurfaceCanonReadsMaterializedPassabilityAndCliffs(): void {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, world_id TEXT, level_id INTEGER, dungeon_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, source_version_id TEXT, world_id TEXT, level_id INTEGER, dungeon_data TEXT)');
     $entry = H3SpatialHelper::latLngToH3Index(35.0, -80.0, 14);
     $district_r10 = H3SpatialHelper::h3CellParent($entry, 10);
     $hexes = [];
@@ -79,6 +79,59 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
       1,
       [$district_r10],
     )['districts']);
+  }
+
+  public function testPublishedDistrictSurfaceCanonReadsOnlyCurrentPublishedSurface(): void {
+    $database = $this->materializationDatabase();
+    $service = $this->materializationService($database);
+    $entry = H3SpatialHelper::latLngToH3Index(35.0, -80.0, 14);
+    $district = H3SpatialHelper::h3CellParent($entry, 10);
+    $hexes = [];
+    foreach (H3SpatialHelper::districtTacticalCells($entry) as $h3) {
+      $hexes[] = [
+        'h3_index_res14' => $h3,
+        'elevation_ft' => $h3 === $entry ? -5 : 0,
+        'terrain_type' => $h3 === $entry ? 'stairs' : 'dirt',
+        'passable' => TRUE,
+      ];
+    }
+    $package = [
+      'source_dungeon_id' => 'district-a',
+      'source_version_id' => 'version-current',
+      'published' => [
+        'source' => ['dungeon_id' => 'district-a', 'version_id' => 'version-current'],
+        'aggregate' => ['metadata' => ['compiled_surface' => [
+          'surface_id' => 'surface-a',
+          'hexes' => $hexes,
+        ]]],
+      ],
+    ];
+    $database->insert('dungeoncrawler_content_dungeons')->fields([
+      'dungeon_id' => 'district-a', 'published_version_id' => 'version-current',
+      'world_id' => 'Forseti', 'level_id' => 0, 'district_h3' => $district, 'h3_resolution' => 10,
+    ])->execute();
+    foreach (['version-old', 'version-current'] as $version) {
+      $database->insert('dungeoncrawler_content_district_copy_packages')->fields([
+        'version_id' => $version, 'dungeon_id' => 'district-a',
+        'package_payload' => json_encode($package, JSON_THROW_ON_ERROR),
+        'world_id' => 'Forseti', 'level_id' => 0, 'map_context_id' => 'context-a',
+        'district_h3' => $district, 'h3_resolution' => 10, 'published_at' => 500,
+      ])->execute();
+    }
+
+    $canon = $service->publishedDistrictSurfaceCanon('Forseti', 0, [$district]);
+    self::assertSame('version-current', $canon['districts'][$district]['source_version_id']);
+    self::assertCount(2401, $canon['hexes']);
+    self::assertTrue($canon['hexes'][$entry]['locked']);
+    self::assertSame(-5, $canon['hexes'][$entry]['elevation_ft']);
+    self::assertSame([], $service->publishedDistrictSurfaceCanon('Forseti', 1, [$district])['districts']);
+
+    array_pop($package['published']['aggregate']['metadata']['compiled_surface']['hexes']);
+    $database->update('dungeoncrawler_content_district_copy_packages')
+      ->fields(['package_payload' => json_encode($package, JSON_THROW_ON_ERROR)])
+      ->condition('version_id', 'version-current')->execute();
+    $this->expectExceptionMessage('forest_cave_canon_surface_invalid:' . $district . ':footprint_count');
+    $service->publishedDistrictSurfaceCanon('Forseti', 0, [$district]);
   }
 
   public function testNormalizeDistrictRuntimeBackfillsIdentityAndGroupLocations(): void {
@@ -166,7 +219,7 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
   public function testCopyUsesPinnedH3AndRollsBackFailuresInsideOuterTransaction(): void {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, world_id TEXT, level_id INTEGER, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, map_context_id TEXT, created INTEGER, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, source_version_id TEXT, world_id TEXT, level_id INTEGER, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, map_context_id TEXT, created INTEGER, updated INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_anchors} (dungeon_id TEXT, room_id TEXT, h3_resolution INTEGER, h3_index TEXT, center_latitude REAL, center_longitude REAL, reference_q INTEGER, reference_r INTEGER, hex_size_meters REAL, metadata TEXT, created INTEGER, updated INTEGER)');
@@ -562,7 +615,7 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
   private function materializationDatabase(): SqliteConnection {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, world_id TEXT, level_id INTEGER, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, map_context_id TEXT, created INTEGER, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, source_version_id TEXT, world_id TEXT, level_id INTEGER, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, map_context_id TEXT, created INTEGER, updated INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_anchors} (dungeon_id TEXT, room_id TEXT, h3_resolution INTEGER, h3_index TEXT, center_latitude REAL, center_longitude REAL, reference_q INTEGER, reference_r INTEGER, hex_size_meters REAL, metadata TEXT, created INTEGER, updated INTEGER)');
@@ -669,10 +722,22 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
     self::assertSame('district-a', $loaded['source_dungeon_id'] ?? NULL);
     self::assertNull($service->loadPublishedByTuple('world-a', 1, $district));
     $database->insert('dungeoncrawler_content_district_copy_packages')->fields([
+      'version_id' => 'version-a-old', 'dungeon_id' => 'district-a',
+      'package_payload' => json_encode($package, JSON_THROW_ON_ERROR),
+      'world_id' => 'world-a', 'level_id' => 0, 'map_context_id' => 'context-district-a',
+      'district_h3' => $district, 'h3_resolution' => 10, 'published_at' => 499,
+    ])->execute();
+    $loaded = $service->loadPublishedByTuple('world-a', 0, $district);
+    self::assertSame('version-a', $loaded['published']['source']['version_id'] ?? NULL);
+    $database->insert('dungeoncrawler_content_district_copy_packages')->fields([
       'version_id' => 'version-b', 'dungeon_id' => 'district-b',
       'package_payload' => json_encode($package + ['source_dungeon_id' => 'district-b'], JSON_THROW_ON_ERROR),
       'world_id' => 'world-a', 'level_id' => 0, 'map_context_id' => 'context-district-b',
       'district_h3' => $district, 'h3_resolution' => 10, 'published_at' => 501,
+    ])->execute();
+    $database->insert('dungeoncrawler_content_dungeons')->fields([
+      'dungeon_id' => 'district-b', 'published_version_id' => 'version-b',
+      'world_id' => 'world-a', 'level_id' => 0, 'district_h3' => $district, 'h3_resolution' => 10,
     ])->execute();
     $this->expectException(\RuntimeException::class);
     $this->expectExceptionMessage('published_district_tuple_conflict: tuple owned by [district-a, district-b].');
@@ -763,7 +828,7 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
     self::assertStringContainsString('materialization_stale', $stale['error']);
   }
 
-  public function testConnectorMaterializationCopiesTargetsAndIsIdempotent(): void {
+  public function testCopyMaterializesOnlyRequestedDistrictAndIsIdempotent(): void {
     $database = $this->materializationDatabase();
     $a = H3SpatialHelper::latLngToH3Index(40.0, -75.0, 14);
     $b = H3SpatialHelper::latLngToH3Index(41.0, -75.0, 14);
@@ -786,35 +851,25 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
       'direction' => 'bidirectional', 'kind' => 'stairs', 'default_state' => 'open', 'travel_cost' => 2,
     ])->execute();
     $connectors = $this->createMock(ConnectorDefinitionService::class);
-    $asserted = [];
-    $connectors->expects(self::atLeastOnce())->method('assertInterDistrictH3Adjacency')->willReturnCallback(function (array $row) use (&$asserted): void {
-      $asserted[] = $row['connection_id'];
-    });
+    $connectors->expects(self::never())->method('assertInterDistrictH3Adjacency');
     $service = $this->materializationService($database, $connectors);
     $copy = $service->copyIntoCampaign(1, '', $package_a, 100);
     self::assertTrue($copy['copied']);
     self::assertTrue($copy['verified']);
-    self::assertSame(['stairs-ab'], $copy['connectors']);
-    self::assertNotEmpty($asserted);
-    self::assertSame(['stairs-ab'], array_values(array_unique($asserted)));
-    self::assertSame(2, (int) $database->select('dc_campaign_maps', 'm')->condition('campaign_id', 1)->countQuery()->execute()->fetchField());
-    $target = $database->select('dc_campaign_maps', 'm')->fields('m', ['dungeon_id'])
-      ->condition('campaign_id', 1)->condition('source_dungeon_id', 'district-b')->execute()->fetchField();
-    $connection = $database->select('dc_campaign_connections', 'c')->fields('c', ['dungeon_id', 'to_dungeon_id', 'dungeon_id'])
-      ->condition('campaign_id', 1)->condition('connection_id', 'stairs-ab')->execute()->fetchAssoc();
-    self::assertSame($copy['runtime_dungeon_id'], $connection['dungeon_id']);
-    self::assertSame($target, $connection['to_dungeon_id']);
-    self::assertStringNotContainsString('district-b', (string) $connection['dungeon_id']);
-    self::assertStringNotContainsString('district-b', (string) $connection['to_dungeon_id']);
+    self::assertSame([], $copy['connectors']);
+    self::assertSame(1, (int) $database->select('dc_campaign_maps', 'm')->condition('campaign_id', 1)->countQuery()->execute()->fetchField());
+    self::assertSame('district-a', $database->select('dc_campaign_maps', 'm')->fields('m', ['source_dungeon_id'])
+      ->condition('campaign_id', 1)->execute()->fetchField());
+    self::assertSame(0, (int) $database->select('dc_campaign_connections', 'c')->condition('campaign_id', 1)->countQuery()->execute()->fetchField());
 
     $again = $service->copyIntoCampaign(1, '', $package_a, 200);
     self::assertFalse($again['copied']);
     self::assertTrue($again['cache_hit']);
-    self::assertSame(1, (int) $database->select('dc_campaign_connections', 'c')->condition('campaign_id', 1)->countQuery()->execute()->fetchField());
-    self::assertSame(2, (int) $database->select('dc_campaign_maps', 'm')->condition('campaign_id', 1)->countQuery()->execute()->fetchField());
+    self::assertSame(0, (int) $database->select('dc_campaign_connections', 'c')->condition('campaign_id', 1)->countQuery()->execute()->fetchField());
+    self::assertSame(1, (int) $database->select('dc_campaign_maps', 'm')->condition('campaign_id', 1)->countQuery()->execute()->fetchField());
   }
 
-  public function testConnectorFailureRollsBackWholeMaterialization(): void {
+  public function testConnectorFailureCannotAffectRequestedDistrictCopy(): void {
     $database = $this->materializationDatabase();
     $a = H3SpatialHelper::latLngToH3Index(40.0, -75.0, 14);
     $b = H3SpatialHelper::latLngToH3Index(41.0, -75.0, 14);
@@ -834,19 +889,13 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
       'direction' => 'bidirectional', 'kind' => 'stairs', 'default_state' => 'open',
     ])->execute();
     $connectors = $this->createMock(ConnectorDefinitionService::class);
-    $connectors->expects(self::once())->method('assertInterDistrictH3Adjacency')
+    $connectors->expects(self::never())->method('assertInterDistrictH3Adjacency')
       ->willThrowException(new \RuntimeException('connector_not_adjacent'));
     $service = $this->materializationService($database, $connectors);
-    try {
-      $service->copyIntoCampaign(1, '', $this->materializationPackage('district-a', 'world-a', 0, $a), 100);
-      self::fail('A connector failure must fail the materialization.');
-    }
-    catch (\RuntimeException $exception) {
-      self::assertSame('connector_not_adjacent', $exception->getMessage());
-    }
-    foreach (['dc_campaign_maps', 'dc_campaign_districts', 'dc_campaign_district_states', 'dungeoncrawler_content_h3_room_anchors', 'dungeoncrawler_content_h3_room_cells', 'dc_campaign_connections'] as $table) {
-      self::assertSame(0, (int) $database->select($table, 't')->countQuery()->execute()->fetchField(), $table);
-    }
+    $copy = $service->copyIntoCampaign(1, '', $this->materializationPackage('district-a', 'world-a', 0, $a), 100);
+    self::assertTrue($copy['copied']);
+    self::assertSame(1, (int) $database->select('dc_campaign_maps', 'm')->countQuery()->execute()->fetchField());
+    self::assertSame(0, (int) $database->select('dc_campaign_connections', 'c')->countQuery()->execute()->fetchField());
   }
 
 }

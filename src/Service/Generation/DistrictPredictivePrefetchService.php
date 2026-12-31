@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Service\Generation;
 
+use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -64,6 +65,7 @@ final class DistrictPredictivePrefetchService {
   public function __construct(
     private readonly DistrictJobLedger $districtJobs,
     private readonly ?DistrictGenerationQueueDispatcherInterface $queueDispatcher = NULL,
+    private readonly ?Connection $database = NULL,
   ) {}
 
   /**
@@ -268,13 +270,27 @@ final class DistrictPredictivePrefetchService {
         $request['h3_r10'] = $h3;
         unset($request['h3_r8']);
         $request['urgency'] = (string) $entry['urgency'];
-        $result = $this->districtJobs->createOrResume($request);
-        $created = $result['created'];
-        if ($created && $forest_prefetch && $this->queueDispatcher !== NULL) {
-          $this->queueDispatcher->enqueue($result['job']);
+        if ($forest_prefetch) {
+          if ($this->database === NULL || $this->queueDispatcher === NULL) {
+            throw new \LogicException('district_generation_queue_dispatcher_unavailable');
+          }
+          $transaction = $this->database->startTransaction();
+          try {
+            $result = $this->districtJobs->createOrResume($request);
+            $created = $result['created'];
+            if ($created) {
+              $this->queueDispatcher->enqueue($result['job']);
+            }
+            unset($transaction);
+          }
+          catch (\Throwable $exception) {
+            $transaction->rollBack();
+            throw $exception;
+          }
         }
-        elseif ($created && $forest_prefetch) {
-          throw new \LogicException('district_generation_queue_dispatcher_unavailable');
+        else {
+          $result = $this->districtJobs->createOrResume($request);
+          $created = $result['created'];
         }
       }
       $summary['processed']++;

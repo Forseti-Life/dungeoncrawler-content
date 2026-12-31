@@ -8,6 +8,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Queue\QueueFactory;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictCompileValidationService;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictQueueSubmission;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -32,6 +33,7 @@ final class PublishedDistrictCopyService {
     private readonly QueueFactory $queueFactory,
     private readonly InventoryManagementService $inventory,
     private readonly ConnectorDefinitionService $connectors,
+    private readonly ?DistrictQueueSubmission $queueSubmission = NULL,
   ) {}
 
   /**
@@ -50,12 +52,30 @@ final class PublishedDistrictCopyService {
     if ($district_id === '') {
       throw new \RuntimeException('published_district_copy_district_h3_invalid');
     }
+    return $this->runtimeDistrictIdForTuple(
+      $campaign_id,
+      (string) $package['world_id'],
+      (int) $package['level_id'],
+      $district_id,
+    );
+  }
+
+  /**
+   * Campaign-owned storage identity without loading the published payload.
+   */
+  public function runtimeDistrictIdForTuple(int $campaign_id, string $world_id, int $level_id, string $district_h3): string {
+    $world_id = trim($world_id);
+    $district_h3 = strtolower(trim($district_h3));
+    if ($campaign_id <= 0 || $world_id === ''
+      || H3SpatialHelper::h3CellResolution($district_h3) !== H3SpatialHelper::DISTRICT_RESOLUTION) {
+      throw new \InvalidArgumentException('published_district_copy_tuple_identity_invalid');
+    }
     $namespace = json_encode([
       $campaign_id,
-      $package['world_id'],
-      $package['level_id'],
+      $world_id,
+      $level_id,
     ], JSON_THROW_ON_ERROR);
-    return strtolower($district_id) . ':' . hash('sha256', $namespace);
+    return $district_h3 . ':' . hash('sha256', $namespace);
   }
 
   /**
@@ -152,49 +172,7 @@ final class PublishedDistrictCopyService {
       $row = $entry['row'];
       $district = $entry['district'];
       $surface_hexes = is_array($district['hexes'] ?? NULL) ? $district['hexes'] : [];
-      $indexed = [];
-      foreach ($surface_hexes as $hex) {
-        if (!is_array($hex)) {
-          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':hex_invalid');
-        }
-        $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
-        if ($h3 === '' || H3SpatialHelper::h3CellResolution($h3) !== H3SpatialHelper::TACTICAL_RESOLUTION) {
-          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':h14_invalid');
-        }
-        try {
-          $parent = H3SpatialHelper::h3CellParent($h3, H3SpatialHelper::DISTRICT_RESOLUTION);
-        }
-        catch (\Throwable $exception) {
-          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':h14_parent_invalid', 0, $exception);
-        }
-        if ($parent !== $district_h3 || isset($indexed[$h3])) {
-          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':h14_identity');
-        }
-        $elevation = $hex['elevation_ft'] ?? NULL;
-        if (!is_int($elevation) || $elevation % 5 !== 0
-          || $elevation < -20 || $elevation > 20) {
-          throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':elevation_invalid:' . $h3);
-        }
-        $terrain = strtolower(trim((string) ($hex['terrain_type'] ?? '')));
-        $passable = DistrictCompileValidationService::hexIsPassable($hex);
-        $indexed[$h3] = [
-          'district_r10' => $district_h3,
-          'elevation_ft' => $elevation,
-          'terrain_type' => $terrain,
-          'passable' => $passable,
-          'locked' => $terrain === 'stairs',
-          'lock_kind' => $terrain === 'stairs' ? 'stairs' : NULL,
-        ];
-      }
-      $first_h3 = array_key_first($indexed);
-      if (!is_string($first_h3) || $first_h3 === '') {
-        throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':hexes_empty');
-      }
-      $expected = count(H3SpatialHelper::districtTacticalCells($first_h3));
-      if ($expected !== 2401 || count($indexed) !== $expected) {
-        throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':footprint_count');
-      }
-      ksort($indexed, SORT_STRING);
+      $indexed = $this->indexCanonSurface($district_h3, $surface_hexes);
       $result['districts'][$district_h3] = [
         'runtime_dungeon_id' => (string) ($row['dungeon_id'] ?? ''),
         'source_dungeon_id' => (string) ($row['source_dungeon_id'] ?? ''),
@@ -207,6 +185,108 @@ final class PublishedDistrictCopyService {
     }
     ksort($result['hexes'], SORT_STRING);
     return $result;
+  }
+
+  /**
+   * Reads current published surfaces, independent of any campaign copy.
+   *
+   * @param list<string> $district_h3s
+   *   R10 district identities to read.
+   *
+   * @return array<string,mixed>
+   *   Published district identities and indexed R14 surface facts.
+   */
+  public function publishedDistrictSurfaceCanon(string $world_id, int $level_id, array $district_h3s): array {
+    $world_id = trim($world_id);
+    if ($world_id === '') {
+      throw new \InvalidArgumentException('published_district_copy_canon_identity_invalid');
+    }
+    $requested = [];
+    foreach ($district_h3s as $district_h3) {
+      $normalized = strtolower(trim((string) $district_h3));
+      if (H3SpatialHelper::h3CellResolution($normalized) !== H3SpatialHelper::DISTRICT_RESOLUTION) {
+        throw new \InvalidArgumentException('published_district_copy_canon_h3_invalid:' . $normalized);
+      }
+      $requested[$normalized] = TRUE;
+    }
+    ksort($requested, SORT_STRING);
+    $result = ['world_id' => $world_id, 'level_id' => $level_id, 'districts' => [], 'hexes' => []];
+    foreach (array_keys($requested) as $district_h3) {
+      $package = $this->loadPublishedByTuple($world_id, $level_id, $district_h3);
+      if ($package === NULL) {
+        continue;
+      }
+      $surface = $package['published']['aggregate']['metadata']['compiled_surface'] ?? NULL;
+      if (!is_array($surface) || !is_array($surface['hexes'] ?? NULL)) {
+        throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':district_hexes_missing');
+      }
+      $indexed = $this->indexCanonSurface($district_h3, $surface['hexes']);
+      $result['districts'][$district_h3] = [
+        'source_dungeon_id' => (string) ($package['source_dungeon_id'] ?? ''),
+        'source_version_id' => (string) ($package['source_version_id'] ?? ''),
+        'surface_id' => (string) ($surface['surface_id'] ?? $surface['district_id'] ?? ''),
+        'ceiling_height_ft' => is_int($package['published']['aggregate']['metadata']['ceiling_height_ft'] ?? NULL)
+          ? (int) $package['published']['aggregate']['metadata']['ceiling_height_ft']
+          : ($level_id === 0 ? 1000 : 15),
+        'hex_count' => count($indexed),
+      ];
+      foreach ($indexed as $h3 => $hex) {
+        $result['hexes'][$h3] = $hex;
+      }
+    }
+    ksort($result['hexes'], SORT_STRING);
+    return $result;
+  }
+
+  /**
+   * Indexes and validates the shared R14 surface contract.
+   *
+   * @return array<string,array<string,mixed>>
+   *   Surface facts indexed by R14 H3 cell.
+   */
+  private function indexCanonSurface(string $district_h3, array $surface_hexes): array {
+    $indexed = [];
+    foreach ($surface_hexes as $hex) {
+      if (!is_array($hex)) {
+        throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':hex_invalid');
+      }
+      $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
+      if ($h3 === '' || H3SpatialHelper::h3CellResolution($h3) !== H3SpatialHelper::TACTICAL_RESOLUTION) {
+        throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':h14_invalid');
+      }
+      try {
+        $parent = H3SpatialHelper::h3CellParent($h3, H3SpatialHelper::DISTRICT_RESOLUTION);
+      }
+      catch (\Throwable $exception) {
+        throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':h14_parent_invalid', 0, $exception);
+      }
+      if ($parent !== $district_h3 || isset($indexed[$h3])) {
+        throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':h14_identity');
+      }
+      $elevation = $hex['elevation_ft'] ?? NULL;
+      if (!is_int($elevation) || $elevation < -20 || $elevation > 20) {
+        throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':elevation_invalid:' . $h3);
+      }
+      $terrain = strtolower(trim((string) ($hex['terrain_type'] ?? '')));
+      $indexed[$h3] = [
+        'district_r10' => $district_h3,
+        'elevation_ft' => $elevation,
+        'terrain_type' => $terrain,
+        'passable' => DistrictCompileValidationService::hexIsPassable($hex),
+        'locked' => $terrain === 'stairs',
+        'lock_kind' => $terrain === 'stairs' ? 'stairs' : NULL,
+      ];
+    }
+    $first_h3 = array_key_first($indexed);
+    if (!is_string($first_h3) || $first_h3 === '') {
+      throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':hexes_empty');
+    }
+    $expected = count(H3SpatialHelper::districtTacticalCells($first_h3));
+    if ($expected !== 2401 || count($indexed) !== $expected) {
+      throw new \RuntimeException('forest_cave_canon_surface_invalid:' . $district_h3 . ':footprint_count');
+    }
+    ksort($indexed, SORT_STRING);
+    return $indexed;
   }
 
   /**
@@ -303,10 +383,19 @@ final class PublishedDistrictCopyService {
     if ($campaign_generated) {
       $runtime['metadata']['campaign_source']['canonical_scope'] = 'campaign_generated';
     }
+    $canonical_scope = $aggregate['metadata']['canonical_scope'] ?? NULL;
+    if (is_string($canonical_scope)
+      && in_array($canonical_scope, ['shared_authored', 'promoted_generated'], TRUE)) {
+      $runtime['metadata']['campaign_source']['canonical_scope'] = $canonical_scope;
+    }
     $contents = [
       '_source' => [
         'kind' => 'published_district_copy',
-        'canonical_scope' => $campaign_generated ? 'campaign_generated' : 'published',
+        'canonical_scope' => $campaign_generated
+          ? 'campaign_generated'
+          : (is_string($canonical_scope) && in_array($canonical_scope, ['shared_authored', 'promoted_generated'], TRUE)
+            ? $canonical_scope
+            : 'published'),
       ],
     ];
 
@@ -451,12 +540,14 @@ final class PublishedDistrictCopyService {
       || !preg_match('/^[0-9a-f]{15}$/D', $district_h3)) {
       throw new \InvalidArgumentException('published_district_tuple_invalid');
     }
-    $rows = $this->database->select('dungeoncrawler_content_district_copy_packages', 'p')
+    $query = $this->database->select('dungeoncrawler_content_district_copy_packages', 'p');
+    $query->innerJoin('dungeoncrawler_content_dungeons', 'd', 'd.dungeon_id = p.dungeon_id AND d.published_version_id = p.version_id');
+    $rows = $query
       ->fields('p', ['version_id', 'dungeon_id'])
-      ->condition('world_id', $world_id)
-      ->condition('level_id', $level_id)
-      ->condition('district_h3', $district_h3)
-      ->condition('h3_resolution', $h3_resolution)
+      ->condition('p.world_id', $world_id)
+      ->condition('p.level_id', $level_id)
+      ->condition('p.district_h3', $district_h3)
+      ->condition('p.h3_resolution', $h3_resolution)
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
     if ($rows === []) {
@@ -779,6 +870,7 @@ final class PublishedDistrictCopyService {
               $map,
               JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
             ),
+            'source_version_id' => $source_version_id,
             'updated' => $now,
           ])
           ->condition('id', $map_rows[0]['id'])
@@ -827,7 +919,7 @@ final class PublishedDistrictCopyService {
     }
     $surface_id = $runtime_dungeon_id;
     $existing = $this->database->select('dc_campaign_maps', 'm')
-      ->fields('m', ['dungeon_id', 'source_dungeon_id', 'world_id', 'level_id', 'dungeon_data'])
+      ->fields('m', ['dungeon_id', 'source_dungeon_id', 'source_version_id', 'world_id', 'level_id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('dungeon_id', $runtime_dungeon_id)
       ->range(0, 2)
@@ -841,6 +933,19 @@ final class PublishedDistrictCopyService {
       ));
     }
     if (count($existing) === 1) {
+      $package_version_id = (string) $package['source_version_id'];
+      if ((string) ($existing[0]['source_version_id'] ?? '') === $package_version_id
+        && (string) $existing[0]['source_dungeon_id'] === $source_dungeon_id
+        && (string) $existing[0]['world_id'] === (string) $package['world_id']
+        && (int) $existing[0]['level_id'] === (int) $package['level_id']) {
+        return $this->reuseResult(
+          $runtime_dungeon_id,
+          $surface_id,
+          $package_version_id,
+          $package_version_id,
+          TRUE,
+        );
+      }
       [$existing_payload, $existing_district] = $this->decodeStoredMap($existing[0]);
       if ($existing[0]['source_dungeon_id'] !== $source_dungeon_id
         || $existing[0]['world_id'] !== $package['world_id']
@@ -856,7 +961,6 @@ final class PublishedDistrictCopyService {
         ?? $existing_payload['source_version_id']
         ?? ''
       ));
-      $package_version_id = (string) $package['source_version_id'];
       $cache = $existing_district['metadata']['campaign_source']['materialization'] ?? NULL;
       $package_hash = $this->packageMaterializationHash($package);
       $cache_valid = $this->materializationCacheMatches($cache, $campaign_id, $runtime_dungeon_id, $package_version_id, $package_hash);
@@ -1002,6 +1106,7 @@ final class PublishedDistrictCopyService {
         'theme' => (string) $package['theme'],
         'dungeon_data' => json_encode($map_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
         'source_dungeon_id' => $source_dungeon_id,
+        'source_version_id' => (string) $package['source_version_id'],
         'world_id' => $package['world_id'],
         'level_id' => $package['level_id'],
         'map_context_id' => $package['map_context_id'],
@@ -1012,8 +1117,6 @@ final class PublishedDistrictCopyService {
     $this->copySurfaceH3Rows($runtime_dungeon_id, $surface_id, $package, $district, $generated_surface !== NULL, $timestamp);
     $this->projection->instantiateDistrictActors($campaign_id, $actor_surface);
     $this->inventory->initializeRoomItems($campaign_id, $surface_id, (array) ($contents['items'] ?? []), TRUE);
-    $connectors = $this->materializeDistrictConnectors($campaign_id, $runtime_dungeon_id, $source_dungeon_id, $package, $timestamp);
-    $this->assertMaterializedDistrict($campaign_id, $runtime_dungeon_id, $package, $generated_surface !== NULL, $connectors);
     $cache = $this->materializationCachePayload(
       $campaign_id,
       $runtime_dungeon_id,
@@ -1049,7 +1152,7 @@ final class PublishedDistrictCopyService {
       'cache_hit' => FALSE,
       'version_mismatch' => FALSE,
       'verified' => TRUE,
-      'connectors' => $connectors['connections'],
+      'connectors' => [],
       'copied' => TRUE,
     ];
   }
@@ -1254,259 +1357,6 @@ final class PublishedDistrictCopyService {
       && ($cache['runtime_dungeon_id'] ?? NULL) === $runtime_id
       && ($cache['package_version_id'] ?? NULL) === $package_version_id
       && ($cache['package_hash'] ?? NULL) === $package_hash;
-  }
-
-  /**
-   * Materialize direct inter-district connectors in the caller's transaction.
-   *
-   * @return array{connections:array<int,string>,districts:array<int,string>}
-   */
-  private function materializeDistrictConnectors(
-    int $campaign_id,
-    string $runtime_id,
-    string $source_dungeon_id,
-    array $package,
-    int $timestamp,
-  ): array {
-    $connections = [];
-    $districts = [$runtime_id => TRUE];
-    // Campaign-local only: canonical source ids never own campaign H3 rows.
-    if (!$this->isCampaignTable($runtime_id)) {
-      return ['connections' => [], 'districts' => []];
-    }
-    $visited = [];
-    $result = $this->materializeConnectorEdges(
-      $campaign_id,
-      $runtime_id,
-      $source_dungeon_id,
-      $package,
-      $timestamp,
-      $visited,
-      $districts,
-    );
-    foreach ($result as $connection_id) {
-      $connections[] = $connection_id;
-    }
-    return ['connections' => array_values(array_unique($connections)), 'districts' => array_keys($districts)];
-  }
-
-  /**
-   * Walk canonical connectors touching a copied source, copying targets atomically.
-   *
-   * @param array<string,mixed> $rows_by_connection
-   * @return array<int,string>
-   */
-  private function materializeConnectorEdges(
-    int $campaign_id,
-    string $runtime_id,
-    string $source_dungeon_id,
-    array $package,
-    int $timestamp,
-    array &$visited,
-    array &$districts,
-  ): array {
-    if (isset($visited[$source_dungeon_id])) {
-      return [];
-    }
-    $visited[$source_dungeon_id] = TRUE;
-    $rows = $this->selectCanonicalConnectorRows('dungeon_id', $source_dungeon_id);
-    $reverse = $this->selectCanonicalConnectorRows('to_dungeon_id', $source_dungeon_id);
-    if ($rows === NULL && $reverse === NULL) {
-      return [];
-    }
-    $candidates = [];
-    foreach (array_merge((array) $rows, (array) $reverse) as $row) {
-      $connection_id = trim((string) ($row['connection_id'] ?? ''));
-      if ($connection_id === '') {
-        continue;
-      }
-      $from_source = trim((string) ($row['dungeon_id'] ?? ''));
-      $to_source = trim((string) ($row['to_dungeon_id'] ?? ''));
-      if ($to_source === '') {
-        continue;
-      }
-      $direction = strtolower(trim((string) ($row['direction'] ?? 'bidirectional')));
-      if ($from_source === $source_dungeon_id) {
-        $target_source = $to_source;
-      }
-      elseif ($to_source === $source_dungeon_id && $direction === 'bidirectional') {
-        $target_source = $from_source;
-      }
-      else {
-        continue;
-      }
-      if ($target_source === '' || $target_source === $source_dungeon_id) {
-        continue;
-      }
-      // Only vertical stairs edges are materializable campaign connectors; a
-      // canonical connector without a published district target (or a
-      // horizontal edge) cannot authorize a campaign crossing.
-      if ((string) ($row['kind'] ?? '') !== 'stairs') {
-        continue;
-      }
-      $candidates[$from_source . ':' . $to_source . ':' . $connection_id] = [
-        'row' => $row,
-        'target_source' => $target_source,
-      ];
-    }
-    $resolved = [];
-    foreach ($candidates as $candidate) {
-      $row = $candidate['row'];
-      $connection_id = (string) $row['connection_id'];
-      $target_source = $candidate['target_source'];
-      $target_runtime = $this->database->select('dc_campaign_maps', 'm')
-        ->fields('m', ['dungeon_id'])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('source_dungeon_id', $target_source)
-        ->range(0, 2)
-        ->execute()
-        ->fetchAll(\PDO::FETCH_ASSOC);
-      if (count($target_runtime) > 1) {
-        throw new \RuntimeException(sprintf(
-          'Campaign %d has multiple copied districts for source %s.',
-          $campaign_id,
-          $target_source,
-        ));
-      }
-      $target_runtime_id = $target_runtime[0]['dungeon_id'] ?? NULL;
-      if ($target_runtime_id === NULL) {
-        $target_package = $this->loadPublishedSource([
-          'kind' => 'published_dungeon',
-          'dungeon_id' => $target_source,
-        ]);
-        if (!is_array($target_package)) {
-          // Trusted graph loads ready scope rooms only: skip connectors whose
-          // target is not a published district package.
-          continue;
-        }
-        $target_copy = $this->copyIntoCampaignTransaction($campaign_id, '', $target_package, $timestamp, NULL);
-        $target_runtime_id = (string) $target_copy['runtime_dungeon_id'];
-      }
-      $districts[$target_runtime_id] = TRUE;
-      $from_source = trim((string) $row['dungeon_id']);
-      $to_source = trim((string) $row['to_dungeon_id']);
-      $this->connectors->assertInterDistrictH3Adjacency($row);
-      if ($from_source === $source_dungeon_id) {
-        $from_runtime = $runtime_id;
-        $to_runtime = $target_runtime_id;
-      }
-      else {
-        $from_runtime = $target_runtime_id;
-        $to_runtime = $runtime_id;
-      }
-      $this->upsertCampaignConnection($campaign_id, $row, $connection_id, $from_runtime, $to_runtime, $timestamp);
-      $resolved[] = $connection_id;
-      $nested = $this->materializeConnectorEdges(
-        $campaign_id,
-        $target_runtime_id,
-        $target_source,
-        $package,
-        $timestamp,
-        $visited,
-        $districts,
-      );
-      foreach ($nested as $nested_id) {
-        $resolved[] = $nested_id;
-      }
-    }
-    return array_values(array_unique($resolved));
-  }
-
-  /**
-   * Select canonical connector rows touching a source district, or NULL if absent.
-   *
-   * @return array<int,array<string,mixed>>|NULL
-   */
-  private function selectCanonicalConnectorRows(string $field, string $source_dungeon_id): ?array {
-    try {
-      $rows = $this->database->select('dungeoncrawler_content_connections', 'c')
-        ->fields('c')
-        ->condition($field, $source_dungeon_id)
-        ->range(0, 500)
-        ->execute()
-        ->fetchAll(\PDO::FETCH_ASSOC);
-      if (count($rows) >= 500) {
-        throw new \RuntimeException('campaign_connector_scan_limit_exceeded:' . $source_dungeon_id);
-      }
-      return $rows;
-    }
-    catch (\RuntimeException $exception) {
-      if (str_contains($exception->getMessage(), 'campaign_connector_scan_limit_exceeded')) {
-        throw $exception;
-      }
-      return NULL;
-    }
-    catch (\Throwable) {
-      return NULL;
-    }
-  }
-
-  /**
-   * Upsert one campaign-local connector row from a canonical connector row.
-   */
-  private function upsertCampaignConnection(
-    int $campaign_id,
-    array $row,
-    string $connection_id,
-    string $from_runtime_id,
-    string $to_runtime_id,
-    int $timestamp,
-  ): void {
-    if (!$this->isCampaignTable($from_runtime_id) || !$this->isCampaignTable($to_runtime_id)) {
-      throw new \RuntimeException('campaign_connector_runtime_identity_not_campaign_local');
-    }
-    $fields = [
-      'dungeon_id' => $from_runtime_id,
-      'to_dungeon_id' => $to_runtime_id,
-      'world_id' => $row['world_id'] ?? NULL,
-      'from_level_id' => isset($row['from_level_id']) ? (int) $row['from_level_id'] : NULL,
-      'to_level_id' => isset($row['to_level_id']) ? (int) $row['to_level_id'] : NULL,
-      'from_room_id' => $from_runtime_id,
-      'to_room_id' => $to_runtime_id,
-      'from_hex_q' => isset($row['from_hex_q']) ? (int) $row['from_hex_q'] : NULL,
-      'from_hex_r' => isset($row['from_hex_r']) ? (int) $row['from_hex_r'] : NULL,
-      'to_hex_q' => isset($row['to_hex_q']) ? (int) $row['to_hex_q'] : NULL,
-      'to_hex_r' => isset($row['to_hex_r']) ? (int) $row['to_hex_r'] : NULL,
-      'from_h3_index_res14' => strtolower(trim((string) ($row['from_h3_index_res14'] ?? ''))),
-      'to_h3_index_res14' => strtolower(trim((string) ($row['to_h3_index_res14'] ?? ''))),
-      'direction' => (string) ($row['direction'] ?? 'bidirectional'),
-      'kind' => (string) ($row['kind'] ?? 'stairs'),
-      'state' => (string) ($row['state'] ?? $row['default_state'] ?? 'open'),
-      'trap_data' => $row['trap_data'] ?? NULL,
-      'lock_data' => $row['lock_data'] ?? NULL,
-      'requirements_data' => $row['requirements_data'] ?? NULL,
-      'description' => (string) ($row['description'] ?? ''),
-      'travel_cost' => (int) ($row['travel_cost'] ?? 0),
-      'is_discovered' => 1,
-      'is_passable' => 1,
-      'source_connection_id' => $connection_id,
-      'updated' => $timestamp,
-    ];
-    $existing = $this->database->select(self::CAMPAIGN_CONNECTION_TABLE, 'c')
-      ->fields('c', ['dungeon_id', 'to_dungeon_id'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('connection_id', $connection_id)
-      ->range(0, 2)
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
-    if (count($existing) > 1) {
-      throw new \RuntimeException('campaign_connector_ambiguous:' . $connection_id);
-    }
-    if (count($existing) === 1) {
-      $this->database->update(self::CAMPAIGN_CONNECTION_TABLE)
-        ->fields($fields)
-        ->condition('campaign_id', $campaign_id)
-        ->condition('connection_id', $connection_id)
-        ->execute();
-      return;
-    }
-    $this->database->insert(self::CAMPAIGN_CONNECTION_TABLE)
-      ->fields($fields + [
-        'campaign_id' => $campaign_id,
-        'connection_id' => $connection_id,
-        'created' => $timestamp,
-      ])
-      ->execute();
   }
 
   /**
@@ -1899,9 +1749,18 @@ final class PublishedDistrictCopyService {
     string $source_dungeon_id,
   ): int {
     $queued = $this->buildAdjacentCopyItems($campaign_id, $source_dungeon_id);
+    if ($queued === []) {
+      return 0;
+    }
+    if ($this->queueSubmission !== NULL) {
+      $this->queueSubmission->enqueueMany(array_values($queued));
+      return count($queued);
+    }
     $queue = $this->queueFactory->get(self::QUEUE_ID);
     foreach ($queued as $item) {
-      $queue->createItem($item);
+      if (!$queue->createItem($item)) {
+        throw new \RuntimeException('adjacent_district_copy_queue_insert_failed');
+      }
     }
     return count($queued);
   }

@@ -155,6 +155,25 @@ export class GameCoordinatorApi {
     return getJson(`${this.baseUrl}/events?since=${since}`);
   }
 
+  openEventStream({ since = 0, onEvent, onReconnect, onError } = {}) {
+    if (typeof EventSource !== 'function') {
+      return null;
+    }
+    const stream = new EventSource(`${this.baseUrl}/events/stream?since=${encodeURIComponent(String(since))}`);
+    stream.addEventListener('game-delta', (message) => {
+      try {
+        const event = JSON.parse(message.data);
+        onEvent?.(event);
+      }
+      catch (error) {
+        onError?.(error);
+      }
+    });
+    stream.addEventListener('open', () => onReconnect?.());
+    stream.addEventListener('error', (error) => onError?.(error));
+    return stream;
+  }
+
   /**
    * Run one browser-driven player-agent harness step.
    *

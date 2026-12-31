@@ -423,7 +423,6 @@ final class DistrictElevationEdgeReconciler {
         || !is_int($hex['q'] ?? NULL)
         || !is_int($hex['r'] ?? NULL)
         || !is_int($hex['elevation_ft'] ?? NULL)
-        || $hex['elevation_ft'] % 5 !== 0
         || $hex['elevation_ft'] < DistrictTransitionRules::ELEVATION_MIN
         || $hex['elevation_ft'] > DistrictTransitionRules::ELEVATION_MAX
         || !is_bool($hex['passable'] ?? NULL)
@@ -443,7 +442,6 @@ final class DistrictElevationEdgeReconciler {
       if (!is_array($hex)
         || H3SpatialHelper::h3CellResolution($h3) !== H3SpatialHelper::TACTICAL_RESOLUTION
         || !is_int($hex['elevation_ft'] ?? NULL)
-        || $hex['elevation_ft'] % 5 !== 0
         || $hex['elevation_ft'] < DistrictTransitionRules::ELEVATION_MIN
         || $hex['elevation_ft'] > DistrictTransitionRules::ELEVATION_MAX
         || !is_bool($hex['passable'] ?? NULL)) {
@@ -463,7 +461,7 @@ final class DistrictElevationEdgeReconciler {
         : range(
           DistrictTransitionRules::ELEVATION_MIN,
           DistrictTransitionRules::ELEVATION_MAX,
-          5,
+          1,
         );
     }
 
@@ -909,7 +907,7 @@ final class DistrictElevationEdgeReconciler {
   }
 
   /**
-   * Normalize an elevation to a bounded 5-ft step.
+   * Normalize an elevation to a bounded whole-foot value.
    */
   private function normalizeElevationFt(mixed $value): ?int {
     return DistrictTransitionRules::normalizeElevationFt($value);

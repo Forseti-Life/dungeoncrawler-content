@@ -38,6 +38,7 @@ final class ForestCaveDistrictQueue {
     private readonly ForestCaveDistrictProvisionerInterface $provisioner,
     ?DistrictJobLedger $ledger = NULL,
     ?DistrictJobExecutorDispatcher $dispatcher = NULL,
+    private readonly ?DistrictQueueSubmission $queueSubmission = NULL,
   ) {
     $this->ledger = $ledger ?? new DistrictJobLedger($database, $lock);
     $this->dispatcher = $dispatcher ?? new DistrictJobExecutorDispatcher(
@@ -87,11 +88,7 @@ final class ForestCaveDistrictQueue {
       throw new \RuntimeException('forest_cave_district_plan_conflict');
     }
     try {
-      $queued = $this->queues->get(self::QUEUE_ID)
-        ->createItem(['kind' => self::ITEM_KIND, 'request' => $request]);
-      if (!$queued) {
-        throw new \RuntimeException('forest_cave_queue_insert_failed');
-      }
+      $this->submit(['kind' => self::ITEM_KIND, 'request' => $request]);
     }
     catch (\Throwable $exception) {
       $this->ledger->markFailed($ledger_request, substr($exception->getMessage(), 0, 1000));
@@ -121,7 +118,7 @@ final class ForestCaveDistrictQueue {
       $population_rule,
       $vertical_rule,
     );
-    $this->enqueue($request);
+    $this->ensurePending($request);
     $this->process(['kind' => self::ITEM_KIND, 'request' => $request]);
     $status = $this->loadRequest($request);
     if ($status === NULL || $status['status'] !== 'ready' || empty($status['runtime_district_id'])) {
@@ -202,6 +199,27 @@ final class ForestCaveDistrictQueue {
           $created[$part['level_id']] = $part;
         }
       }
+      try {
+        $packages = [];
+        foreach ($component as $part) {
+          $packages[$part['level_id']] = $this->provisioner->ensureCanonical($part);
+        }
+      }
+      catch (\Throwable $exception) {
+        if (DistrictJobBusyException::isBusy($exception)) {
+          $this->releaseBusyComponent($component, $created);
+          throw $exception instanceof DistrictJobBusyException
+            ? $exception
+            : DistrictJobBusyException::fromToken(DistrictJobBusyException::QUEUE_TOKEN);
+        }
+        foreach ($created as $part) {
+          $this->discardCreatedPart($part, $request);
+        }
+        foreach ($component as $part) {
+          $this->failPart($part, $exception);
+        }
+        throw $exception;
+      }
       $transaction = $this->database->startTransaction();
       try {
         $runtime_ids = [];
@@ -221,6 +239,10 @@ final class ForestCaveDistrictQueue {
             throw new \RuntimeException('forest_cave_runtime_district_missing');
           }
           $runtime_ids[] = $runtime_id;
+          $this->provisioner->ensureCampaignSourceManifest(
+            $part,
+            $packages[$part['level_id']],
+          );
         }
         foreach ($component as $index => $part) {
           $this->provisioner->populate($part, $runtime_ids[$index]);
@@ -462,20 +484,15 @@ final class ForestCaveDistrictQueue {
     if ($current === NULL || $current['status'] !== DistrictJobLedger::STATUS_FAILED) {
       throw new \RuntimeException('forest_cave_retry_requires_failed_status');
     }
-    $this->ledger->retryFailed($this->ledgerRequest($request));
+    $transaction = $this->database->startTransaction();
     try {
-      $queued = $this->queues->get(self::QUEUE_ID)->createItem(['kind' => self::ITEM_KIND, 'request' => $request]);
+      $this->ledger->retryFailed($this->ledgerRequest($request));
+      $this->submit(['kind' => self::ITEM_KIND, 'request' => $request]);
+      unset($transaction);
     }
     catch (\Throwable $exception) {
-      if (DistrictJobBusyException::isBusy($exception)) {
-        throw $exception;
-      }
-      $this->ledger->markFailed($this->ledgerRequest($request), substr($exception->getMessage(), 0, 1000));
+      $transaction->rollBack();
       throw $exception;
-    }
-    if (!$queued) {
-      $this->ledger->markFailed($this->ledgerRequest($request), 'forest_cave_queue_insert_failed');
-      throw new \RuntimeException('forest_cave_queue_insert_failed');
     }
     return TRUE;
   }
@@ -538,16 +555,15 @@ final class ForestCaveDistrictQueue {
           || (int) $current['updated'] > time() - DistrictJobLedger::STALE_AFTER_SECONDS) {
           continue;
         }
+        $transaction = $this->database->startTransaction();
         try {
-          if (!$this->queues->get(self::QUEUE_ID)
-            ->createItem(['kind' => self::ITEM_KIND, 'request' => $request])) {
-            throw new \RuntimeException('forest_cave_queue_insert_failed');
-          }
+          $this->submit(['kind' => self::ITEM_KIND, 'request' => $request]);
           $this->ledger->requeuedStalePending($this->ledgerRequest($request));
+          unset($transaction);
           $queued++;
         }
         catch (\Throwable $exception) {
-          $this->ledger->failStalePending((string) $row['job_key'], substr($exception->getMessage(), 0, 1000));
+          $transaction->rollBack();
           throw $exception;
         }
       }
@@ -559,6 +575,17 @@ final class ForestCaveDistrictQueue {
   }
 
   private function enqueue(array $request): bool {
+    return $this->insertRequest($request, TRUE);
+  }
+
+  /**
+   * Creates the ledger row for work that is being processed by its caller.
+   */
+  private function ensurePending(array $request): void {
+    $this->insertRequest($request, FALSE);
+  }
+
+  private function insertRequest(array $request, bool $dispatch): bool {
     $request = $this->normalizeRequest($request);
     $this->validateRequest($request);
     $ledger_request = $this->ledgerRequest($request);
@@ -569,29 +596,39 @@ final class ForestCaveDistrictQueue {
       }
       return FALSE;
     }
+    $transaction = $this->database->startTransaction();
     try {
-      $this->ledger->enqueue($ledger_request);
-    }
-    catch (DistrictJobBusyException $exception) {
-      throw $exception;
-    }
-    catch (\RuntimeException $exception) {
-      throw new \RuntimeException($exception->getMessage() === 'district_job_request_conflict'
-        ? 'forest_cave_district_policy_conflict'
-        : $exception->getMessage());
-    }
-    try {
-      $queued = $this->queues->get(self::QUEUE_ID)
-        ->createItem(['kind' => self::ITEM_KIND, 'request' => $request]);
-      if (!$queued) {
-        throw new \RuntimeException('forest_cave_queue_insert_failed');
+      try {
+        $this->ledger->enqueue($ledger_request);
       }
+      catch (DistrictJobBusyException $exception) {
+        throw $exception;
+      }
+      catch (\RuntimeException $exception) {
+        throw new \RuntimeException($exception->getMessage() === 'district_job_request_conflict'
+          ? 'forest_cave_district_policy_conflict'
+          : $exception->getMessage(), 0, $exception);
+      }
+      if ($dispatch) {
+        $this->submit(['kind' => self::ITEM_KIND, 'request' => $request]);
+      }
+      unset($transaction);
     }
     catch (\Throwable $exception) {
-      $this->ledger->markFailed($ledger_request, substr($exception->getMessage(), 0, 1000));
+      $transaction->rollBack();
       throw $exception;
     }
     return TRUE;
+  }
+
+  private function submit(array $item): void {
+    if ($this->queueSubmission !== NULL) {
+      $this->queueSubmission->enqueue($item);
+      return;
+    }
+    if (!$this->queues->get(self::QUEUE_ID)->createItem($item)) {
+      throw new \RuntimeException('forest_cave_queue_insert_failed');
+    }
   }
 
   private function validateRequest(array $request): void {

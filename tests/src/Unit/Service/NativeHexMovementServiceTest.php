@@ -18,6 +18,71 @@ use Drupal\Tests\UnitTestCase;
  */
 class NativeHexMovementServiceTest extends UnitTestCase {
 
+  public function testClientPathIsAcceptedWithoutServerPathfinding(): void {
+    $options = ['database' => ':memory:'];
+    $database = new Connection(Connection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, world_id TEXT, level_id INTEGER)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
+    $database->insert('dc_campaign_maps')->fields([
+      'campaign_id' => 42,
+      'dungeon_id' => 'destination-map-lower',
+      'world_id' => 'world',
+      'level_id' => -1,
+    ])->execute();
+    $target = H3SpatialHelper::h3CellAtOffset('8e754e64992d6df', 2, 0);
+    $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
+      'dungeon_id' => 'destination-map-lower',
+      'room_id' => 'destination-room',
+      'h3_index' => $target,
+      'cell_role' => 'room_hex',
+      'h3_resolution' => 14,
+      'source_q' => 2,
+      'source_r' => 0,
+    ])->execute();
+    $scopes = $this->createMock(NativeH3ScopeService::class);
+    $scopes->expects(self::never())->method('forResolvedActor');
+    $service = new NativeHexMovementService(
+      $database,
+      $scopes,
+      new MovementResolverService(new HexUtilityService()),
+    );
+    $path = [
+      '8e754e64992d6df',
+      H3SpatialHelper::h3CellAtOffset('8e754e64992d6df', 1, 0),
+      $target,
+    ];
+    $result = $service->planMove(
+      42,
+      'actor',
+      $target,
+      PHP_INT_MAX,
+      [
+        'id' => 1,
+        'instance_id' => 'actor',
+        'h3_index' => $path[0],
+        'dungeon_id' => 'origin-map',
+        'world_id' => 'world',
+        'level_id' => 0,
+        'level_q' => 0,
+        'level_r' => 0,
+      ],
+      client_h3_path: $path,
+      client_destination: [
+        'worldId' => 'world',
+        'levelId' => -1,
+      ],
+    );
+
+    $this->assertSame(
+      $path,
+      array_column($result['h3_path'], 'h3_index_res14'),
+    );
+    $this->assertSame('destination-map-lower', $result['destination']['dungeon_id']);
+    $this->assertSame(-1, $result['destination']['level_id']);
+    $this->assertSame($target, $result['destination']['h3_index_res14']);
+    $this->assertArrayHasKey('client_path_accept_ms', $result['stage_timings_ms']);
+  }
+
   /**
    * Routes across room representations and respects doors and occupancy.
    */
@@ -510,10 +575,11 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     $captured = [];
     $loading = ['status' => 'loading', 'retryAfter' => 7, 'retryCursor' => '2026-01-01T00:00:00Z', 'district_id' => 'd1'];
     $scopes = $this->createMock(NativeH3ScopeService::class);
-    $scopes->method('forResolvedActor')->willReturnCallback(static function (int $campaign, array $actor, int $display_resolution = 14, mixed $budget = NULL, bool $full_district = FALSE, array $additional_h3_cells = []) use (&$scope, &$captured): array {
+    $scopes->method('forResolvedActor')->willReturnCallback(static function (int $campaign, array $actor, int $display_resolution = 14, mixed $budget = NULL, bool $full_district = FALSE, array $additional_h3_cells = [], bool $refresh_streaming = TRUE) use (&$scope, &$captured): array {
       $captured['additional'] = $additional_h3_cells;
       $captured['actor_instance'] = $actor['instance_id'] ?? NULL;
       $captured['full_district'] = $full_district;
+      $captured['refresh_streaming'] = $refresh_streaming;
       return $scope;
     });
     $calls = [];
@@ -541,6 +607,7 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     $this->assertSame('d1', $result['district']['district']['district_id']);
     $this->assertSame([$target], $captured['additional']);
     $this->assertTrue($captured['full_district']);
+    $this->assertFalse($captured['refresh_streaming']);
     $this->assertSame('same', $calls[0]['method']);
     $this->assertSame($a, $calls[0]['actor_h3']);
     $this->assertSame($target, $calls[0]['h3']);
@@ -617,8 +684,9 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     }
     $envelope = ['status' => 'ready'];
     $result = $service->planMove(44, 'actor', $target, 20, $actor_position);
-    $this->assertSame('The destination hex is not loaded.', $result['error']);
-    $this->assertArrayNotHasKey('code', $result);
+    $this->assertSame('The destination hex is not available in the published gameplay scope.', $result['error']);
+    $this->assertSame('destination_not_indexed', $result['code']);
+    $this->assertFalse($result['retryable']);
   }
 
   /**

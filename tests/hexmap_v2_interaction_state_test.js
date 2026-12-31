@@ -228,6 +228,8 @@ console.log('\n=== Hexmap V2 interaction state ===');
   clickedDoor = null;
   shell._nativeScopeRefreshPending = true;
   bus.emit('hex:door-clicked', { button: 0, roomHex: neighborHex });
+  assert(clickedDoor === neighborDoor, 'a visible neighboring door remains interactive while another scope loads');
+  clickedDoor = null;
   shell._nativeScopeRefreshPending = false;
   shell._targetPickSession = {};
   bus.emit('hex:door-clicked', { button: 0, roomHex: neighborHex });
@@ -618,9 +620,11 @@ async function testAuthoritativeMovementPlacement() {
       }) };
     };
     const result = await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2);
-    assert(result && calls[0][1] === 'actual' && calls[0][2] === 4 && calls[0][3] === -1
-      && calls[0][4] === targetH3,
-      'movement applies the accepted H3 path through client-rendered coordinates');
+    const acceptedPlacement = calls.find((call) => (
+      call[1] === 'actual' && call[2] === 4 && call[3] === -1 && call[4] === targetH3
+    ));
+    assert(result && Boolean(acceptedPlacement),
+      'movement waits for the accepted H3 path before applying client-rendered coordinates');
 
     let requestBody = null;
     shell.resolveActiveRoomId = () => 'requested';
@@ -669,6 +673,32 @@ async function testAuthoritativeMovementPlacement() {
       && shell._h3ForceRefresh
       && calls.some((call) => call[0] === 'authoritative-refresh'),
       'accepted layer transitions refresh from authoritative state when the final H3 is not rendered');
+    shell._h3ScopeMapSwitchPending = false;
+    shell._clearH3ScopePoll = () => {};
+    shell._isH3ScopeLoading = () => false;
+    shell.loadRuntimeStateBundle = async () => {
+      const error = new Error('Runtime state request was superseded by a newer request.');
+      error.code = 'runtime_state_superseded';
+      throw error;
+    };
+    global.fetch = async (url, options) => {
+      const body = JSON.parse(options.body);
+      return { ok: true, status: 200, json: async () => ({
+        success: true,
+        data: {
+          moveId: body.moveId,
+          actorId: 'hero',
+          requestedTargetH3: body.targetH3,
+          worldId: 'Forseti',
+          levelId: 0,
+          targetH3,
+          mapId: 'dungeon-2',
+          path: [targetH3],
+        },
+      }) };
+    };
+    assert(await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2),
+      'accepted cross-map movement is not turned into a failed move by a superseded visual refresh');
     shell.canResyncCoordinatorForSelectedEntity = () => false;
     await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2);
     const callsBeforeHidden = calls.length;
@@ -686,7 +716,7 @@ async function testAuthoritativeMovementPlacement() {
     const rejected = await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2);
     assert(!rejected && calls.length === callsBeforeHidden
       && bus.events.at(-1)?.payload?.text.includes('That destination is occupied'),
-      'rejected movement is surfaced without applying client placement');
+      'rejected movement is surfaced without pre-applying client placement');
   } finally {
     global.fetch = previousFetch;
   }

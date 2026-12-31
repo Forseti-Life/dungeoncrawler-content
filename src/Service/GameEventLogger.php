@@ -142,6 +142,72 @@ class GameEventLogger {
   }
 
   /**
+   * Persist one authoritative event inside an existing database transaction.
+   *
+   * Unlike the legacy best-effort log, this method hard-fails so callers can
+   * atomically commit the event with the mutation it describes.
+   *
+   * @return array<string,mixed>
+   */
+  public function logCommittedEvent(int $campaign_id, array $event): array {
+    if ($campaign_id <= 0 || $this->database === NULL) {
+      throw new \InvalidArgumentException('game_event_committed_storage_invalid');
+    }
+    if (!$this->database->inTransaction()) {
+      throw new \RuntimeException('game_event_committed_transaction_required');
+    }
+    $record = $this->normalizeEvent($event);
+    $context = json_encode($record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $data = is_array($record['data'] ?? NULL) ? $record['data'] : [];
+    $encounter_id = trim((string) ($data['encounter_instance_id'] ?? $data['encounter_id'] ?? ''));
+    $room_id = trim((string) ($data['room_id'] ?? $data['active_room_id'] ?? ''));
+    $id = $this->database->insert('dc_campaign_log')
+      ->fields([
+        'campaign_id' => $campaign_id,
+        'log_type' => 'game_event',
+        'message' => (string) ($record['type'] ?? 'unknown'),
+        'context' => $context,
+        'encounter_instance_id' => $encounter_id !== '' ? $encounter_id : NULL,
+        'room_id' => $room_id !== '' ? $room_id : NULL,
+        'created' => time(),
+      ])
+      ->execute();
+    if (!is_numeric($id)) {
+      throw new \RuntimeException('game_event_committed_insert_invalid');
+    }
+    $record['id'] = (int) $id;
+    return $record;
+  }
+
+  /**
+   * Find one previously committed authoritative event by idempotency key.
+   *
+   * @return array<string,mixed>|null
+   */
+  public function findCommittedEvent(int $campaign_id, string $idempotency_key): ?array {
+    if ($campaign_id <= 0 || trim($idempotency_key) === '' || $this->database === NULL) {
+      return NULL;
+    }
+    $rows = $this->database->select('dc_campaign_log', 'l')
+      ->fields('l', ['id', 'context'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('log_type', 'game_event')
+      ->condition('message', 'actor_moved')
+      ->orderBy('id', 'DESC')
+      ->range(0, 500)
+      ->execute();
+    while (($row = $rows->fetchAssoc()) !== FALSE) {
+      $event = json_decode((string) $row['context'], TRUE);
+      if (is_array($event)
+        && (string) ($event['data']['idempotency_key'] ?? '') === $idempotency_key) {
+        $event['id'] = (int) $row['id'];
+        return $event;
+      }
+    }
+    return NULL;
+  }
+
+  /**
    * Retrieves events since a given cursor (for polling).
    *
    * @param array $dungeon_data

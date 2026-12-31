@@ -245,8 +245,36 @@ final class DistrictCopyExecutorAdapter {
     if ($this->provisioner === NULL) {
       throw new \RuntimeException('forest_cave_district_provisioner_unavailable');
     }
+
+    // Prefer already-published canonical district packages for this tuple.
+    // Campaign-private generation is the fallback only when no canonical
+    // package exists yet for world/level/district.
+    if ($this->copies !== NULL) {
+      $world_id = trim((string) ($request['world_id'] ?? ''));
+      $level_id = $request['level_id'] ?? NULL;
+      $district_h3 = strtolower(trim((string) ($request['district_h3'] ?? '')));
+      if ($world_id !== '' && is_int($level_id) && preg_match('/^[0-9a-f]{15}$/D', $district_h3)) {
+        $package = $this->copies->loadPublishedByTuple($world_id, $level_id, $district_h3);
+        if (is_array($package)) {
+          $runtime_dungeon_id = $this->copies->runtimeDistrictId($package, $target_campaign_id);
+          $copied = $this->copies->copyIntoCampaign(
+            $target_campaign_id,
+            $runtime_dungeon_id,
+            $package,
+            time(),
+          );
+          return [
+            'runtime_dungeon_id' => (string) ($copied['runtime_dungeon_id'] ?? $runtime_dungeon_id),
+            'reused_canonical' => TRUE,
+            'source_version_id' => (string) ($package['source_version_id'] ?? ''),
+          ];
+        }
+      }
+    }
+
     return [
       'runtime_dungeon_id' => $this->provisioner->provision($request),
+      'reused_canonical' => FALSE,
     ];
   }
 

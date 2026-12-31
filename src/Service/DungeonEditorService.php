@@ -1511,10 +1511,22 @@ class DungeonEditorService {
         'generation_seed' => (string) ($metadata['district_generation_seed'] ?? ''),
       ],
     ]]);
-    // The seeded default street entry port sits on the nearest boundary hex to
-    // the origin; the compiler derives the district entry R14 cell from it.
-    $origin_room = ['hexes' => $hexes];
-    $origin_hex = RoomPortEdgePolicy::nearestBoundaryHex($origin_room, ['q' => 0, 'r' => 0]);
+    // The default street entry must be one of the route-protected border cells.
+    // A generic nearest-boundary hex can fall outside the six border endpoints
+    // and be painted as a wall when the seeded ground is regenerated.
+    usort($border_offsets, static function (array $left, array $right): int {
+      $distance = static fn(array $hex): int => (
+        abs($hex['q'])
+        + abs($hex['r'])
+        + abs($hex['q'] + $hex['r'])
+      ) / 2;
+      return [$distance($left), $left['q'], $left['r']]
+        <=> [$distance($right), $right['q'], $right['r']];
+    });
+    $origin_hex = $border_offsets[0] ?? NULL;
+    if (!is_array($origin_hex)) {
+      throw new \DomainException('district_ground_generation_invalid: protected entry border unavailable');
+    }
     $room_command('set_street_footprint', [
       'hexes' => $hexes,
       'entry_hex' => ['q' => (int) $origin_hex['q'], 'r' => (int) $origin_hex['r']],
@@ -7904,8 +7916,8 @@ class DungeonEditorService {
   /**
    * Strict canonical path, terrain and elevation errors for one district layer.
    *
-   * @return array{0:list<array>,1:list<array>}
-   *   Findings and the markers ordered from higher to lower elevation.
+   * @return array{0:list<array>,1:list<array>,2:?array}
+   *   Findings, ordered markers, and the threshold marker.
    */
   private function districtTransitionLayerFindings(
     array $markers,
@@ -7915,7 +7927,7 @@ class DungeonEditorService {
     int $adjacent_level,
   ): array {
     if ($markers === []) {
-      return [[], []];
+      return [[], [], NULL];
     }
     $findings = [];
     $canonical = [];
@@ -7969,7 +7981,7 @@ class DungeonEditorService {
       $canonical[$h3] = $marker;
     }
     if ($canonical === []) {
-      return [$findings, []];
+      return [$findings, [], NULL];
     }
     $paths = self::partitionTransitionPaths($canonical);
     $ordered = [];
@@ -8003,8 +8015,9 @@ class DungeonEditorService {
       if ($path_upper !== $upper) {
         continue;
       }
+      $expected_profile = DistrictTransitionRules::elevationProfileForLength($upper, count($path_markers));
       foreach ($path_markers as $index => $marker) {
-        $expected = DistrictTransitionRules::expectedElevation($upper, $index);
+        $expected = $expected_profile[$index];
         $actual = (int) ($marker['elevation_ft'] ?? 0);
         if ($actual === $expected) {
           continue;
@@ -8194,7 +8207,7 @@ class DungeonEditorService {
         }
       }
       if ($valid === []) {
-        if ($has_legacy) {
+        if ($has_legacy || $source_level < 0 || $target_level < 0) {
           continue;
         }
         $source_ordered = $source['ordered'];
@@ -8832,6 +8845,7 @@ class DungeonEditorService {
     }
     $edits = [];
     $targets = [];
+    $expected_profile = DistrictTransitionRules::elevationProfileForLength($upper, count($ordered_h3s));
     foreach ($ordered_h3s as $index => $h3) {
       $h3 = strtolower((string) $h3);
       if ($h3 === '') {
@@ -8853,7 +8867,7 @@ class DungeonEditorService {
       }
       $changes = [
         'terrain_type' => DistrictTransitionRules::TERRAIN,
-        'elevation_ft' => DistrictTransitionRules::expectedElevation($upper, (int) $index),
+        'elevation_ft' => $expected_profile[$index],
       ];
       if (!$this->districtTransitionOverrideNeeded($overrides, $resolved, $changes, $base_mode)) {
         continue;

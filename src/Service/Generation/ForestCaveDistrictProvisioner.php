@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\dungeoncrawler_content\Service\Generation;
 
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\dungeoncrawler_content\Geometry\DistrictTransitionRules;
 use Drupal\dungeoncrawler_content\Service\PublishedDistrictCopyService;
 use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
@@ -16,6 +17,11 @@ use Drupal\dungeoncrawler_content\Service\DistrictElevationService;
  */
 final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvisionerInterface {
 
+  /**
+   * @var array<string,array<string,mixed>>
+   */
+  private array $canonicalPackageCache = [];
+
   public function __construct(
     private readonly Connection $database,
     private readonly PublishedDistrictCopyService $copies,
@@ -23,72 +29,142 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
     private readonly ?ConnectorDefinitionService $connectors = NULL,
     private readonly ?DistrictElevationService $elevations = NULL,
     private readonly ?DistrictCompileValidationService $validator = NULL,
+    private readonly ?LockBackendInterface $lock = NULL,
+    private readonly ?ForestCaveCanonicalPublisher $publisher = NULL,
   ) {}
 
-  public function provision(array $request): string {
-    $source_id = $this->sourceId($request);
-    $stored = $this->database->select('dc_forest_cave_district_sources', 's')
-      ->fields('s')->condition('source_id', $source_id)->execute()->fetchAssoc();
-    $stored_payload = NULL;
-    if ($stored !== FALSE) {
-      if ((int) $stored['campaign_id'] !== $request['campaign_id']
-        || !hash_equals((string) $stored['payload_hash'], hash('sha256', (string) $stored['source_payload']))) {
-        throw new \RuntimeException('forest_cave_source_integrity_invalid');
+  public function ensureCanonical(array $request): array {
+    if ($this->lock === NULL || $this->publisher === NULL) {
+      throw new \RuntimeException('forest_cave_canonical_publisher_unavailable');
+    }
+    $world_id = trim((string) ($request['world_id'] ?? ''));
+    $level_id = $request['level_id'] ?? NULL;
+    $district_h3 = strtolower(trim((string) ($request['district_h3'] ?? '')));
+    if ($world_id === '' || !is_int($level_id)
+      || H3SpatialHelper::h3CellResolution($district_h3) !== H3SpatialHelper::DISTRICT_RESOLUTION) {
+      throw new \InvalidArgumentException('forest_cave_canonical_identity_invalid');
+    }
+    $tuple_key = $this->canonicalTupleKey($world_id, $level_id, $district_h3);
+    if (isset($this->canonicalPackageCache[$tuple_key])) {
+      return $this->canonicalPackageCache[$tuple_key];
+    }
+    $lock_name = 'forest_cave.canonical.' . hash('sha256', json_encode(
+      [$world_id, $level_id, $district_h3],
+      JSON_THROW_ON_ERROR,
+    ));
+    if (!$this->lock->acquire($lock_name, 900.0)) {
+      throw DistrictJobBusyException::fromToken(DistrictJobBusyException::QUEUE_TOKEN);
+    }
+    try {
+      $package = $this->copies->loadPublishedByTuple($world_id, $level_id, $district_h3);
+      if (is_array($package)) {
+        if (!is_array($package['published'] ?? NULL)) {
+          throw new \RuntimeException('forest_cave_published_canonical_package_invalid');
+        }
+        $ring = H3SpatialHelper::h3GridDisk($district_h3, 1);
+        $boundary = $this->copies->publishedDistrictSurfaceCanon(
+          $world_id,
+          $level_id,
+          array_values(array_slice($ring, 1)),
+        );
+        $this->assertMovementContract(['canonical' => $package['published']], $boundary);
+        return $this->canonicalPackageCache[$tuple_key] = $package;
       }
-      $snapshot = json_decode((string) $stored['source_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
-      if (($snapshot['request'] ?? NULL) !== $request) {
-        throw new \RuntimeException('forest_cave_source_request_mismatch');
-      }
-      $stored_payload = (string) $stored['source_payload'];
+      $snapshot = $this->prepareCanonical($request);
+      return $this->canonicalPackageCache[$tuple_key] = $this->publisher->publish($snapshot);
     }
-    else {
-      $snapshot = $this->generate($request, $source_id);
+    finally {
+      $this->lock->release($lock_name);
     }
-    if (($snapshot['proposal']['stairs'] ?? []) !== [] && !$this->database->inTransaction()) {
-      throw new \LogicException('forest_cave_stairs_transaction_required');
-    }
+  }
 
-    $own_canon = $this->copies->campaignDistrictSurfaceCanon(
-      (int) $request['campaign_id'],
+  public function prepareCanonical(array $request): array {
+    if ($this->database->inTransaction()) {
+      throw new \LogicException('forest_cave_canonical_generation_inside_transaction');
+    }
+    if ($this->copies->loadPublishedByTuple(
       (string) $request['world_id'],
       (int) $request['level_id'],
-      [(string) $request['district_h3']],
+      (string) $request['district_h3'],
+    ) !== NULL) {
+      throw new \RuntimeException('forest_cave_canonical_district_already_published');
+    }
+    $snapshot = $this->generate($request, $this->canonicalSourceId($request));
+    $ring = H3SpatialHelper::h3GridDisk((string) $request['district_h3'], 1);
+    $boundary = $this->copies->publishedDistrictSurfaceCanon(
+      (string) $request['world_id'],
+      (int) $request['level_id'],
+      array_values(array_slice($ring, 1)),
     );
-    if (!isset($own_canon['districts'][$request['district_h3']])) {
-      if ($stored !== FALSE
-        && (($snapshot['canonicalization']['elevation_contract'] ?? NULL) !== 'district-candidate-to-canon-v1')) {
-        throw new \RuntimeException('forest_cave_source_stale:' . $source_id);
-      }
-      $finalized = $this->finalizeElevationContract($snapshot, $request);
-      $snapshot = $finalized['snapshot'];
-      $this->assertMovementContract($snapshot, $finalized['boundary']);
-    }
+    $finalized = $this->finalizeElevationContract(
+      $snapshot,
+      $request,
+      $boundary,
+      $this->canonicalSourceId($request),
+    );
+    $this->assertMovementContract($finalized['snapshot'], $finalized['boundary']);
+    return $finalized['snapshot'];
+  }
 
-    $published = $snapshot['canonical'];
-    $surface = $published['aggregate']['metadata']['compiled_surface'];
-    $encoded = json_encode($snapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-    if ($stored === FALSE) {
-      $this->database->insert('dc_forest_cave_district_sources')->fields([
-        'source_id' => $source_id,
-        'campaign_id' => $request['campaign_id'],
-        'source_payload' => $encoded,
-        'payload_hash' => hash('sha256', $encoded),
-        'created' => time(),
-      ])->execute();
+  public function provision(array $request): string {
+    $package = $this->ensureCanonical($request);
+    $published_at = time();
+    $transaction = $this->database->startTransaction();
+    try {
+      $this->ensureCampaignSourceManifest($request, $package, $published_at);
+      $copy = $this->copies->copyIntoCampaign($request['campaign_id'], '', $package, $published_at);
+      unset($transaction);
+      return (string) $copy['runtime_dungeon_id'];
     }
-    elseif ($stored_payload !== $encoded && !isset($own_canon['districts'][$request['district_h3']])) {
-      $this->database->update('dc_forest_cave_district_sources')
-        ->fields([
-          'source_payload' => $encoded,
-          'payload_hash' => hash('sha256', $encoded),
-        ])
-        ->condition('source_id', $source_id)
-        ->condition('campaign_id', $request['campaign_id'])
-        ->execute();
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
     }
-    $package = $this->copies->buildPackage($published, TRUE);
-    $copy = $this->copies->copyIntoCampaign($request['campaign_id'], '', $package, time(), $surface);
-    return (string) $copy['runtime_dungeon_id'];
+  }
+
+  /**
+   * Stores copy-scoped request context while retaining canonical geometry.
+   */
+  public function ensureCampaignSourceManifest(array $request, array $package, ?int $created = NULL): void {
+    $canonical = $package['published'] ?? NULL;
+    $proposal = is_array($canonical) ? ($canonical['aggregate']['metadata']['forest_cave_proposal'] ?? NULL) : NULL;
+    $source_id = is_array($canonical) ? trim((string) ($canonical['source']['dungeon_id'] ?? '')) : '';
+    if (!is_array($canonical) || !is_array($proposal) || $source_id === '') {
+      throw new \RuntimeException('forest_cave_campaign_source_manifest_invalid');
+    }
+    $metadata = $canonical['aggregate']['metadata'];
+    $metadata['generated_campaign_id'] = (int) $request['campaign_id'];
+    $canonical['aggregate']['metadata'] = $metadata;
+    $snapshot = [
+      'request' => $request,
+      'proposal' => $proposal,
+      'canonical' => $canonical,
+    ];
+    $payload = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $payload_hash = hash('sha256', $payload);
+    $manifest_id = ForestCaveDistrictSourceManifest::id((int) $request['campaign_id'], $source_id);
+    $existing = $this->database->select('dc_forest_cave_district_sources', 's')
+      ->fields('s', ['campaign_id', 'payload_hash'])
+      ->condition('source_id', $manifest_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (is_array($existing)) {
+      if ((int) $existing['campaign_id'] !== (int) $request['campaign_id']
+        || !hash_equals((string) $existing['payload_hash'], $payload_hash)) {
+        throw new \RuntimeException('forest_cave_campaign_source_manifest_conflict');
+      }
+      return;
+    }
+    $this->database->insert('dc_forest_cave_district_sources')
+      ->fields([
+        'source_id' => $manifest_id,
+        'campaign_id' => (int) $request['campaign_id'],
+        'source_payload' => $payload,
+        'payload_hash' => $payload_hash,
+        'created' => $created ?? time(),
+      ])
+      ->execute();
   }
 
   public function linkStairs(int $campaign_id, string $upper_runtime_id, string $lower_runtime_id): void {
@@ -102,16 +178,68 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
     if ($this->population === NULL) {
       throw new \RuntimeException('forest_cave_population_authority_unavailable');
     }
-    $encoded = $this->database->select('dc_forest_cave_district_sources', 's')
-      ->fields('s', ['source_payload'])
-      ->condition('source_id', $this->sourceId($request))
-      ->condition('campaign_id', $request['campaign_id'])
-      ->execute()->fetchField();
-    if (!is_string($encoded)) {
-      throw new \RuntimeException('forest_cave_source_missing');
+    $package = $this->canonicalPackageCache[$this->canonicalTupleKey(
+      (string) $request['world_id'],
+      (int) $request['level_id'],
+      (string) $request['district_h3'],
+    )] ?? $this->copies->loadPublishedByTuple(
+      (string) $request['world_id'],
+      (int) $request['level_id'],
+      (string) $request['district_h3'],
+    );
+    $proposal = $package['published']['aggregate']['metadata']['forest_cave_proposal']
+      ?? $this->canonicalPopulationProposal($package);
+    $this->population->populate($request, $runtime_district_id, $proposal);
+  }
+
+  /**
+   * Maps a published district surface into the canonical population layout.
+   */
+  private function canonicalPopulationProposal(array $package): array {
+    $aggregate = $package['published']['aggregate'] ?? NULL;
+    $metadata = is_array($aggregate['metadata'] ?? NULL) ? $aggregate['metadata'] : [];
+    $surface = $metadata['compiled_surface'] ?? NULL;
+    $profile = trim((string) ($metadata['theme'] ?? ''));
+    if (!is_array($surface) || !is_array($surface['hexes'] ?? NULL) || $profile === '') {
+      throw new \RuntimeException('forest_cave_canonical_population_contract_missing');
     }
-    $snapshot = json_decode($encoded, TRUE, 512, JSON_THROW_ON_ERROR);
-    $this->population->populate($request, $runtime_district_id, $snapshot['proposal']);
+    $cells = [];
+    foreach ($surface['hexes'] as $hex) {
+      if (!is_array($hex) || !is_string($hex['h3_index_res14'] ?? NULL)) {
+        throw new \RuntimeException('forest_cave_canonical_population_cell_invalid');
+      }
+      $cells[] = [
+        'h3_index' => $hex['h3_index_res14'],
+        'passable' => DistrictCompileValidationService::hexIsPassable($hex),
+        'terrain_type' => (string) ($hex['terrain_type'] ?? ''),
+        'elevation_status' => 'ready',
+        'elevation_ft' => $hex['elevation_ft'] ?? NULL,
+      ];
+    }
+    $start = $metadata['district_start_location']['tactical_hex_id'] ?? NULL;
+    if (!is_string($start) || $start === '') {
+      throw new \RuntimeException('forest_cave_canonical_population_entry_missing');
+    }
+    $transitions = [];
+    foreach ((array) ($metadata['vertical_transitions'] ?? []) as $transition) {
+      if (!is_array($transition) || !is_array($transition['path_h3'] ?? NULL)) {
+        throw new \RuntimeException('forest_cave_canonical_population_transition_invalid');
+      }
+      foreach ($transition['path_h3'] as $cell) {
+        if (!is_string($cell) || $cell === '') {
+          throw new \RuntimeException('forest_cave_canonical_population_transition_invalid');
+        }
+        $transitions[$cell] = TRUE;
+      }
+    }
+    return [
+      'profile' => $profile,
+      'cells' => $cells,
+      'entrance_cell' => $start,
+      'transition_cells' => array_keys($transitions),
+      'obstacles' => [],
+      'stairs' => array_keys($transitions),
+    ];
   }
 
   /**
@@ -179,10 +307,14 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
     }
   }
 
-  private function sourceId(array $request): string {
+  private function canonicalSourceId(array $request): string {
     return 'fc-' . substr(hash('sha256', json_encode([
-      $request['campaign_id'], $request['world_id'], $request['level_id'], $request['district_h3'],
+      $request['world_id'], $request['level_id'], $request['district_h3'],
     ], JSON_THROW_ON_ERROR)), 0, 60);
+  }
+
+  private function canonicalTupleKey(string $world_id, int $level_id, string $district_h3): string {
+    return hash('sha256', json_encode([$world_id, $level_id, $district_h3], JSON_THROW_ON_ERROR));
   }
 
   /**
@@ -190,7 +322,7 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
    *
    * @return array{snapshot:array<string,mixed>,boundary:array<string,mixed>}
    */
-  private function finalizeElevationContract(array $snapshot, array $request): array {
+  private function finalizeElevationContract(array $snapshot, array $request, array $boundary, string $source_id): array {
     $aggregate = $snapshot['canonical']['aggregate'] ?? NULL;
     $ground = $snapshot['ground'] ?? NULL;
     $surface_before = $aggregate['metadata']['compiled_surface'] ?? NULL;
@@ -202,17 +334,16 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
       $stored_recompile = DistrictSurfaceCompiler::compile(
         $aggregate,
         ['ground' => $ground],
-        $this->sourceId($request),
+        $source_id,
       );
       $actual_hash = hash('sha256', json_encode(
         $stored_recompile,
         JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
       ));
       if (!hash_equals($contract_hash, $actual_hash)) {
-        throw new \RuntimeException('forest_cave_source_stale:' . $this->sourceId($request));
+        throw new \RuntimeException('forest_cave_source_stale:' . $source_id);
       }
     }
-    $boundary = $this->adjacentCanonSurface($request);
     $candidate_hexes = [];
     $locked_cells = $this->lockedElevationCells($aggregate);
     foreach ((array) ($surface_before['hexes'] ?? []) as $hex) {
@@ -266,8 +397,7 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
           || !is_int($change['r'] ?? NULL)
           || $candidate_hex['q'] !== $change['q']
           || $candidate_hex['r'] !== $change['r']
-          || !is_int($change['to_ft'] ?? NULL)
-          || $change['to_ft'] % 5 !== 0) {
+          || !is_int($change['to_ft'] ?? NULL)) {
           throw new \RuntimeException('forest_cave_elevation_reconcile_plan_invalid:' . $h3);
         }
         $profile_values[$change['q'] . ':' . $change['r']] = $change['to_ft'];
@@ -277,7 +407,35 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
       $surface_after = DistrictSurfaceCompiler::compile(
         $aggregate,
         ['ground' => $ground],
-        $this->sourceId($request),
+        $source_id,
+      );
+      $aggregate['metadata']['compiled_surface'] = $surface_after;
+    }
+    $vertical_separation = $this->planVerticalElevationSeparation(
+      $aggregate,
+      $surface_after,
+      $request,
+    );
+    if ($vertical_separation['changes'] !== []) {
+      $profile = is_array($aggregate['metadata']['district_elevation_profile'] ?? NULL)
+        ? $aggregate['metadata']['district_elevation_profile']
+        : [
+            'schema_version' => 'district-elevation-profile-v1',
+            'units' => 'meters_and_feet',
+            'source' => 'vertical_elevation_separation',
+          ];
+      $profile_values = is_array($profile['r14_elevations'] ?? NULL)
+        ? $profile['r14_elevations']
+        : [];
+      foreach ($vertical_separation['changes'] as $h3 => $change) {
+        $profile_values[$change['q'] . ':' . $change['r']] = $change['to_ft'];
+      }
+      $profile['r14_elevations'] = $profile_values;
+      $aggregate['metadata']['district_elevation_profile'] = $profile;
+      $surface_after = DistrictSurfaceCompiler::compile(
+        $aggregate,
+        ['ground' => $ground],
+        $source_id,
       );
       $aggregate['metadata']['compiled_surface'] = $surface_after;
     }
@@ -295,8 +453,135 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
         JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
       )),
       'plan' => $plan,
+      'vertical_separation' => $vertical_separation,
     ];
     return ['snapshot' => $snapshot, 'boundary' => $boundary];
+  }
+
+  /**
+   * Require 5 ft of free vertical separation from every adjacent level.
+   *
+   * Canonical transition paths are exempt because their complementary
+   * elevations identify the shared H14 stairs between levels.
+   *
+   * @return array<string,mixed>
+   */
+  private function planVerticalElevationSeparation(
+    array $aggregate,
+    array $candidate_surface,
+    array $request,
+  ): array {
+    $level_id = (int) $request['level_id'];
+    $candidate_ceiling_height = $aggregate['metadata']['ceiling_height_ft'] ?? ($level_id === 0 ? 1000 : 15);
+    if (!is_int($candidate_ceiling_height) || $candidate_ceiling_height < 1) {
+      throw new \RuntimeException('forest_cave_vertical_ceiling_height_invalid');
+    }
+    $candidate_hexes = [];
+    foreach ((array) ($candidate_surface['hexes'] ?? []) as $hex) {
+      if (!is_array($hex)) {
+        throw new \RuntimeException('forest_cave_candidate_surface_hex_invalid');
+      }
+      $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? '')));
+      if ($h3 === '' || !is_int($hex['elevation_ft'] ?? NULL)) {
+        throw new \RuntimeException('forest_cave_candidate_surface_elevation_invalid');
+      }
+      $candidate_hexes[$h3] = $hex;
+    }
+    $transition_hexes = [];
+    foreach ((array) ($aggregate['metadata']['vertical_transitions'] ?? []) as $transition) {
+      if (!is_array($transition)) {
+        continue;
+      }
+      foreach ((array) ($transition['path_h3'] ?? []) as $h3) {
+        $transition_hexes[strtolower(trim((string) $h3))] = TRUE;
+      }
+    }
+    $report = [
+      'minimum_gap_ft' => 5,
+      'candidate_level_id' => $level_id,
+      'candidate_ceiling_height_ft' => $candidate_ceiling_height,
+      'checked_levels' => [],
+      'overlap_count' => 0,
+      'transition_exemptions' => 0,
+      'changes' => [],
+    ];
+    foreach ([$level_id - 1, $level_id + 1] as $adjacent_level_id) {
+      $lower_level_id = min($level_id, $adjacent_level_id);
+      if ($lower_level_id >= 0) {
+        continue;
+      }
+      $canonical = $this->copies->publishedDistrictSurfaceCanon(
+        (string) $request['world_id'],
+        $adjacent_level_id,
+        [(string) $request['district_h3']],
+      );
+      if (empty($canonical['hexes'])) {
+        continue;
+      }
+      $adjacent_ceiling_height = $canonical['districts'][(string) $request['district_h3']]['ceiling_height_ft'] ?? NULL;
+      if (!is_int($adjacent_ceiling_height) || $adjacent_ceiling_height < 1) {
+        throw new \RuntimeException('forest_cave_vertical_canon_ceiling_height_invalid');
+      }
+      $report['checked_levels'][] = $adjacent_level_id;
+      foreach ($candidate_hexes as $h3 => $candidate_hex) {
+        $adjacent_hex = $canonical['hexes'][$h3] ?? NULL;
+        if (!is_array($adjacent_hex)) {
+          continue;
+        }
+        if (isset($transition_hexes[$h3])) {
+          $report['transition_exemptions']++;
+          continue;
+        }
+        $report['overlap_count']++;
+        $candidate_elevation = (int) $candidate_hex['elevation_ft'];
+        if (!is_int($adjacent_hex['elevation_ft'] ?? NULL)) {
+          throw new \RuntimeException('forest_cave_vertical_canon_elevation_invalid:' . $h3);
+        }
+        $adjacent_elevation = (int) $adjacent_hex['elevation_ft'];
+        if ($level_id < $adjacent_level_id) {
+          $candidate_max = min(
+            $report['changes'][$h3]['to_ft'] ?? $candidate_elevation,
+            $adjacent_elevation + $candidate_ceiling_height - 5,
+          );
+          $candidate_elevation = $candidate_max;
+        }
+        else {
+          $candidate_min = max(
+            $report['changes'][$h3]['to_ft'] ?? $candidate_elevation,
+            $adjacent_elevation - $adjacent_ceiling_height + 5,
+          );
+          $candidate_elevation = $candidate_min;
+        }
+        if ($candidate_elevation < -20 || $candidate_elevation > 20) {
+          throw new \RuntimeException(sprintf(
+            'forest_cave_vertical_elevation_separation_impossible:%s:%d:%d',
+            $h3,
+            $level_id,
+            $adjacent_level_id,
+          ));
+        }
+        $original_elevation = (int) $candidate_hex['elevation_ft'];
+        if ($candidate_elevation !== $original_elevation) {
+          $lock_key = (int) ($candidate_hex['q'] ?? 0) . ':' . (int) ($candidate_hex['r'] ?? 0);
+          if (isset($this->lockedElevationCells($aggregate)[$lock_key])) {
+            throw new \RuntimeException(sprintf(
+              'forest_cave_vertical_elevation_locked_conflict:%s:%d:%d',
+              $h3,
+              $original_elevation,
+              $candidate_elevation,
+            ));
+          }
+          $report['changes'][$h3] = [
+            'q' => (int) ($candidate_hex['q'] ?? 0),
+            'r' => (int) ($candidate_hex['r'] ?? 0),
+            'from_ft' => $original_elevation,
+            'to_ft' => $candidate_elevation,
+          ];
+        }
+      }
+    }
+    $report['checked_levels'] = array_values($report['checked_levels']);
+    return $report;
   }
 
   /**
@@ -490,6 +775,7 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
       'metadata' => [
         'world_id' => $request['world_id'],
         'level_id' => $request['level_id'],
+        'ceiling_height_ft' => $request['level_id'] === 0 ? 1000 : 15,
         'map_context_id' => 'generated-' . $request['campaign_id'],
         'generated_campaign_id' => $request['campaign_id'],
         'h3_origin' => H3SpatialHelper::h3CellCenter($entry),

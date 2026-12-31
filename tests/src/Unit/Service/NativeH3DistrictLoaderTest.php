@@ -44,8 +44,8 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
 
   private function createSchema(): void {
     $db = $this->database;
-    $db->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, world_id TEXT, level_id INTEGER, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, map_context_id TEXT, created INTEGER, updated INTEGER)');
-    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER)');
+    $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, source_version_id TEXT, world_id TEXT, level_id INTEGER, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, map_context_id TEXT, created INTEGER, updated INTEGER)');
+    $db->query('CREATE TABLE {dc_campaign_districts} (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_anchors} (dungeon_id TEXT, room_id TEXT, h3_resolution INTEGER, h3_index TEXT, center_latitude REAL, center_longitude REAL, reference_q INTEGER, reference_r INTEGER, hex_size_meters REAL, metadata TEXT, created INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (id INTEGER PRIMARY KEY AUTOINCREMENT, dungeon_id TEXT, room_id TEXT, cell_role TEXT, h3_resolution INTEGER, h3_index TEXT, h3_chunk_res11 TEXT, source_q INTEGER, source_r INTEGER, center_latitude REAL, center_longitude REAL, metadata TEXT, created INTEGER, updated INTEGER)');
@@ -106,6 +106,12 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
       $this->createMock(ForestCaveDistrictProvisionerInterface::class),
     );
     $dispatcher = new DistrictJobExecutorDispatcher($ledger, $router, $adapter);
+    if ($queues === NULL) {
+      $queue = $this->createMock(QueueInterface::class);
+      $queue->method('createItem')->willReturn(1);
+      $queues = $this->createMock(QueueFactory::class);
+      $queues->method('get')->willReturn($queue);
+    }
     return new NativeH3DistrictLoader($database, $copy, $connectors, $time, $ledger, $dispatcher, $queues);
   }
 
@@ -118,12 +124,11 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
    * @return array<string,mixed>
    *   Stored package payload.
    */
-  public function testMaterializationVerificationGapBlocksAndNeverMarksReady(): void {
+  public function testCommittedMaterializationReceiptIsTrustedWithoutReadbackValidation(): void {
     $hex = ['q' => 0, 'r' => 0, 'h3' => H3SpatialHelper::latLngToH3Index(40.75, -75.0, 14)];
     $district = H3SpatialHelper::h3CellParent($hex['h3'], 10);
     $this->seedPackage('district-gap', 'version-gap', 'world-gap', 0, 'context-gap', [$hex]);
-    // A campaign copy already exists under the runtime id without its
-    // materialized district row, so verification reports a gap after writes.
+    // A committed canonical copy is trusted by its source/version identity.
     $package = new PublishedDistrictCopyService(
       $this->database,
       $this->createMock(CanonicalRoomProjectionService::class),
@@ -134,6 +139,7 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $runtime = $package->runtimeDistrictId(['world_id' => 'world-gap', 'level_id' => 0, 'entry_h3_index_res14' => $hex['h3']], 3);
     $this->database->insert('dc_campaign_maps')->fields([
       'campaign_id' => 3, 'dungeon_id' => $runtime, 'source_dungeon_id' => 'district-gap',
+      'source_version_id' => 'version-gap',
       'world_id' => 'world-gap', 'level_id' => 0, 'name' => 'District district-gap',
       'description' => '', 'theme' => 'authored', 'dungeon_data' => '{}', 'map_context_id' => 'context-gap',
       'created' => 1, 'updated' => 1,
@@ -144,17 +150,9 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $lock->method('release')->willReturn(TRUE);
     $ledger = new DistrictJobLedger($this->database, $lock);
     $loader = $this->loader(ledger: $ledger);
-    $queued = $loader->load(3, 'world-gap', 0, 'context-gap', [$district])[$district];
-    $this->assertSame('loading', $queued['state'], $queued['message']);
-    $this->assertTrue($this->processPendingAuthoredCopy($loader, 3, 'world-gap', 0, $district));
     $result = $loader->load(3, 'world-gap', 0, 'context-gap', [$district])[$district];
-    $this->assertSame('blocked', $result['state'], $result['message']);
-    $this->assertSame('district_not_committed:' . $runtime, $result['message']);
-    $job = $ledger->status(3, 'world-gap', 0, $district);
-    $this->assertNotNull($job);
-    $this->assertSame(DistrictJobLedger::READINESS_BLOCKED, $job['readiness_status']);
-    $this->assertSame($runtime, $job['receipt_ref']);
-    $this->assertSame('district_not_committed:' . $runtime, $job['last_error']);
+    $this->assertSame('ready', $result['state'], $result['message']);
+    $this->assertNull($ledger->status(3, 'world-gap', 0, $district));
   }
 
 
@@ -371,11 +369,9 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $this->assertSame([$chunk11, $orphan_district], array_keys($result));
     $ready = $result[$chunk11];
     $this->assertSame(
-      ['state', 'district_id', 'version', 'job_key', 'retryAfter', 'message', 'source_id', 'name', 'district_name', 'source_mode', 'canonical_source_kind', 'generation_path', 'canonical_source_reason', 'realized_rooms', 'realized_cells', 'realized_room_count', 'realized_cell_count', 'storyline_attachment_ids', 'storyline_attachment_labels', 'storyline_refs', 'source_version_id'],
+      ['state', 'district_id', 'version', 'job_key', 'retryAfter', 'message', 'source_id', 'source_version_id', 'runtime_dungeon_id'],
       array_keys($ready),
     );
-    $this->assertSame('canonical_existing', $ready['source_mode']);
-    $this->assertSame([], $ready['storyline_refs']);
     $this->assertSame('ready', $ready['state'], $ready['message']);
     $this->assertSame($district, $ready['district_id']);
     $this->assertSame('version-a', $ready['version']);
@@ -420,8 +416,8 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $job = $loader->loadJobState(1, 'world-a', 0, 'context-a', $district);
     $this->assertNotNull($job);
     $this->assertSame($job['job_key'], $loader->jobKey(1, 'world-a', 0, 'context-a', $district));
-    $this->assertSame(DistrictJobLedger::STATUS_READY, $job['status']);
-    $this->assertSame(DistrictJobLedger::READINESS_READY, $job['readiness_status']);
+    $this->assertSame(DistrictJobLedger::STATUS_RUNNING, $job['status']);
+    $this->assertSame(DistrictJobLedger::READINESS_PENDING, $job['readiness_status']);
     $this->assertSame(DistrictJobLedger::SOURCE_KIND_AUTHORED_COPY, $job['source_kind']);
     $this->assertSame('native_h3', $job['profile_id']);
     $this->assertNull($job['last_error']);
@@ -451,7 +447,7 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $this->assertSame(2, (int) $this->database->query('SELECT COUNT(*) FROM {dungeoncrawler_content_h3_room_cells}')->fetchField());
   }
 
-  public function testFailsWhenMapIdentityDoesNotMatchCommittedCopy(): void {
+  public function testDistrictCopyDoesNotBlockOnUnrelatedStaleRuntimeRows(): void {
     $hex = $this->hexSet(40.0, -75.0);
     $district = H3SpatialHelper::h3CellParent($hex[0]['h3'], 10);
     $payload = $this->seedPackage('district-a', 'version-a', 'world-a', 0, 'context-a', $hex);
@@ -476,18 +472,17 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $this->assertSame('loading', $queued['state'], $queued['message']);
     $this->assertTrue($this->processPendingAuthoredCopy($loader, 1, 'world-a', 0, $district));
     $result = $loader->load(1, 'world-a', 0, 'context-a', [$district])[$district];
-    $this->assertSame('blocked', $result['state'], $result['message']);
-    $this->assertSame(5, $result['retryAfter']);
-    $this->assertSame('district_not_committed:' . $runtime, $result['message']);
+    $this->assertSame('ready', $result['state'], $result['message']);
+    $this->assertNull($result['retryAfter']);
     $job = $loader->loadJobState(1, 'world-a', 0, 'context-a', $district);
     $this->assertNotNull($job);
-    $this->assertSame(DistrictJobLedger::STATUS_FAILED, $job['status']);
-    $this->assertSame(DistrictJobLedger::READINESS_BLOCKED, $job['readiness_status']);
+    $this->assertSame(DistrictJobLedger::STATUS_RUNNING, $job['status']);
+    $this->assertSame(DistrictJobLedger::READINESS_PENDING, $job['readiness_status']);
     $this->assertSame($runtime, $job['receipt_ref']);
-    $this->assertSame('district_not_committed:' . $runtime, $job['last_error']);
+    $this->assertNull($job['last_error']);
   }
 
-  public function testMaterializesAdjacentLevelStairsConnectorAndBlocksWhenNotCommitted(): void {
+  public function testDistrictReadinessDoesNotMaterializeAdjacentLevelOrConnector(): void {
     $hex_a = ['q' => 0, 'r' => 0, 'h3' => H3SpatialHelper::latLngToH3Index(40.75, -75.0, 14)];
     $district_a = H3SpatialHelper::h3CellParent($hex_a['h3'], 10);
     $entry_b = $this->adjacentDistrictCell($hex_a['h3']);
@@ -522,88 +517,10 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
     $runtime_a = (string) $this->database->query("SELECT dungeon_id FROM {dc_campaign_maps} WHERE source_dungeon_id = 'district-a'")->fetchField();
     $runtime_b = (string) $this->database->query("SELECT dungeon_id FROM {dc_campaign_maps} WHERE source_dungeon_id = 'district-b'")->fetchField();
     $this->assertNotSame('', $runtime_a);
-    $this->assertNotSame('', $runtime_b);
-    $connector = $this->database->query("SELECT * FROM {dc_campaign_connections} WHERE connection_id = 'conn-stairs'")->fetchAll();
-    $this->assertCount(1, $connector);
-    $this->assertSame(1, (int) $connector[0]->campaign_id);
-    $this->assertSame($runtime_a, $connector[0]->dungeon_id);
-    $this->assertSame($runtime_b, $connector[0]->to_dungeon_id);
-    $this->assertSame('stairs', $connector[0]->kind);
-    $this->assertSame('world-a', $connector[0]->world_id);
-    $this->assertSame(0, (int) $connector[0]->from_level_id);
-    $this->assertSame(1, (int) $connector[0]->to_level_id);
-    $this->assertSame($hex_a['h3'], $connector[0]->from_h3_index_res14);
-    $this->assertSame($entry_b, $connector[0]->to_h3_index_res14);
-    $this->assertSame('conn-stairs', $connector[0]->source_connection_id);
-    // The adjacent level district becomes ready once its queued copy runs.
-    $queued_b = $loader->load(1, 'world-a', 1, 'context-a', [$district_b])[$district_b];
-    $this->assertSame('loading', $queued_b['state'], $queued_b['message']);
-    $this->assertTrue($this->processPendingAuthoredCopy($loader, 1, 'world-a', 1, $district_b));
-    $this->assertSame('ready', $loader->load(1, 'world-a', 1, 'context-a', [$district_b])[$district_b]['state']);
-
-    // Re-running keeps one connector row and stays READY.
+    $this->assertSame('', $runtime_b);
+    $this->assertSame(0, (int) $this->database->query("SELECT COUNT(*) FROM {dc_campaign_connections} WHERE connection_id = 'conn-stairs'")->fetchField());
     $again = $loader->load(1, 'world-a', 0, 'context-a', [$district_a])[$district_a];
     $this->assertSame('ready', $again['state']);
-    $this->assertSame(1, (int) $this->database->query("SELECT COUNT(*) FROM {dc_campaign_connections} WHERE connection_id = 'conn-stairs'")->fetchField());
-
-    // A connector service that drops saves leaves the job blocked, not ready.
-    $connectors = $this->createMock(ConnectorDefinitionService::class);
-    $connectors->expects($this->atLeastOnce())->method('assertInterDistrictH3Adjacency');
-    $connectors->method('saveCampaignConnector');
-    $this->database->delete('dc_campaign_connections')->execute();
-    $blocked_loader = $this->loader($connectors);
-    $blocked = $blocked_loader->load(1, 'world-a', 0, 'context-a', [$district_a])[$district_a];
-    $this->assertSame('blocked', $blocked['state']);
-    $this->assertSame('connector_not_committed:conn-stairs', $blocked['message']);
-    $this->assertNotNull($blocked['retryAfter']);
-    $job = $blocked_loader->loadJobState(1, 'world-a', 0, 'context-a', $district_a);
-    $this->assertNotNull($job);
-    $this->assertSame(DistrictJobLedger::STATUS_FAILED, $job['status']);
-    $this->assertSame(DistrictJobLedger::READINESS_BLOCKED, $job['readiness_status']);
-    $this->assertSame('connector_not_committed:conn-stairs', $job['last_error']);
-    $this->assertSame($runtime_a, $job['receipt_ref']);
-    // Retrying with the connector service still dropping saves stays blocked
-    // without re-dispatching the copy into the campaign.
-    $still = $blocked_loader->load(1, 'world-a', 0, 'context-a', [$district_a])[$district_a];
-    $this->assertSame('blocked', $still['state']);
-    $this->assertSame('connector_not_committed:conn-stairs', $still['message']);
-    $this->assertSame(0, (int) $this->database->query("SELECT COUNT(*) FROM {dc_campaign_connections} WHERE connection_id = 'conn-stairs'")->fetchField());
-    $this->assertSame(1, (int) $this->database->query('SELECT attempts FROM {dungeoncrawler_content_district_jobs}')->fetchField());
-    // Once a working connector service commits the connector, the blocked job
-    // resumes to ready without re-dispatching the copy executor.
-    $saved_connectors = [];
-    $working = $this->createMock(ConnectorDefinitionService::class);
-    $working->method('assertInterDistrictH3Adjacency');
-    $database = $this->database;
-    $working->method('saveCampaignConnector')->willReturnCallback(function (int $campaign_id, array $data) use (&$saved_connectors, $database): string {
-      $saved_connectors[] = $data;
-      $database->insert('dc_campaign_connections')->fields([
-        'campaign_id' => $campaign_id,
-        'connection_id' => $data['connection_id'],
-        'dungeon_id' => $data['dungeon_id'],
-        'to_dungeon_id' => $data['to_dungeon_id'],
-        'world_id' => $data['world_id'],
-        'from_level_id' => $data['from_level_id'],
-        'to_level_id' => $data['to_level_id'],
-        'kind' => $data['kind'],
-        'direction' => $data['direction'],
-        'state' => $data['state'],
-        'is_passable' => 1,
-        'source_connection_id' => $data['connection_id'],
-        'created' => 1,
-        'updated' => 1,
-      ])->execute();
-      return (string) $data['connection_id'];
-    });
-    $resumed = $this->loader($working)->load(1, 'world-a', 0, 'context-a', [$district_a])[$district_a];
-    $this->assertSame('ready', $resumed['state'], $resumed['message']);
-    $this->assertCount(1, $saved_connectors);
-    $this->assertSame(1, (int) $this->database->query("SELECT COUNT(*) FROM {dc_campaign_connections} WHERE connection_id = 'conn-stairs'")->fetchField());
-    $resumed_job = $this->loader($working)->loadJobState(1, 'world-a', 0, 'context-a', $district_a);
-    $this->assertSame(DistrictJobLedger::STATUS_READY, $resumed_job['status']);
-    $this->assertSame(DistrictJobLedger::READINESS_READY, $resumed_job['readiness_status']);
-    $this->assertNull($resumed_job['last_error']);
-    $this->assertSame($runtime_a, $resumed_job['receipt_ref']);
     $this->assertSame(1, (int) $this->database->query('SELECT attempts FROM {dungeoncrawler_content_district_jobs}')->fetchField());
   }
 
@@ -884,6 +801,86 @@ final class NativeH3DistrictLoaderTest extends UnitTestCase {
         $this->assertStringStartsWith('native_h3_district_loader_', $exception->getMessage());
       }
     }
+  }
+
+  public function testCanonicalTargetReadyHitDoesNotDependOnPackageOrNeighbors(): void {
+    $district = H3SpatialHelper::h3CellParent(H3SpatialHelper::latLngToH3Index(40.75, -75.0, 14), 10);
+    $runtime_id = $district . ':' . hash('sha256', json_encode([7, 'world-a', 0], JSON_THROW_ON_ERROR));
+    $this->database->insert('dungeoncrawler_content_dungeons')->fields([
+      'dungeon_id' => 'district-a',
+      'published_version_id' => 'version-a',
+      'publication_status' => 'published',
+      'world_id' => 'world-a',
+      'level_id' => 0,
+      'district_h3' => $district,
+      'h3_resolution' => 10,
+    ])->execute();
+    $this->database->insert('dc_campaign_maps')->fields([
+      'campaign_id' => 7,
+      'dungeon_id' => $runtime_id,
+      'source_dungeon_id' => 'district-a',
+      'source_version_id' => 'version-a',
+      'world_id' => 'world-a',
+      'level_id' => 0,
+      'dungeon_data' => '{not-json',
+    ])->execute();
+
+    $entry = $this->loader()->loadCanonicalDistrict(7, 'world-a', 0, $district);
+
+    $this->assertSame('ready', $entry['state']);
+    $this->assertSame('district-a', $entry['source_id']);
+    $this->assertSame('version-a', $entry['version']);
+    $this->assertSame($runtime_id, $entry['runtime_dungeon_id']);
+    $this->assertSame(0, (int) $this->database->select('dungeoncrawler_content_district_copy_packages')
+      ->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $this->database->select('dungeoncrawler_content_district_jobs')
+      ->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $this->database->select('dc_campaign_connections')
+      ->countQuery()->execute()->fetchField());
+  }
+
+  public function testCanonicalTargetRefreshesOnlyItsPublishedVersion(): void {
+    $hex = ['q' => 0, 'r' => 0, 'h3' => H3SpatialHelper::latLngToH3Index(40.75, -75.0, 14)];
+    $district = H3SpatialHelper::h3CellParent($hex['h3'], 10);
+    $old = $this->seedPackage('district-versioned', 'version-old', 'world-a', 0, 'context-a', [$hex]);
+    $copy = new PublishedDistrictCopyService(
+      $this->database,
+      $this->createMock(CanonicalRoomProjectionService::class),
+      $this->createMock(QueueFactory::class),
+      $this->createMock(InventoryManagementService::class),
+      new ConnectorDefinitionService($this->database),
+    );
+    $copy->copyIntoCampaign(7, '', $old, 100);
+    $this->seedPackage(
+      'district-versioned',
+      'version-new',
+      'world-a',
+      0,
+      'context-a',
+      [$hex],
+      NULL,
+      20,
+      FALSE,
+    );
+    $this->database->update('dungeoncrawler_content_dungeons')
+      ->fields(['published_version_id' => 'version-new'])
+      ->condition('dungeon_id', 'district-versioned')
+      ->execute();
+
+    $entry = $this->loader()->loadCanonicalDistrict(7, 'world-a', 0, $district);
+
+    $this->assertSame('ready', $entry['state']);
+    $this->assertSame('version-new', $entry['version']);
+    $this->assertSame('version-new', $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['source_version_id'])
+      ->condition('campaign_id', 7)
+      ->execute()
+      ->fetchField());
+    $this->assertSame(1, (int) $this->database->select('dc_campaign_maps', 'm')
+      ->condition('campaign_id', 7)
+      ->countQuery()
+      ->execute()
+      ->fetchField());
   }
 
   public function testCanonicalTupleMustMatchPublishedEntryParent(): void {

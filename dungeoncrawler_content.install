@@ -832,6 +832,11 @@ function dungeoncrawler_content_schema() {
         'length' => 100,
         'not null' => FALSE,
       ],
+      'source_version_id' => [
+        'type' => 'varchar',
+        'length' => 36,
+        'not null' => FALSE,
+      ],
       'world_id' => [
         'type' => 'varchar',
         'length' => 128,
@@ -10104,13 +10109,36 @@ function dungeoncrawler_content_update_10310(): string {
     }
     $world_id = $row['world_id'] ?? ($payload['world_id'] ?? NULL);
     $level_id = $row['level_id'] ?? ($payload['level_id'] ?? NULL);
-    $identity = _dungeoncrawler_content_district_identity_from_aggregate($payload + [
-      'kind' => $payload['kind'] ?? 'district',
+    $aggregate = is_array($payload['published']['aggregate'] ?? NULL)
+      ? $payload['published']['aggregate']
+      : $payload;
+    $identity = _dungeoncrawler_content_district_identity_from_aggregate($aggregate + [
+      'kind' => $aggregate['kind'] ?? 'district',
       'metadata' => array_replace(
-        is_array($payload['metadata'] ?? NULL) ? $payload['metadata'] : [],
+        is_array($aggregate['metadata'] ?? NULL) ? $aggregate['metadata'] : [],
         ['world_id' => $world_id, 'level_id' => $level_id === NULL ? NULL : (int) $level_id],
       ),
     ]);
+    if ($identity === NULL) {
+      $entry_h3 = strtolower(trim((string) ($payload['entry_h3_index_res14'] ?? '')));
+      try {
+        $district_h3 = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellParent(
+          $entry_h3,
+          \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::DISTRICT_RESOLUTION,
+        );
+      }
+      catch (\Throwable) {
+        $district_h3 = '';
+      }
+      if (is_string($world_id) && $world_id !== '' && $level_id !== NULL && $district_h3 !== '') {
+        $identity = [
+          'world_id' => $world_id,
+          'level_id' => (int) $level_id,
+          'district_h3' => strtolower($district_h3),
+          'h3_resolution' => \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::DISTRICT_RESOLUTION,
+        ];
+      }
+    }
     if ($identity === NULL) {
       throw new \RuntimeException(sprintf('dungeoncrawler_content_update_10310: copy package %s has no valid R10 district identity.', (string) $row['version_id']));
     }
@@ -10142,4 +10170,43 @@ function dungeoncrawler_content_update_10311(): string {
     ]);
   }
   return 'Added nullable forward-only district queue start timing.';
+}
+
+/**
+ * Adds the indexed identity needed for trusted canonical district reuse.
+ */
+function dungeoncrawler_content_update_10312(): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $table = 'dc_campaign_maps';
+  $definition = dungeoncrawler_content_schema()[$table];
+  if (!$schema->fieldExists($table, 'source_version_id')) {
+    $schema->addField($table, 'source_version_id', $definition['fields']['source_version_id']);
+  }
+
+  $rows = $database->select($table, 'm')
+    ->fields('m', ['id', 'source_dungeon_id', 'source_version_id', 'dungeon_data'])
+    ->isNotNull('source_dungeon_id')
+    ->condition('source_version_id', NULL, 'IS NULL')
+    ->execute();
+  $updated = 0;
+  while (($row = $rows->fetchAssoc()) !== FALSE) {
+    $payload = json_decode((string) ($row['dungeon_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+    $version_id = trim((string) (
+      $payload['district']['source_version_id']
+      ?? $payload['source_version_id']
+      ?? $payload['district']['metadata']['campaign_source']['materialization']['source_version_id']
+      ?? $payload['district']['metadata']['campaign_source']['materialization']['package_version_id']
+      ?? ''
+    ));
+    if ($version_id === '') {
+      continue;
+    }
+    $database->update($table)
+      ->fields(['source_version_id' => $version_id])
+      ->condition('id', (int) $row['id'])
+      ->execute();
+    $updated++;
+  }
+  return sprintf('Added trusted canonical source version identity; backfilled %d campaign maps.', $updated);
 }

@@ -79,7 +79,9 @@ class TerrainImagePromptBuilder {
 
     $tileable = $this->normalizeBoolean($payload['tileable'] ?? NULL);
     if ($tileable !== NULL) {
-      $lines[] = '- Tileable edges: ' . ($tileable ? 'yes' : 'no');
+      $lines[] = $tileable
+        ? '- Tileable edges: yes, corners must all flow when tiled, no solid color edges.'
+        : '- Tileable edges: no';
     }
 
     $background = $this->stringValue($payload['background'] ?? '');

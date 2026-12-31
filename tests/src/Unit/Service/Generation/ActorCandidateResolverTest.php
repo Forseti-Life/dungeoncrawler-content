@@ -41,7 +41,7 @@ final class ActorCandidateResolverTest extends UnitTestCase {
         'level_min' => 1,
         'level_max' => 3,
         'rarity' => 'common',
-        'tags_any' => ['forest', 'beast'],
+        'tags_any' => ['forest', 'humanoid', 'beast'],
       ]],
     ], $this->requests);
     $this->assertSame(ActorCandidateResolver::SCHEMA_VERSION, $result['schema_version']);
@@ -60,10 +60,10 @@ final class ActorCandidateResolverTest extends UnitTestCase {
     $this->assertSame(1, $candidate['hex_footprint']);
     $this->assertSame('common', $candidate['rarity']);
     $this->assertSame(['beast', 'forest'], $candidate['tags']);
-    $this->assertSame(['forest', 'beast'], $candidate['matched_tags']);
+    $this->assertSame(['beast', 'forest'], $candidate['matched_tags']);
     $this->assertSame(0, $candidate['level_distance']);
     $this->assertSame('A single-cell forest predator.', $candidate['payload']['state_data']['description']);
-    $this->assertSame(['class' => 'creature', 'level' => 2, 'rarity' => 'common', 'tags' => ['forest', 'beast']], [
+    $this->assertSame(['class' => 'creature', 'level' => 2, 'rarity' => 'common', 'tags' => ['beast']], [
       'class' => $result['criteria']['class'],
       'level' => $result['criteria']['level'],
       'rarity' => $result['criteria']['rarity'],
@@ -103,7 +103,7 @@ final class ActorCandidateResolverTest extends UnitTestCase {
         'level_min' => 2,
         'level_max' => 4,
         'rarity' => 'rare',
-        'tags_any' => ['city', 'construct'],
+        'tags_any' => ['city', 'humanoid', 'construct'],
       ]],
     ], $this->requests);
     $this->assertSame(ActorCandidateResolver::STATUS_FALLBACK_GENERATION, $result['status']);
@@ -121,7 +121,7 @@ final class ActorCandidateResolverTest extends UnitTestCase {
       'species' => 'construct',
       'seed' => (int) hexdec(substr(hash('sha256', 'district-seed-1'), 0, 7)),
     ], $fallback['arguments']);
-    $this->assertSame(['city', 'construct'], $fallback['criteria']['required_tags']);
+    $this->assertSame(['construct'], $fallback['criteria']['required_tags']);
     $this->assertSame([
       ['actor_id' => 'actor-city-multicell', 'reason' => ActorCandidateResolver::REJECTION_DESCRIPTION_OR_FOOTPRINT],
     ], $result['rejected_candidates']);
@@ -179,7 +179,7 @@ final class ActorCandidateResolverTest extends UnitTestCase {
     $this->assertSame([['actor', [
       'class' => CanonicalDefinitionService::CREATURE_CLASS,
       'limit' => ActorCandidateResolver::MAX_LIMIT,
-      'tags_any' => ['cave', 'dragon'],
+      'tags_any' => ['cave', 'humanoid', 'dragon'],
     ]]], $this->requests);
     $this->assertSame(ActorCandidateResolver::STATUS_FALLBACK_GENERATION, $result['status']);
     $this->assertSame('cave', $result['profile_id']);
@@ -190,6 +190,22 @@ final class ActorCandidateResolverTest extends UnitTestCase {
       ['actor_id' => '', 'reason' => ActorCandidateResolver::REJECTION_INVALID_PAYLOAD],
     ], $result['rejected_candidates']);
     $this->assertSame('Create an original level 1 creature for a cave district. Include a complete executable stat block, a nonempty description, hex_footprint exactly 1, and spawn.encounter_themes containing "cave". Include required traits: dragon. Do not reference third-party setting characters.', $result['fallback_generation']['arguments']['prompt']);
+  }
+
+  public function testHumanoidCandidatesMatchAnyProfile(): void {
+    $resolver = $this->resolver([
+      $this->actor('actor-humanoid', 'Forestless Scout', 1, 'common', ['scout'], ['humanoid']),
+    ]);
+
+    $result = $resolver->resolve([
+      'profile_id' => 'forest',
+      'rarity' => 'common',
+      'level' => 1,
+    ]);
+
+    self::assertSame(ActorCandidateResolver::STATUS_CANONICAL, $result['status']);
+    self::assertSame('actor-humanoid', $result['candidates'][0]['actor_id']);
+    self::assertContains('humanoid', $result['candidates'][0]['matched_tags']);
   }
 
   public function testRejectsInvalidRequestsWithoutQueryingCanonicalDefinitions(): void {

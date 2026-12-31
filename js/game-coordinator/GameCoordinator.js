@@ -18,12 +18,13 @@
  *   if (this.gameCoordinator.handleHexClick(q, r)) return;
  */
 
-import { GameCoordinatorApi } from './GameCoordinatorApi.js?v=20260804-v2-action-bar-rca-logs-2';
+import { GameCoordinatorApi } from './GameCoordinatorApi.js?v=20261231-sse-transport-1';
 import { PhaseManager } from './PhaseManager.js';
 import { NarrationOverlay } from './NarrationOverlay.js';
 import { ExplorationPhaseHandler } from './phases/ExplorationPhaseHandler.js';
 import { EncounterPhaseHandler } from './phases/EncounterPhaseHandler.js';
 import { RuntimeStateStore } from './RuntimeStateStore.js?v=20260909-tab-runtime-consistency-1';
+import { CampaignDeltaApplier } from './CampaignDeltaApplier.js?v=20261231-movement-delta-1';
 
 export class GameCoordinator {
   /**
@@ -64,9 +65,11 @@ export class GameCoordinator {
     // double-emits, or double-plays narration audio for the same event.
     /** @type {Set<number>} */
     this._ingestedEventIds = new Set();
+    this._campaignDeltaApplyQueue = Promise.resolve();
 
     /** @type {number|null} */
     this._eventPollInterval = null;
+    this._eventSource = null;
 
     /** @type {number} */
     this._eventPollMs = 5000;
@@ -1003,6 +1006,29 @@ export class GameCoordinator {
    * @private
    */
   _startEventPolling() {
+    if (this._eventSource) {
+      return;
+    }
+    const stream = this.api.openEventStream?.({
+      since: this.eventCursor,
+      onEvent: (event) => {
+        this.runtimeStateStore.noteEventStreamSuccess({ code: 'event_stream_ok' });
+        this._processNewEvents([event]);
+      },
+      onReconnect: () => {
+        this.runtimeStateStore.noteEventStreamSuccess({ code: 'event_stream_reconnect' });
+      },
+      onError: (error) => {
+        this.runtimeStateStore.noteEventStreamFailure({
+          code: 'event_stream_failed',
+          error: error?.message || String(error || ''),
+        });
+      },
+    });
+    if (stream) {
+      this._eventSource = stream;
+      return;
+    }
     if (this._eventPollInterval) return;
 
     this._eventPollInterval = setInterval(async () => {
@@ -1052,6 +1078,10 @@ export class GameCoordinator {
    * @private
    */
   _stopEventPolling() {
+    if (this._eventSource) {
+      this._eventSource.close();
+      this._eventSource = null;
+    }
     if (this._eventPollInterval) {
       clearInterval(this._eventPollInterval);
       this._eventPollInterval = null;
@@ -1116,6 +1146,30 @@ export class GameCoordinator {
 
     if (accepted.length === 0 || silent) {
       return accepted;
+    }
+
+    for (const event of accepted) {
+      if (String(event?.data?.schema_version || '') === 'campaign-delta-v1') {
+        this._campaignDeltaApplyQueue = this._campaignDeltaApplyQueue
+          .then(() => CampaignDeltaApplier.apply(
+            this.runtimeStateStore,
+            event,
+            {
+              applyActorMove: async (delta) => {
+                if (typeof this.hexmap?.applyAuthoritativeMovementDelta === 'function') {
+                  await this.hexmap.applyAuthoritativeMovementDelta(delta);
+                }
+              },
+            },
+          ))
+          .catch((error) => {
+            this.runtimeStateStore.noteSyncFailure({
+              code: 'campaign_delta_apply_failed',
+              error: error?.message || String(error),
+              event_id: event?.id || null,
+            });
+          });
+      }
     }
 
     this._logEncounterConsoleEvents(accepted);

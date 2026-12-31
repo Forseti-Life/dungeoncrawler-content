@@ -164,7 +164,9 @@ class HexMapController extends ControllerBase {
     $launch_context = $hexmap_state['launch_context'] ?? $launch_context;
     $dungeon_payload = $hexmap_state['dungeon_payload'];
     $client_dungeon_payload = $this->buildClientBootstrapDungeonPayload($dungeon_payload);
-    $client_visual_map_state = $this->buildClientBootstrapMapVisualState($hexmap_state['map_visual_state']);
+    $client_visual_map_state = $this->stripImmutableVisualGeometry(
+      $this->buildClientBootstrapMapVisualState($hexmap_state['map_visual_state']),
+    );
     $this->logH3PayloadDelivery([
       'map_visual_state' => $client_visual_map_state,
       'dungeon_payload' => $client_dungeon_payload,
@@ -210,11 +212,42 @@ class HexMapController extends ControllerBase {
    */
   public function visualState(): JsonResponse {
     $launch_context = $this->buildLaunchContextFromRequest();
+    $request = isset($this->requestStack) ? $this->requestStack->getCurrentRequest() : NULL;
+    $requested_manifest_version = trim((string) ($request?->query->get('manifest_version') ?? ''));
+    if ($requested_manifest_version !== '') {
+      try {
+        [$campaign_id, $actor] = $this->resolveManifestActor();
+        $manifest = $this->nativeH3ScopeService()->canonicalScopeManifest(
+          $campaign_id,
+          [
+            'world_id' => (string) ($actor['position_world_id'] ?? ''),
+            'level_id' => (int) ($actor['position_level_id'] ?? 0),
+            'h3_index' => strtolower((string) ($actor['position_h3'] ?? '')),
+          ],
+        );
+        if (!hash_equals((string) $manifest['manifest_version'], $requested_manifest_version)) {
+          return new JsonResponse([
+            'success' => FALSE,
+            'error' => 'scope_manifest_changed',
+            'manifest_version' => (string) $manifest['manifest_version'],
+          ], 409);
+        }
+      }
+      catch (AccessDeniedHttpException $exception) {
+        return new JsonResponse([
+          'success' => FALSE,
+          'error' => 'campaign_access_denied',
+          'message' => $exception->getMessage(),
+        ], 403);
+      }
+    }
     $this->h3ScopeBudget = new H3ScopeBudget();
     try {
       $hexmap_state = $this->buildHexmapStateBundle($launch_context);
-      $payload = $this->buildVisualStatePayload($hexmap_state['launch_context'] ?? $launch_context, $hexmap_state);
-      $this->logH3PayloadDelivery($payload, 'runtime_refresh');
+      $payload = $this->buildMutableVisualStatePayload($hexmap_state['launch_context'] ?? $launch_context, $hexmap_state);
+      if (isset($this->requestStack)) {
+        $this->logH3PayloadDelivery($payload, 'runtime_refresh');
+      }
       $this->reserveNativeH3OutputBudget($payload);
     }
     catch (ServiceUnavailableHttpException $e) {
@@ -239,6 +272,127 @@ class HexMapController extends ControllerBase {
     return new JsonResponse($payload);
   }
 
+  /**
+   * Read-only manifest of exact canonical package identities for the actor.
+   */
+  public function scopeManifest(): JsonResponse {
+    try {
+      [$campaign_id, $actor] = $this->resolveManifestActor();
+      $scope = $this->nativeH3ScopeService();
+      $manifest = $scope->canonicalScopeManifest(
+        $campaign_id,
+        [
+          'world_id' => (string) ($actor['position_world_id'] ?? ''),
+          'level_id' => (int) ($actor['position_level_id'] ?? 0),
+          'h3_index' => strtolower((string) ($actor['position_h3'] ?? '')),
+        ],
+      );
+      return new JsonResponse([
+        'success' => TRUE,
+        ...$manifest,
+        'actor_id' => (string) ($actor['instance_id'] ?? ''),
+      ]);
+    }
+    catch (AccessDeniedHttpException $exception) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'campaign_access_denied',
+        'message' => $exception->getMessage(),
+      ], 403);
+    }
+    catch (\InvalidArgumentException $exception) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'campaign_actor_scope_invalid',
+        'message' => $exception->getMessage(),
+      ], 400);
+    }
+  }
+
+  /**
+   * Return one exact immutable canonical package projection.
+   */
+  public function canonicalProjection(): JsonResponse {
+    try {
+      [$campaign_id, $actor] = $this->resolveManifestActor();
+      $request = $this->requestStack->getCurrentRequest();
+      $district_h3 = strtolower(trim((string) ($request?->query->get('district_h3') ?? '')));
+      $source_dungeon_id = trim((string) ($request?->query->get('source_dungeon_id') ?? ''));
+      $source_version_id = trim((string) ($request?->query->get('source_version_id') ?? ''));
+      $projection_key = trim((string) ($request?->query->get('projection_key') ?? ''));
+      $projection_schema = trim((string) ($request?->query->get('projection_schema_version') ?? ''));
+      if (H3SpatialHelper::h3CellResolution($district_h3) !== H3SpatialHelper::DISTRICT_RESOLUTION
+        || $source_dungeon_id === '' || $source_version_id === '' || $projection_key === ''
+        || $projection_schema !== 'canonical-client-projection-v1') {
+        throw new \InvalidArgumentException('canonical_projection_request_invalid');
+      }
+      $manifest = $this->nativeH3ScopeService()->canonicalScopeManifest(
+        $campaign_id,
+        [
+          'world_id' => (string) ($actor['position_world_id'] ?? ''),
+          'level_id' => (int) ($actor['position_level_id'] ?? 0),
+          'h3_index' => strtolower((string) ($actor['position_h3'] ?? '')),
+        ],
+      );
+      $matched = array_values(array_filter(
+        $manifest['districts'],
+        static fn(array $district): bool => $district['district_h3'] === $district_h3
+          && $district['source_dungeon_id'] === $source_dungeon_id
+          && $district['source_version_id'] === $source_version_id
+          && $district['projection_key'] === $projection_key,
+      ));
+      if (count($matched) !== 1) {
+        return new JsonResponse([
+          'success' => FALSE,
+          'error' => 'canonical_projection_version_changed',
+          'manifest_version' => (string) $manifest['manifest_version'],
+        ], 409);
+      }
+      /** @var \Drupal\dungeoncrawler_content\Service\PublishedDistrictCopyService $copies */
+      $copies = \Drupal::service('dungeoncrawler_content.published_district_copy');
+      $package = $copies->loadPublishedSource([
+        'dungeon_id' => $source_dungeon_id,
+        'version_id' => $source_version_id,
+      ]);
+      if (!is_array($package)) {
+        throw new \RuntimeException('canonical_projection_package_missing:' . $source_version_id);
+      }
+      $projection = $this->mapVisualStateProjector->projectCanonicalClientSurface($package);
+      $etag = (string) $projection['projection_sha256'];
+      $encoded = json_encode(
+        $projection,
+        JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_THROW_ON_ERROR,
+      );
+      $wire_sha256 = hash('sha256', $encoded);
+      $not_modified = trim((string) $request?->headers->get('If-None-Match')) === '"' . $etag . '"';
+      if ($not_modified) {
+        $response = new JsonResponse(NULL, 304);
+      }
+      else {
+        $response = new JsonResponse();
+        $response->setContent($encoded);
+      }
+      $response->setEtag($etag);
+      $response->headers->set('Cache-Control', 'private, no-cache');
+      $response->headers->set('X-Canonical-Projection-Sha256', $wire_sha256);
+      return $response;
+    }
+    catch (AccessDeniedHttpException $exception) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'campaign_access_denied',
+        'message' => $exception->getMessage(),
+      ], 403);
+    }
+    catch (\InvalidArgumentException $exception) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'canonical_projection_request_invalid',
+        'message' => $exception->getMessage(),
+      ], 400);
+    }
+  }
+
   protected function reserveNativeH3OutputBudget(array $payload): void {
     if (!is_array($payload['map_visual_state']['map_meta']['h3_scope'] ?? NULL)) {
       return;
@@ -249,6 +403,38 @@ class HexMapController extends ControllerBase {
       JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_THROW_ON_ERROR,
     );
     $this->h3ScopeBudget->reserve(output_bytes: strlen($encoded_payload));
+  }
+
+  /**
+   * Resolve and authorize the actor used by manifest-first hydration.
+   *
+   * @return array{0:int,1:array<string,mixed>}
+   */
+  private function resolveManifestActor(): array {
+    $launch = $this->buildLaunchContextFromRequest();
+    $campaign_id = (int) ($launch['campaign_id'] ?? 0);
+    $character_id = (int) ($launch['character_id'] ?? 0);
+    if ($campaign_id <= 0 || $character_id <= 0
+      || !$this->campaignAuthorization->canPlayAsCharacter(
+        $campaign_id,
+        (int) $this->currentUser()->id(),
+        $character_id,
+      )) {
+      throw new AccessDeniedHttpException('The selected campaign actor is not authorized.');
+    }
+    $rows = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id', 'instance_id', 'position_h3', 'position_world_id', 'position_level_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('id', $character_id)
+      ->condition('is_active', 1)
+      ->condition('type', 'pc')
+      ->range(0, 2)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($rows) !== 1) {
+      throw new \InvalidArgumentException('campaign_actor_scope_invalid');
+    }
+    return [$campaign_id, $rows[0]];
   }
 
   /**
@@ -283,7 +469,7 @@ class HexMapController extends ControllerBase {
       static fn(mixed $state): bool => is_array($state) && ($state['status'] ?? NULL) === 'missing',
     ));
     $this->getLogger('dungeoncrawler_hexmap')->notice(
-      'H3 scope @delivery origin=@origin mode=@mode districts=@districts statuses=@statuses ready=@ready missing=@missing rooms=@rooms h14=@h14',
+      'H3 scope @delivery origin=@origin mode=@mode districts=@districts statuses=@statuses ready=@ready missing=@missing rooms=@rooms active_r14_expected=@active_expected active_r14_delivered=@h14 active_r14_dropped=@dropped cached_r14=@cached_r14 decisions=@decisions',
       [
         '@delivery' => $delivery,
         '@origin' => (string) ($scope['district_r10'] ?? ''),
@@ -294,6 +480,13 @@ class HexMapController extends ControllerBase {
         '@missing' => $missing_count,
         '@rooms' => count($rooms),
         '@h14' => $h14_count,
+        '@active_expected' => (int) ($scope['r14_hex_count'] ?? $h14_count),
+        '@dropped' => max(0, (int) ($scope['r14_hex_count'] ?? $h14_count) - $h14_count),
+        '@cached_r14' => (int) ($scope['cached_r14_hex_count'] ?? $h14_count),
+        '@decisions' => json_encode(
+          $scope['district_load_decisions'] ?? [],
+          JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
+        ),
       ],
     );
   }
@@ -367,6 +560,32 @@ class HexMapController extends ControllerBase {
       'campaign_title' => $hexmap_state['campaign_title'],
       'campaign_access' => $this->buildCampaignAccessBootstrap($launch_context),
     ];
+  }
+
+  /**
+   * Build the mutable-only runtime payload for manifest-first hydration.
+   */
+  protected function buildMutableVisualStatePayload(array $launch_context, array $hexmap_state): array {
+    $payload = $this->buildVisualStatePayload($launch_context, $hexmap_state);
+    $payload['map_visual_state'] = $this->stripImmutableVisualGeometry(
+      (array) $payload['map_visual_state'],
+    );
+    if (is_array($payload['dungeon_payload']['district'] ?? NULL)) {
+      unset($payload['dungeon_payload']['district']['hexes']);
+    }
+    return $payload;
+  }
+
+  /**
+   * Remove immutable hex geometry while retaining mutable room state.
+   */
+  protected function stripImmutableVisualGeometry(array $visual): array {
+    foreach (array_keys((array) ($visual['topology']['rooms'] ?? [])) as $room_id) {
+      if (is_array($visual['topology']['rooms'][$room_id] ?? NULL)) {
+        $visual['topology']['rooms'][$room_id]['hexes'] = [];
+      }
+    }
+    return $visual;
   }
 
   /**
@@ -804,6 +1023,9 @@ class HexMapController extends ControllerBase {
         'level_id' => TRUE,
         'district_r10' => TRUE,
         'district_r10s' => TRUE,
+        'district_load_decisions' => TRUE,
+        'r14_hex_count' => TRUE,
+        'cached_r14_hex_count' => TRUE,
         'full_district' => TRUE,
         'scope_mode' => TRUE,
         'h3_chunk_res11' => TRUE,
@@ -1075,6 +1297,9 @@ class HexMapController extends ControllerBase {
         'level_id' => (int) ($h3_scope['level_id'] ?? 0),
         'district_r10' => (string) ($h3_scope['district_r10'] ?? ''),
         'district_r10s' => array_values((array) ($h3_scope['district_r10s'] ?? [])),
+        'district_load_decisions' => array_values((array) ($h3_scope['district_load_decisions'] ?? [])),
+        'r14_hex_count' => (int) ($h3_scope['r14_hex_count'] ?? 0),
+        'cached_r14_hex_count' => (int) ($h3_scope['cached_r14_hex_count'] ?? 0),
         'full_district' => (bool) ($h3_scope['full_district'] ?? FALSE),
         'scope_mode' => ($h3_scope['full_district'] ?? FALSE) ? 'district_ring' : 'chunk',
         'h3_chunk_res11' => $h3_scope['h3_chunk_res11'],
@@ -1193,21 +1418,13 @@ class HexMapController extends ControllerBase {
   protected function applyNativeH3CellScope(array $dungeon_payload, array $scope): array {
     $native_rooms = [];
     $coordinate_cells_by_room = [];
+    $deliver_full_scope = ($scope['full_district'] ?? FALSE) === TRUE;
     foreach ($dungeon_payload['rooms'] as $room_key => &$room) {
       if (!is_array($room) || ($room['metadata']['campaign_source']['h3_normalization'] ?? NULL) !== 'native_h3_level_space') {
         continue;
       }
       $room_id = trim((string) ($room['room_id'] ?? $room_key));
       $visible_ids = RoomStateService::visibleHexIds($room['gameplay_state'] ?? []);
-      if ($visible_ids === [] && $room_id !== (string) ($dungeon_payload['active_room_id'] ?? '')) {
-        $coordinate_cells_by_room[$room_id] = [];
-        $native_rooms[$room_id] = [];
-        $room['hexes'] = [];
-        if (isset($room['interactables']) && is_array($room['interactables'])) {
-          $room['interactables'] = [];
-        }
-        continue;
-      }
       $coordinate_cells = [];
       $native_cells = [];
       $legacy_cells = [];
@@ -1236,34 +1453,43 @@ class HexMapController extends ControllerBase {
         $scope_cells[$cell] = TRUE;
       }
       $allowed_cells = $scope_cells;
-      if ($visible_ids !== []) {
+      if (!$deliver_full_scope && $visible_ids !== []) {
         $allowed_cells = array_intersect_key($scope_cells, $visible_cells);
       }
-      elseif ($room_id !== (string) ($dungeon_payload['active_room_id'] ?? '')) {
+      elseif (!$deliver_full_scope && $room_id !== (string) ($dungeon_payload['active_room_id'] ?? '')) {
         $allowed_cells = [];
       }
       $room['hexes'] = array_values(array_filter(
         (array) ($room['hexes'] ?? []),
         static fn(array $hex): bool => isset($allowed_cells[strtolower((string) ($hex['h3_index_res14'] ?? ''))])
       ));
+      if ($room_id !== (string) ($dungeon_payload['active_room_id'] ?? '')
+        && $visible_ids === []
+        && isset($room['interactables'])
+        && is_array($room['interactables'])) {
+        $room['interactables'] = [];
+      }
       if (isset($room['interactables']) && is_array($room['interactables'])) {
-        $room['interactables'] = array_values(array_filter($room['interactables'], static function ($interactable) use ($coordinate_cells, $allowed_cells): bool {
+        $content_cells = $visible_ids !== []
+          ? array_intersect_key($scope_cells, $visible_cells)
+          : ($room_id === (string) ($dungeon_payload['active_room_id'] ?? '') ? $scope_cells : []);
+        $room['interactables'] = array_values(array_filter($room['interactables'], static function ($interactable) use ($coordinate_cells, $content_cells): bool {
           if (!is_array($interactable)) {
-            return $allowed_cells !== [];
+            return $content_cells !== [];
           }
           $anchor = is_array($interactable['hex'] ?? NULL) ? $interactable['hex'] : [];
           $position = is_array($interactable['position'] ?? NULL) ? $interactable['position'] : [];
           $cell = strtolower(trim((string) ($anchor['h3_index_res14'] ?? $anchor['hex_id'] ?? $position['h3_index_res14'] ?? $position['hex_id'] ?? '')));
           if ($cell !== '') {
-            return isset($allowed_cells[$cell]);
+            return isset($content_cells[$cell]);
           }
           $q = $anchor['q'] ?? $position['q'] ?? NULL;
           $r = $anchor['r'] ?? $position['r'] ?? NULL;
           if (!is_int($q) || !is_int($r)) {
-            return $allowed_cells !== [];
+            return $content_cells !== [];
           }
           $cell = $coordinate_cells[$q . ':' . $r] ?? NULL;
-          return $cell === NULL || isset($allowed_cells[$cell]);
+          return $cell === NULL || isset($content_cells[$cell]);
         }));
       }
       $native_rooms[$room_id] = $allowed_cells;

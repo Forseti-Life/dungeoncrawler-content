@@ -176,7 +176,7 @@ final class DistrictPredictivePrefetchServiceTest extends UnitTestCase {
         && ($job['profile_id'] ?? NULL) === 'forest_cave_private'
       ))
       ->willReturn(TRUE);
-    $this->prefetch = new DistrictPredictivePrefetchService($this->ledger, $dispatcher);
+    $this->prefetch = new DistrictPredictivePrefetchService($this->ledger, $dispatcher, $this->database);
     $source = $this->request($this->origin, [
       'profile_id' => 'forest_cave_private',
       'source_kind' => DistrictJobLedger::SOURCE_KIND_CAMPAIGN_PRIVATE,

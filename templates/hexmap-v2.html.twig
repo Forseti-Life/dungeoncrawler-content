@@ -111,7 +111,8 @@
       <div class="hexmap-hud-overlays">
         <div class="hexmap-hud__actions">
           <button type="button" id="refocus-player" class="hexmap-hud__refocus">{{ 'Refocus on player'|t }}</button>
-          <button type="button" id="generate-districts" class="hexmap-hud__refocus hexmap-hud__generate" disabled>{{ 'Generate Districts'|t }}</button>
+          <button type="button" id="switch-map-level" class="hexmap-hud__refocus" hidden>{{ 'Switch to Lower Level'|t }}</button>
+          <button type="button" id="generate-districts" class="hexmap-hud__refocus hexmap-hud__generate" disabled hidden>{{ 'Generate Districts'|t }}</button>
         </div>
         <span data-status="zoom" class="hexmap-hud__zoom" hidden></span>
         <span data-status="hex-info" class="hexmap-hud__hex-info" hidden></span>

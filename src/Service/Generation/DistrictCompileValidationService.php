@@ -991,7 +991,7 @@ final class DistrictCompileValidationService {
         if ((int) ($path['last_elevation'] ?? PHP_INT_MIN) === $elevation) {
           continue;
         }
-        if (count($path['markers']) < DistrictTransitionRules::PATH_LENGTH) {
+        if (count($path['markers']) < DistrictTransitionRules::MAX_PATH_LENGTH) {
           $paths[$index]['markers'][] = $marker;
           $paths[$index]['last_elevation'] = $elevation;
           $placed = TRUE;
@@ -1018,8 +1018,9 @@ final class DistrictCompileValidationService {
         continue;
       }
       $upper = $explicit_upper ?? ((int) ($ordered[0]['elevation_ft'] ?? 0) <= 0);
+      $expected_profile = DistrictTransitionRules::elevationProfileForLength($upper, count($ordered));
       foreach ($ordered as $index => $marker) {
-        $expected = DistrictTransitionRules::expectedElevation($upper, $index);
+        $expected = $expected_profile[$index];
         $actual = (int) ($marker['elevation_ft'] ?? 0);
         if ($actual !== $expected) {
           $h3 = (string) ($marker['h3_index_res14'] ?? '');
@@ -1189,7 +1190,6 @@ final class DistrictCompileValidationService {
         if ((!is_int($neighbor_elev) && !is_float($neighbor_elev))
           || !is_finite((float) $neighbor_elev)
           || (float) (int) round((float) $neighbor_elev) !== (float) $neighbor_elev
-          || (int) round((float) $neighbor_elev) % 5 !== 0
           || $neighbor_elev < DistrictTransitionRules::ELEVATION_MIN
           || $neighbor_elev > DistrictTransitionRules::ELEVATION_MAX) {
           throw new \RuntimeException('district_compile_boundary_canon_elevation_invalid:' . $neighbor);

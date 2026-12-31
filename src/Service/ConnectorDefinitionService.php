@@ -7,6 +7,7 @@ use Drupal\dungeoncrawler_content\Geometry\DistrictTransitionRules;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictProfileRegistry;
+use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictSourceManifest;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -585,9 +586,10 @@ class ConnectorDefinitionService {
       if (count($map) !== 1) {
         throw new \RuntimeException('campaign_canonical_stairs_map_invalid');
       }
+      $manifest_id = ForestCaveDistrictSourceManifest::id($campaign_id, (string) $map[0]['source_dungeon_id']);
       $source = $this->database->select('dc_forest_cave_district_sources', 's')
         ->fields('s')->condition('campaign_id', $campaign_id)
-        ->condition('source_id', $map[0]['source_dungeon_id'])->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+        ->condition('source_id', $manifest_id)->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
       if (count($source) !== 1 || !hash_equals((string) $source[0]['payload_hash'], hash('sha256', (string) $source[0]['source_payload']))) {
         throw new \RuntimeException('campaign_canonical_stairs_source_invalid');
       }
@@ -684,7 +686,8 @@ class ConnectorDefinitionService {
           : (($index === 0 ? 0 : 20) - 5 * $step);
         if (!is_array($hex)
           || (!$generalized && ($hex['terrain_type'] ?? NULL) !== 'stairs')
-          || empty($hex['passable']) || ($hex['elevation_ft'] ?? NULL) !== $expected_elevation
+          || (!$generalized && empty($hex['passable']))
+          || ($hex['elevation_ft'] ?? NULL) !== $expected_elevation
           || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
           throw new \RuntimeException(
             $generalized ? 'campaign_canonical_transition_profile_invalid' : 'campaign_canonical_stairs_profile_invalid'
@@ -693,7 +696,8 @@ class ConnectorDefinitionService {
         $runtime_hex = $runtime_hexes[$cell] ?? NULL;
         if (!is_array($runtime_hex)
           || (!$generalized && ($runtime_hex['terrain_type'] ?? NULL) !== 'stairs')
-          || empty($runtime_hex['passable']) || ($runtime_hex['elevation_ft'] ?? NULL) !== $hex['elevation_ft']
+          || (!$generalized && empty($runtime_hex['passable']))
+          || ($runtime_hex['elevation_ft'] ?? NULL) !== $hex['elevation_ft']
           || ($runtime_hex['q'] ?? NULL) !== $hex['q'] || ($runtime_hex['r'] ?? NULL) !== $hex['r']) {
           throw new \RuntimeException(
             $generalized ? 'campaign_canonical_transition_runtime_profile_invalid' : 'campaign_canonical_stairs_runtime_profile_invalid'

@@ -253,6 +253,8 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
     ])->execute();
     $runtime = $this->createMock(CampaignRuntimeStateStore::class);
     $runtime->method('loadGameState')->willReturn([]);
+    $loader = $this->createMock(NativeH3DistrictLoader::class);
+    $loader->expects(self::never())->method('load');
     $scope = new NativeH3ScopeService(
       $this->database,
       $this->createMock(CampaignAuthorizationService::class),
@@ -260,7 +262,7 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
       $this->createMock(EncounterStateService::class),
       $this->createMock(CanonicalProjectionService::class, [], [], '', FALSE),
       new NativeRoomPositionResolver($this->database),
-      $this->createMock(NativeH3DistrictLoader::class),
+      $loader,
     );
     $result = $scope->forResolvedActor(self::CAMPAIGN, [
       'id' => 1,
@@ -274,7 +276,7 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
       'level_r' => 0,
       'world_id' => self::WORLD,
       'level_id' => self::LEVEL,
-    ], additional_h3_cells: [$target]);
+    ], additional_h3_cells: [$target], refresh_streaming: FALSE);
 
     self::assertNotContains(H3SpatialHelper::h3CellCenterIndex($target, 11), H3SpatialHelper::r11ChunkAndNeighbors(H3SpatialHelper::h3CellCenterIndex($source, 11)));
     self::assertContains(H3SpatialHelper::h3CellCenterIndex($target, 11), $result['chunks']);
@@ -289,7 +291,8 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
 
   public function testDistrictMoveRetryResponsesExposeRetryAfterHeader(): void {
     $source = (string) file_get_contents(dirname(__DIR__, 4) . '/src/Controller/CampaignEntityController.php');
-    self::assertSame(2, substr_count($source, "['Retry-After' => (string) \$retry_after]"));
+    self::assertStringContainsString("['Retry-After' => (string) \$planner_retry_after]", $source);
+    self::assertStringContainsString("['Retry-After' => (string) \$transition_retry_after]", $source);
   }
 
   public function testServicesWireOptionalStreamingDependencies(): void {
@@ -577,7 +580,7 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
     $this->insertMap('dungeon-vertical-near', 'source-vertical-near', $vertical_r10, self::LEVEL + 1);
     $this->insertCanonical('source-vertical-near', $vertical_r10, self::LEVEL + 1);
     $this->insertConnection('conn-near', 'dungeon-vertical-near', 'dungeon-origin', self::LEVEL + 1, self::LEVEL, $this->targetCell(5), $this->targetCell(5), 'bidirectional', 'stairs', 'open', 1);
-    foreach (['room-origin', 'room-neighbor', 'room-plus-two', 'room-vertical', 'room-vertical-near', 'room-unreachable'] as $ready_room) {
+    foreach (['room-origin', 'room-neighbor', 'room-plus-two', 'room-vertical', 'room-vertical-near', 'room-unreachable', 'room-dungeon-vertical'] as $ready_room) {
       $this->insertCampaignRoom($ready_room);
     }
     $this->insertCampaignRoom('room-dungeon-origin');
@@ -964,9 +967,21 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
       'district_h3' => H3SpatialHelper::h3CellParent($cell, 10),
       'h3_resolution' => 10,
     ])->execute();
+    $this->database->insert('dungeoncrawler_content_district_copy_packages')->fields([
+      'version_id' => $version_id,
+      'dungeon_id' => $source_id,
+      'package_payload' => json_encode([
+        'schema_version' => PublishedDistrictCopyService::PACKAGE_SCHEMA_VERSION,
+      ], JSON_THROW_ON_ERROR),
+      'world_id' => self::WORLD,
+      'level_id' => self::LEVEL,
+      'district_h3' => H3SpatialHelper::h3CellParent($cell, 10),
+      'h3_resolution' => 10,
+      'published_at' => 1,
+    ])->execute();
   }
 
-  public function testResolvedScopeLoadsAllSevenNeighborhoodDistrictsAndTrustedRooms(): void {
+  public function testResolvedScopeLoadsSevenR10DistrictsAndConnectedUpperDistrict(): void {
     $source = $this->targetCell(0);
     $origin_r10 = H3SpatialHelper::h3CellParent($source, 10);
     $disk = H3SpatialHelper::h3GridDisk($origin_r10, 1);
@@ -977,6 +992,7 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
       if (!in_array($cell, $disk, TRUE)) {
         $plus_two[] = $cell;
       }
+
     }
     self::assertCount(12, $plus_two);
 
@@ -1058,6 +1074,8 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
       self::assertSame($dungeon_id, $result['room_dungeons'][$room_id]);
       self::assertArrayHasKey($room_id, $result['cells_by_room']);
     }
+    self::assertArrayNotHasKey('room-dungeon-vertical', $result['room_dungeons']);
+    self::assertArrayNotHasKey('room-dungeon-vertical', $result['cells_by_room']);
     // Full R14 cells for the origin district are materialized.
     self::assertSame(
       count(H3SpatialHelper::districtTacticalCells($this->roomCell('room-d-' . array_search($origin_r10, $disk, TRUE)))),
@@ -1072,6 +1090,39 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
     // Every scoped room belongs to a scoped district (no +2 rooms).
     $plus_two_cells = array_map('strtolower', array_keys($result['cells_by_room']['room-plus-two'] ?? []));
     self::assertSame([], $plus_two_cells);
+  }
+
+  public function testCanonicalScopeManifestIsReadOnlyAndComplete(): void {
+    $actor_h3 = $this->targetCell(0);
+    $origin = H3SpatialHelper::h3CellParent($actor_h3, 10);
+    $ring = H3SpatialHelper::h3GridDisk($origin, 1);
+    foreach ($ring as $index => $district) {
+      $this->insertPackage('source-' . $index, 'version-' . $index, H3SpatialHelper::h3CellCenterIndex($district, 14));
+    }
+    $this->insertPackage('source-below', 'version-below', H3SpatialHelper::h3CellCenterIndex($ring[0], 14));
+    $this->database->update('dungeoncrawler_content_dungeons')
+      ->fields(['level_id' => self::LEVEL - 1])
+      ->condition('dungeon_id', 'source-below')
+      ->execute();
+
+    $manifest = $this->scope()->canonicalScopeManifest(self::CAMPAIGN, [
+      'world_id' => self::WORLD,
+      'level_id' => self::LEVEL,
+      'h3_index' => $actor_h3,
+    ]);
+
+    self::assertSame('canonical-scope-manifest-v1', $manifest['manifest_schema_version']);
+    self::assertCount(8, $manifest['districts']);
+    self::assertCount(7, array_filter($manifest['districts'], static fn(array $row): bool => $row['active']));
+    self::assertCount(1, array_filter($manifest['districts'], static fn(array $row): bool => !$row['active']));
+    self::assertSame(16807, $manifest['active_r14_count']);
+    self::assertSame(19208, $manifest['cached_r14_count']);
+    foreach ($manifest['districts'] as $district) {
+      self::assertSame(2401, $district['expected_r14_count']);
+      self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $district['projection_key']);
+    }
+    self::assertSame(0, (int) $this->database->select('dungeoncrawler_content_district_jobs')
+      ->countQuery()->execute()->fetchField());
   }
 
   public function testResolvedScopeFailsClosedWhenScopedRoomAuthorityIsMissing(): void {
@@ -1277,8 +1328,9 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dungeoncrawler_content_dungeons} (dungeon_id TEXT, published_version_id TEXT, publication_status TEXT, world_id TEXT, level_id INTEGER, district_h3 TEXT, h3_resolution INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_district_copy_packages} (id INTEGER PRIMARY KEY AUTOINCREMENT, version_id TEXT, dungeon_id TEXT, package_payload TEXT, world_id TEXT, level_id INTEGER, district_h3 TEXT, h3_resolution INTEGER, published_at INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_district_jobs} (job_key TEXT PRIMARY KEY, campaign_id INTEGER NOT NULL, world_id TEXT NOT NULL, level_id INTEGER NOT NULL, h3_r8 TEXT NOT NULL, h3_r10 TEXT NOT NULL, profile_id TEXT NOT NULL, source_kind TEXT NOT NULL, seed INTEGER NOT NULL, urgency TEXT NOT NULL, request_hash TEXT NOT NULL, request_json TEXT NOT NULL, status TEXT NOT NULL, readiness_status TEXT NOT NULL, stage TEXT, receipt_ref TEXT, last_error TEXT, attempts INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0)');
-    $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, dungeon_id TEXT, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, source_dungeon_id TEXT, world_id TEXT, level_id INTEGER, map_context_id TEXT, created INTEGER, updated INTEGER)');
+    $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, dungeon_id TEXT, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, source_dungeon_id TEXT, source_version_id TEXT, world_id TEXT, level_id INTEGER, map_context_id TEXT, created INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dc_campaign_districts} (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dc_campaign_district_states} (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_anchors} (id INTEGER PRIMARY KEY AUTOINCREMENT, dungeon_id TEXT, room_id TEXT, h3_resolution INTEGER, h3_index TEXT, center_latitude REAL, center_longitude REAL, reference_q INTEGER, reference_r INTEGER, hex_size_meters REAL, metadata TEXT, created INTEGER, updated INTEGER)');

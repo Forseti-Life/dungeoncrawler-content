@@ -15,19 +15,29 @@ district-oriented pipeline and its boundaries.
   `forest_cave_district_busy`), which is always a retryable in-progress state
   (message `District Generating — please wait.`) and is never persisted as
   `FAILED` or `BLOCKED`.
-- `ForestCaveDistrictQueue` owns campaign-private forest/cave generation on the
-  dedicated `dungeoncrawler_content.forest_cave_district` queue, including
+- `ForestCaveDistrictQueue` owns forest/cave district work, including
   `enqueueInitial()`, `process()`, status reads, stale-pending recovery, and
-  explicit `retryFailed()`.
+  explicit `retryFailed()`. New district work is submitted to the shared
+  `dungeoncrawler_content.district` queue.
+- `ForestCaveCanonicalPublisher` publishes generated forest/cave candidates
+  through the room and dungeon editor services before campaign copies or actor
+  population are committed. Existing published tuples are reused.
 - Authored canonical district copies load through
-  `NativeH3DistrictLoader`'s queued authored-copy path
-  (`dungeoncrawler_content.authored_district_copy` /
-  `AuthoredDistrictCopyQueueWorker`): `materialize()` enqueues instead of
-  copying inline, `processQueuedJob()` validates the source and dispatches with
-  `defer_ready=TRUE`, and `drainPendingAuthoredCopies()` runs from `hook_cron()`
-  as a lost-item safety net. Busy items are re-delivered with
-  `DelayedRequeueException(5)` by the authored-copy, forest-cave, and adjacent-copy
-  workers.
+  `NativeH3DistrictLoader`'s queued authored-copy path. `materialize()` enqueues
+  instead of copying inline, and `processQueuedJob()` validates the source and
+  dispatches with `defer_ready=TRUE`.
+- `DistrictQueueSubmission` inserts work transactionally and schedules the
+  one-shot launcher only after commit. `scripts/run-district-queue-once.sh`
+  acquires an exclusive lock and runs `scripts/drain-district-queue.php`; the
+  shared worker dispatches authored-copy, forest/cave, adjacent-copy, and
+  campaign-initialization items to their existing handlers.
+- Forest/cave campaign creation returns with initialization pending. The
+  shared queue worker provisions its starting district, then persists the
+  ready or failed phase; the campaign tavern route displays that state.
+- Busy items are re-delivered with `DelayedRequeueException(5)` by their
+  workers. The old dedicated forest/authored queue consumers and cron recovery
+  paths remain until their existing queued items are migrated and cutover is
+  explicitly completed.
 - `DistrictProfileRegistry` resolves validated profile options from the
   `district_profile` schema.
 - `DistrictSurfaceCompiler` combines profile and geographic/elevation inputs

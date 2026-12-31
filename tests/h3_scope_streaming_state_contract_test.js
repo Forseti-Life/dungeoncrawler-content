@@ -153,8 +153,8 @@ async function main() {
   assert(utils.h3R10Distance('a', 'a', () => 9) === 0, 'R10 distance zero for same district');
   assert(utils.h3R10Distance('a', 'b', () => 4) === 4, 'R10 distance delegates to injected distanceFn');
   assert(utils.h3R10Distance('a', 'b', null) === null, 'R10 distance unknown without distanceFn');
-  assert(utils.shouldEvictH3District('far', ['center'], () => 3) === true, 'beyond R10+2 evicted');
-  assert(utils.shouldEvictH3District('near', ['center'], () => 2) === false, 'within R10+2 retained');
+  assert(utils.shouldEvictH3District('far', ['center'], () => 2) === true, 'beyond R10+1 evicted');
+  assert(utils.shouldEvictH3District('near', ['center'], () => 1) === false, 'within R10+1 retained');
   assert(utils.shouldEvictH3District('center', ['center'], () => 99) === false, 'active district never evicted');
   assert(utils.shouldEvictH3District('far', ['center'], null) === false, 'no distanceFn => never evict');
   assert(utils.shouldEvictH3District('far', ['center'], () => 2.5, 2) === true, 'explicit margin honored');
@@ -216,8 +216,9 @@ async function main() {
     return { ok: true, json: async () => ({ success: true, district: { status: 'loading', h3_r10: 'r10', retryAfter: 2 } }) };
   };
   const approvalShell = { bus: { emit: (name, value) => events.push({ name, value }) }, resolveCampaignId: () => 7,
-    _applyH3ScopeStatus: (value) => statuses.push(value) };
-  const missing = { status: 'missing', actorId: 'actor-1', targetH3: 'target', district: { generation_required: true, provisional_cost: { label: 'Cost is not yet available' } } };
+    _applyH3ScopeStatus: (value) => statuses.push(value),
+    _districtDirectionLabel: () => 'N' };
+  const missing = { status: 'missing', actorId: 'actor-1', targetH3: 'target', district: { generation_required: true, q: 0, r: -1, provisional_cost: { label: 'Cost is not yet available' } } };
   prompt.call(approvalShell, { ...missing, district: { generation_required: false } });
   assert(events.length === 0, 'no approval prompt without generation requirement');
   prompt.call(approvalShell, { ...missing, status: 'not_applicable' });
@@ -225,7 +226,7 @@ async function main() {
   prompt.call(approvalShell, { ...missing, district: { generation_required: true, generation_available: false } });
   assert(events.length === 0, 'unsupported generation never prompts');
   prompt.call(approvalShell, missing);
-  assert(events[0].value.choices.map((choice) => choice.label).join(',') === 'Generate,Cancel', 'prompt offers Generate and Cancel');
+  assert(events[0].value.choices.map((choice) => choice.label).join(',') === 'Generate N,Cancel', 'prompt offers directional Generate and Cancel');
   await events[0].value.onChoice('cancel');
   assert(requests.length === 0, 'cancel never queues generation');
   prompt.call(approvalShell, missing);
@@ -398,7 +399,7 @@ async function main() {
   assert(panel._query['[data-h3-diag="source"]'].textContent === 'src-1', 'diagnostics show source');
   assert(panel._query['[data-h3-diag="job"]'].textContent === 'job-1', 'diagnostics show job');
   assert(panel._query['[data-h3-diag="render"]'].textContent === '2 districts / 19 cells / 3 chunks', 'diagnostics show render counts');
-  assert(panel._query['[data-h3-diag="evicted"]'].textContent === '1 · R10 +2 ring threshold', 'diagnostics show +2 ring eviction threshold');
+  assert(panel._query['[data-h3-diag="evicted"]'].textContent === '1 · R10 +1 ring threshold', 'diagnostics show +1 ring eviction threshold');
   const districtR10s = Array.from({ length: 9 }, (_, index) => `r10-${index + 1}`);
   shell._recordH3StageEvent({ type: 'scope-swap', fromR10: 'r10-0', toR10: 'r10-1', districtR10s, raw: { secret: true } });
   shell._recordH3StageEvent({ type: 'renderer-unload', cells: 4, chunks: ['chunk-old'], districts: ['r10-z'] });
@@ -427,7 +428,7 @@ async function main() {
 
   shell._applyH3ScopeStatus({ status: 'failed', message: 'prep crashed', retryable: true });
   assert(parts['[data-h3-strip-retry]'].hidden === false, 'failed shows retry action');
-  assert(/disabled/.test(parts['[data-h3-strip-dependency]'].textContent), 'failed explains disabled actions');
+  assert(parts['[data-h3-strip-dependency]'].textContent.includes('current map remains available'), 'failed explains the current map remains available');
 
   shell._applyH3ScopeStatus({ status: 'missing', h3_r10: 'r10-c' });
   assert(retried.some((entry) => entry?.status === 'missing'), 'missing prompts generation (server-only path)');
@@ -502,11 +503,11 @@ async function main() {
     && stats.renderedByDistrict['r10-a'].cellCount === 2, 'renderer exposes per-R10 room and cell counts');
 
   canvas._evictFarH3DistrictsAfterSwap();
-  assert(leavingFar.destroyed === true && canvas._fadeOutContainer.children.includes(leavingNear), 'far district evicted, near district retained (R10+2)');
+  assert(leavingFar.destroyed === true && canvas._fadeOutContainer.children.includes(leavingNear), 'far district evicted, near district retained (R10+1)');
   assert(active.every((hex) => !hex.destroyed && hex.roomHexData.h3_r10), 'persistent/active hex data never deleted');
   const evictedIds = canvas.getRenderStats().evictedDistricts || [];
   assert(evictedIds.join(',') === 'r10-z' && canvas.getRenderStats().evictedCount >= 1, 'eviction count tracked for diagnostics');
-  assert(evictionEvents.some((event) => event.reason === 'r10_plus_2_eviction' && event.districts.includes('r10-z')), 'far-district renderer unload reports the R10+2 eviction reason');
+  assert(evictionEvents.some((event) => event.reason === 'outside_plus_1_r14_scope' && event.districts.includes('r10-z')), 'far-district renderer unload reports the R10+1 eviction reason');
 
   const canvas2 = Object.create(HexCanvas.prototype);
   const hexB = makeHex('r10-z', 'chunk-9');
@@ -544,7 +545,8 @@ async function main() {
   canvas4._h3DistrictLayer = layer;
   canvas4._syncH3DistrictOverlay = () => {};
   canvas4.setSceneRefreshPending(true);
-  assert(canvas4.hexContainer.visible === true && canvas4.objectContainer.visible === false, 'pending refresh keeps current map visible and hides overlays');
+  assert(canvas4.hexContainer.visible === true && canvas4.objectContainer.visible === true
+    && canvas4.interactionContainer.visible === true, 'pending refresh keeps the current map and interactions visible');
   canvas4.setSceneRefreshPending(false);
   assert(canvas4.objectContainer.visible === true, 'overlays restored after swap');
 

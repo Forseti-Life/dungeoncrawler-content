@@ -133,6 +133,6 @@ export { CombatComponent, Team } from './components/CombatComponent.js';
 // Systems (4 total + 2 enums/constants)
 // Logic modules that operate on entities with specific component combinations
 export { RenderSystem } from './systems/RenderSystem.js';
-export { MovementSystem } from './systems/MovementSystem.js';
+export { MovementSystem } from './systems/MovementSystem.js?v=20261231-client-path-authority-2';
 export { TurnManagementSystem, CombatState } from './systems/TurnManagementSystem.js';
 export { CombatSystem, AttackResult } from './systems/CombatSystem.js';

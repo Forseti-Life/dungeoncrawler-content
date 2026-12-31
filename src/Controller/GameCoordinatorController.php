@@ -8,6 +8,7 @@ use Drupal\dungeoncrawler_content\Service\PlayerAgentHarnessService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Game Coordinator Controller — the single server entry point for gameplay.
@@ -216,6 +217,45 @@ class GameCoordinatorController extends ControllerBase {
     $result = $this->gameCoordinator->getEventsSince($campaign_id, $since);
 
     return new JsonResponse($result);
+  }
+
+  /**
+   * Stream canonical campaign events, using the existing event log authority.
+   */
+  public function eventStream(Request $request, int $campaign_id): StreamedResponse {
+    $since = (int) $request->query->get('since', 0);
+    $header_cursor = trim((string) $request->headers->get('Last-Event-ID', ''));
+    if ($header_cursor !== '' && ctype_digit($header_cursor)) {
+      $since = max($since, (int) $header_cursor);
+    }
+    $response = new StreamedResponse(function () use ($campaign_id, $since): void {
+      @ini_set('output_buffering', 'off');
+      @ini_set('zlib.output_compression', '0');
+      $cursor = $since;
+      $deadline = microtime(TRUE) + 25.0;
+      echo "retry: 3000\n\n";
+      flush();
+      while (!connection_aborted() && microtime(TRUE) < $deadline) {
+        $result = $this->gameCoordinator->getEventsSince($campaign_id, $cursor);
+        foreach ((array) ($result['events'] ?? []) as $event) {
+          $id = (int) ($event['id'] ?? 0);
+          if ($id <= $cursor) {
+            continue;
+          }
+          $cursor = $id;
+          echo 'id: ' . $id . "\n";
+          echo 'event: game-delta' . "\n";
+          echo 'data: ' . json_encode($event, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n\n";
+          flush();
+        }
+        $cursor = max($cursor, (int) ($result['cursor'] ?? $cursor));
+        usleep(1000000);
+      }
+    });
+    $response->headers->set('Content-Type', 'text/event-stream');
+    $response->headers->set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    $response->headers->set('X-Accel-Buffering', 'no');
+    return $response;
   }
 
   /**

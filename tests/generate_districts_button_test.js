@@ -63,6 +63,8 @@ async function main() {
   const source = fs.readFileSync(path.resolve(__dirname, '../js/v2/GameShell.js'), 'utf8');
   const methods = [
     ['_resolveMapActorId(normalized = null) {', 'resolveMapActorId'],
+    ['_districtDirectionLabel(entry = null) {', 'districtDirectionLabel'],
+    ['_districtDisplayLabel(entry = null, direction = \'\') {', 'districtDisplayLabel'],
     ['_closestUngeneratedDistrict() {', 'closestUngeneratedDistrict'],
     ['_syncGenerateDistrictsButton() {', 'syncGenerateDistrictsButton'],
     ['async _generateClosestUngeneratedDistrict() {', 'generateClosestUngeneratedDistrict'],
@@ -75,6 +77,7 @@ async function main() {
 
   const button = {
     disabled: false,
+    hidden: false,
     title: '',
     attributes: {},
     setAttribute(name, value) { this.attributes[name] = String(value); },
@@ -108,20 +111,53 @@ async function main() {
   const shell = makeShell();
   const nearest = shell._closestUngeneratedDistrict();
   assert(nearest?.district === 'near' && nearest.targetH3 === '8a2a134d4d9fffe', 'picks closest ungenerated valid district by axial distance');
+  shell.mapVisualState = { map_meta: { h3_scope: { level_id: 0 } } };
+  assert(
+    shell._districtDirectionLabel({ q: 0, r: -1 }) === 'N'
+      && shell._districtDirectionLabel({ q: 1, r: -1 }) === 'NE'
+      && shell._districtDirectionLabel({ q: 1, r: 0 }) === 'SE'
+      && shell._districtDirectionLabel({ q: 0, r: 1 }) === 'S'
+      && shell._districtDirectionLabel({ q: -1, r: 1 }) === 'SW'
+      && shell._districtDirectionLabel({ q: -1, r: 0 }) === 'NW'
+      && shell._districtDirectionLabel({ vertical: true, level_id: 1 }) === 'Above'
+      && shell._districtDirectionLabel({ vertical: true, level_id: -1 }) === 'Below',
+    'district direction labels match the map orientation and vertical level',
+  );
+  assert(
+    shell._districtDisplayLabel({ name: 'Unknown District' }, 'NE') === 'NE district',
+    'unknown server names fall back to the directional district label',
+  );
 
   shell._syncGenerateDistrictsButton();
-  assert(button.disabled === false && button.title.includes('near'), 'button enables with candidate and names it');
+  assert(button.disabled === false && button.title.includes('SE district') && button.textContent.includes('SE'),
+    'button enables with candidate and names its direction');
 
   shell._h3ScopeStatus = { status: 'loading' };
   shell._isH3ScopeLoading = () => true;
   shell._syncGenerateDistrictsButton();
-  assert(button.disabled === true && button.attributes['aria-busy'] === 'false', 'button disables while scope is loading');
+  assert(button.disabled === false && button.attributes['aria-busy'] === 'false', 'button remains available while another district loads');
 
   shell._h3ScopeStatus = null;
   shell._isH3ScopeLoading = () => false;
   shell._h3DistrictStates = [];
   shell._syncGenerateDistrictsButton();
-  assert(button.disabled === true && button.title.includes('No ungenerated district'), 'button disables without candidates');
+  assert(button.disabled === true && button.hidden === true
+    && button.title.includes('No ungenerated district'), 'button hides without candidates');
+
+  shell._h3DistrictStates = [{
+    district: 'retry-me',
+    status: 'failed',
+    retryable: true,
+    generation_path: 'forest_level0',
+    targetH3: '8a2a134d4d9fffe',
+    q: 1,
+    r: 0,
+    raw: { q: 1, r: 0 },
+  }];
+  shell._syncGenerateDistrictsButton();
+  assert(button.disabled === false && button.title.includes('Retry SE district')
+    && button.textContent.includes('Retry District — SE'),
+  'failed forest district exposes a directional retry action');
 
   const requestShell = makeShell();
   let request = null;
@@ -137,14 +173,58 @@ async function main() {
     && JSON.parse(request.options.body).acknowledge === true, 'button posts acknowledged r14 target for closest district');
   assert(requestShell.applied.length === 1
     && requestShell.applied[0].status === 'loading'
-    && requestShell.applied[0].message === 'District Generating — please wait.'
+    && requestShell.applied[0].message === 'SE district generating — please wait.'
     && requestShell.applied[0].retryAfter === 3, 'successful queue enters loading state');
 
   requestShell.applied = [];
   global.fetch = async () => ({ ok: true, status: 202, async json() { return { success: true, queued: true, message: 'District Generating — please wait.' }; } });
   await requestShell._generateClosestUngeneratedDistrict();
   assert(requestShell.applied.length === 1 && requestShell.applied[0].status === 'loading'
-    && requestShell.applied[0].message === 'District Generating — please wait.', 'busy 202 without district still enters loading state');
+    && requestShell.applied[0].message === 'SE district generating — please wait.', 'busy 202 without district still enters loading state');
+
+  requestShell.applied = [];
+  global.fetch = async () => ({
+    ok: true,
+    status: 202,
+    async json() {
+      return {
+        success: true,
+        queued: false,
+        district: { status: 'ready', h3_r10: 'r10-near', targetH3: '8a2a134d4d9fffe' },
+      };
+    },
+  });
+  await requestShell._generateClosestUngeneratedDistrict();
+  assert(requestShell.applied.length === 1
+    && requestShell.applied[0].status === 'ready'
+    && requestShell.applied[0].message.includes('ready'),
+  'stale generate request reconciles to ready without forcing another loading state');
+
+  requestShell.applied = [];
+  requestShell.bus.events = [];
+  global.fetch = async () => ({
+    ok: false,
+    status: 409,
+    async json() {
+      return {
+        success: false,
+        code: 'district_generation_ineligible',
+        error: 'This district no longer requires generation.',
+        district: {
+          status: 'loading',
+          h3_r10: 'r10-near',
+          targetH3: '8a2a134d4d9fffe',
+          retryAfter: 2,
+        },
+      };
+    },
+  });
+  await requestShell._generateClosestUngeneratedDistrict();
+  assert(requestShell.applied.length === 1
+    && requestShell.applied[0].status === 'loading'
+    && requestShell.applied[0].h3_r10 === 'r10-near'
+    && !requestShell.bus.events.some((event) => event.payload?.kind === 'error'),
+  'stale generation click reconciles to loading instead of reporting a looped 409');
 
   requestShell.applied = [];
   requestShell.bus.events = [];

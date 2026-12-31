@@ -15,8 +15,8 @@ import * as MapGeometry from './MapGeometry.js';
 import {
   MapViewportController,
   applyCameraToHexCanvas,
-} from './MapViewportController.js';
-import { MapInteractionRouter } from './MapInteractionRouter.js';
+} from './MapViewportController.js?v=20261231-r14-scope-zoom-clamp-1';
+import { MapInteractionRouter } from './MapInteractionRouter.js?v=20261231-r14-scope-zoom-clamp-1';
 import { MapSurfaceAdapter } from './MapSurfaceAdapter.js';
 
 /** Default profile-to-asset-context mapping used by refreshAssets(). */

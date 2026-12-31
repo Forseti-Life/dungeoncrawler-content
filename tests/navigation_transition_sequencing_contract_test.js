@@ -178,6 +178,14 @@ async function testLaunchActorAuthority() {
       resolveCampaignId: () => 1,
       applyRuntimeStateBundle: () => {},
       bus: { emit: () => {} },
+      canonicalScopeResolver: {
+        resolveActiveScope: async () => ({
+          manifest: { manifest_version: 'manifest', active_r14_count: 0, cached_r14_count: 0, districts: [] },
+          activeProjections: {},
+          cachedProjections: {},
+        }),
+        mergeBundle: (bundle) => bundle,
+      },
     };
     await load.call(loader, { room_id: 'room' });
     const authoritativeParams = new URL(requestedUrl, 'http://localhost').searchParams;
@@ -209,6 +217,47 @@ async function testLaunchActorAuthority() {
       && source.includes('delete runtimeBundleQuery.start_r;'),
     'post-transition hydration requests the authoritative actor position');
 
+    const manifestRequests = [];
+    const conflictFetchUrls = [];
+    loader.canonicalScopeResolver.resolveActiveScope = async (query) => {
+      manifestRequests.push(query);
+      return {
+        manifest: {
+          manifest_version: query.force_manifest === true ? 'manifest-fresh' : 'manifest-stale',
+          active_r14_count: 0,
+          cached_r14_count: 0,
+          districts: [],
+        },
+        activeProjections: {},
+        cachedProjections: {},
+      };
+    };
+    global.fetch = async (url) => {
+      conflictFetchUrls.push(url);
+      if (conflictFetchUrls.length === 1) {
+        return {
+          ok: false,
+          status: 409,
+          json: async () => ({ success: false, error: 'scope_manifest_changed' }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, room: 'fresh' }) };
+    };
+    await load.call(loader, { room_id: 'room' });
+    assert(conflictFetchUrls.length === 2
+      && manifestRequests.some((request) => request.force_manifest === true)
+      && new URL(conflictFetchUrls[0], 'http://localhost').searchParams.get('manifest_version') === 'manifest-stale'
+      && new URL(conflictFetchUrls[1], 'http://localhost').searchParams.get('manifest_version') === 'manifest-fresh',
+    'manifest change retries hydration once with a freshly resolved canonical scope');
+    manifestRequests.length = 0;
+    global.fetch = async (url) => {
+      conflictFetchUrls.push(url);
+      return { ok: true, status: 200, json: async () => ({ success: true, room: 'fresh' }) };
+    };
+    await load.call(loader, { room_id: 'room', refresh_manifest: true });
+    assert(manifestRequests[0]?.force_manifest === true,
+      'movement refresh resolves the manifest before visual-state hydration');
+
     delete loader.mapVisualState;
     const responses = [];
     const applied = [];
@@ -218,6 +267,8 @@ async function testLaunchActorAuthority() {
     global.fetch = () => new Promise((resolve) => responses.push(resolve));
     const oldRequest = load.call(loader, { room_id: 'old' });
     const newRequest = load.call(loader, { room_id: 'new' });
+    await Promise.resolve();
+    await Promise.resolve();
     responses[1]({ ok: true, json: async () => ({ success: true, room: 'new' }) });
     await newRequest;
     responses[0]({ ok: true, json: async () => ({ success: true, room: 'old' }) });
@@ -255,6 +306,14 @@ async function testLaunchActorAuthority() {
     const nativeShell = {
       ...refreshMethods,
       loadRuntimeStateBundle: load,
+      canonicalScopeResolver: {
+        resolveActiveScope: async () => ({
+          manifest: { manifest_version: 'manifest', active_r14_count: 0, cached_r14_count: 0, districts: [] },
+          activeProjections: {},
+          cachedProjections: {},
+        }),
+        mergeBundle: (bundle) => bundle,
+      },
       launchContext: { character_id: 8, map_id: 'map' },
       launchCharacter: { instance_id: 'player' },
       dungeonData: { map_id: 'map' },
@@ -282,18 +341,21 @@ async function testLaunchActorAuthority() {
     const tick = () => new Promise((resolve) => setImmediate(resolve));
     nativeShell._onNativeActorMovement(actorEntity, 'room', 0, 0);
     nativeShell._onNativeActorMovement({ characterId: 9, instanceId: 'other' }, 'room', 1, 0);
+    await tick();
     assert(pendingRefreshes.length === 0, 'same-chunk and other actor moves do not reload the native map');
     nativeShell._onNativeActorMovement(actorEntity, 'room', 1, 0);
     nativeShell._onNativeActorMovement(actorEntity, 'room', 2, 0);
+    await tick();
     assert(pendingRefreshes.length === 1, 'overlapping movement coalesces the in-flight chunk refresh');
     pendingRefreshes[0]({ ok: true, json: async () => ({ success: true, chunk: 'b' }) });
-    await tick();
+    for (let index = 0; index < 4 && pendingRefreshes.length < 2; index++) await tick();
     assert(refreshedChunks.length === 0 && pendingRefreshes.length === 2,
-      'movement during hydration discards the stale snapshot and requests a fresh one');
+      `movement during hydration discards the stale snapshot and requests a fresh one (pending=${pendingRefreshes.length})`);
     pendingRefreshes[1]({ ok: true, json: async () => ({ success: true, chunk: 'b' }) });
-    await tick();
+    for (let index = 0; index < 4; index++) await tick();
     assert(refreshedChunks.join(',') === 'b', 'the latest actor-centered chunk is applied once');
     nativeShell._onNativeActorMovement(actorEntity, 'room', 3, 0);
+    await tick();
     assert(pendingRefreshes.length === 3, 'an unknown destination chunk triggers authoritative refresh');
     const oldError = console.error;
     console.error = () => {};
@@ -310,7 +372,14 @@ async function testLaunchActorAuthority() {
     }
     assert(messages.some(([name, data]) => name === 'chat:system-message' && data.kind === 'error'),
       'failed native scope refresh is reported to the player');
+    nativeShell.mapVisualState.topology = { rooms: { 'loaded-neighbor': {} } };
+    const pendingBeforeLoadedRoomMove = pendingRefreshes.length;
+    nativeShell._onNativeActorMovement(actorEntity, 'loaded-neighbor', 1, 0);
+    await tick();
+    assert(pendingRefreshes.length === pendingBeforeLoadedRoomMove,
+      'movement into a room already in the active R14 envelope does not reload the map');
     nativeShell._onNativeActorMovement(actorEntity, 'next-room', 1, 0);
+    await tick();
     assert(pendingRefreshes.length === 4
       && !new URL(refreshUrls[3], 'http://localhost').searchParams.has('room_id'),
     'authoritative actor movement into another room reloads without trusting a client room');
@@ -319,6 +388,7 @@ async function testLaunchActorAuthority() {
     assert(refreshedChunks.join(',') === 'b,c', 'cross-room movement applies the server scope');
     nativeShell.mapVisualState.map_meta.h3_scope.h3_chunk_res11 = 'a';
     const unrelatedLoad = nativeShell.loadRuntimeStateBundle({ map_id: 'map' });
+    await tick();
     nativeShell._onNativeActorMovement(actorEntity, 'room', 0, 0);
     pendingRefreshes[4]({ ok: true, json: async () => ({ success: true, chunk: 'old' }) });
     let movementError = null;

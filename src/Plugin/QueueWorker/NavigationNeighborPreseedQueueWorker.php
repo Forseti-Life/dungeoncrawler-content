@@ -8,12 +8,15 @@ use Drupal\dungeoncrawler_content\Service\EncounterPhaseHandler;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
- * Background pre-seeding of directly linked rooms after navigation.
+ * DECOMMISSIONED: legacy linked-room preseed queue.
+ *
+ * This queue is retained only so its plugin ID remains resolvable during
+ * deployment. New navigation must not enqueue items here; neighbor runtime
+ * loading is owned by the native H3 movement/scope path.
  *
  * @QueueWorker(
  *   id = "dungeoncrawler_content.navigation_neighbor_preseed",
- *   title = @Translation("Dungeoncrawler navigation neighbor preseed"),
- *   cron = {"time" = 30}
+ *   title = @Translation("DECOMMISSIONED: navigation neighbor preseed")
  * )
  */
 final class NavigationNeighborPreseedQueueWorker extends QueueWorkerBase implements ContainerFactoryPluginInterface {

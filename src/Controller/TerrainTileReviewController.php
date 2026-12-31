@@ -46,7 +46,6 @@ class TerrainTileReviewController extends ControllerBase {
    * Builds the terrain tile review page.
    */
   public function content(): array {
-    $form_token = $this->csrfToken->get('terrain_tile_review_regenerate');
     if (!$this->database->schema()->tableExists('dc_generated_image_links')
       || !$this->database->schema()->tableExists('dc_generated_images')) {
       return [
@@ -83,6 +82,7 @@ class TerrainTileReviewController extends ControllerBase {
       $cards[] = [
         '#type' => 'container',
         '#attributes' => [
+          'id' => $this->buildTerrainAnchorId($terrain_id),
           'style' => 'border:1px solid #d1d5db;border-radius:8px;padding:12px;background:#fff;',
         ],
         'header' => [
@@ -95,7 +95,7 @@ class TerrainTileReviewController extends ControllerBase {
         'previews' => [
           '#markup' => $this->buildPreviewMarkup($terrain_id, $url),
         ],
-        'actions' => $this->buildActionLinks($terrain_id, $form_token),
+        'actions' => $this->buildActionLinks($terrain_id),
         'prompt' => [
           '#markup' => '<details style="margin-top:10px;"><summary style="cursor:pointer;">Prompt</summary>'
             . '<pre style="white-space:pre-wrap;overflow:auto;max-height:180px;background:#f8fafc;padding:8px;border:1px solid #e5e7eb;">'
@@ -130,14 +130,19 @@ class TerrainTileReviewController extends ControllerBase {
   public function regenerate(string $terrain_id): RedirectResponse {
     $terrain_id = trim($terrain_id);
     $token = trim((string) \Drupal::request()->query->get('token', ''));
+    $fragment = trim((string) \Drupal::request()->query->get('fragment', ''));
+    if ($fragment !== '' && !preg_match('/^[A-Za-z0-9._-]{1,190}$/', $fragment)) {
+      $fragment = '';
+    }
+
     if ($token === '' || !$this->csrfToken->validate($token, 'terrain_tile_review_regenerate')) {
       $this->messenger()->addError($this->t('Invalid request token. Please try again.'));
-      return new RedirectResponse(Url::fromRoute('dungeoncrawler_content.terrain_tile_review')->toString());
+      return new RedirectResponse(Url::fromRoute('dungeoncrawler_content.terrain_tile_review', [], $fragment !== '' ? ['fragment' => $fragment] : [])->toString());
     }
 
     if ($terrain_id === '' || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,190}$/', $terrain_id)) {
       $this->messenger()->addError($this->t('Invalid terrain type.'));
-      return new RedirectResponse(Url::fromRoute('dungeoncrawler_content.terrain_tile_review')->toString());
+      return new RedirectResponse(Url::fromRoute('dungeoncrawler_content.terrain_tile_review', [], $fragment !== '' ? ['fragment' => $fragment] : [])->toString());
     }
 
     try {
@@ -158,7 +163,7 @@ class TerrainTileReviewController extends ControllerBase {
         '@message' => $exception->getMessage(),
       ]));
     }
-    return new RedirectResponse(Url::fromRoute('dungeoncrawler_content.terrain_tile_review')->toString());
+    return new RedirectResponse(Url::fromRoute('dungeoncrawler_content.terrain_tile_review', [], $fragment !== '' ? ['fragment' => $fragment] : [])->toString());
   }
 
   /**
@@ -202,23 +207,10 @@ class TerrainTileReviewController extends ControllerBase {
   /**
    * Builds per-terrain generate action link.
    */
-  protected function buildActionLinks(string $terrain_id, string $token): array {
+  protected function buildActionLinks(string $terrain_id): array {
     return [
       '#type' => 'container',
       '#attributes' => ['style' => 'margin-top:10px;'],
-      'generate' => [
-        '#type' => 'link',
-        '#title' => $this->t('Generate New'),
-        '#url' => Url::fromRoute('dungeoncrawler_content.terrain_tile_regenerate', [
-          'terrain_id' => $terrain_id,
-        ], [
-          'query' => ['token' => $token],
-        ]),
-        '#attributes' => [
-          'class' => ['button', 'button--primary'],
-        ],
-      ],
-      'spacer' => ['#markup' => '&nbsp;'],
       'edit' => [
         '#type' => 'link',
         '#title' => $this->t('Edit Prompt'),
@@ -230,6 +222,14 @@ class TerrainTileReviewController extends ControllerBase {
         ],
       ],
     ];
+  }
+
+  /**
+   * Builds a stable anchor id for a terrain tile card.
+   */
+  protected function buildTerrainAnchorId(string $terrain_id): string {
+    $normalized = preg_replace('/[^A-Za-z0-9._-]/', '-', $terrain_id) ?? '';
+    return 'terrain-tile-' . trim($normalized, '-');
   }
 
   /**

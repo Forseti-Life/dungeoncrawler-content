@@ -1,5 +1,10 @@
 # Generated forest campaign runtime
 
+Read the cross-layer requirements in
+[H3_VERTICAL_STACK_CONTRACT.md](H3_VERTICAL_STACK_CONTRACT.md). This runtime
+document covers the implemented forest/cave profile; the stack contract is the
+source for canopy, tower, bridge, support, and future positive-level work.
+
 The campaign creation form offers an opt-in generated forest. It requires an
 explicit world ID, lowercase H3 resolution 10 starting cell, seed, and party
 level (1–30). The equivalent `CampaignInitializationService::initializeCampaign`
@@ -135,10 +140,11 @@ zero. Each opening uses one shared variable-length profile on both layers,
 protected in both campaign-private source snapshots. The path length is selected
 between 5 and 20 cells by the canonical forest/cave profile: the upper layer
 descends `0` to `-20` ft and the matching lower layer ascends `+20` to `0` ft,
-with no adjacent H14 edge changing by more than 5 ft. Generated transition cells
-retain their normal forest or cave terrain; transition metadata and elevation
-overrides, rather than `stairs` terrain, identify the path. The terminal path
-cell is the shared H3 transfer point.
+with no adjacent H14 edge changing by more than 5 ft. Generated transition cells retain their normal forest or cave terrain;
+transition metadata and elevation overrides, rather than `stairs` terrain,
+identify the path. Profiles interpolate the 20-ft delta across the actual
+5–20-cell path in whole-foot values; the terminal path cell is the shared H3
+transfer point.
 
 `ConnectorDefinitionService` checks both snapshots and runtime mappings before
 projecting reciprocal `one_way` connectors with kind `elevation_transition`.

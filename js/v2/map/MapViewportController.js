@@ -372,13 +372,7 @@ export class MapViewportController {
     if (factor <= 0) {
       fail(`zoom factor must be > 0, got ${factor}`);
     }
-    const newZoom = camera.zoom * factor;
-    if (newZoom < MIN_ZOOM || newZoom > MAX_ZOOM) {
-      fail(
-        `zoom ${newZoom} from factor ${factor} is outside contract range `
-        + `[${MIN_ZOOM}, ${MAX_ZOOM}]`,
-      );
-    }
+    const newZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, camera.zoom * factor));
     const size = viewportSize
       ? assertViewportSize(viewportSize, 'viewportSize')
       : this.getViewportSize();

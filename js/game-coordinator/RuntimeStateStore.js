@@ -36,6 +36,9 @@ export class RuntimeStateStore {
     this._syncHealthListeners = [];
     /** @type {number} */
     this._consecutiveSyncFailures = 0;
+    this._appliedRevision = 0;
+    this._appliedEntityRevisions = new Map();
+    this._appliedEventCursor = 0;
 
     // Event-stream health is deliberately tracked separately from the
     // authoritative snapshot sync health. The `/events` poll is an observable
@@ -57,6 +60,34 @@ export class RuntimeStateStore {
 
   getSyncHealth() {
     return this._syncHealth;
+  }
+
+  getAppliedRevision(entityId = '') {
+    const key = String(entityId || '').trim();
+    return key
+      ? Number(this._appliedEntityRevisions.get(key) || 0)
+      : this._appliedRevision;
+  }
+
+  getAppliedEventCursor() {
+    return this._appliedEventCursor;
+  }
+
+  commitAppliedRevision(revision, eventCursor = 0, entityId = '') {
+    const next = Number(revision);
+    const key = String(entityId || '').trim();
+    const previous = key
+      ? Number(this._appliedEntityRevisions.get(key) || 0)
+      : this._appliedRevision;
+    if (!Number.isSafeInteger(next) || next < previous) {
+      throw new Error(`runtime_applied_revision_regressed:${next}<${previous}`);
+    }
+    const cursor = Number(eventCursor);
+    if (Number.isSafeInteger(cursor) && cursor >= 0) {
+      this._appliedEventCursor = Math.max(this._appliedEventCursor, cursor);
+    }
+    if (key) this._appliedEntityRevisions.set(key, next);
+    else this._appliedRevision = next;
   }
 
   getEventStreamHealth() {
@@ -174,6 +205,10 @@ export class RuntimeStateStore {
     const normalized = this._normalizeResponse(response, metadata);
     this._assertMonotonicOrdering(normalized);
     this._snapshot = normalized;
+    this._appliedRevision = Math.max(
+      this._appliedRevision,
+      normalizeNumber(normalized.stateVersion, 0),
+    );
 
     this.noteSyncSuccess({
       code: 'runtime_snapshot_committed',

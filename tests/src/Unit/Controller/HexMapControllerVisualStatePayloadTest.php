@@ -506,6 +506,110 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $this->assertSame(['hidden-actor'], array_column($result['entities'], 'instance_id'));
   }
 
+  public function testFullDistrictScopeKeepsUnseenNeighborR14Geometry(): void {
+    $a = '8e754e64992d6df';
+    $b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 1, 0);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $payload = [
+      'active_room_id' => 'a',
+      'rooms' => [
+        'a' => [
+          'room_id' => 'a', 'metadata' => $marker,
+          'hexes' => [['q' => 0, 'r' => 0, 'h3_index_res14' => $a]],
+        ],
+        'b' => [
+          'room_id' => 'b', 'metadata' => $marker,
+          'gameplay_state' => ['visible_hex_ids' => []],
+          'hexes' => [['q' => 0, 'r' => 0, 'h3_index_res14' => $b]],
+          'interactables' => [['id' => 'hidden-lever', 'hex' => ['q' => 0, 'r' => 0, 'h3_index_res14' => $b]]],
+        ],
+      ],
+    ];
+    $controller = (new \ReflectionClass(HexMapController::class))->newInstanceWithoutConstructor();
+    $result = (new \ReflectionMethod($controller, 'applyNativeH3CellScope'))->invoke(
+      $controller,
+      $payload,
+      [
+        'full_district' => TRUE,
+        'cells_by_room' => [
+          'a' => [$a => []],
+          'b' => [$b => []],
+        ],
+      ],
+    );
+    $this->assertSame([$b], array_column($result['rooms']['b']['hexes'], 'h3_index_res14'));
+    $this->assertSame([], $result['rooms']['b']['interactables']);
+  }
+
+  public function testCanonicalClientProjectionKeepsStableImmutableContent(): void {
+    $h3 = '8e754e64992d6df';
+    $package = [
+      'source_dungeon_id' => 'district',
+      'source_version_id' => 'version-1',
+      'world_id' => 'world',
+      'level_id' => 0,
+      'surface_id' => 'surface',
+      'entry_h3_index_res14' => $h3,
+      'name' => 'Canonical district',
+      'description' => 'Complete authored metadata.',
+      'theme' => 'forest',
+      'room_row' => [
+        'layout_data' => [
+          'metadata' => ['authored' => TRUE],
+          'hexes' => [[
+            'q' => 0,
+            'r' => 0,
+            'h3_index_res14' => $h3,
+            'terrain_type' => 'forest',
+            'passable' => TRUE,
+          ]],
+        ],
+        'contents_data' => [
+          'items' => [['definition_ref' => ['definition_id' => 'tree']]],
+        ],
+      ],
+      'published' => [
+        'aggregate' => ['metadata' => ['canonical' => TRUE]],
+      ],
+    ];
+
+    $projection = (new MapVisualStateProjector())->projectCanonicalClientSurface($package);
+
+    self::assertSame('canonical-client-projection-v1', $projection['schema_version']);
+    self::assertSame($h3, $projection['layout']['hexes'][0]['h3_index_res14']);
+    $anchor = H3SpatialHelper::h3CellCenterIndex(H3SpatialHelper::h3CellParent($h3, 10), 14);
+    $expected = H3SpatialHelper::h3CellOffset($anchor, $h3);
+    self::assertSame((int) $expected['q'], $projection['layout']['hexes'][0]['canonical_q']);
+    self::assertSame((int) $expected['r'], $projection['layout']['hexes'][0]['canonical_r']);
+    self::assertTrue($projection['metadata']['authored']);
+    self::assertSame('tree', $projection['contents']['items'][0]['definition_ref']['definition_id']);
+    self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $projection['projection_sha256']);
+  }
+
+  public function testMutableVisualStateStripsStaticHexGeometryOnly(): void {
+    $controller = (new \ReflectionClass(HexMapController::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod($controller, 'stripImmutableVisualGeometry');
+    $result = $method->invoke($controller, [
+      'topology' => [
+        'rooms' => [
+          'room-a' => [
+            'room_id' => 'room-a',
+            'name' => 'Room A',
+            'hexes' => [['hex_id' => 'static-h3']],
+            'gameplay_state' => ['visible_hex_ids' => ['static-h3']],
+          ],
+        ],
+      ],
+      'map_meta' => ['h3_scope' => ['r14_hex_count' => 2401]],
+      'occupants' => ['entities' => [['instance_id' => 'mutable-actor']]],
+    ]);
+
+    self::assertSame([], $result['topology']['rooms']['room-a']['hexes']);
+    self::assertSame('Room A', $result['topology']['rooms']['room-a']['name']);
+    self::assertSame(['visible_hex_ids' => ['static-h3']], $result['topology']['rooms']['room-a']['gameplay_state']);
+    self::assertSame('mutable-actor', $result['occupants']['entities'][0]['instance_id']);
+  }
+
   /**
    * Legacy visibility IDs map to scoped native cells before filtering.
    */

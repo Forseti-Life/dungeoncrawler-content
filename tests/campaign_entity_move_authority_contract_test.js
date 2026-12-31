@@ -69,6 +69,27 @@ assert(
   'active-encounter check inspects game_state phase, encounter id, and live (non-defeated) initiative order membership'
 );
 
+assert(
+  source.includes('private ?GameEventLogger $gameEventLogger = NULL')
+    && source.includes('logCommittedEvent(')
+    && source.includes('$delta_event = $this->gameEventLogger->logCommittedEvent(')
+    && source.indexOf('logCommittedEvent(') < source.indexOf('unset($move_transaction);'),
+  'movement mutation and authoritative delta are persisted in the same transaction'
+);
+
+assert(
+  source.includes("'delta' => $delta_event ?? NULL")
+    && source.includes("'stateRevision' => (int) ($update_fields['updated'] ?? 0)")
+    && source.includes("'idempotentReplay' => TRUE"),
+  'move response returns the committed delta, revision, and explicit replay marker'
+);
+
+assert(
+  source.includes("$existing_move = $this->gameEventLogger?->findCommittedEvent($campaign_id, $move_context['move_id'])")
+    && source.includes("'idempotentReplay' => TRUE"),
+  'duplicate movement requests replay the existing committed delta without rewriting state'
+);
+
 console.log('\n===============================================');
 console.log(`Passed: ${passed}`);
 console.log(`Failed: ${failed}`);

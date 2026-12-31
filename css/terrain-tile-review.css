@@ -61,6 +61,24 @@
   border: 0 !important;
 }
 
+.dc-terrain-tile-grid-lg {
+  width: 420px;
+  height: 420px;
+  max-width: 100%;
+}
+
+.dc-terrain-tile-cell-lg {
+  width: 140px;
+  height: 140px;
+}
+
+.dc-terrain-tile-img-lg {
+  width: 140px !important;
+  height: 140px !important;
+  max-width: 140px !important;
+  max-height: 140px !important;
+}
+
 .dc-terrain-version-thumb-row {
   display: flex;
   gap: 8px;

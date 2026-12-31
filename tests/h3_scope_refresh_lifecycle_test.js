@@ -1,6 +1,6 @@
 /**
  * @file
- * Focused tests for the fail-closed native H3 scope refresh lifecycle.
+ * Focused tests for keeping the current map interactive during H3 scope refresh.
  *
  * Run with:
  *   node tests/h3_scope_refresh_lifecycle_test.js
@@ -92,6 +92,11 @@ const applyRuntimeStateSource = extractMethod(
   'applyRuntimeStateBundle(bundle = {}) {',
   'applyRuntimeStateBundle',
 );
+const resumeWaitingMovesSource = extractMethod(
+  source,
+  '_resumeH3WaitingMoves(districtStates = []) {',
+  'resumeH3WaitingMoves',
+);
 const actorDropSource = extractMethod(
   source,
   'async handleMapActorDrop({ entity = null, sourceQ = 0, sourceR = 0, targetQ = 0, targetR = 0 } = {}) {',
@@ -104,6 +109,7 @@ const methods = new Function(`
   ${targetPickSource}
   ${movementActionSource}
   ${applyRuntimeStateSource}
+  ${resumeWaitingMovesSource}
   ${actorDropSource}
   return {
     setNativeScopeRefreshPending,
@@ -112,6 +118,7 @@ const methods = new Function(`
     beginTargetPickSession,
     executeHexMovementAction,
     applyRuntimeStateBundle,
+    resumeH3WaitingMoves,
     handleMapActorDrop,
   };
 `)();
@@ -119,6 +126,10 @@ const methods = new Function(`
 console.log('\n=== H3 scope refresh lifecycle ===');
 
 async function run() {
+  assert(
+    refreshSource.includes('_clearH3ScopePoll') && source.includes('!this._h3ScopeRefreshRunning'),
+    'movement scope refresh cancels and suppresses stale status polling',
+  );
   const events = [];
   const status = { textContent: '' };
   const shell = {
@@ -149,33 +160,80 @@ async function run() {
     console.error = originalConsoleError;
   }
 
-  assert(shell._nativeScopeRefreshPending, 'failed refresh keeps the map scope non-actionable');
+  assert(shell._nativeScopeRefreshPending, 'failed refresh retains pending scope status');
   assert(
     events.some((event) => event.name === 'room:entities-changed' && event.payload.entities.length === 0),
     'cross-chunk refresh removes stale token presentation',
   );
-  assert(events.some((event) => event.name === 'target-pick-cleared'), 'cross-chunk refresh cancels target picking');
+  assert(!events.some((event) => event.name === 'target-pick-cleared'), 'cross-chunk refresh preserves target picking');
   assert(
     events.some((event) => event.name === 'state-updated' && event.key === 'selectedHex' && event.value === null),
     'cross-chunk refresh clears the prior hex selection',
   );
   assert(
-    status.textContent.includes('map actions are paused'),
-    'failed refresh leaves an explicit map-action status',
+    status.textContent.includes('current map remains available'),
+    'failed refresh explains that the current map remains available',
   );
   assert(shell._h3ScopeRefreshRunning === false, 'failed refresh releases the refresh-running guard');
+  let moveActions = 0;
+  let targetPicks = 0;
+  const interactiveShell = {
+    _nativeScopeRefreshPending: true,
+    mapVisualState: { map_meta: { h3_scope: { display_resolution: 14 } } },
+    isLiveCombatEncounterActive: () => false,
+    findLaunchPlayerEntity: () => ({ id: 'player-1' }),
+    canDragEntityOnMap: () => true,
+    _getStateValue: () => null,
+    _hideHexContextMenu: () => {},
+    resolveActiveRoomId: () => 'room-a',
+    moveEntityWithinRoom: async () => { moveActions += 1; return true; },
+    targetPickController: {
+      beginTargetPickSession: () => { targetPicks += 1; },
+    },
+    resolveMapDragDropValidation: () => ({ valid: true }),
+  };
+  await methods.executeHexMovementAction.call(interactiveShell, 'stride', 2, 0);
+  assert(moveActions === 1, 'a move can be submitted while another scope refreshes');
+  methods.beginTargetPickSession.call(interactiveShell, { actionKey: 'attack' });
   assert(
-    await methods.executeHexMovementAction.call(shell, 'stride', 2, 0) === undefined,
-    'map movement does not submit while the native scope is stale',
+    targetPicks === 1,
+    'target selection can start while another scope refreshes',
   );
-  methods.beginTargetPickSession.call(shell, { actionKey: 'attack' });
   assert(
-    !events.some((event) => event.name === 'target-pick-started'),
-    'target selection cannot begin while the native scope is stale',
+    await methods.handleMapActorDrop.call(interactiveShell, { targetQ: 2, targetR: 0 }) === true
+      && moveActions === 2,
+    'drag movement can be submitted while another scope refreshes',
   );
+  let resumedMoves = 0;
+  const waitingEntity = {
+    placement: { h3Index: '8e2a134d4d9870f' },
+  };
+  const waitingShell = {
+    _actorWaitingMoves: new Map([['pc-1', {
+      entity: waitingEntity,
+      roomId: 'room-a',
+      q: 2,
+      r: 0,
+      targetHex: { hex_id: '8e2a134d4d9870f' },
+      targetH3: '8e2a134d4d9870f',
+      districtR10: '8a2a134d4d9ffff',
+    }]]),
+    getEntityInstanceRef: () => 'pc-1',
+    isLiveCombatEncounterActive: () => false,
+    moveEntityWithinRoom: async () => { resumedMoves += 1; },
+  };
+  methods.resumeH3WaitingMoves.call(waitingShell, [{
+    status: 'ready',
+    district: '8a2a134d4d90000',
+  }]);
+  assert(resumedMoves === 0, 'an unrelated ready district does not resume a waiting move');
+  methods.resumeH3WaitingMoves.call(waitingShell, [{
+    status: 'ready',
+    district: '8a2a134d4d9ffff',
+  }]);
   assert(
-    await methods.handleMapActorDrop.call(shell, { targetQ: 2, targetR: 0 }) === false,
-    'drag movement is rejected while the native scope is stale',
+    resumedMoves === 1 && waitingShell._actorWaitingMoves.size === 0,
+    'the exact ready district resumes one retained move',
   );
 
   const pendingEvents = events.filter((event) => event.name === 'map:scope-refresh-pending');

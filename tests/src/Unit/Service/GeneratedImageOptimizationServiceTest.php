@@ -42,6 +42,46 @@ class GeneratedImageOptimizationServiceTest extends UnitTestCase {
     $this->assertSame('invalid_data_uri', $result['reason']);
   }
 
+  public function testOptimizeDataUriRemovesEdgeConnectedCheckerboard(): void {
+    $service = new GeneratedImageOptimizationService();
+    $source_binary = $this->buildCheckerboardSpriteBinary();
+    $data_uri = 'data:image/png;base64,' . base64_encode($source_binary);
+
+    $result = $service->optimizeDataUri($data_uri);
+
+    self::assertTrue($result['ok']);
+    self::assertTrue($result['checkerboard_background_removed']);
+    $optimized = imagecreatefromstring($result['binary']);
+    self::assertInstanceOf(\GdImage::class, $optimized);
+    self::assertGreaterThan(0, imagecolorsforindex($optimized, imagecolorat($optimized, 0, 0))['alpha']);
+    self::assertSame(0, imagecolorsforindex($optimized, imagecolorat($optimized, 32, 32))['alpha']);
+    imagedestroy($optimized);
+  }
+
+  public function testOptimizeDataUriPreservesTrueAlpha(): void {
+    $service = new GeneratedImageOptimizationService();
+    $image = imagecreatetruecolor(64, 64);
+    imagealphablending($image, FALSE);
+    imagesavealpha($image, TRUE);
+    $transparent = imagecolorallocatealpha($image, 0, 0, 0, 127);
+    imagefill($image, 0, 0, $transparent);
+    $opaque = imagecolorallocatealpha($image, 120, 80, 40, 0);
+    imagefilledrectangle($image, 16, 16, 47, 47, $opaque);
+    ob_start();
+    imagepng($image);
+    $binary = (string) ob_get_clean();
+    imagedestroy($image);
+
+    $result = $service->optimizeDataUri('data:image/png;base64,' . base64_encode($binary));
+
+    self::assertTrue($result['ok']);
+    self::assertFalse($result['checkerboard_background_removed']);
+    $optimized = imagecreatefromstring($result['binary']);
+    self::assertGreaterThan(0, imagecolorsforindex($optimized, imagecolorat($optimized, 0, 0))['alpha']);
+    self::assertSame(0, imagecolorsforindex($optimized, imagecolorat($optimized, 32, 32))['alpha']);
+    imagedestroy($optimized);
+  }
+
   /**
    * Builds a PNG binary fixture.
    */
@@ -60,6 +100,24 @@ class GeneratedImageOptimizationServiceTest extends UnitTestCase {
     imagedestroy($image);
 
     return is_string($binary) ? $binary : '';
+  }
+
+  private function buildCheckerboardSpriteBinary(): string {
+    $image = imagecreatetruecolor(64, 64);
+    $light = imagecolorallocate($image, 239, 239, 239);
+    $dark = imagecolorallocate($image, 207, 207, 207);
+    for ($y = 0; $y < 64; $y += 8) {
+      for ($x = 0; $x < 64; $x += 8) {
+        imagefilledrectangle($image, $x, $y, $x + 7, $y + 7, (($x + $y) / 8) % 2 === 0 ? $light : $dark);
+      }
+    }
+    $object = imagecolorallocate($image, 80, 120, 45);
+    imagefilledellipse($image, 32, 32, 32, 32, $object);
+    ob_start();
+    imagepng($image, NULL, 6);
+    $binary = (string) ob_get_clean();
+    imagedestroy($image);
+    return $binary;
   }
 
 }

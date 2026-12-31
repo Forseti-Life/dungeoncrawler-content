@@ -13,6 +13,8 @@ namespace Drupal\dungeoncrawler_content\Service\Generation;
  */
 final class DistrictGenerationReceiptAdapter {
 
+  public const PUBLICATION_PENDING = 'publication_pending';
+
   public function __construct(
     private readonly DistrictGenerationCoordinator $coordinator,
     private readonly DistrictGenerationReceiptRepository $repository,
@@ -32,6 +34,67 @@ final class DistrictGenerationReceiptAdapter {
   public function createPreviewReceipt(array $request): array {
     $preview = $this->coordinator->preview($request);
     return $this->repository->createOrResume($preview['receipt']);
+  }
+
+  /**
+   * Creates or resumes a receipt that cannot become ready before publication.
+   */
+  public function createPublicationReceipt(array $request): array {
+    $receipt = $this->coordinator->preview($request)['receipt'];
+    $receipt['readiness'] = $this->withPublicationPending($receipt['readiness']);
+    $stored = $this->repository->createOrResume($receipt);
+    if (($stored['receipt']['readiness']['ready'] ?? FALSE) === TRUE) {
+      throw new \RuntimeException('district_generation_receipt_ready_before_publication');
+    }
+    if (!in_array(self::PUBLICATION_PENDING, $stored['receipt']['readiness']['blockers'], TRUE)) {
+      return $this->repository->updateState($stored['receipt'], [
+        'readiness' => $this->withPublicationPending($stored['receipt']['readiness']),
+      ]);
+    }
+    return $stored;
+  }
+
+  /**
+   * Clears the publication blocker only after a publication artifact exists.
+   */
+  public function completePublicationReceipt(array $receipt): array {
+    $document = $this->resolveReceiptDocument($receipt);
+    $published = FALSE;
+    foreach ((array) ($document['child_artifacts'] ?? []) as $artifact) {
+      if (is_array($artifact) && ($artifact['artifact_type'] ?? NULL) === 'publication'
+        && ($artifact['status'] ?? NULL) === 'ready') {
+        $published = TRUE;
+        break;
+      }
+    }
+    if (!$published) {
+      throw new \RuntimeException('district_generation_publication_artifact_missing');
+    }
+    $readiness = $document['readiness'];
+    if (!in_array(self::PUBLICATION_PENDING, $readiness['blockers'], TRUE)) {
+      throw new \RuntimeException('district_generation_publication_blocker_missing');
+    }
+    $readiness['blockers'] = array_values(array_filter(
+      $readiness['blockers'],
+      static fn(string $blocker): bool => $blocker !== self::PUBLICATION_PENDING,
+    ));
+    if ($readiness['blockers'] === []) {
+      $readiness = ['status' => 'ready', 'ready' => TRUE, 'blockers' => [], 'completed_at' => gmdate(DATE_RFC3339)];
+    }
+    return $this->repository->updateState($document, ['readiness' => $readiness]);
+  }
+
+  private function withPublicationPending(array $readiness): array {
+    if (($readiness['ready'] ?? FALSE) === TRUE) {
+      return [
+        'status' => 'pending',
+        'ready' => FALSE,
+        'blockers' => [self::PUBLICATION_PENDING],
+        'next_action' => 'publish_district',
+      ];
+    }
+    $readiness['blockers'] = array_values(array_unique([...$readiness['blockers'], self::PUBLICATION_PENDING]));
+    return $readiness;
   }
 
   /**

@@ -441,6 +441,7 @@ class DungeonEditorDistrictGenerationTest extends TestCase {
     $this->assertCount(1, $default_ports, 'ground has exactly one default entry port');
     $entry_offset = ['q' => (int) $default_ports[0]['hex']['q'], 'r' => (int) $default_ports[0]['hex']['r']];
     $entry_key = HexShapes::key($entry_offset);
+    $this->assertArrayHasKey($entry_key, $planned_path, 'default entry port is a protected route border cell');
     $this->assertArrayHasKey($entry_key, $published_open, 'default entry port lands on passable ground');
     $reached = $this->reachable($published_open, $entry_key);
     $this->assertArrayHasKey($origin_key, $reached, 'passable ground reaches the origin start cell');

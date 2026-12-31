@@ -24,11 +24,16 @@ import { System } from '../System.js';
 class PriorityQueue {
   constructor() {
     this.items = [];
+    this.sequence = 0;
   }
   
-  enqueue(item, priority) {
-    this.items.push({ item, priority });
-    this.items.sort((a, b) => a.priority - b.priority);
+  enqueue(item, priority, secondary = 0) {
+    this.items.push({ item, priority, secondary, sequence: this.sequence++ });
+    this.items.sort((a, b) => (
+      a.priority - b.priority
+      || a.secondary - b.secondary
+      || a.sequence - b.sequence
+    ));
   }
   
   dequeue() {
@@ -75,6 +80,7 @@ export class MovementSystem extends System {
     
     // Movement range cache
     this.movementRangeCache = new Map();
+    this.movementGridResolver = null;
   }
   
   /**
@@ -127,6 +133,17 @@ export class MovementSystem extends System {
    * @returns {number} - Cost multiplier
    */
   getTerrainCost(q, r) {
+    let movementCost = 1;
+    if (this.movementGridResolver) {
+      const cell = this.movementGridResolver(q, r);
+      if (!cell || cell.passable === false) {
+        return Infinity;
+      }
+      movementCost = Number.isFinite(Number(cell.movementCost))
+        ? Math.max(0, Number(cell.movementCost))
+        : 1;
+    }
+
     // Check for entities that block movement
     const entitiesAtPos = this.entityManager.getEntitiesWith('PositionComponent', 'IdentityComponent');
     for (const entity of entitiesAtPos) {
@@ -139,7 +156,12 @@ export class MovementSystem extends System {
     }
     
     // Default terrain cost (can be expanded with terrain components)
-    return 1;
+    return movementCost;
+  }
+
+  setMovementGridResolver(resolver) {
+    this.movementGridResolver = typeof resolver === 'function' ? resolver : null;
+    this.clearCache();
   }
   
   /**
@@ -256,6 +278,14 @@ export class MovementSystem extends System {
           continue;
         }
         
+        const currentCell = this.movementGridResolver?.(currentQ, currentR) || null;
+        const nextCell = this.movementGridResolver?.(neighbor.q, neighbor.r) || null;
+        const currentElevation = Number(currentCell?.elevationFt);
+        const nextElevation = Number(nextCell?.elevationFt);
+        if (Number.isFinite(currentElevation) && Number.isFinite(nextElevation)
+          && Math.abs(nextElevation - currentElevation) > 5) {
+          continue;
+        }
         const tentativeGScore = gScore.get(currentKey) + terrainCost;
         
         // Skip if exceeds movement budget
@@ -274,7 +304,7 @@ export class MovementSystem extends System {
         
         const h = this.hexDistance(neighbor.q, neighbor.r, endQ, endR);
         fScore.set(neighborKey, tentativeGScore + h);
-        openSet.enqueue(neighborKey, fScore.get(neighborKey));
+        openSet.enqueue(neighborKey, fScore.get(neighborKey), tentativeGScore);
       }
     }
     

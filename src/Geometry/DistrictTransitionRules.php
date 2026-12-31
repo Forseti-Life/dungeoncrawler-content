@@ -32,13 +32,12 @@ final class DistrictTransitionRules {
   public const MAX_PATH_LENGTH = 20;
 
   public static function elevationProfileForLength(bool $upper, int $length): array {
-    if ($length < 5 || $length > 20) {
+    if ($length < self::MIN_PATH_LENGTH || $length > self::MAX_PATH_LENGTH) {
       throw new \InvalidArgumentException('district_transition_path_length_invalid');
     }
     $profile = [];
     for ($index = 0; $index < $length; $index++) {
-      $step = intdiv($index * 4, $length - 1);
-      $upper_value = -5 * $step;
+      $upper_value = -(int) round($index * 20 / ($length - 1));
       $profile[] = $upper ? $upper_value : 20 + $upper_value;
     }
     $profile[0] = $upper ? 0 : 20;
@@ -59,7 +58,7 @@ final class DistrictTransitionRules {
     if (!is_finite($numeric)) {
       return NULL;
     }
-    $rounded = (int) round($numeric / 5.0) * 5;
+    $rounded = (int) round($numeric);
     return max(self::ELEVATION_MIN, min(self::ELEVATION_MAX, $rounded));
   }
 
@@ -181,10 +180,11 @@ final class DistrictTransitionRules {
    * @return array{code:string,message:string}|null
    */
   public static function pathProblem(array $cells): ?array {
-    if (count($cells) !== self::PATH_LENGTH) {
+    $length = count($cells);
+    if ($length < self::MIN_PATH_LENGTH || $length > self::MAX_PATH_LENGTH) {
       return [
         'code' => 'count',
-        'message' => sprintf('A level transition path must contain exactly %d cells; found %d.', self::PATH_LENGTH, count($cells)),
+        'message' => sprintf('A level transition path must contain %d-%d cells; found %d.', self::MIN_PATH_LENGTH, self::MAX_PATH_LENGTH, $length),
       ];
     }
     $seen = [];
@@ -198,7 +198,7 @@ final class DistrictTransitionRules {
       }
       $seen[$key] = $index;
     }
-    for ($index = 1; $index < self::PATH_LENGTH; $index++) {
+    for ($index = 1; $index < $length; $index++) {
       $distance = RoomPortEdgePolicy::hexDistance(
         ['q' => (int) $cells[$index - 1]['q'], 'r' => (int) $cells[$index - 1]['r']],
         ['q' => (int) $cells[$index]['q'], 'r' => (int) $cells[$index]['r']],

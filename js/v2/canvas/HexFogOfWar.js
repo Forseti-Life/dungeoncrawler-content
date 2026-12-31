@@ -56,6 +56,7 @@ export class HexFogOfWar {
       : null;
     /** @type {PIXI.Graphics|null} Active fog overlay */
     this._fogOverlay = null;
+    this._lastActorCellKey = '';
     this._unsubs = [];
     this._enabled = true;
   }
@@ -68,6 +69,21 @@ export class HexFogOfWar {
         if (viewer && entity?.id === viewer.id) {
           this._refresh(viewer);
         }
+      }),
+      this.bus.on('canvas:actor-motion', ({ entity, q, r } = {}) => {
+        const viewer = this._resolveViewer();
+        if (!viewer
+          || entity?.id !== viewer.id
+          || !Number.isInteger(q)
+          || !Number.isInteger(r)) {
+          return;
+        }
+        const cellKey = `${q}:${r}`;
+        if (cellKey === this._lastActorCellKey) {
+          return;
+        }
+        this._lastActorCellKey = cellKey;
+        this._refresh(viewer, { q, r });
       }),
       this.bus.on('canvas:grid-rendered', refresh),
       this.bus.on('room:changed', refresh),
@@ -100,7 +116,7 @@ export class HexFogOfWar {
    * @param {object|null} entity - ECS Entity
    * @private
    */
-  _refresh(entity) {
+  _refresh(entity, positionOverride = null) {
     const fxContainer = this.hexCanvas?.fxContainer;
     const hexContainer = this.hexCanvas?.hexContainer;
     if (!fxContainer || !hexContainer || !window.PIXI) return;
@@ -115,9 +131,10 @@ export class HexFogOfWar {
       return;
     }
 
-    const actorPos = entity.getComponent?.('PositionComponent');
+    const actorPos = positionOverride || entity.getComponent?.('PositionComponent');
     if (!actorPos) {
       this._clearFog();
+      this._lastActorCellKey = `${actorPos.q}:${actorPos.r}`;
       return;
     }
 

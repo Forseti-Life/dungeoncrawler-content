@@ -401,7 +401,7 @@ export function h3R10Distance(a, b, distanceFn = null) {
 /**
  * Renderer eviction boundary: keep the active scope plus this many R10 rings.
  */
-export const H3_RENDER_EVICT_RING_MARGIN = 2;
+export const H3_RENDER_EVICT_RING_MARGIN = 1;
 
 /**
  * Decides whether a leaving district is far enough from the swapped-in scope

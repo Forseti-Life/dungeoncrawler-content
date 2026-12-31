@@ -15,7 +15,7 @@ final class H3ScopeBudget {
   public const MAX_GEOMETRIES = 25000;
   public const MAX_BINDINGS = 25000;
   public const MAX_GEOMETRY_BYTES = 16777216;
-  public const MAX_OUTPUT_BYTES = 8388608;
+  public const MAX_OUTPUT_BYTES = 16777216;
 
   /**
    * Accumulated work by category.

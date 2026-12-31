@@ -16,7 +16,7 @@ import {
   pixelToAxial,
   resolveCellAxial,
 } from './MapGeometry.js';
-import { screenToWorld } from './MapViewportController.js';
+import { screenToWorld } from './MapViewportController.js?v=20261231-r14-scope-zoom-clamp-1';
 
 function fail(message) {
   throw new Error(`MapInteractionRouter: ${message}`);
@@ -675,7 +675,8 @@ export class MapInteractionRouter {
     }
     const viewport = this._requireViewportController('handleWheel');
     const factor = Math.exp(-deltaY * this._wheelSensitivity);
+    const previousZoom = Number(viewport.getCamera().zoom);
     const camera = viewport.zoomBy(factor, p);
-    return { camera, changed: true };
+    return { camera, changed: Number(camera.zoom) !== previousZoom };
   }
 }

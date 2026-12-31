@@ -34,6 +34,80 @@ class MapVisualStateProjector {
   }
 
   /**
+   * Build the immutable client projection of one trusted district package.
+   *
+   * @return array<string,mixed>
+   */
+  public function projectCanonicalClientSurface(array $package): array {
+    $world_id = trim((string) ($package['world_id'] ?? ''));
+    $source_dungeon_id = trim((string) ($package['source_dungeon_id'] ?? ''));
+    $source_version_id = trim((string) ($package['source_version_id'] ?? ''));
+    $entry_h3 = strtolower(trim((string) ($package['entry_h3_index_res14'] ?? '')));
+    $level_id = $package['level_id'] ?? NULL;
+    if ($world_id === '' || $source_dungeon_id === '' || $source_version_id === ''
+      || !is_int($level_id) || H3SpatialHelper::h3CellResolution($entry_h3) !== 14) {
+      throw new \InvalidArgumentException('canonical_client_projection_identity_invalid');
+    }
+    $district_h3 = strtolower(H3SpatialHelper::h3CellParent($entry_h3, H3SpatialHelper::DISTRICT_RESOLUTION));
+    $anchor = H3SpatialHelper::h3CellCenterIndex($district_h3, 14);
+    $layout = $package['room_row']['layout_data'] ?? NULL;
+    if (!is_array($layout) || !is_array($layout['hexes'] ?? NULL) || $layout['hexes'] === []) {
+      throw new \RuntimeException('canonical_client_projection_surface_missing:' . $source_version_id);
+    }
+    $layout['hexes'] = array_map(
+      static function (mixed $hex) use ($anchor): array {
+        if (!is_array($hex)) {
+          throw new \RuntimeException('canonical_client_projection_hex_invalid');
+        }
+        $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
+        if (H3SpatialHelper::h3CellResolution($h3) !== 14) {
+          throw new \RuntimeException('canonical_client_projection_h3_invalid:' . $h3);
+        }
+        $offset = H3SpatialHelper::h3CellOffset($anchor, $h3);
+        $hex['h3_index_res14'] = $h3;
+        $hex['canonical_q'] = (int) $offset['q'];
+        $hex['canonical_r'] = (int) $offset['r'];
+        return $hex;
+      },
+      $layout['hexes'],
+    );
+    $projection = [
+      'schema_version' => 'canonical-client-projection-v1',
+      'source_dungeon_id' => $source_dungeon_id,
+      'source_version_id' => $source_version_id,
+      'world_id' => $world_id,
+      'level_id' => $level_id,
+      'district_h3' => $district_h3,
+      'surface_id' => (string) ($package['surface_id'] ?? ''),
+      'entry_h3_index_res14' => $entry_h3,
+      'expected_r14_count' => count($layout['hexes']),
+      'name' => (string) ($package['name'] ?? ''),
+      'description' => (string) ($package['description'] ?? ''),
+      'theme' => (string) ($package['theme'] ?? ''),
+      'metadata' => is_array($layout['metadata'] ?? NULL) ? $layout['metadata'] : [],
+      'layout' => $layout,
+      'contents' => is_array($package['room_row']['contents_data'] ?? NULL)
+        ? $package['room_row']['contents_data']
+        : [],
+      'published' => is_array($package['published'] ?? NULL) ? $package['published'] : [],
+    ];
+    $projection_key = hash('sha256', json_encode([
+      $projection['schema_version'],
+      $world_id,
+      $level_id,
+      $district_h3,
+      $source_dungeon_id,
+      $source_version_id,
+    ], JSON_THROW_ON_ERROR));
+    $projection['projection_key'] = $projection_key;
+    $projection['projection_sha256'] = hash(
+      'sha256',
+      json_encode($projection, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+    );
+    return $projection;
+  }
+
+  /**
    * Retain exits only when their origin is inside the visible native scope.
    */
   protected function filterRoomExitsByNativeScope(array $rooms, array $cells_by_room, array $visible_hex_ids_by_room, string $active_room_id): array {

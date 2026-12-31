@@ -55,12 +55,13 @@ console.log('\n=== Hexmap V2 fog state ===');
 
 {
   const bus = new TestBus();
-  const fog = new HexFogOfWar({}, bus);
-  let refreshEntity = null;
+  const viewer = { id: 'player-1' };
+  let currentViewer = null;
+  const fog = new HexFogOfWar({}, bus, () => true, () => currentViewer);
   let clearCount = 0;
 
   fog._refresh = (entity) => {
-    refreshEntity = entity;
+    if (!entity) clearCount += 1;
   };
   fog._clearFog = () => {
     clearCount += 1;
@@ -71,9 +72,21 @@ console.log('\n=== Hexmap V2 fog state ===');
   bus.emit('room:changed');
   bus.emit('canvas:fog-toggled', { enabled: true });
 
-  assert(clearCount >= 1, 'room changes clear the fog overlay');
-  assert(fog._selectedEntity === null, 'room changes clear the cached selected entity reference');
-  assert(refreshEntity === null, 're-enabling fog after a room change does not refresh from a stale entity');
+  assert(clearCount >= 1, 'room changes clear fog when no viewer is available');
+
+  const refreshed = [];
+  currentViewer = viewer;
+  fog._refresh = (entity, position) => {
+    refreshed.push({ entity, position });
+  };
+  bus.emit('canvas:actor-motion', { entity: viewer, q: 3, r: 5 });
+  bus.emit('canvas:actor-motion', { entity: viewer, q: 3, r: 5 });
+  bus.emit('canvas:actor-motion', { entity: { id: 'obstacle-1' }, q: 4, r: 5 });
+  assert(refreshed.length === 1
+    && refreshed[0].entity === viewer
+    && refreshed[0].position.q === 3
+    && refreshed[0].position.r === 5,
+  'LOS refresh follows the rendered player cell and ignores duplicates/static objects');
 }
 
 console.log(`\nPassed: ${passed}`);

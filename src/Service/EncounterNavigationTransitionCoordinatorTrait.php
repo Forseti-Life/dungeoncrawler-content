@@ -90,9 +90,7 @@ trait EncounterNavigationTransitionCoordinatorTrait {
     }
     $timing_breakdown['materialize_room_ms'] = (microtime(TRUE) - $materialize_room_started_at) * 1000.0;
 
-    $neighbor_preseed_started_at = microtime(TRUE);
-    $this->enqueueLinkedRoomNeighborPreseed($campaign_id, $dungeon_data, $target_room_id);
-    $timing_breakdown['neighbor_preseed_ms'] = (microtime(TRUE) - $neighbor_preseed_started_at) * 1000.0;
+    $timing_breakdown['neighbor_preseed_ms'] = 0.0;
 
     $from_room = $dungeon_data['active_room_id'] ?? NULL;
     $dungeon_data['active_room_id'] = $target_room_id;
@@ -790,44 +788,10 @@ trait EncounterNavigationTransitionCoordinatorTrait {
   }
 
   /**
-   * Queue non-blocking linked-room preseed after successful room entry.
-   */
-
-
-  /**
-   * Queue non-blocking linked-room preseed after successful room entry.
-   */
-  protected function enqueueLinkedRoomNeighborPreseed(int $campaign_id, array $dungeon_data, string $anchor_room_id): void {
-    $anchor_room_id = trim($anchor_room_id);
-    if ($campaign_id <= 0 || $anchor_room_id === '') {
-      return;
-    }
-
-    $dungeon_id = trim((string) (
-      $dungeon_data['dungeon_id']
-      ?? $dungeon_data['hex_map']['map_id']
-      ?? $dungeon_data['map_id']
-      ?? ''
-    ));
-    if ($dungeon_id === '') {
-      return;
-    }
-
-    \Drupal::queue('dungeoncrawler_content.navigation_neighbor_preseed')
-      ->createItem([
-        'campaign_id' => $campaign_id,
-        'dungeon_id' => $dungeon_id,
-        'anchor_room_id' => $anchor_room_id,
-      ]);
-  }
-
-  /**
-   * Process one background neighbor-preseed queue item.
-   */
-
-
-  /**
-   * Process one background neighbor-preseed queue item.
+   * Process a legacy queue item.
+   *
+   * DECOMMISSIONED compatibility only: navigation no longer enqueues new
+   * preseed work, and the worker has no cron declaration.
    */
   public function processLinkedRoomPreseedQueueItem(int $campaign_id, string $dungeon_id, string $anchor_room_id): void {
     $campaign_id = (int) $campaign_id;

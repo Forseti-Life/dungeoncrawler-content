@@ -7,6 +7,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver;
+use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictSourceManifest;
 
 /**
  * Normalizes campaign character runtime resolution onto one authoritative contract.
@@ -1090,8 +1091,9 @@ class CampaignCharacterRuntimeResolverService {
       if (count($maps) !== 1) {
         throw new \RuntimeException('forest_cave_pc_launch_map_invalid');
       }
+      $manifest_id = ForestCaveDistrictSourceManifest::id($campaign_id, (string) $maps[0]['source_dungeon_id']);
       $rows = $this->database->select('dc_forest_cave_district_sources', 's')->fields('s')
-        ->condition('campaign_id', $campaign_id)->condition('source_id', $maps[0]['source_dungeon_id'])
+        ->condition('campaign_id', $campaign_id)->condition('source_id', $manifest_id)
         ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
       if (count($rows) !== 1 || !hash_equals((string) $rows[0]['payload_hash'], hash('sha256', (string) $rows[0]['source_payload']))) {
         throw new \RuntimeException('forest_cave_pc_launch_source_invalid');

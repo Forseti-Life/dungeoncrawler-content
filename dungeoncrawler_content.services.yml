@@ -482,6 +482,7 @@ services:
       - '@dungeoncrawler_content.native_h3_district_loader'
       - '@?dungeoncrawler_content.district_jobs'
       - '@?dungeoncrawler_content.published_district_copy'
+      - '@logger.channel.dungeoncrawler'
 
   dungeoncrawler_content.native_hex_movement:
     class: Drupal\dungeoncrawler_content\Service\NativeHexMovementService
@@ -493,7 +494,7 @@ services:
 
   dungeoncrawler_content.native_h3_district_loader:
     class: Drupal\dungeoncrawler_content\Service\NativeH3DistrictLoader
-    arguments: ['@database', '@dungeoncrawler_content.published_district_copy', '@dungeoncrawler_content.connector_definition_service', '@datetime.time', '@dungeoncrawler_content.district_jobs', '@dungeoncrawler_content.district_job_executor_dispatcher', '@queue']
+    arguments: ['@database', '@dungeoncrawler_content.published_district_copy', '@dungeoncrawler_content.connector_definition_service', '@datetime.time', '@dungeoncrawler_content.district_jobs', '@dungeoncrawler_content.district_job_executor_dispatcher', '@queue', '@dungeoncrawler_content.district_queue_submission']
 
   dungeoncrawler_content.campaign_runtime_mutation_service:
     class: Drupal\dungeoncrawler_content\Service\CampaignRuntimeMutationService
@@ -883,6 +884,31 @@ services:
     class: Drupal\dungeoncrawler_content\Service\Generation\DistrictJobLedger
     arguments: ['@database', '@lock']
 
+  dungeoncrawler_content.district_queue_launcher:
+    class: Drupal\dungeoncrawler_content\Service\Generation\DistrictQueueLauncher
+    arguments: ['@database']
+
+  dungeoncrawler_content.district_queue_storage:
+    class: Drupal\Core\Queue\DatabaseQueue
+    arguments: ['dungeoncrawler_content.district', '@database']
+
+  dungeoncrawler_content.district_queue_drainer:
+    class: Drupal\dungeoncrawler_content\Service\Generation\DistrictQueueDrainer
+    arguments: ['@database', '@dungeoncrawler_content.district_queue_storage', '@plugin.manager.queue_worker']
+
+  dungeoncrawler_content.district_queue_submission:
+    class: Drupal\dungeoncrawler_content\Service\Generation\DistrictQueueSubmission
+    arguments: ['@database', '@dungeoncrawler_content.district_queue_storage', '@dungeoncrawler_content.district_queue_launcher']
+
+  dungeoncrawler_content.forest_cave_canonical_publisher:
+    class: Drupal\dungeoncrawler_content\Service\Generation\ForestCaveCanonicalPublisher
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.room_editor'
+      - '@dungeoncrawler_content.dungeon_editor'
+      - '@dungeoncrawler_content.published_district_copy'
+      - '@uuid'
+
   dungeoncrawler_content.district_job_recovery_query:
     class: Drupal\dungeoncrawler_content\Service\Generation\DistrictJobRecoveryQueryService
     arguments:
@@ -895,6 +921,7 @@ services:
     arguments:
       - '@dungeoncrawler_content.district_jobs'
       - '@dungeoncrawler_content.district_generation_queue_dispatcher'
+      - '@database'
 
   dungeoncrawler_content.district_generation_queue_dispatcher:
     class: Drupal\dungeoncrawler_content\Service\Generation\DistrictGenerationQueueDispatcher
@@ -970,6 +997,7 @@ services:
       - '@queue'
       - '@dungeoncrawler_content.inventory_management'
       - '@dungeoncrawler_content.connector_definition_service'
+      - '@dungeoncrawler_content.district_queue_submission'
 
   dungeoncrawler_content.district_compile_validation:
     class: Drupal\dungeoncrawler_content\Service\Generation\DistrictCompileValidationService
@@ -983,6 +1011,8 @@ services:
       - '@dungeoncrawler_content.connector_definition_service'
       - '@dungeoncrawler_content.district_elevation'
       - '@dungeoncrawler_content.district_compile_validation'
+      - '@lock'
+      - '@dungeoncrawler_content.forest_cave_canonical_publisher'
 
   dungeoncrawler_content.district_promotion_copy_adapter:
     class: Drupal\dungeoncrawler_content\Service\Generation\DistrictPromotionCopyAdapter
@@ -1054,6 +1084,7 @@ services:
       - '@dungeoncrawler_content.forest_cave_district_provisioner'
       - '@dungeoncrawler_content.district_jobs'
       - '@dungeoncrawler_content.district_job_executor_dispatcher'
+      - '@dungeoncrawler_content.district_queue_submission'
 
   dungeoncrawler_content.runtime_canonical_room:
     class: Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalRoomService
@@ -2613,6 +2644,7 @@ services:
       - '@dungeoncrawler_content.published_district_copy'
       - '@dungeoncrawler_content.forest_cave_district_queue'
       - '@dungeoncrawler_content.district_predictive_prefetch'
+      - '@dungeoncrawler_content.district_queue_submission'
 
   dungeoncrawler_content.room_state_service:
     class: Drupal\dungeoncrawler_content\Service\RoomStateService

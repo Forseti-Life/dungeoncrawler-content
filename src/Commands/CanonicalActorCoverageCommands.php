@@ -52,7 +52,7 @@ final class CanonicalActorCoverageCommands extends DrushCommands {
         $profile,
         $profile,
       ),
-      'seed' => abs((int) crc32($profile . ':' . $level . ':' . $rarity)),
+      'seed' => sprintf('%u', crc32($profile . ':' . $level . ':' . $rarity)) % 2147483647,
     ], $owner);
     $this->io()->writeln(json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
     return self::EXIT_SUCCESS;

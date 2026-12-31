@@ -272,9 +272,11 @@ console.log('\n=== H3 resolution canvas ===');
   canvas._hideHexHoverInfo = () => {};
   canvas._createHex = () => { renderedHexes += 1; };
   canvas._renderH3TacticalScope = () => { renderedHexes += 1; };
+  const existingHex = { id: 'existing-map-cell' };
+  layer.children.push(existingHex);
 
   canvas.generateHexGrid();
-  assert(clearedChildren === 4, 'clears prior map layers while native scope refresh is pending');
+  assert(clearedChildren === 0 && canvas.hexContainer.children.includes(existingHex), 'preserves the last accepted map while native scope refresh is pending');
   assert(renderedHexes === 0, 'does not render stale H3 data or legacy room fallback while pending');
 }
 
@@ -291,7 +293,7 @@ console.log('\n=== H3 resolution canvas ===');
   canvas.generateHexGrid = () => { redraws += 1; };
 
   canvas._setNativeScopeRefreshPending(true);
-  assert(layers.every((layer) => layer.visible === false), 'hides stale tokens, effects, and interactions while pending');
+  assert(layers.every((layer) => layer.visible === true), 'keeps scene layers interactive while scope data is pending');
   canvas._setNativeScopeRefreshPending(false);
   assert(layers.every((layer) => layer.visible === true), 'restores map layers after scope acceptance');
   assert(redraws === 2, 'redraws on both pending and accepted lifecycle transitions');

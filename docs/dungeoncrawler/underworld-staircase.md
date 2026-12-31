@@ -1,5 +1,9 @@
 # Underworld staircase demonstration
 
+See [../../H3_VERTICAL_STACK_CONTRACT.md](../../H3_VERTICAL_STACK_CONTRACT.md)
+for the normative shared-H14, support, canopy, tower, bridge, and drop
+contract. This document remains the underworld implementation example.
+
 The North Pole staircase demonstrates district identity across H3 layers:
 both districts use the same world and H3 cell, while their signed `level_id`
 values differ. Each layer owns its terrain and its own room data.
@@ -66,12 +70,11 @@ east-descending run, it points west. The arrow is shown where the adjacent
 elevations identify one unambiguous slope.
 
 Procedurally generated forest/cave districts use a generalized paired-transition
-metadata model. Level zero is forest, and any nonzero signed level is cave, so a
-generated district can expose an opening to an adjacent level above zero or
-below zero (and a vertical component can cross zero). Generated paths contain
-5–20 contiguous H14 cells: the upper layer descends from `0` to `-20` ft and the
-lower layer ascends from `+20` to `0` ft, with adjacent elevation changes no
-greater than 5 ft. The cells retain normal profile terrain instead of being
+metadata model. Level zero is forest, and negative levels are caves. Generated
+paths contain 5–20 contiguous H14 cells: the upper layer descends from `0` to
+`-20` ft and the lower layer ascends from `+20` to `0` ft. Whole-foot values
+are interpolated across the actual path length; the adjacent delta remains
+within the movement slope limit. The cells retain normal profile terrain instead of being
 rewritten as `stairs`. Their transition ID, path, terminal transfer H3,
 elevations, and allowed movement modes are stored in `vertical_transitions`.
 Both directions are projected as reciprocal canonical one-way

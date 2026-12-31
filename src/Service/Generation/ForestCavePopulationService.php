@@ -68,28 +68,61 @@ final class ForestCavePopulationService implements ForestCavePopulationInterface
       'class' => 'creature',
       'level' => (int) $request['party_level'],
     ]);
+    $warnings = [];
     if (($candidate_receipt['status'] ?? NULL) !== ActorCandidateResolver::STATUS_CANONICAL) {
-      throw new \DomainException(sprintf(
-        'canonical_coverage_required:%s:%d',
+      $warning = sprintf(
+        'canonical_coverage_missing:%s:%d',
         (string) ($proposal['profile'] ?? ''),
         (int) $request['party_level'],
-      ));
+      );
+      $warnings[] = [
+        'code' => $warning,
+        'message' => 'District generated without creatures because no canonical creature matched this profile and level.',
+      ];
+      $target = DistrictPopulationPlanner::target((int) $request['party_level'], $seed);
+      $placement_plan = [
+        'schema_version' => ActorPlacementPlanner::SCHEMA_VERSION,
+        'basis' => ActorPlacementPlanner::BASIS,
+        'status' => ActorPlacementPlanner::STATUS_PLANNED,
+        'profile_id' => (string) ($proposal['profile'] ?? ''),
+        'seed' => $seed,
+        'party_level' => (int) $request['party_level'],
+        'target' => $target,
+        'actor_count' => 0,
+        'placements' => [],
+        'legal_cells' => [],
+        'legal_cell_count' => 0,
+        'excluded' => [],
+        'excluded_counts' => [],
+        'evidence' => [
+          'candidate_receipts' => 1,
+          'canonical_candidates' => 0,
+          'placement_count' => 0,
+          'coverage_warning' => $warning,
+        ],
+      ];
+      $instantiation_receipt = [
+        'actor_count' => 0,
+        'placements' => [],
+      ];
     }
-    $placement_plan = ActorPlacementPlanner::plan([
-      'candidate_receipts' => [$candidate_receipt],
-      'layout' => $proposal,
-      'profile_id' => (string) ($proposal['profile'] ?? ''),
-      'party_level' => (int) $request['party_level'],
-      'seed' => $seed,
-      'exclusions' => ['occupied_cells' => $occupied],
-    ]);
-    $instantiation_receipt = $this->instantiation->instantiate([
-      'placement_plan' => $placement_plan,
-      'candidate_receipts' => [$candidate_receipt],
-      'campaign_id' => $campaign_id,
-      'world_id' => (string) $request['world_id'],
-      'level_id' => (int) $request['level_id'],
-    ], $runtime_district_id);
+    else {
+      $placement_plan = ActorPlacementPlanner::plan([
+        'candidate_receipts' => [$candidate_receipt],
+        'layout' => $proposal,
+        'profile_id' => (string) ($proposal['profile'] ?? ''),
+        'party_level' => (int) $request['party_level'],
+        'seed' => $seed,
+        'exclusions' => ['occupied_cells' => $occupied],
+      ]);
+      $instantiation_receipt = $this->instantiation->instantiate([
+        'placement_plan' => $placement_plan,
+        'candidate_receipts' => [$candidate_receipt],
+        'campaign_id' => $campaign_id,
+        'world_id' => (string) $request['world_id'],
+        'level_id' => (int) $request['level_id'],
+      ], $runtime_district_id);
+    }
     $snapshot = [
       'schema_version' => 'forest-cave-population-receipt-v2',
       'request' => $request,
@@ -103,11 +136,13 @@ final class ForestCavePopulationService implements ForestCavePopulationInterface
         'actor_count' => $instantiation_receipt['actor_count'],
         'placements' => $instantiation_receipt['placements'],
       ],
+      'warnings' => $warnings,
       'metrics' => [
         'canonical_reused_count' => (int) $instantiation_receipt['actor_count'],
         'canonical_generated_count' => 0,
         'runtime_only_count' => 0,
         'model_calls' => 0,
+        'coverage_warning_count' => count($warnings),
       ],
     ];
     $json = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);

@@ -11,10 +11,11 @@ dungeoncrawler_content.admin:
   parent: system.admin_config_content
 
 dungeoncrawler_content.dashboard:
-  title: 'Game Dashboard'
-  description: 'Overview of Dungeon Crawler game content.'
+  title: 'Dungeon Crawler'
+  description: 'Dungeon Crawler game content dashboard and administration.'
   route_name: dungeoncrawler_content.dashboard
-  parent: system.admin_content
+  parent: system.admin
+  weight: 5
 
 dungeoncrawler_content.game_objects:
   title: 'Game Objects'

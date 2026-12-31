@@ -19,6 +19,7 @@ use Drupal\dungeoncrawler_content\Service\HazardService;
 use Drupal\dungeoncrawler_content\Service\NativeHexMovementService;
 use Drupal\dungeoncrawler_content\Service\NativeH3ScopeService;
 use Drupal\dungeoncrawler_content\Service\RoomStateService;
+use Drupal\dungeoncrawler_content\Service\GameEventLogger;
 use Symfony\Component\HttpFoundation\Request;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictPredictivePrefetchService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
@@ -128,7 +129,7 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
   }
 
 
-  public function testMoveRejectsNonReadyTargetDistrictWithMappedStatus(): void {
+  public function testPlannerMapsGameplayDependenciesWithoutScopePreflight(): void {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, instance_id TEXT, type TEXT, uid INTEGER, character_id INTEGER, position_world_id TEXT, position_level_id INTEGER, position_h3 TEXT, state_data TEXT, updated INTEGER)');
@@ -182,7 +183,6 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
       $runtime = $this->createMock(CampaignRuntimeStateStore::class);
       $runtime->method('loadGameState')->willReturn(['phase' => 'exploration']);
       $movement = $this->createMock(NativeHexMovementService::class);
-      $movement->expects(self::never())->method('planMove');
 
       $controller = new CampaignEntityController(
         $database,
@@ -196,9 +196,9 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
       );
       $scope_property = new \ReflectionProperty(CampaignEntityController::class, 'nativeScope');
       $cases = [
-        'loading' => [503, 'district_loading', TRUE, 2],
-        'generating' => [503, 'district_generating', TRUE, 2],
-        'failed' => [503, 'district_failed', TRUE, NULL],
+        'loading' => [202, 'district_loading', TRUE, 2],
+        'generating' => [202, 'district_generating', TRUE, 2],
+        'failed' => [202, 'district_failed', TRUE, NULL],
         'blocked' => [409, 'district_blocked', FALSE, NULL],
         'missing' => [404, 'district_missing', FALSE, NULL],
       ];
@@ -218,11 +218,19 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
           $envelope['retryCursor'] = ['h3' => $target, 'districtId' => $envelope['h3_r10'], 'retryAfter' => 2];
         }
         $scope = $this->createMock(NativeH3ScopeService::class);
-        $scope->expects(self::once())->method('resolveTargetH3District')
-          ->with(7, 'floran', 2, $target)
-          ->willReturn($envelope);
+        $scope->expects(self::never())->method('resolveTargetH3District');
         $scope->expects(self::never())->method('materializeTargetDistrict');
         $scope_property->setValue($controller, $scope);
+        $movement = $this->createMock(NativeHexMovementService::class);
+        $movement->expects(self::once())->method('planMove')->willReturn([
+          'error' => 'destination ' . $status,
+          'code' => $code,
+          'retryable' => $retryable,
+          'retryAfter' => $retry_after ?? ($status === 'failed' ? 2 : NULL),
+          ...(in_array($status, ['loading', 'generating'], TRUE) ? ['retryCursor' => $envelope['retryCursor']] : []),
+          'district' => $envelope,
+        ]);
+        (new \ReflectionProperty(CampaignEntityController::class, 'nativeMovement'))->setValue($controller, $movement);
 
         $request = Request::create(
           '/api/campaign/7/entity/actor-1/move',
@@ -231,7 +239,7 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
           [],
           [],
           ['CONTENT_TYPE' => 'application/json'],
-          json_encode(['moveId' => 'move-1', 'actorId' => 'actor-1', 'targetH3' => $target], JSON_THROW_ON_ERROR),
+          json_encode(['moveId' => 'move-1', 'actorId' => 'actor-1', 'targetH3' => $target, 'path' => [$target]], JSON_THROW_ON_ERROR),
         );
         $response = $controller->moveEntity(7, 'actor-1', $request);
         self::assertSame($http, $response->getStatusCode(), $status);
@@ -251,10 +259,7 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
         if (in_array($status, ['blocked', 'missing'], TRUE)) {
           self::assertNull($response->headers->get('Retry-After'));
         }
-        if ($status === 'generating') {
-          self::assertSame(\Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException::MESSAGE, $payload['error']);
-        }
-        elseif ($status !== 'loading') {
+        if ($status !== 'loading') {
           self::assertSame('destination ' . $status, $payload['error'], $status);
         }
       }
@@ -269,11 +274,14 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
         'retryAfter' => NULL,
       ];
       $scope = $this->createMock(NativeH3ScopeService::class);
-      $scope->expects(self::once())->method('resolveTargetH3District')->willReturn($ready_envelope);
-      $scope->expects(self::once())->method('materializeTargetDistrict');
+      $scope->expects(self::never())->method('resolveTargetH3District');
+      $scope->expects(self::never())->method('materializeTargetDistrict');
       $scope_property->setValue($controller, $scope);
       $movement = $this->createMock(NativeHexMovementService::class);
-      $movement->expects(self::once())->method('planMove')->willReturn(['error' => 'The destination hex is not loaded.', 'code' => 'invalid_route']);
+      $movement->expects(self::once())->method('planMove')->willReturn([
+        'error' => 'The destination hex is not available in the published gameplay scope.',
+        'code' => 'destination_not_indexed',
+      ]);
       (new \ReflectionProperty(CampaignEntityController::class, 'nativeMovement'))->setValue($controller, $movement);
       $request = Request::create(
         '/api/campaign/7/entity/actor-1/move',
@@ -282,11 +290,11 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
         [],
         [],
         ['CONTENT_TYPE' => 'application/json'],
-        json_encode(['moveId' => 'move-2', 'actorId' => 'actor-1', 'targetH3' => $target], JSON_THROW_ON_ERROR),
+        json_encode(['moveId' => 'move-2', 'actorId' => 'actor-1', 'targetH3' => $target, 'path' => [$target]], JSON_THROW_ON_ERROR),
       );
       $response = $controller->moveEntity(7, 'actor-1', $request);
       self::assertSame(422, $response->getStatusCode());
-      self::assertSame('invalid_route', json_decode((string) $response->getContent(), TRUE)['code']);
+      self::assertSame('destination_not_indexed', json_decode((string) $response->getContent(), TRUE)['code']);
     }
     finally {
       if ($previous === NULL) {
@@ -330,8 +338,8 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
           4 => [
             'status' => 'loading',
             'source_mode' => 'generated',
-            'generation_path' => 'forest_level0',
-            'generation_required' => FALSE,
+            'generation_path' => 'district_editor',
+            'generation_required' => TRUE,
             'h3_r10' => $r10,
             'retryAfter' => 2,
           ],
@@ -352,6 +360,11 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
             'generation_required' => FALSE,
             'h3_r10' => $r10,
             'retryAfter' => 2,
+          ],
+          8 => [
+            'status' => 'ready',
+            'h3_r10' => $r10,
+            'targetH3' => $r10,
           ],
           default => throw new \Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException(\Drupal\dungeoncrawler_content\Service\Generation\DistrictJobBusyException::MESSAGE),
         };
@@ -389,6 +402,13 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
     $retry_payload = json_decode($retry->getContent(), TRUE);
     self::assertTrue($retry_payload['retried'] ?? FALSE);
     self::assertSame('loading', $retry_payload['district']['status'] ?? NULL);
+    self::assertCount(2, $items);
+    $already_ready = $controller->generateDistrict($request(['targetH3' => $r10, 'acknowledge' => TRUE]), 7, 'actor-1');
+    self::assertSame(202, $already_ready->getStatusCode());
+    $already_ready_payload = json_decode($already_ready->getContent(), TRUE);
+    self::assertTrue($already_ready_payload['success'] ?? FALSE);
+    self::assertFalse($already_ready_payload['queued'] ?? TRUE);
+    self::assertSame('ready', $already_ready_payload['district']['status'] ?? NULL);
     self::assertCount(2, $items);
   }
 
@@ -435,6 +455,12 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
     $access_check->method('access')->willReturn(AccessResult::allowed());
     $runtime = $this->createMock(CampaignRuntimeStateStore::class);
     $runtime->method('loadGameState')->willReturn(['phase' => 'exploration']);
+    $event_logger = $this->createMock(GameEventLogger::class);
+    $event_logger->method('findCommittedEvent')->willReturn(NULL);
+    $event_logger->method('logCommittedEvent')->willReturn([
+      'id' => 1,
+      'data' => ['state_revision' => 2],
+    ]);
     $controller = new CampaignEntityController(
       $database,
       $access_check,
@@ -444,11 +470,12 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
       $account,
       $this->createMock(NativeHexMovementService::class),
       $this->createMock(RoomStateService::class),
+      gameEventLogger: $event_logger,
     );
     return [$controller, $origin];
   }
 
-  public function testPlannerRetryableFailureReturns503WithRetryAfterHeader(): void {
+  public function testPlannerRetryableFailureReturnsAcceptedDependency(): void {
     $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
     $container = new ContainerBuilder();
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
@@ -461,18 +488,10 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
       $target = strtolower(H3SpatialHelper::latLngToH3Index(29.75, -82.42, 14));
       [$controller] = $this->buildMoveController($database, $target, 'ready');
 
-      // Ready target: materialize before planner; planner returns a retryable
-      // loading failure (e.g. a scope-expanded neighbor district) -> 503 + header.
       $events = [];
       $scope = $this->createMock(NativeH3ScopeService::class);
-      $scope->expects(self::once())->method('resolveTargetH3District')->willReturn([
-        'status' => 'ready', 'h3' => $target, 'h3_r10' => H3SpatialHelper::h3CellParent($target, 10),
-        'world_id' => 'floran', 'level_id' => 2, 'retryable' => FALSE, 'retryAfter' => NULL,
-      ]);
-      $scope->expects(self::once())->method('materializeTargetDistrict')->willReturnCallback(static function () use (&$events): array {
-        $events[] = 'materialize';
-        return ['materialized' => TRUE];
-      });
+      $scope->expects(self::never())->method('resolveTargetH3District');
+      $scope->expects(self::never())->method('materializeTargetDistrict');
       (new \ReflectionProperty(CampaignEntityController::class, 'nativeScope'))->setValue($controller, $scope);
       $movement = $this->createMock(NativeHexMovementService::class);
       $movement->expects(self::once())->method('planMove')->willReturnCallback(static function () use (&$events): array {
@@ -490,11 +509,11 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
       $request = Request::create(
         '/api/campaign/7/entity/actor-1/move', 'POST', [], [], [],
         ['CONTENT_TYPE' => 'application/json'],
-        json_encode(['moveId' => 'move-p', 'actorId' => 'actor-1', 'targetH3' => $target], JSON_THROW_ON_ERROR),
+        json_encode(['moveId' => 'move-p', 'actorId' => 'actor-1', 'targetH3' => $target, 'path' => [$target]], JSON_THROW_ON_ERROR),
       );
       $response = $controller->moveEntity(7, 'actor-1', $request);
-      self::assertSame(['materialize', 'plan'], $events);
-      self::assertSame(503, $response->getStatusCode());
+      self::assertSame(['plan'], $events);
+      self::assertSame(202, $response->getStatusCode());
       self::assertSame('4', $response->headers->get('Retry-After'));
       $payload = json_decode((string) $response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
       self::assertSame('district_loading', $payload['code']);
@@ -528,14 +547,14 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
       [$controller, $origin] = $this->buildMoveController($database, '', 'ready');
       $target = strtolower(H3SpatialHelper::latLngToH3Index(29.66, -82.31, 14));
       $scope = $this->createMock(NativeH3ScopeService::class);
-      $scope->method('resolveTargetH3District')->willReturn([
-        'status' => 'ready',
+      $scope->expects(self::never())->method('resolveTargetH3District')->willReturn([
+        'status' => 'loading',
         'h3' => $target,
         'h3_r10' => H3SpatialHelper::h3CellParent($target, 10),
         'world_id' => 'floran',
         'level_id' => 2,
       ]);
-      $scope->method('materializeTargetDistrict');
+      $scope->expects(self::never())->method('materializeTargetDistrict');
       (new \ReflectionProperty(CampaignEntityController::class, 'nativeScope'))->setValue($controller, $scope);
       $movement = $this->createMock(NativeHexMovementService::class);
       $movement->method('planMove')->willReturn([
@@ -559,7 +578,7 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
         [],
         [],
         ['CONTENT_TYPE' => 'application/json'],
-        json_encode(['moveId' => 'move-map', 'actorId' => 'actor-1', 'targetH3' => $target], JSON_THROW_ON_ERROR),
+        json_encode(['moveId' => 'move-map', 'actorId' => 'actor-1', 'targetH3' => $target, 'path' => [$target]], JSON_THROW_ON_ERROR),
       );
 
       $response = $controller->moveEntity(7, 'actor-1', $request);
@@ -578,7 +597,7 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
     }
   }
 
-  public function testMoveRejectsNotApplicableTargetsAndMaterializeFailureIsNonFatal(): void {
+  public function testMoveUsesPlannerForNotApplicableAndUnindexedTargets(): void {
     $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
     $container = new ContainerBuilder();
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
@@ -596,21 +615,25 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
         ['vertical' => TRUE, 'expected' => 'district_not_applicable_vertical'],
       ] as $case) {
         $scope = $this->createMock(NativeH3ScopeService::class);
-        $scope->expects(self::once())->method('resolveTargetH3District')->willReturn([
-          'status' => 'not_applicable',
-          'vertical' => $case['vertical'],
-          'is_vertical' => $case['vertical'],
-          'message' => 'The destination is outside the active neighborhood.',
-        ]);
+        $scope->expects(self::never())->method('resolveTargetH3District');
         $scope->expects(self::never())->method('materializeTargetDistrict');
         $scope_property->setValue($controller, $scope);
         $movement = $this->createMock(NativeHexMovementService::class);
-        $movement->expects(self::never())->method('planMove');
+        $movement->expects(self::once())->method('planMove')->willReturn([
+          'error' => 'The destination is outside the active neighborhood.',
+          'code' => $case['expected'],
+          'retryable' => FALSE,
+          'district' => [
+            'status' => 'not_applicable',
+            'vertical' => $case['vertical'],
+            'is_vertical' => $case['vertical'],
+          ],
+        ]);
         (new \ReflectionProperty(CampaignEntityController::class, 'nativeMovement'))->setValue($controller, $movement);
         $request = Request::create(
           '/api/campaign/7/entity/actor-1/move', 'POST', [], [], [],
           ['CONTENT_TYPE' => 'application/json'],
-          json_encode(['moveId' => 'move-na', 'actorId' => 'actor-1', 'targetH3' => $target], JSON_THROW_ON_ERROR),
+          json_encode(['moveId' => 'move-na', 'actorId' => 'actor-1', 'targetH3' => $target, 'path' => [$target]], JSON_THROW_ON_ERROR),
         );
         $response = $controller->moveEntity(7, 'actor-1', $request);
         self::assertSame(409, $response->getStatusCode());
@@ -619,25 +642,21 @@ final class CampaignEntityControllerDistrictPrefetchTest extends UnitTestCase {
         self::assertFalse($payload['retryable']);
       }
 
-      // A materialization failure is logged and the planner still runs.
       $scope = $this->createMock(NativeH3ScopeService::class);
-      $scope->expects(self::once())->method('resolveTargetH3District')->willReturn([
-        'status' => 'ready', 'h3' => $target, 'h3_r10' => H3SpatialHelper::h3CellParent($target, 10),
-        'world_id' => 'floran', 'level_id' => 2, 'retryable' => FALSE, 'retryAfter' => NULL,
-      ]);
-      $scope->expects(self::once())->method('materializeTargetDistrict')->willThrowException(new \RuntimeException('copy failed'));
+      $scope->expects(self::never())->method('resolveTargetH3District');
+      $scope->expects(self::never())->method('materializeTargetDistrict');
       $scope_property->setValue($controller, $scope);
       $movement = $this->createMock(NativeHexMovementService::class);
-      $movement->expects(self::once())->method('planMove')->willReturn(['error' => 'The destination hex is not loaded.', 'code' => 'invalid_route']);
+      $movement->expects(self::once())->method('planMove')->willReturn(['error' => 'The destination hex is not available in the published gameplay scope.', 'code' => 'destination_not_indexed']);
       (new \ReflectionProperty(CampaignEntityController::class, 'nativeMovement'))->setValue($controller, $movement);
       $request = Request::create(
         '/api/campaign/7/entity/actor-1/move', 'POST', [], [], [],
         ['CONTENT_TYPE' => 'application/json'],
-        json_encode(['moveId' => 'move-mf', 'actorId' => 'actor-1', 'targetH3' => $target], JSON_THROW_ON_ERROR),
+        json_encode(['moveId' => 'move-mf', 'actorId' => 'actor-1', 'targetH3' => $target, 'path' => [$target]], JSON_THROW_ON_ERROR),
       );
       $response = $controller->moveEntity(7, 'actor-1', $request);
       self::assertSame(422, $response->getStatusCode());
-      self::assertSame('invalid_route', json_decode((string) $response->getContent(), TRUE)['code']);
+      self::assertSame('destination_not_indexed', json_decode((string) $response->getContent(), TRUE)['code']);
     }
     finally {
       if ($previous === NULL) {

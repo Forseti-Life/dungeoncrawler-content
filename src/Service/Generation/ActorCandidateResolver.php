@@ -74,7 +74,7 @@ final class ActorCandidateResolver {
     $rarity = $this->resolveRarity($request);
     $tags = $this->normalizeTags($request['tags'] ?? []);
     $required_tags = array_values(array_unique(array_filter(
-      array_merge($profile_id === NULL ? [] : [$profile_id], $tags),
+      $tags,
       static fn(string $tag): bool => $tag !== ''
     )));
     $target_level = $this->optionalInt($request, 'level');
@@ -102,8 +102,13 @@ final class ActorCandidateResolver {
     if ($rarity !== NULL) {
       $criteria_query['rarity'] = $rarity;
     }
-    if ($required_tags !== []) {
-      $criteria_query['tags_any'] = $required_tags;
+    $query_tags = array_values(array_unique(array_filter([
+      $profile_id,
+      $profile_id === NULL ? NULL : 'humanoid',
+      ...$required_tags,
+    ])));
+    if ($query_tags !== []) {
+      $criteria_query['tags_any'] = $query_tags;
     }
 
     $published = $this->definitions->publishedDefinitions('actor', $criteria_query);
@@ -151,7 +156,19 @@ final class ActorCandidateResolver {
       if ($missing !== []) {
         continue;
       }
-      $matched_tags = array_values(array_intersect($required_tags, $normalized['tags']));
+      $hasUniversalHumanoid = in_array('humanoid', $normalized['tags'], TRUE);
+      $profileMatches = $profile_id === NULL
+        || in_array($profile_id, $normalized['tags'], TRUE)
+        || $hasUniversalHumanoid;
+      if (!$profileMatches) {
+        continue;
+      }
+      $matched_tags = array_values(array_filter([
+        ...array_intersect($required_tags, $normalized['tags']),
+        in_array($profile_id, $normalized['tags'], TRUE)
+          ? $profile_id
+          : ($hasUniversalHumanoid ? 'humanoid' : NULL),
+      ]));
       $level_distance = $target_level === NULL ? 0 : abs($normalized['level'] - $target_level);
       $matches[] = [
         'candidate' => $normalized,
@@ -180,6 +197,9 @@ final class ActorCandidateResolver {
       'rarity' => $rarity,
       'tags' => $tags,
       'required_tags' => $required_tags,
+      'profile_tag_any_of' => $profile_id === NULL
+        ? []
+        : [$profile_id, 'humanoid'],
       'level' => $target_level,
       'level_min' => $level_min,
       'level_max' => $level_max,

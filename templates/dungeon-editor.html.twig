@@ -176,6 +176,39 @@
           </div>
         </section>
 
+        <section class="room-editor__drawer-section dungeon-editor__generation" data-dungeon-editor-generation aria-label="{{ 'Generate dungeon layout'|t }}">
+          <p class="room-editor__eyebrow">{{ 'Generate…'|t }}</p>
+          <label class="room-editor__field" for="dungeon-editor-generation-prompt">{{ 'Prompt'|t }}
+            <textarea id="dungeon-editor-generation-prompt" data-dungeon-editor-generation-prompt rows="3" maxlength="2000" placeholder="{{ '3 connected rooms, sewer theme'|t }}"></textarea>
+          </label>
+          <label class="room-editor__field" for="dungeon-editor-generation-theme">{{ 'Generation profile'|t }}
+            <select id="dungeon-editor-generation-theme" data-dungeon-editor-generation-theme>
+              {% for profile_id in generation_profiles|keys %}
+                <option value="{{ profile_id }}"{% if profile_id == 'dungeon' %} selected{% endif %}>{{ profile_id|capitalize|t }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <p class="room-editor__hint" data-dungeon-editor-generation-profile role="status" aria-live="polite">{{ 'Selected profile: Dungeon.'|t }}</p>
+          <p id="dungeon-editor-generation-dependencies" class="room-editor__hint" data-dungeon-editor-generation-dependencies>
+            {{ 'Generation uses the selected profile on the Dungeon Editor server and requires a configured canonical generation provider. Actors are owned by the Character / Actor Editor; this layout plan does not create actors.'|t }}
+          </p>
+          <p id="dungeon-editor-generation-readiness" class="room-editor__validation-item" data-dungeon-editor-generation-readiness role="status" aria-live="polite">
+            {{ 'Checking generation readiness…'|t }}
+          </p>
+          <label class="room-editor__field">{{ 'Room count'|t }}<input type="number" data-dungeon-editor-generation-room-count min="3" max="30" step="1" value="3"></label>
+          <label class="room-editor__field">{{ 'Seed (optional)'|t }}<input type="number" data-dungeon-editor-generation-seed min="0" max="2147483647" step="1"></label>
+          <fieldset class="room-editor__field" data-dungeon-editor-generation-openings>
+            <legend>{{ 'Adjacent level openings'|t }}</legend>
+            <label><input type="checkbox" data-dungeon-editor-generation-open-above> {{ 'Open level above'|t }}</label>
+            <label><input type="checkbox" data-dungeon-editor-generation-open-below> {{ 'Open level below'|t }}</label>
+            <span class="room-editor__hint">{{ 'Creates or reuses the adjacent district at the same cell and connects paired stairs. Storyline site generation only.'|t }}</span>
+          </fieldset>
+          <button type="button" class="room-editor__button room-editor__button--primary" data-dungeon-editor-action="generate-dungeon-layout" aria-describedby="dungeon-editor-generation-dependencies dungeon-editor-generation-readiness">{{ 'Generate dungeon plan'|t }}</button>
+          <button type="button" class="room-editor__button" data-dungeon-editor-action="regenerate-district-ground" title="{{ 'Replace only the generated district ground; authored room placements are retained.'|t }}">{{ 'Regenerate district'|t }}</button>
+          <p class="room-editor__status" data-dungeon-editor-generation-status role="status" aria-live="polite" hidden></p>
+          <button type="button" class="room-editor__button" data-dungeon-editor-action="review-generated-plan" hidden>{{ 'Review generated plan'|t }}</button>
+        </section>
+
         <div class="game-shell__workspace room-editor__workspace room-editor__workspace--stacked" data-dungeon-editor-workspace>
 
           <div class="game-shell__content room-editor__center dungeon-editor__map-view" data-dungeon-editor-map-view>

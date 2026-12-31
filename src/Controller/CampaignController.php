@@ -49,7 +49,7 @@ class CampaignController extends ControllerBase {
   protected TimeInterface $time;
   protected CampaignLifecycleService $campaignLifecycle;
 
-  public function __construct(Connection $database, CharacterCreationService $character_creation, CharacterRepository $character_repository, FormBuilderInterface $form_builder, GeneratedImageRepository $image_repository, InstitutionMembershipService $institution_membership, CampaignCharacterRuntimeResolverService $runtime_resolver, GameCoordinatorService $game_coordinator, NavigationService $navigation_service, RuntimeBootstrapService $runtime_bootstrap, TimeInterface $time, CampaignLifecycleService $campaign_lifecycle, protected CampaignMembershipService $campaignMembership) {
+  public function __construct(Connection $database, CharacterCreationService $character_creation, CharacterRepository $character_repository, FormBuilderInterface $form_builder, GeneratedImageRepository $image_repository, InstitutionMembershipService $institution_membership, CampaignCharacterRuntimeResolverService $runtime_resolver, GameCoordinatorService $game_coordinator, NavigationService $navigation_service, RuntimeBootstrapService $runtime_bootstrap, TimeInterface $time, CampaignLifecycleService $campaign_lifecycle, protected CampaignMembershipService $campaignMembership, private ?\Drupal\dungeoncrawler_content\Service\Generation\DistrictQueueSubmission $districtQueueSubmission = NULL) {
     $this->database = $database;
     $this->characterCreation = $character_creation;
     $this->characterRepository = $character_repository;
@@ -82,6 +82,7 @@ class CampaignController extends ControllerBase {
       $container->get('datetime.time'),
       $container->get('dungeoncrawler_content.campaign_lifecycle'),
       $container->get('dungeoncrawler_content.campaign_membership'),
+      $container->get('dungeoncrawler_content.district_queue_submission'),
     );
   }
 
@@ -292,6 +293,42 @@ class CampaignController extends ControllerBase {
 
     if (!$this->campaignMembership->isMember((int) $campaign->id, (int) $this->currentUser()->id())) {
       throw new AccessDeniedHttpException();
+    }
+
+    $campaign_data = json_decode((string) ($campaign->campaign_data ?? '{}'), TRUE);
+    $init_phase = is_array($campaign_data) ? ($campaign_data['init']['phase'] ?? NULL) : NULL;
+    if (in_array($init_phase, ['structural_initializing', 'structural_failed'], TRUE)) {
+      $initializing = $init_phase === 'structural_initializing';
+      if ($initializing) {
+        if ($this->districtQueueSubmission === NULL) {
+          throw new \RuntimeException('district_queue_submission_unavailable');
+        }
+        $this->districtQueueSubmission->wake();
+      }
+      return [
+        '#type' => 'container',
+        '#attributes' => ['class' => ['campaign-initialization-status']],
+        'heading' => [
+          '#type' => 'html_tag',
+          '#tag' => 'h1',
+          '#value' => $initializing
+            ? $this->t('Preparing your campaign')
+            : $this->t('Campaign setup did not complete'),
+        ],
+        'message' => [
+          '#plain_text' => $initializing
+            ? $this->t('Your starting district is being prepared. Refresh this page shortly.')
+            : $this->t('The starting district could not be prepared. Return to campaigns and contact support if the problem continues.'),
+        ],
+        'refresh' => [
+          '#type' => 'link',
+          '#title' => $initializing ? $this->t('Refresh status') : $this->t('Back to campaigns'),
+          '#url' => $initializing
+            ? Url::fromRoute('dungeoncrawler_content.campaign_tavernentrance', ['campaign_id' => $campaign_id])
+            : Url::fromRoute('dungeoncrawler_content.campaigns'),
+        ],
+        '#cache' => ['max-age' => 0],
+      ];
     }
 
     $characters = $this->characterRepository->getUserCharacters();
