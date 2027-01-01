@@ -87,6 +87,11 @@ class FakeGraphics {
 const sourcePath = path.resolve(__dirname, '../js/v2/canvas/HexTokenRenderer.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
 
+const resolveEntityPositionSource = toFunction(
+  source,
+  '  _resolveEntityPosition(entity) {',
+  'function resolveEntityPosition(entity) {'
+);
 const getEntitiesAtHexSource = toFunction(
   source,
   '  _getEntitiesAtHex(q, r) {',
@@ -119,6 +124,7 @@ const clearCrowdedHexHoverStateSource = toFunction(
 );
 
 const factory = new Function(`
+${resolveEntityPositionSource}
 ${getEntitiesAtHexSource}
 ${getRenderedEntityCenterSource}
 ${clearSpreadInteractionTargetsSource}
@@ -126,6 +132,7 @@ ${refreshSpreadInteractionTargetsSource}
 ${setEntitySpreadForHexSource}
 ${clearCrowdedHexHoverStateSource}
 return {
+  resolveEntityPosition,
   getEntitiesAtHex,
   getRenderedEntityCenter,
   clearSpreadInteractionTargets,
@@ -136,6 +143,7 @@ return {
 `);
 
 const {
+  resolveEntityPosition,
   getEntitiesAtHex,
   getRenderedEntityCenter,
   clearSpreadInteractionTargets,
@@ -200,6 +208,7 @@ console.log('\n=== HexTokenRenderer crowded-hex spread ===');
     _spreadExpandedHexKey: null,
     _spreadHoverAnchorKey: null,
     _spreadClearTimer: null,
+    _resolveEntityPosition: resolveEntityPosition,
     _getEntitiesAtHex: getEntitiesAtHex,
     _getRenderedEntityCenter: getRenderedEntityCenter,
     _clearSpreadInteractionTargets: clearSpreadInteractionTargets,

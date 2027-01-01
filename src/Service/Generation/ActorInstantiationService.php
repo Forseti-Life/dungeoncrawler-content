@@ -20,7 +20,7 @@ use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
  * map world/level scope, and district R14 room-hex ownership before writing.
  * Every campaign actor is created exclusively through
  * ActorCommandProcessor::createPrepared('actor.campaign.instantiate', ...)
- * with placement binding disabled, mirroring ForestCavePopulationService.
+ * with placement binding disabled.
  *
  * All writes run in one outer database transaction. Any failure rolls the
  * transaction back and rethrows, so a multi-placement plan never leaves a

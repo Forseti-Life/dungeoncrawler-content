@@ -108,11 +108,14 @@ export class GameShellFetchBridge {
     console.log('[GameShell] _loadChatHistory', { campaignId, roomId, requestToken });
 
     const request = (async () => {
-      shell.bus?.emit?.('game:backend-request-start', {
-        requestId: backendRequestId,
-        label: 'Hydrating room transcript...',
-        source: 'chat-history',
-      });
+      const reportBackendWait = shell.activeGameShellTab === 'chat';
+      if (reportBackendWait) {
+        shell.bus?.emit?.('game:backend-request-start', {
+          requestId: backendRequestId,
+          label: 'Hydrating room transcript...',
+          source: 'chat-history',
+        });
+      }
       try {
         let url = `/api/campaign/${encodeURIComponent(campaignId)}/room/${encodeURIComponent(roomId)}/chat`;
         const params = new URLSearchParams();
@@ -178,7 +181,9 @@ export class GameShellFetchBridge {
         if (shell._chatHistoryInflight.get(requestKey) === request) {
           shell._chatHistoryInflight.delete(requestKey);
         }
-        shell.bus?.emit?.('game:backend-request-end', { requestId: backendRequestId, source: 'chat-history' });
+        if (reportBackendWait) {
+          shell.bus?.emit?.('game:backend-request-end', { requestId: backendRequestId, source: 'chat-history' });
+        }
       }
     })();
 
@@ -213,6 +218,7 @@ export class GameShellFetchBridge {
     shell._roomViewLastKey = viewKey;
     const token = ++shell._roomViewRequestToken;
     const backendRequestId = `room-view-${viewKey}-${token}`;
+    const reportRoomViewBackendWait = shell.activeGameShellTab === 'view';
     console.log('[GameShell] _loadRoomView', { campaignId, roomId, force, preserveExisting });
 
     if (!preserveExisting || !shell._roomViewHasContent) {
@@ -223,11 +229,13 @@ export class GameShellFetchBridge {
     }
 
     const request = (async () => {
-      shell.bus?.emit?.('game:backend-request-start', {
-        requestId: backendRequestId,
-        label: 'Waiting for room view generation...',
-        source: 'room-view',
-      });
+      if (reportRoomViewBackendWait) {
+        shell.bus?.emit?.('game:backend-request-start', {
+          requestId: backendRequestId,
+          label: 'Waiting for room view generation...',
+          source: 'room-view',
+        });
+      }
       const resp = await fetch(
         `/api/campaign/${encodeURIComponent(campaignId)}/room/${encodeURIComponent(roomId)}/view-image`,
         {
@@ -308,7 +316,9 @@ export class GameShellFetchBridge {
       });
     } finally {
       shell._roomViewInflight.delete(viewKey);
-      shell.bus?.emit('game:backend-request-end', { requestId: backendRequestId, source: 'room-view' });
+      if (reportRoomViewBackendWait) {
+        shell.bus?.emit('game:backend-request-end', { requestId: backendRequestId, source: 'room-view' });
+      }
     }
   }
 

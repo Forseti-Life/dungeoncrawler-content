@@ -1007,7 +1007,7 @@ services:
     arguments:
       - '@database'
       - '@dungeoncrawler_content.published_district_copy'
-      - '@dungeoncrawler_content.forest_cave_population'
+      - '@dungeoncrawler_content.district_population'
       - '@dungeoncrawler_content.connector_definition_service'
       - '@dungeoncrawler_content.district_elevation'
       - '@dungeoncrawler_content.district_compile_validation'
@@ -1046,12 +1046,16 @@ services:
       - '@dungeoncrawler_content.canonical_definitions'
       - '@dungeoncrawler_content.canonical_actor_portrait'
 
-  dungeoncrawler_content.forest_cave_population:
-    class: Drupal\dungeoncrawler_content\Service\Generation\ForestCavePopulationService
+  dungeoncrawler_content.district_population:
+    class: Drupal\dungeoncrawler_content\Service\Generation\DistrictPopulationService
     arguments:
       - '@database'
       - '@dungeoncrawler_content.actor_candidate_resolver'
       - '@dungeoncrawler_content.actor_instantiation'
+
+  dungeoncrawler_content.forest_cave_population:
+    alias: dungeoncrawler_content.district_population
+    public: true
 
   dungeoncrawler_content.actor_instantiation:
     class: Drupal\dungeoncrawler_content\Service\Generation\ActorInstantiationService

@@ -27,6 +27,11 @@ final class RegenerateDistrictGroundTool implements EditorGmToolInterface {
       [
         EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current district draft revision.'),
         EditorGmToolDefinition::argument('trace_id', 'string', FALSE, 'Client correlation ID for regeneration trace logs.'),
+        EditorGmToolDefinition::argument('seed', 'integer', FALSE, 'Optional deterministic district seed.'),
+        EditorGmToolDefinition::argument('distribution', 'string', FALSE, 'Terrain distribution: clustered|scattered.'),
+        EditorGmToolDefinition::argument('wall_percent', 'integer', FALSE, 'Generated wall percentage, 0..100.'),
+        EditorGmToolDefinition::argument('grass_percent', 'integer', FALSE, 'Generated grass percentage, 0..100.'),
+        EditorGmToolDefinition::argument('route_width', 'integer', FALSE, 'Protected route width, 1..5.'),
       ],
     );
   }
@@ -47,6 +52,13 @@ final class RegenerateDistrictGroundTool implements EditorGmToolInterface {
         $context->draftId,
         $expected_revision,
         $trace_id,
+        array_intersect_key($arguments, array_flip([
+          'seed',
+          'distribution',
+          'wall_percent',
+          'grass_percent',
+          'route_width',
+        ])),
       );
       $draft = $result['draft'];
       $logger->notice(

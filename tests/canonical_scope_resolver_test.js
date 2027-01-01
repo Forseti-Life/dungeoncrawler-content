@@ -119,6 +119,16 @@ const merged = resolver.mergeBundle({
 assert.equal(merged.launch_character.placement.h3_index_res14, manifest.actor_h3);
 assert.equal(merged.dungeon_payload.entities[0].placement.h3_index_res14, manifest.actor_h3);
 assert.equal(merged.map_visual_state.occupants.party[0].hex_id, manifest.actor_h3);
+const viewed = resolver.mergeBundle({
+  launch_context: {},
+  dungeon_payload: { rooms: {} },
+  map_visual_state: { map_meta: { h3_scope: {} }, topology: { rooms: {} }, occupants: { party: [] } },
+}, warm, { viewedLevelId: -1 });
+assert.deepEqual(Object.keys(viewed.map_visual_state.topology.rooms), ['cached-runtime']);
+assert.equal(viewed.map_visual_state.topology.hexes[0].level_id, -1);
+assert.equal(viewed.map_visual_state.topology.hexes[0].room_id, 'cached-runtime');
+assert.equal(viewed.dungeon_payload.active_room_id, 'active-runtime',
+  'view selection must not replace the actor-centered active room');
 
 let manifestFetches = 0;
 const refreshResolver = new CanonicalScopeResolver({

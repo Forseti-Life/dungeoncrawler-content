@@ -15,9 +15,9 @@
  * During Phase 10 parallel testing it runs alongside the old hexmap library.
  */
 
-import { GameShell } from './v2/GameShell.js?v=20261231-shared-level-switch-4';
+import { GameShell } from './v2/GameShell.js?v=20270101-client-path-motion-1';
 
-const HEXMAP_V2_ENTRY_VERSION = '20261231-shared-level-switch-4';
+const HEXMAP_V2_ENTRY_VERSION = '20270101-client-path-motion-1';
 
 function enforceBackendWaitDock(wrapper) {
   if (!(wrapper instanceof HTMLElement)) {

@@ -41,8 +41,8 @@ use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveCanonicalPublishe
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictProvisioner;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
-use Drupal\dungeoncrawler_content\Service\Generation\ForestCavePopulationInterface;
-use Drupal\dungeoncrawler_content\Service\Generation\ForestCavePopulationService;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictPopulationInterface;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictPopulationService;
 use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
 use Drupal\dungeoncrawler_content\Service\HexUtilityService;
 use Drupal\dungeoncrawler_content\Service\MovementResolverService;
@@ -253,7 +253,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     while (ForestCaveDistrictPlanner::proposesDownward('1', 'world', $district, 0)) {
       $district = H3SpatialHelper::h3GridDisk($district, 1)[1];
     }
-    $population = $this->createMock(ForestCavePopulationInterface::class);
+    $population = $this->createMock(DistrictPopulationInterface::class);
     $population_call = $population->expects($this->once())->method('populate');
     if ($fail_population) {
       $population_call->willThrowException(new \RuntimeException('population unavailable'));
@@ -402,7 +402,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $definitions->method('definitionPayload')->willReturnCallback(static function () use ($definition): array {
       return $definition;
     });
-    $population = new ForestCavePopulationService(
+    $population = new DistrictPopulationService(
       $db,
       new ActorCandidateResolver($definitions),
       new ActorInstantiationService($db, $definitions, $authority),
@@ -543,7 +543,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
   public function testGeneratedSourceAndCopyAreCampaignOwned(): void {
     $db = $this->database();
     $copies = $this->copies($db);
-    $population = $this->createMock(ForestCavePopulationInterface::class);
+    $population = $this->createMock(DistrictPopulationInterface::class);
     $population->expects($this->once())->method('populate')->with(
       $this->anything(), $this->isType('string'),
       $this->callback(static fn(array $proposal): bool => $proposal['profile'] === 'forest' && $proposal['protected_cells'] !== []),
@@ -800,7 +800,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $factory->method('get')->willReturn($backend);
     $lock = $this->createMock(LockBackendInterface::class);
     $lock->method('acquire')->willReturn(TRUE);
-    $population = $this->createMock(ForestCavePopulationInterface::class);
+    $population = $this->createMock(DistrictPopulationInterface::class);
     $population->expects($this->exactly(2))->method('populate');
     $authority = new ConnectorDefinitionService($db);
     $copies = $this->copies($db);
@@ -882,7 +882,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $factory->method('get')->willReturn($backend);
     $lock = $this->createMock(LockBackendInterface::class);
     $lock->method('acquire')->willReturn(TRUE);
-    $population = $this->createMock(ForestCavePopulationInterface::class);
+    $population = $this->createMock(DistrictPopulationInterface::class);
     $population->expects($this->exactly(3))->method('populate');
     $authority = new ConnectorDefinitionService($db);
     $copies = $this->copies($db);
@@ -1061,7 +1061,7 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     $service = new ForestCaveDistrictProvisioner(
       $db,
       $copies,
-      $this->createMock(ForestCavePopulationInterface::class),
+      $this->createMock(DistrictPopulationInterface::class),
       $authority,
       lock: $canonical_lock,
       publisher: $this->publisher($db, $copies),

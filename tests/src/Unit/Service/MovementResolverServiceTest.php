@@ -78,6 +78,15 @@ class MovementResolverServiceTest extends UnitTestCase {
     $this->assertTrue($this->resolver->isPassable(['q' => 0, 'r' => 0], $this->dungeonWithHexes([$hex])));
   }
 
+  public function testImpassableTerrainCannotBeOverriddenByPassableFlag(): void {
+    $hex = $this->hex(0, 0, 'wall');
+    $hex['passable'] = TRUE;
+
+    $this->assertFalse(
+      $this->resolver->isPassable(['q' => 0, 'r' => 0], $this->dungeonWithHexes([$hex])),
+    );
+  }
+
   public function testMorphPolicySuppliesFlightSpeed(): void {
     $lifecycle = $this->createMock(EffectLifecycleService::class);
     $lifecycle->method('activeTargetEffects')->willReturn([[

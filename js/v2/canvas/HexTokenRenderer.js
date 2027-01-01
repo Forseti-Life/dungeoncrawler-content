@@ -80,6 +80,20 @@ export class HexTokenRenderer {
     this._unsubs = [];
   }
 
+  _resolveEntityPosition(entity) {
+    const fallback = entity?.getComponent?.('PositionComponent') || null;
+    const resolved = this.options?.resolveEntityPosition
+      ? this.options.resolveEntityPosition(entity, fallback)
+      : fallback;
+    if (!resolved) return null;
+    const q = Number(resolved.q);
+    const r = Number(resolved.r);
+    if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r)) {
+      throw new TypeError('[HexTokenRenderer] entity position requires safe integer q/r coordinates.');
+    }
+    return { q, r };
+  }
+
   init() {
     this._unsubs.push(
       this.bus.on('room:entities-changed', ({ entities } = {}) => {
@@ -182,7 +196,7 @@ export class HexTokenRenderer {
     }
 
     for (const entity of entities) {
-      const pos = entity.getComponent?.('PositionComponent');
+      const pos = this._resolveEntityPosition(entity);
       const render = entity.getComponent?.('RenderComponent');
       const identity = entity.getComponent?.('IdentityComponent');
       if (!pos || !render || render.visible === false) continue;
@@ -221,7 +235,8 @@ export class HexTokenRenderer {
   _buildTokenContainer(entity, pos, render, identity) {
     const hexCanvas = this.hexCanvas;
     const hexSize = hexCanvas.config.hexSize;
-    const pixelPos = hexCanvas.hexVisualPosition(pos.q, pos.r, hexSize);
+    const renderedPosition = this._resolveEntityPosition(entity) || pos;
+    const pixelPos = hexCanvas.hexVisualPosition(renderedPosition.q, renderedPosition.r, hexSize);
 
     const container = new PIXI.Container();
     container.x = pixelPos.x;
@@ -477,8 +492,8 @@ export class HexTokenRenderer {
       pointerId: event?.data?.pointerId ?? null,
       originX: Number(token.x || 0),
       originY: Number(token.y || 0),
-      originQ: Number(entity?.getComponent?.('PositionComponent')?.q || 0),
-      originR: Number(entity?.getComponent?.('PositionComponent')?.r || 0),
+      originQ: Number(this._resolveEntityPosition(entity)?.q || 0),
+      originR: Number(this._resolveEntityPosition(entity)?.r || 0),
       startGlobalX: Number(global?.x || 0),
       startGlobalY: Number(global?.y || 0),
       started: false,
@@ -637,7 +652,7 @@ export class HexTokenRenderer {
   _repositionToken(entity) {
     const token = this._tokens.get(entity.id);
     if (!token) return;
-    const pos = entity.getComponent?.('PositionComponent');
+    const pos = this._resolveEntityPosition(entity);
     if (!pos) return;
     const { x, y } = this.hexCanvas.hexVisualPosition(pos.q, pos.r, this.hexCanvas.config.hexSize);
     const key = this._motionKey(entity);
@@ -815,7 +830,7 @@ export class HexTokenRenderer {
   _applyStackingVisibility() {
     const occupied = new Set();
     this._tokens.forEach((token) => {
-      const position = token?.dcEntity?.getComponent?.('PositionComponent');
+      const position = this._resolveEntityPosition(token?.dcEntity);
       if (!position) return;
       occupied.add(`${Number(position.q)}:${Number(position.r)}`);
     });
@@ -1060,7 +1075,7 @@ export class HexTokenRenderer {
     return Array.from(this._tokens.values())
       .map((token) => token?.dcEntity || null)
       .filter((entity) => {
-        const position = entity?.getComponent?.('PositionComponent');
+        const position = this._resolveEntityPosition(entity);
         return position && Number(position.q) === Number(q) && Number(position.r) === Number(r);
       });
   }

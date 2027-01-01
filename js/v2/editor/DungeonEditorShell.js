@@ -29,7 +29,7 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261229-generate-districts-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20270101-los-viewed-cell-2';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261222-blank-district-publication-1';
 import {
@@ -48,7 +48,7 @@ import {
   bindEditorGmComposer,
   rememberEditorGmMessage,
 } from './EditorGmChatClient.js?v=20261221-chat-history-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261223-adjoining-direct-nav-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20270101-direction-labels-1';
 import {
   TERRAIN_TYPES,
   LIGHTING_LEVELS,
@@ -203,6 +203,9 @@ export class DungeonEditorShell {
     this._warningNeedsRefresh = false;
     this._pendingWarningIds = new Set();
     this._waitingOnGenerator = false;
+    this._generationProfileDraftId = '';
+    this._generationProfileTouched = false;
+    this._generationRoomCountTouched = false;
     /** @type {HTMLElement|null} */
     this._hexMenu = null;
     this._hexSaveQueue = [];
@@ -676,15 +679,32 @@ export class DungeonEditorShell {
       authorDrawerToggle: q('[data-dungeon-editor-action="toggle-author-drawer"]'),
       canvasContainer: q('[data-dungeon-editor-canvas]'),
       mapView: q('[data-dungeon-editor-map-view]'),
+      regenerationOverlay: q('[data-dungeon-editor-regeneration-overlay]'),
       fullscreenButton: q('[data-dungeon-editor-viewport="fullscreen"]'),
       roomList: q('[data-dungeon-editor-room-list]'),
       roomListEmpty: q('[data-dungeon-editor-room-list-empty]'),
       generatePrompt: q('[data-dungeon-editor-generation-prompt]'),
+      generatePromptField: q('[data-dungeon-editor-generation-prompt-field]'),
       generateTheme: q('[data-dungeon-editor-generation-theme]'),
       generateProfile: q('[data-dungeon-editor-generation-profile]'),
+      generateDependencies: q('[data-dungeon-editor-generation-dependencies]'),
       generateReadiness: q('[data-dungeon-editor-generation-readiness]'),
       generateRoomCount: q('[data-dungeon-editor-generation-room-count]'),
+      generateRoomCountField: q('[data-dungeon-editor-generation-room-count-field]'),
       generateSeed: q('[data-dungeon-editor-generation-seed]'),
+      generateSeedField: q('[data-dungeon-editor-generation-seed-field]'),
+      generateOpenings: q('[data-dungeon-editor-generation-openings]'),
+      groundProfile: q('[data-dungeon-editor-ground-profile]'),
+      groundSeed: q('[data-dungeon-editor-ground-seed]'),
+      groundDistribution: q('[data-dungeon-editor-ground-distribution]'),
+      groundDistributionField: q('[data-dungeon-editor-ground-distribution-field]'),
+      groundWallPercent: q('[data-dungeon-editor-ground-wall-percent]'),
+      groundWallPercentField: q('[data-dungeon-editor-ground-wall-percent-field]'),
+      groundGrassPercent: q('[data-dungeon-editor-ground-grass-percent]'),
+      groundGrassPercentField: q('[data-dungeon-editor-ground-grass-percent-field]'),
+      groundCaveSummary: q('[data-dungeon-editor-ground-cave-summary]'),
+      groundRouteSummary: q('[data-dungeon-editor-ground-route-summary]'),
+      groundRouteWidth: q('[data-dungeon-editor-ground-route-width]'),
       generateOpenAbove: q('[data-dungeon-editor-generation-open-above]'),
       generateOpenBelow: q('[data-dungeon-editor-generation-open-below]'),
       generateBtn: q('[data-dungeon-editor-action="generate-dungeon-layout"]'),
@@ -888,7 +908,13 @@ export class DungeonEditorShell {
       }
     });
     this._dom.placePromote?.addEventListener('click', () => this._promotePlaceImage());
-    this._dom.generateTheme?.addEventListener('change', () => this._renderGenerationReadiness());
+    this._dom.generateTheme?.addEventListener('change', () => {
+      this._generationProfileTouched = true;
+      this._renderGenerationReadiness();
+    });
+    this._dom.generateRoomCount?.addEventListener('input', () => {
+      this._generationRoomCountTouched = true;
+    });
     this._dom.dungeonSelect?.addEventListener('change', () => this._syncDungeonLoadState());
     this._dom.historyBtn?.addEventListener('click', () => this._loadHistorySelection());
     this._dom.loadBtn?.addEventListener('click', () => {
@@ -1376,6 +1402,7 @@ export class DungeonEditorShell {
     this._dom.gmApplyPlanBtn?.addEventListener('click', () => this._applyGmPlan());
     this._dom.generateBtn?.addEventListener('click', () => this._generateDungeonLayout());
     this._dom.regenerateDistrictBtn?.addEventListener('click', () => this._regenerateDistrictGround());
+    this._dom.regenerationOverlay?.addEventListener('contextmenu', (event) => event.preventDefault());
     this._dom.reviewGeneratedPlanBtn?.addEventListener('click', () => {
       this._dom.gmPlan?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       this._dom.gmPlan?.querySelector('button')?.focus?.({ preventScroll: true });
@@ -4088,7 +4115,7 @@ export class DungeonEditorShell {
       return null;
     }
     return Object.values(families).some((tools) => Array.isArray(tools)
-      && tools.some((tool) => (tool?.name || tool?.tool_name) === 'generate_dungeon_layout'));
+      && tools.some((tool) => (tool?.name || tool?.tool_name) === 'generate_site'));
   }
 
   _generationControlBlocker() {
@@ -4096,7 +4123,9 @@ export class DungeonEditorShell {
       return 'The Dungeon Editor server endpoint is not configured.';
     }
     if (this._generationToolAvailable() === false) {
-      return 'The Dungeon Editor server has not advertised the canonical layout-generation tool.';
+      return String(this.settings.selectedStorylineDraftId || '').trim()
+        ? 'The Dungeon Editor server has not advertised storyline site generation.'
+        : 'The Dungeon Editor server has not advertised the canonical layout-generation tool.';
     }
     return '';
   }
@@ -4111,6 +4140,7 @@ export class DungeonEditorShell {
   }
 
   _renderGenerationReadiness() {
+    this._syncGenerationControls();
     const select = this._dom?.generateTheme;
     const profile = String(select?.value || 'dungeon').trim() || 'dungeon';
     const selectedOption = select?.selectedOptions?.[0];
@@ -4135,7 +4165,7 @@ export class DungeonEditorShell {
       } else {
         const toolAvailable = this._generationToolAvailable();
         status.textContent = toolAvailable === true
-          ? 'The Dungeon Editor server advertises the canonical layout generator. Provider readiness is checked when generation runs; actors are managed separately in the Actor Editor.'
+          ? `${String(this.settings.selectedStorylineDraftId || '').trim() ? 'The storyline site generator' : 'The canonical layout generator'} is available. Provider readiness is checked when generation runs; actors are managed separately in the Actor Editor.`
           : 'Server and provider readiness are not verified until generation runs. Actors are managed separately in the Actor Editor.';
         status.dataset.statusLevel = toolAvailable === true ? 'success' : 'info';
       }
@@ -4146,6 +4176,7 @@ export class DungeonEditorShell {
         ? 'Waiting for the Dungeon Editor server to finish the current operation.'
         : 'Generate a preview using the selected profile and canonical generation provider.');
     }
+
     if (this._dom?.regenerateDistrictBtn) {
       const toolAvailable = this._regenerationToolAvailable();
       const isDistrict = String(this.draft?.dungeon?.kind || this.model?.kind || '').trim() === 'district';
@@ -4161,6 +4192,92 @@ export class DungeonEditorShell {
       this._dom.regenerateDistrictBtn.disabled = this._busy || !!regenerationBlocker;
       this._dom.regenerateDistrictBtn.title = regenerationBlocker
         || 'Replace the generated district ground and keep authored room placements.';
+    }
+  }
+
+  _syncGenerationControls() {
+    const storylineScoped = String(this.settings.selectedStorylineDraftId || '').trim() !== '';
+    const setFieldVisibility = (field, visible) => {
+      if (field) field.hidden = !visible;
+      field?.querySelectorAll?.('input, textarea, select').forEach((control) => {
+        control.disabled = !visible;
+      });
+    };
+
+    setFieldVisibility(this._dom.generatePromptField, true);
+    setFieldVisibility(this._dom.generateRoomCountField, true);
+    setFieldVisibility(this._dom.generateSeedField, true);
+    setFieldVisibility(this._dom.generateOpenings, storylineScoped);
+    if (this._dom.generateRoomCount) {
+      if (storylineScoped && !this._generationRoomCountTouched) {
+        this._dom.generateRoomCount.value = '';
+        this._dom.generateRoomCount.placeholder = 'Derived from story';
+        this._dom.generateRoomCount.min = '1';
+      }
+      else if (!storylineScoped && this._dom.generateRoomCount.value === '') {
+        this._dom.generateRoomCount.value = '3';
+        this._dom.generateRoomCount.placeholder = '';
+        this._dom.generateRoomCount.min = '3';
+      }
+    }
+
+    const select = this._dom.generateTheme;
+    if (select) {
+      const draftId = String(this.model?.draft_id || this.draft?.draft_id || '');
+      if (draftId !== this._generationProfileDraftId) {
+        this._generationProfileDraftId = draftId;
+        this._generationProfileTouched = false;
+      }
+      const modelProfile = String(
+        this.model?.metadata?.site_generation_profile_id
+        || (this.model?.kind === 'district'
+          ? (Number(this.model?.metadata?.level_id) === 0 ? 'forest' : 'cave')
+          : this.model?.theme)
+        || 'forest',
+      ).trim().toLowerCase();
+      const desiredProfile = Array.from(select.options).some((option) => option.value === modelProfile)
+        ? modelProfile
+        : 'forest';
+      const desiredOption = Array.from(select.options).find((option) => option.value === desiredProfile);
+      const selectedProfile = desiredOption && !desiredOption.disabled
+        ? desiredProfile
+        : (Array.from(select.options).find((option) => !option.disabled)?.value || '');
+      if (!this._generationProfileTouched && selectedProfile && selectedProfile !== select.value) {
+        select.value = selectedProfile;
+      }
+    }
+    if (this._dom.groundProfile) {
+      const levelId = Number(this.model?.metadata?.level_id);
+      const requiredProfile = Number.isInteger(levelId) ? (levelId === 0 ? 'forest' : 'cave') : 'forest';
+      Array.from(this._dom.groundProfile.options).forEach((option) => {
+        option.disabled = option.textContent.includes('(planned)')
+          || (option.value !== requiredProfile);
+      });
+      this._dom.groundProfile.value = requiredProfile;
+      const isForest = requiredProfile === 'forest';
+      [this._dom.groundDistributionField, this._dom.groundWallPercentField, this._dom.groundGrassPercentField]
+        .forEach((field) => {
+          if (field) field.hidden = !isForest;
+        });
+      if (this._dom.groundCaveSummary) {
+        this._dom.groundCaveSummary.hidden = isForest;
+      }
+      if (this._dom.groundRouteSummary) {
+        this._dom.groundRouteSummary.textContent = isForest
+          ? 'Default route terrain: Dirt.'
+          : 'Default route terrain: Rough stone.';
+      }
+    }
+
+    if (this._dom.generateBtn) {
+      this._dom.generateBtn.textContent = storylineScoped
+        ? 'Generate site'
+        : 'Generate site';
+    }
+    if (this._dom.generateDependencies) {
+      this._dom.generateDependencies.textContent = storylineScoped
+        ? 'Generation builds from the linked context. Explicit prompt, seed, room-count, and site-profile values override compatible derived defaults; actor and object behavior remains profile/context-derived.'
+        : 'Generation uses the selected profile on the Dungeon Editor server and requires a configured canonical generation provider. Actors are owned by the Character / Actor Editor; this layout plan does not create actors.';
     }
   }
 
@@ -4513,6 +4630,7 @@ export class DungeonEditorShell {
       dungeonId: this.draft?.dungeon_id || this.model?.dungeon_id || null,
       revision: this.draft?.revision ?? this.model?.revision ?? null,
     });
+    this._setRegenerationOverlay(true);
     try {
       if (this.draft?.status === 'published' || !this.draft?.draft_id) {
         console.info('[DungeonEditor][Regenerate]', { traceId, stage: 'create-editable-draft' });
@@ -4525,6 +4643,11 @@ export class DungeonEditorShell {
       if (!Number.isInteger(revision)) {
         throw new Error('The district draft revision is unavailable.');
       }
+      const wallPercent = Number.parseInt(this._dom.groundWallPercent?.value || '20', 10);
+      const grassPercent = Number.parseInt(this._dom.groundGrassPercent?.value || '40', 10);
+      if (wallPercent + grassPercent > 100) {
+        throw new Error('Wall and grass percentages must total 100% or less.');
+      }
       this._setGenerationFeedback('Regenerating district ground…', 'info');
       console.info('[DungeonEditor][Regenerate]', {
         traceId,
@@ -4534,7 +4657,15 @@ export class DungeonEditorShell {
       });
       const envelope = await this._invokeGmTool(
         'regenerate_district_ground',
-        { expected_revision: revision, trace_id: traceId },
+        {
+          expected_revision: revision,
+          trace_id: traceId,
+          ...(this._dom.groundSeed?.value !== '' ? { seed: Number.parseInt(this._dom.groundSeed.value, 10) } : {}),
+          distribution: String(this._dom.groundDistribution?.value || 'clustered'),
+          wall_percent: wallPercent,
+          grass_percent: grassPercent,
+          route_width: Number.parseInt(this._dom.groundRouteWidth?.value || '3', 10),
+        },
         false,
       );
       if (!envelope) {
@@ -4546,7 +4677,8 @@ export class DungeonEditorShell {
         revision: envelope.tool_result?.revision ?? null,
         generationSeed: envelope.tool_result?.generation_seed || null,
       });
-      await this.refresh();
+      await this.refresh({ preserveViewport: true });
+      await this._refreshPlaceImage();
       const ground = (this.model?.placements || [])
         .map((placement) => placement?.room)
         .find((room) => room?.room_type === 'street');
@@ -4567,7 +4699,8 @@ export class DungeonEditorShell {
       const variation = String(result.generation_seed || '').slice(0, 8);
       const message = `Forest district regenerated at revision ${result.revision ?? '?'}`
         + `${variation ? ` (variation ${variation})` : ''}.`
-        + ` ${removed} prior generated placement${removed === 1 ? '' : 's'} replaced.`;
+        + ` ${removed} prior generated placement${removed === 1 ? '' : 's'} replaced.`
+        + ' Display is now showing the active draft.';
       this._setGenerationFeedback(message, 'success');
       this._setStatus(message, 'success');
       return envelope;
@@ -4582,6 +4715,8 @@ export class DungeonEditorShell {
       this._setGenerationFeedback(message, 'error');
       this._setStatus(message, 'error');
       return null;
+    } finally {
+      this._setRegenerationOverlay(false);
     }
   }
 
@@ -4597,8 +4732,11 @@ export class DungeonEditorShell {
     const args = {
       prompt,
       theme: String(this._dom.generateTheme?.value || '').trim(),
-      room_count: Number.parseInt(this._dom.generateRoomCount?.value || '3', 10),
     };
+    const roomCount = String(this._dom.generateRoomCount?.value || '').trim();
+    if (roomCount !== '') {
+      args.room_count = Number.parseInt(roomCount, 10);
+    }
     const seed = String(this._dom.generateSeed?.value || '').trim();
     if (seed !== '') {
       args.seed = Number.parseInt(seed, 10);
@@ -4705,34 +4843,7 @@ export class DungeonEditorShell {
       }, 5000);
       try {
         this._lastGmError = null;
-        if (storylineDraftId) {
-          return await this._buildStorylineSite(storylineDraftId, startedAt);
-        }
-        const envelope = await this._invokeGmTool('generate_dungeon_layout', args, false);
-        if (!envelope) {
-          const message = this._lastGmError?.message || 'Dungeon generation failed.';
-          this._setStatus(message, 'error');
-          this._setGenerationFeedback(message, 'error');
-          return null;
-        }
-        const steps = Array.isArray(envelope.command_plan) ? envelope.command_plan : [];
-        const rooms = Array.isArray(envelope.tool_result?.selected_rooms)
-          ? envelope.tool_result.selected_rooms.length
-          : 0;
-        const findings = Array.isArray(envelope.validation?.findings)
-          ? envelope.validation.findings.length
-          : 0;
-        const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-        const findingText = findings > 0
-          ? ` ${findings} validation finding${findings === 1 ? '' : 's'} require review.`
-          : ' No validation findings were added.';
-        const message = `Plan ready in ${elapsed}s: ${steps.length} command${steps.length === 1 ? '' : 's'} for ${rooms || args.room_count} room${rooms === 1 ? '' : 's'}. Nothing was applied yet.${findingText}`;
-        this._setGenerationFeedback(message, 'success');
-        this._setStatus(message, 'success');
-        if (this._dom.reviewGeneratedPlanBtn) {
-          this._dom.reviewGeneratedPlanBtn.hidden = false;
-        }
-        return envelope;
+        return await this._generateSite(storylineDraftId, args, startedAt);
       } catch (error) {
         return fail(error?.message || 'Dungeon generation failed.', error);
       } finally {
@@ -4744,9 +4855,9 @@ export class DungeonEditorShell {
     }
   }
 
-  async _buildStorylineSite(storylineDraftId, startedAt) {
-    // Each round builds as many story rooms as the server time budget allows,
-    // then one final round places and links every missing story room.
+  async _generateSite(storylineDraftId, args, startedAt) {
+    // A storyline is optional context. Every round goes through the same site
+    // tool and applies to the active district draft.
     const maxRounds = 32;
     const theme = String(this._dom.generateTheme?.value || '').trim();
     const levelOpenings = [];
@@ -4765,15 +4876,23 @@ export class DungeonEditorShell {
       }
       const toolArguments = {
         expected_revision: revision,
-        storyline_draft_id: storylineDraftId,
+        profile_id: String(args.theme || theme || 'dungeon').trim(),
+        prompt: String(args.prompt || '').trim(),
       };
-      if (theme !== '') {
-        toolArguments.theme = theme;
+      if (storylineDraftId) {
+        toolArguments.context_source = 'storyline';
+        toolArguments.context_id = storylineDraftId;
+      }
+      if (Number.isInteger(args.room_count)) {
+        toolArguments.room_count = args.room_count;
+      }
+      if (Number.isInteger(args.seed)) {
+        toolArguments.seed = args.seed;
       }
       if (levelOpenings.length > 0) {
         toolArguments.level_openings = levelOpenings;
       }
-      const envelope = await this._invokeGmTool('build_site_from_story_brief', toolArguments, false);
+      const envelope = await this._invokeGmTool('generate_site', toolArguments, false);
       if (!envelope) {
         throw this._lastGmError || new Error('Dungeon generation failed.');
       }
@@ -4812,7 +4931,8 @@ export class DungeonEditorShell {
         const openingText = transitions.length > 0
           ? ` Adjacent openings: ${transitions.map((transition) => `${transition.direction} level ${transition.target_level_id} (${transition.created ? 'created' : 'connected'})`).join(', ')}.`
           : '';
-        const message = `Story site laid out in ${elapsed}s: ${placed} room${placed === 1 ? '' : 's'} placed.${findingText}${openingText}${next}`;
+        const siteLabel = storylineDraftId ? 'Story site' : 'Site';
+        const message = `${siteLabel} laid out in ${elapsed}s: ${placed} room${placed === 1 ? '' : 's'} placed.${findingText}${openingText}${next}`;
         this._setGenerationFeedback(message, 'success');
         this._setStatus(message, 'success');
         return envelope;
@@ -4821,7 +4941,7 @@ export class DungeonEditorShell {
         ? result.next_step.trim()
         : 'Dungeon generation returned an unexpected result.');
     }
-    throw new Error('The storyline site is still building rooms. Run Generate again to continue.');
+    throw new Error('The site is still building rooms. Run Generate again to continue.');
   }
 
   _setGenerationFeedback(message, level = 'info') {
@@ -4831,6 +4951,15 @@ export class DungeonEditorShell {
     this._dom.generateStatus.textContent = String(message || '');
     this._dom.generateStatus.dataset.statusLevel = level;
     this._dom.generateStatus.hidden = !message;
+  }
+
+  _setRegenerationOverlay(active) {
+    const locked = Boolean(active);
+    if (this._dom.regenerationOverlay) {
+      this._dom.regenerationOverlay.hidden = !locked;
+    }
+    this._dom.mapView?.setAttribute('aria-busy', locked ? 'true' : 'false');
+    this.container.toggleAttribute('data-regenerating', locked);
   }
 
   /**
@@ -5061,64 +5190,81 @@ export class DungeonEditorShell {
       || (!this._warningQueueActive && this._busy)
       || !this.draft?.draft_id
       || this.draft.draft_id !== snapshot?.draft_id
-      || snapshot !== state
+      || snapshot?.revision !== state?.revision
+      || snapshot?.reviewable_warnings?.[id]?.accepted !== accepted
       || this._pendingWarningIds.has(id)) {
       return;
     }
-    this._warningQueue.push({ id, accepted, snapshot });
     this._pendingWarningIds.add(id);
-    if (this._warningQueueActive) {
-      this._renderGmContext();
-      return;
+    const expectedAccepted = Boolean(accepted);
+    const optimisticAccepted = !expectedAccepted;
+    const optimisticState = typeof structuredClone === 'function'
+      ? structuredClone(state)
+      : JSON.parse(JSON.stringify(state));
+    if (optimisticState?.reviewable_warnings?.[id]) {
+      optimisticState.reviewable_warnings[id].accepted = optimisticAccepted;
     }
-    this._warningQueueActive = true;
-    this._setBusy(true);
+    if (this.draft) {
+      this.draft.authoring_status = optimisticState;
+    }
+    if (this._gm.context) {
+      this._gm.context.current_state = optimisticState;
+    }
     this._renderGmContext();
-    let message;
-    try {
-      while (this._warningQueue.length) {
-        const next = this._warningQueue[0];
-        const current = this._gm.context?.current_state ?? this.draft?.authoring_status ?? null;
-        if (current?.draft_id !== this.draft.draft_id
-          || current?.revision !== next.snapshot.revision
-          || current?.reviewable_warnings?.[next.id]?.accepted !== next.accepted) {
-          throw new Error('The draft or warning changed.');
-        }
-        const response = await this._postJson(this._draftUrl('warningDecision'), {
-          expected_revision: current.revision,
-          warning_ids: Object.keys(current.reviewable_warnings),
-          warning_id: next.id,
-          expected_accepted: next.accepted,
-          decision: next.accepted ? 'reopen' : 'accept',
-        });
-        const result = response.data;
-        const changed = result?.current_state?.reviewable_warnings?.[next.id];
-        if (!result?.saved || !result.current_state || changed?.accepted !== !next.accepted) {
-          throw new Error('The server did not confirm the warning decision.');
-        }
-        this._warningQueue.shift();
-        this._pendingWarningIds.delete(next.id);
-        this.draft.authoring_status = result.current_state;
-        if (this._gm.context) {
-          this._gm.context.current_state = result.current_state;
-        }
-        this._renderGmContext();
-        message = result.assistant_response;
-      }
-      if (message) this._setStatus(message, 'info');
-    } catch (error) {
-      this._warningNeedsRefresh = true;
-      message = `Warning decision failed: ${error.message}. Refresh the editor before trying again.`;
-      this._warningQueue.length = 0;
-      this._pendingWarningIds.clear();
-      this._showError(error, 'Warning decision failed');
-    } finally {
-      this._warningQueueActive = false;
-      this._setBusy(false);
-      if (this._warningNeedsRefresh) this._renderGmContext();
-    }
     const notice = this.container.querySelector('[data-editor-warning-notice]');
+    const message = optimisticAccepted ? 'Warning accepted. Saving in background.' : 'Warning reopened. Saving in background.';
     if (notice) notice.textContent = message;
+    this._setStatus(message, 'info');
+
+    const persist = async () => {
+      const response = await this._postJson(this._draftUrl('warningDecision'), {
+        expected_revision: snapshot.revision,
+        warning_ids: Object.keys(state.reviewable_warnings || {}),
+        warning_id: id,
+        expected_accepted: expectedAccepted,
+        decision: optimisticAccepted ? 'accept' : 'reopen',
+      });
+      const result = response.data;
+      if (!result?.saved || result?.current_state?.reviewable_warnings?.[id]?.accepted !== optimisticAccepted) {
+        throw new Error('The server did not confirm the warning decision.');
+      }
+      const serverState = result.current_state;
+      const localState = this._gm.context?.current_state ?? this.draft?.authoring_status ?? {};
+      const mergedState = {
+        ...serverState,
+        reviewable_warnings: {
+          ...(serverState.reviewable_warnings || {}),
+        },
+      };
+      for (const pendingId of this._pendingWarningIds) {
+        const localWarning = localState?.reviewable_warnings?.[pendingId];
+        if (localWarning && mergedState.reviewable_warnings[pendingId]) {
+          mergedState.reviewable_warnings[pendingId] = {
+            ...mergedState.reviewable_warnings[pendingId],
+            accepted: Boolean(localWarning.accepted),
+          };
+        }
+      }
+      if (this.draft) {
+        this.draft.authoring_status = mergedState;
+      }
+      if (this._gm.context) {
+        this._gm.context.current_state = mergedState;
+      }
+      if (notice) notice.textContent = result.assistant_response || 'Warning decision saved.';
+      this._setStatus(result.assistant_response || 'Warning decision saved.', 'info');
+    };
+    // The local decision is authoritative for the player interaction. Server
+    // persistence runs without blocking the editor or waiting on GM context.
+    void persist().catch((error) => {
+      this._warningNeedsRefresh = true;
+      const failure = `Warning was ${optimisticAccepted ? 'accepted' : 'reopened'} locally, but saving failed: ${error.message}. Refresh before publishing.`;
+      if (notice) notice.textContent = failure;
+      this._showError(error, 'Warning background save failed');
+    }).finally(() => {
+      this._pendingWarningIds.delete(id);
+      this._renderGmContext();
+    });
   }
 
   _setBusy(busy) {
@@ -5140,7 +5286,10 @@ export class DungeonEditorShell {
         : (busy ? 'Waiting on the district editor to finish its current operation.' : ''),
     );
     if (this._dom.generateBtn) {
-      this._dom.generateBtn.textContent = busy && this._waitingOnGenerator ? 'Waiting on generator (LLM)…' : 'Generate dungeon plan';
+      const storylineScoped = String(this.settings.selectedStorylineDraftId || '').trim() !== '';
+      this._dom.generateBtn.textContent = busy && this._waitingOnGenerator
+        ? 'Waiting on generator (LLM)…'
+        : 'Generate site';
     }
     if (this._dom.reviewGeneratedPlanBtn && busy) {
       this._dom.reviewGeneratedPlanBtn.hidden = true;
@@ -5179,6 +5328,7 @@ export class DungeonEditorShell {
       method: 'GET',
       headers: { Accept: 'application/json' },
       credentials: 'same-origin',
+      cache: 'no-store',
     });
     return this._parseResponse(res);
   }

@@ -28,6 +28,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DelegateRoomEdit
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DelegateCharacterEditorTaskTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ExplainDungeonValidationFindingsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\GenerateDungeonLayoutTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\GenerateSiteTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\InspectDistrictGenerationTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\PreviewDistrictGenerationTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\RetryDistrictGenerationTool;
@@ -157,8 +158,10 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
         $uuid,
       );
     }
+    $story_site_tool = NULL;
     if ($storylines !== NULL && $roomBuild !== NULL && $generation !== NULL) {
-      $tools[] = new BuildSiteFromStoryBriefTool($storylines, $roomBuild, $generation, $uuid, $ensure_adjacent);
+      $story_site_tool = new BuildSiteFromStoryBriefTool($storylines, $roomBuild, $generation, $uuid, $ensure_adjacent);
+      $tools[] = $story_site_tool;
     }
     if ($roomBuild !== NULL) {
       $tools[] = new BuildDistrictStreetTool($roomBuild);
@@ -184,6 +187,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
     }
     $tools[] = new EditDistrictHexTool($uuid);
     if ($generation !== NULL) {
+      $tools[] = new GenerateSiteTool($generation, $uuid, $story_site_tool);
       array_splice($tools, 11, 0, [new GenerateDungeonLayoutTool($generation)]);
     }
     if ($districtGeneration !== NULL) {

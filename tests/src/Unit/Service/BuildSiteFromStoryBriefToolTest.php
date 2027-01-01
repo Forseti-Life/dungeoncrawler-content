@@ -366,6 +366,50 @@ class BuildSiteFromStoryBriefToolTest extends UnitTestCase {
     $this->assertSame(['warren'], $result['rooms_built_now']);
   }
 
+  public function testForwardsOptionalSiteGenerationOptions(): void {
+    $rooms = $this->createMock(CanonicalRoomBuildService::class);
+    $rooms->method('isPublished')->willReturn(TRUE);
+    $generation = $this->createMock(EditorCanonicalGenerationPlanService::class);
+    $generation->expects($this->once())->method('generateDungeonLayout')->with(
+      $this->callback(static fn(array $arguments): bool =>
+        $arguments['room_count'] === 3
+        && $arguments['seed'] === 42
+        && $arguments['link_kind'] === 'hallway'
+        && $arguments['link_direction'] === 'one_way'
+        && $arguments['default_state'] === 'open'
+        && str_contains($arguments['prompt'], 'Keep the market central.')
+      ),
+    )->willReturn(['command_plan' => ['steps' => []]]);
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('getDraft')->willReturn([
+      'draft_id' => 'd1',
+      'revision' => 3,
+      'dungeon' => ['dungeon_id' => 'kobold-caves', 'room_placements' => []],
+    ]);
+    $editor->method('validateDraft')->willReturn([
+      'is_valid' => TRUE,
+      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ]);
+    $editor->method('roomLibrary')->willReturn([
+      ['room_id' => 'cave-mouth', 'exit_port_count' => 1],
+      ['room_id' => 'warren', 'exit_port_count' => 0],
+    ]);
+
+    $this->tool(
+      $this->brief(['cave-mouth', 'warren']),
+      $rooms,
+      $generation,
+    )->execute([
+      'expected_revision' => 3,
+      'prompt' => 'Keep the market central.',
+      'room_count' => 3,
+      'seed' => 42,
+      'link_kind' => 'hallway',
+      'link_direction' => 'one_way',
+      'default_state' => 'open',
+    ], $this->context($editor));
+  }
+
   /**
    * The selected theme is passed through and omitted when no theme was chosen.
    *

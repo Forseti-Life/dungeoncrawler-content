@@ -297,6 +297,8 @@ function buildScene(settings) {
   const isDistrict = districtId !== '';
   const mapId = phpString(mapMeta.map_id ?? mapMeta.dungeon_level_id ?? '');
   const activeRoomId = phpString(mapMeta.active_room_id ?? '');
+  const viewedRoomId = phpString(mapMeta.h3_scope?.viewed_room_id ?? mapMeta.viewed_room_id ?? '');
+  const renderRoomId = viewedRoomId || activeRoomId;
 
   const assetKinds = new Map();
   const addAsset = (assetKey, kind) => {
@@ -442,13 +444,16 @@ function buildScene(settings) {
     if (roomEntries.length > 0 && isPlainObject(roomEntries[0][1])) {
       firstRoomId = roomIdOf(roomEntries[0][1], roomEntries[0][0]);
     }
-    contextId = activeRoomId !== '' ? activeRoomId : (firstRoomId ?? mapId);
+    contextId = renderRoomId !== '' ? renderRoomId : (firstRoomId ?? mapId);
     for (const [roomKey, room] of roomEntries) {
       if (!isPlainObject(room)) {
         continue;
       }
       const roomId = roomIdOf(room, roomKey);
-      const roomActive = activeRoomId === '' || roomId === activeRoomId;
+      if (viewedRoomId !== '' && roomId !== viewedRoomId) {
+        continue;
+      }
+      const roomActive = renderRoomId === '' || roomId === renderRoomId;
       for (const [hexIndex, hex] of entriesOf(room.hexes)) {
         if (!isPlainObject(hex)) {
           continue;

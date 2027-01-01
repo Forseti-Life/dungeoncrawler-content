@@ -31,7 +31,7 @@ function link(href, text) {
 function adjoiningDistrictLink(row, options) {
   const relationship = row.relationship === 'level'
     ? `Level ${Number(row.level_id)}`
-    : `Border ${Number(row.position)}`;
+    : String(row.direction || `Border ${Number(row.position)}`);
   const name = row.exists
     ? (row.name || row.dungeon_id)
     : `${relationship} district`;
@@ -55,7 +55,10 @@ function adjoiningDistrictLink(row, options) {
   if (options.storylineDraftId) {
     url.searchParams.set('storyline_draft_id', options.storylineDraftId);
   }
-  const anchor = link(url.toString(), row.exists ? `Open ${name}` : `Create district ${relationship}`);
+  const anchor = link(
+    url.toString(),
+    row.exists ? `Open ${name}` : `Create district ${relationship}`,
+  );
   if (row.exists && options.storylineDraftId && options.storylineDraftEditable
     && options.attachDistrictUrl && typeof options.onAttachDistrict === 'function') {
     anchor.addEventListener('click', async (event) => {

@@ -191,6 +191,11 @@ async function testLaunchActorAuthority() {
     const authoritativeParams = new URL(requestedUrl, 'http://localhost').searchParams;
     assert(!authoritativeParams.has('start_q') && !authoritativeParams.has('start_r'),
       'runtime hydration can use the server actor position without invented coordinates');
+    for (const levelId of [-1, 0]) {
+      await load.call(loader, { map_id: 'adjacent', dungeon_level_id: levelId });
+      assert(new URL(requestedUrl, 'http://localhost').searchParams.get('dungeon_level_id') === String(levelId),
+        `runtime hydration preserves destination level ${levelId}`);
+    }
     await load.call(loader, { room_id: 'room', start_q: 0, start_r: -2 });
     const explicitParams = new URL(requestedUrl, 'http://localhost').searchParams;
     assert(!explicitParams.has('start_q') && !explicitParams.has('start_r'),

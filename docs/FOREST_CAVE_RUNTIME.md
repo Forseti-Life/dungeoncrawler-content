@@ -35,14 +35,16 @@ After resolving the cause, explicitly call
 Only failed jobs are eligible; the saved request, seed and population policy
 remain unchanged and the retry is enqueued on the dedicated core worker.
 
-The registered `dungeoncrawler_content.forest_cave_population` service implements
-`ForestCavePopulationInterface::populate(...)` as an adapter over the shared
+The Forest/Cave provisioner calls `DistrictPopulationInterface::populate(...)`
+through `dungeoncrawler_content.district_population`. The previous
+`dungeoncrawler_content.forest_cave_population` service ID is an alias for the
+same instance. The service uses the shared
 `ActorCandidateResolver` -> `ActorPlacementPlanner` ->
 `ActorInstantiationService` pipeline. It never invokes a text or image model.
 The seeded candidate receipt, placement plan, instantiation receipt, and
 canonical-reuse metrics are stored in `dc_forest_cave_population`. Missing
-canonical coverage fails explicitly with `canonical_coverage_required`;
-catalog enrichment is an operator/background concern, not a district fallback.
+canonical coverage records a `canonical_coverage_missing` warning and an empty
+population; catalog enrichment is an operator/background concern.
 
 Catalog gaps are filled forward through an operator lane:
 

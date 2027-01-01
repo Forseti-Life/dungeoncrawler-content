@@ -16,6 +16,10 @@ use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 /**
  * Builds the site a storyline specifies, from its story brief.
  *
+ * Compatibility adapter: GenerateSiteTool is the canonical entry point.
+ * Keep this class for existing callers; new site behavior belongs in the
+ * generate_site orchestrator/profile services.
+ *
  * Saved state is the cursor: each call builds the next rooms the brief names
  * that the room library lacks, within a time budget, and once every room
  * exists it lays them out and links them in this dungeon draft. Calling it
@@ -45,6 +49,12 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
         EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current dungeon draft revision.'),
         EditorGmToolDefinition::argument('storyline_draft_id', 'string', FALSE, 'Which storyline to build for, when more than one names this dungeon.'),
         EditorGmToolDefinition::argument('theme', 'string', FALSE, 'Optional generation theme: ' . implode('|', GenerationVocabulary::GENERATION_THEMES) . '.'),
+        EditorGmToolDefinition::argument('prompt', 'string', FALSE, 'Optional author direction appended to the storyline requirements.'),
+        EditorGmToolDefinition::argument('seed', 'integer', FALSE, 'Optional deterministic site seed 0..2147483647.'),
+        EditorGmToolDefinition::argument('room_count', 'integer', FALSE, 'Requested room count; must include every required story room.'),
+        EditorGmToolDefinition::argument('link_kind', 'string', FALSE, 'Room link kind.'),
+        EditorGmToolDefinition::argument('link_direction', 'string', FALSE, 'Room link direction.'),
+        EditorGmToolDefinition::argument('default_state', 'string', FALSE, 'Room link default state.'),
         EditorGmToolDefinition::argument('level_openings', 'array', FALSE, 'Optional adjacent level openings to connect and materialize after layout: above and/or below. Each resolves or creates the adjacent signed-level district at the same H3 R10 cell and writes paired stair terrain and connectors.'),
       ],
     );
@@ -169,16 +179,29 @@ final class BuildSiteFromStoryBriefTool implements EditorGmToolInterface {
     }
 
     $entrance_room = isset($site_briefs[$entrance]) ? $entrance : (string) reset($missing_ids);
+    $author_direction = trim((string) ($arguments['prompt'] ?? ''));
+    $requested_room_count = array_key_exists('room_count', $arguments)
+      ? (int) $arguments['room_count']
+      : count($missing_ids);
+    if ($requested_room_count < count($missing_ids)) {
+      throw new \InvalidArgumentException('storyline_room_count_below_requirements');
+    }
     $layout_arguments = [
       'prompt' => mb_substr(sprintf(
-        '%s Connect every room so each can be reached from the entrance. The level entrance is the room %s.',
+        '%s Connect every room so each can be reached from the entrance. The level entrance is the room %s.%s',
         $story['purpose'],
         $entrance_room,
+        $author_direction !== '' ? ' Author direction: ' . $author_direction : '',
       ), 0, 2000),
-      'room_count' => count($missing_ids),
+      'room_count' => $requested_room_count,
       'required_room_ids' => $missing_ids,
       'publication_ready' => TRUE,
     ];
+    foreach (['seed', 'link_kind', 'link_direction', 'default_state'] as $field) {
+      if (array_key_exists($field, $arguments)) {
+        $layout_arguments[$field] = $arguments[$field];
+      }
+    }
     $theme = trim((string) ($arguments['theme'] ?? ''));
     if ($theme !== '') {
       $layout_arguments['theme'] = $theme;

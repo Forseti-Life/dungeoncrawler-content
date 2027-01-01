@@ -792,7 +792,7 @@ class DungeonEditorStatusTest extends TestCase {
     ]));
   }
 
-  public function testAdjoiningDistrictRequiresExactMapContextTuple(): void {
+  public function testAdjoiningDistrictPrefersExactContextThenCanonicalTuple(): void {
     $origin = ['latitude' => 90.0, 'longitude' => 0.0];
     $anchor = H3SpatialHelper::latLngToH3Index(90.0, 0.0, H3SpatialHelper::TACTICAL_RESOLUTION);
     $cell = H3SpatialHelper::h3CellParent($anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
@@ -834,6 +834,40 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertCount(1, $lower);
     $this->assertTrue($lower[0]['exists']);
     $this->assertSame('exact-context', $lower[0]['dungeon_id']);
+    $fallback = $this->service([], [
+      [
+        'dungeon_id' => 'generated-canonical',
+        'name' => 'Forest district',
+        'status' => 'published',
+        'world_id' => 'Forseti',
+        'level_id' => -2,
+        'map_context_id' => 'generated-1559',
+        'h3_cell' => $cell,
+      ],
+    ]);
+    $fallback_lower = array_values(array_filter(
+      $fallback->adjoiningDistricts([
+        'dungeon_id' => 'source',
+        'kind' => 'district',
+        'metadata' => [
+          'h3_origin' => $origin,
+          'world_id' => 'Forseti',
+          'level_id' => -1,
+          'map_context_id' => 'absalom',
+        ],
+      ]),
+      static fn(array $row): bool => ($row['relationship'] ?? '') === 'level'
+        && ($row['level_id'] ?? NULL) === -2,
+    ));
+    $this->assertSame('generated-canonical', $fallback_lower[0]['dungeon_id']);
+    $this->assertSame('Forest district', $fallback_lower[0]['name']);
+    $this->assertSame('generated-1559', $fallback_lower[0]['map_context_id']);
+    $border_directions = array_values(array_unique(array_column(array_values(array_filter(
+      $rows,
+      static fn(array $row): bool => ($row['relationship'] ?? '') === 'border',
+    )), 'direction')));
+    sort($border_directions);
+    $this->assertSame(['N', 'NE', 'NW', 'S', 'SE', 'SW'], $border_directions);
   }
 
   public function testLocatedDistrictEndpointPassesCanonicalLayerIdentity(): void {

@@ -491,7 +491,7 @@ class CampaignEntityController extends ControllerBase {
     $dungeon_id = NULL;
     $delta_event = NULL;
     if (array_key_exists('targetH3', $data)) {
-      $expected_keys = ['moveId', 'actorId', 'targetH3', 'path', 'destination'];
+      $expected_keys = ['moveId', 'actorId', 'targetH3', 'path', 'path_steps', 'destination'];
       $unexpected_keys = array_values(array_diff(array_keys($data), $expected_keys));
       if ($unexpected_keys !== []
         || !is_string($data['moveId'] ?? NULL)
@@ -502,6 +502,7 @@ class CampaignEntityController extends ControllerBase {
         || trim((string) $data['targetH3']) === ''
         || !is_array($data['path'] ?? NULL)
         || $data['path'] === []
+        || (array_key_exists('path_steps', $data) && !is_array($data['path_steps']))
         || (array_key_exists('destination', $data)
           && (!is_array($data['destination'])
             || !is_string($data['destination']['worldId'] ?? NULL)
@@ -631,6 +632,7 @@ class CampaignEntityController extends ControllerBase {
           NULL,
           $data['path'],
           $data['destination'] ?? NULL,
+          $data['path_steps'] ?? NULL,
         );
         if (isset($planned_route['error'])) {
           $code = (string) ($planned_route['code'] ?? 'invalid_route');

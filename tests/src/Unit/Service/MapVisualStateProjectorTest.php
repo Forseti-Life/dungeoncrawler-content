@@ -15,6 +15,26 @@ use Drupal\Tests\UnitTestCase;
  */
 class MapVisualStateProjectorTest extends UnitTestCase {
 
+  public function testImpassableTerrainCannotProjectAsPassable(): void {
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'room',
+      'rooms' => [
+        'room' => [
+          'room_id' => 'room',
+          'hexes' => [[
+            'q' => 0,
+            'r' => 0,
+            'terrain_type' => 'wall',
+            'passable' => TRUE,
+            'objects' => [],
+          ]],
+        ],
+      ],
+    ]);
+
+    $this->assertFalse($result['topology']['rooms']['room']['hexes'][0]['passable']);
+  }
+
   public function testDistrictProjectionUsesRuntimeVisibilityAndDiscovery(): void {
     $visible = '8e754e64b8ae8df';
     $hidden = '8e754e64b8ae8d7';

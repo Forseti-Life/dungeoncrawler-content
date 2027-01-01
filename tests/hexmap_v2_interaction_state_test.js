@@ -579,6 +579,12 @@ async function testAuthoritativeMovementPlacement() {
     resolveLaunchCharacterStateId: () => 7,
     findLaunchPlayerEntity: () => entity,
     canResyncCoordinatorForSelectedEntity: () => true,
+    _setMovementPlanningFeedback() {},
+    _syncSharedH14LevelButton() {},
+    _buildClientMovementPath: (_entity, _q, _r, h3) => ({
+      path: [h3],
+      pathSteps: null,
+    }),
     applyLocalEntityPlacement: (...args) => calls.push(args),
     _onNativeActorMovement: (...args) => calls.push(['scope-refresh', ...args]),
     _refreshNativeScopeAfterMovement: async () => calls.push(['authoritative-refresh']),
@@ -647,11 +653,11 @@ async function testAuthoritativeMovementPlacement() {
     };
     assert(await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2),
       'visible neighboring native movement succeeds');
-    assert(JSON.stringify(requestBody) === JSON.stringify({
-      moveId: requestBody.moveId,
-      actorId: 'hero',
-      targetH3,
-    }), 'native movement sends actor identity, start, target, and dungeon scope');
+    assert.deepEqual(
+      { actorId: requestBody.actorId, targetH3: requestBody.targetH3, path: requestBody.path },
+      { actorId: 'hero', targetH3, path: [targetH3] },
+      'native movement sends actor identity and the exact client route',
+    );
 
     const unloadedTargetH3 = '8e2aacb258e659f';
     global.fetch = async (url, options) => {

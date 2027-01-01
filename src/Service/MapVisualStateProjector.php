@@ -304,7 +304,13 @@ class MapVisualStateProjector {
           $obstacle_hex_objects["{$hex_q}:{$hex_r}"] ?? [],
         );
         $visual_objects = array_merge($authored_objects, $derived_objects);
-        $passable = ($hex['passable'] ?? NULL) !== FALSE
+        $terrain_passable = !in_array(
+          strtolower((string) ($hex['terrain_type'] ?? '')),
+          ['void', 'wall', 'solid_rock', 'chasm', 'pit', 'noplatform', 'open_air'],
+          TRUE,
+        );
+        $passable = $terrain_passable
+          && ($hex['passable'] ?? NULL) !== FALSE
           && !array_filter(
             $visual_objects,
             static fn(array $object): bool => ($object['passable'] ?? TRUE) === FALSE

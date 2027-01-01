@@ -514,6 +514,8 @@ function dungeoncrawler_content_theme(array $existing, string $type, string $the
         'dungeons' => [],
         'selected_dungeon_id' => NULL,
         'generation_themes' => [],
+        'district_ground_profiles' => [],
+        'generation_profiles' => [],
         'story_scoped' => FALSE,
         'back_url' => NULL,
         'back_label' => NULL,

@@ -8,6 +8,20 @@ const source = fs.readFileSync(
 const HexCanvas = new Function(
   `${source.replace('export class HexCanvas', 'class HexCanvas')}; return HexCanvas;`,
 )();
+const gameShellSource = fs.readFileSync(
+  path.resolve(__dirname, '../js/v2/GameShell.js'),
+  'utf8',
+);
+const normalizeCellStart = gameShellSource.indexOf('  _normalizeMovementCell(cell, q, r) {');
+const normalizeCellEnd = gameShellSource.indexOf('\n  _movementSurfaceCell(', normalizeCellStart);
+const hasLosStart = gameShellSource.indexOf('  hasLineOfSight(fromQ, fromR, toQ, toR) {');
+const hasLosEnd = gameShellSource.indexOf('\n  getHostileTargets(', hasLosStart);
+const FullDistrictLosShell = new Function(`
+  return class {
+    ${gameShellSource.slice(normalizeCellStart, normalizeCellEnd)}
+    ${gameShellSource.slice(hasLosStart, hasLosEnd)}
+  };
+`)();
 
 let passed = 0;
 let failed = 0;
@@ -27,6 +41,87 @@ class Text {
     this.text = text;
     this.anchor = { set() {} };
   }
+}
+
+{
+  const canvas = Object.create(HexCanvas.prototype);
+  canvas._renderedRoomCellPositions = new Map();
+  canvas.currentRoomId = 'viewed';
+  canvas.propsContainer = { addChild: () => {} };
+  canvas.hexContainer = { addChild: () => {} };
+  canvas.axialToPixel = (q, r) => ({ x: q * 10, y: r * 10 });
+  canvas._createHex = () => {};
+  canvas._resolveTerrainHexStyle = () => ({ fillAlpha: 1, lineAlpha: 1 });
+  canvas._renderSourceMap = () => {};
+  canvas._renderH3TacticalConnections = () => {};
+  canvas._renderH3ElevationBoundaries = () => {};
+  canvas._renderH3TacticalScope({
+    map_meta: {
+      active_room_id: 'actor-room',
+      h3_scope: {
+        h3_index_res14: 'actor-a',
+        viewed_room_id: 'viewed',
+      },
+    },
+    topology: {
+      rooms: {
+        viewed: {
+          hexes: [
+            { hex_id: 'shared-a', q: 0, r: 0, h3_tactical_q: 10, h3_tactical_r: 20, blocks_sight: false, objects: [] },
+            { hex_id: 'shared-b', q: 1, r: 0, h3_tactical_q: 11, h3_tactical_r: 20, blocks_sight: true, objects: [{ object_id: 'wall', blocks_sight: true }] },
+            { hex_id: 'shared-c', q: 2, r: 0, h3_tactical_q: 12, h3_tactical_r: 20, blocks_sight: false, objects: [] },
+          ],
+        },
+        'actor-room': {
+          hexes: [
+            { hex_id: 'shared-a', q: 0, r: 0, h3_tactical_q: 10, h3_tactical_r: 20, blocks_sight: false, objects: [] },
+            { hex_id: 'shared-b', q: 1, r: 0, h3_tactical_q: 11, h3_tactical_r: 20, blocks_sight: false, objects: [] },
+            { hex_id: 'shared-c', q: 2, r: 0, h3_tactical_q: 12, h3_tactical_r: 20, blocks_sight: false, objects: [] },
+          ],
+        },
+      },
+      connections: [],
+    },
+    occupants: { entities: [] },
+  }, 30, 1);
+  assert(
+    canvas.getTacticalRoomHex(1, 0)?.blocks_sight === true,
+    'viewed-layer cell data wins same-H14 collisions for LOS',
+  );
+}
+
+{
+  const renderedCells = new Map([
+    ['0:0', { h3_index_res14: 'actor', elevation_ft: 0, terrain_type: 'floor' }],
+    ['1:0', { h3_index_res14: 'wall', elevation_ft: 0, blocks_sight: true, terrain_type: 'floor' }],
+    ['2:0', { h3_index_res14: 'target', elevation_ft: 0, terrain_type: 'floor' }],
+  ]);
+  const actorSurface = { h14: 'actor', worldId: 'world', levelId: 0 };
+  const losShell = new FullDistrictLosShell();
+  losShell.canvas = {
+    app: {
+      currentMapVisualState: { map_meta: { h3_scope: { full_district: true, level_id: 0 } } },
+      getTacticalRoomHex: (q, r) => renderedCells.get(`${q}:${r}`) || null,
+    },
+  };
+  losShell.getAxialLine = () => [{ q: 0, r: 0 }, { q: 1, r: 0 }, { q: 2, r: 0 }];
+  losShell.findLaunchPlayerEntity = () => ({ id: 'actor' });
+  losShell._actorMovementSurfaceNode = () => actorSurface;
+  losShell._movementSurfaceIndex = {
+    byCoord: new Map([
+      ['1:0', [{ h14: 'alternate-wall', worldId: 'world', levelId: -1 }]],
+      ['2:0', [{ h14: 'alternate-target', worldId: 'world', levelId: -1 }]],
+    ]),
+  };
+  losShell._movementSurfaceCell = () => ({
+    passable: true,
+    blocksSight: false,
+    elevationFt: 0,
+  });
+  assert(
+    losShell.hasLineOfSight(0, 0, 2, 0) === false,
+    'full-district LOS cannot bypass a viewed-layer blocker through another movement surface',
+  );
 }
 
 const pointerHandlers = {};
@@ -112,6 +207,41 @@ console.log('\n=== H3 resolution canvas ===');
   assert(!rendered[0].hex.objects.some((object) => object.object_instance_id === 'hidden-cache'), 'does not reveal objects on hidden cells');
   assert(rendered[0].hex.district_actors.join(',') === 'Hero,Guide', 'retains each visible actor in the district group');
   assert(labels.length === 1 && labels[0].text === 'Hero, Guide', 'shows actors individually in the coarse map view');
+}
+
+{
+  const canvas = Object.create(HexCanvas.prototype);
+  canvas._renderedRoomCellPositions = new Map();
+  const rendered = [];
+  canvas.currentRoomId = 'viewed';
+  canvas.propsContainer = { addChild: () => {} };
+  canvas.hexContainer = { addChild: () => {} };
+  canvas.axialToPixel = (q, r) => ({ x: q * 10, y: r * 10 });
+  canvas._createHex = (q, r, size, style, hex) => rendered.push({ q, r, style, hex });
+  canvas._resolveTerrainHexStyle = () => ({ fillAlpha: 1, lineAlpha: 1 });
+  canvas._renderSourceMap = () => {};
+  canvas._renderH3TacticalScope({
+    map_meta: {
+      active_room_id: 'actor-room',
+      h3_scope: {
+        h3_index_res14: 'actor-cell-not-in-view',
+        viewed_room_id: 'viewed',
+      },
+    },
+    topology: {
+      rooms: {
+        viewed: {
+          hexes: [
+            { hex_id: 'viewed-a', q: 0, r: 0, h3_tactical_q: 10, h3_tactical_r: 20, objects: [] },
+            { hex_id: 'viewed-b', q: 1, r: 0, h3_tactical_q: 10, h3_tactical_r: 21, objects: [] },
+          ],
+        },
+      },
+      connections: [],
+    },
+    occupants: { entities: [] },
+  }, 30, 1);
+  assert(rendered.length === 2, 'view-only layer renders without requiring the actor H14 in that layer');
 }
 
 {

@@ -49,6 +49,47 @@ final class ForestCaveDistrictPlannerTest extends TestCase {
     }
   }
 
+  public function testForestRegenerationChangesCoherentTerrainRegions(): void {
+    $entrance = H3SpatialHelper::latLngToH3Index(41.8781, -87.6298, 14);
+    $footprint = H3SpatialHelper::h3GridDisk($entrance, 8);
+    $transitions = [$footprint[30], $footprint[100]];
+    $first = ForestCaveDistrictPlanner::plan($footprint, $entrance, $transitions, 'visible-region-a', 0);
+    $second = ForestCaveDistrictPlanner::plan($footprint, $entrance, $transitions, 'visible-region-b', 0);
+    $first_walls = array_fill_keys(array_column(array_filter(
+      $first['cells'],
+      static fn(array $cell): bool => $cell['terrain_type'] === 'wall',
+    ), 'h3_index'), TRUE);
+    $second_walls = array_fill_keys(array_column(array_filter(
+      $second['cells'],
+      static fn(array $cell): bool => $cell['terrain_type'] === 'wall',
+    ), 'h3_index'), TRUE);
+    $changed = array_merge(
+      array_diff_key($first_walls, $second_walls),
+      array_diff_key($second_walls, $first_walls),
+    );
+
+    $this->assertGreaterThanOrEqual(count($first_walls), count($changed));
+    $this->assertGreaterThan(0.35, $this->sameWallNeighborRatio($first_walls));
+    $this->assertGreaterThan(0.35, $this->sameWallNeighborRatio($second_walls));
+  }
+
+  public function testForestGenerationOptionsControlPercentagesAndDistribution(): void {
+    $entrance = H3SpatialHelper::latLngToH3Index(41.8781, -87.6298, 14);
+    $footprint = H3SpatialHelper::h3GridDisk($entrance, 7);
+    $plan = ForestCaveDistrictPlanner::plan(
+      $footprint,
+      $entrance,
+      [],
+      'configured-forest',
+      0,
+      ['distribution' => 'scattered', 'wall_percent' => 10, 'grass_percent' => 50],
+    );
+    $counts = array_count_values(array_column($plan['cells'], 'terrain_type'));
+    $this->assertSame((int) round(count($footprint) * 0.10), $counts['wall'] ?? 0);
+    $this->assertSame((int) round(count($footprint) * 0.50), $counts['grass'] ?? 0);
+    $this->assertSame('scattered', $plan['generation_options']['distribution']);
+  }
+
   public function testCaveAllTraversableCellsArePhysicallyConnected(): void {
     $entrance = H3SpatialHelper::latLngToH3Index(37.7749, -122.4194, 14);
     $footprint = H3SpatialHelper::h3GridDisk($entrance, 7);
@@ -150,6 +191,21 @@ final class ForestCaveDistrictPlannerTest extends TestCase {
         $this->assertNotSame('', $exception->getMessage());
       }
     }
+
+  }
+
+  private function sameWallNeighborRatio(array $walls): float {
+    $same = 0;
+    $total = 0;
+    foreach (array_keys($walls) as $cell) {
+      foreach (array_slice(H3SpatialHelper::h3GridDisk($cell, 1), 1) as $neighbor) {
+        $total++;
+        if (isset($walls[$neighbor])) {
+          $same++;
+        }
+      }
+    }
+    return $total > 0 ? $same / $total : 0.0;
   }
 
   public function testDownwardPolicyIsStableScopedAndBounded(): void {

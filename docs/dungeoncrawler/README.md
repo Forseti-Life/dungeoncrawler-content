@@ -74,6 +74,18 @@ This documentation provides comprehensive guides to the core PF2e-inspired mecha
 - **[Character Tracking System](./CHARACTER_TRACKING_SYSTEM.md)**: Campaign character and NPC management with state persistence
 - **[Database Schema Design](./database-schema-design.md)**: Complete database architecture following Library → Campaign → Runtime pattern
 
+### District generation follow-ups
+
+The active district-generation service README records the current behavior and
+future roadmap at
+[`src/Service/Generation/README.md`](../../src/Service/Generation/README.md).
+Tracked enhancements include conditional neighboring-R14 terrain rules,
+same-level R10/R14 edge continuity, configurable clustered versus dispersed
+obstacles, profile-native placeable/image generation, and perceptual parity
+tests. These are roadmap items; the current forest model still uses global
+ratios, seeded region selection, and route/connectivity constraints rather than
+reading neighboring districts as a biome model.
+
 ## Document Structure
 
 Each guide follows aconsistent structure:

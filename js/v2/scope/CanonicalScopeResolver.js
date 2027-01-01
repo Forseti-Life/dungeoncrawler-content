@@ -173,9 +173,15 @@ export class CanonicalScopeResolver {
     };
   }
 
-  mergeBundle(bundle = {}, canonicalScope = {}) {
+  mergeBundle(bundle = {}, canonicalScope = {}, options = {}) {
     const next = clone(bundle);
     const active = canonicalScope?.activeProjections || {};
+    const cached = canonicalScope?.cachedProjections || {};
+    const viewedLevel = Number(options.viewedLevelId);
+    const projections = Number.isInteger(viewedLevel)
+      ? Object.fromEntries(Object.entries({ ...cached, ...active })
+        .filter(([, projection]) => Number(projection?.level_id) === viewedLevel))
+      : active;
     const dungeonRooms = next?.dungeon_payload?.rooms && typeof next.dungeon_payload.rooms === 'object'
       ? next.dungeon_payload.rooms
       : {};
@@ -183,7 +189,8 @@ export class CanonicalScopeResolver {
       && typeof next.map_visual_state.topology.rooms === 'object'
       ? next.map_visual_state.topology.rooms
       : {};
-    for (const projection of Object.values(active)) {
+    const selectedDistrictHexes = [];
+    for (const projection of Object.values(projections)) {
       const roomId = String(projection?.runtime_dungeon_id || projection?.surface_id || '').trim();
       if (!roomId || !projection?.layout || !Array.isArray(projection.layout.hexes)) {
         throw new Error('canonical_scope_runtime_merge_invalid');
@@ -204,6 +211,12 @@ export class CanonicalScopeResolver {
           h3_tactical_r: Number(hex.h3_tactical_r),
         })),
       };
+      for (const hex of visualRooms[roomId].hexes) {
+        selectedDistrictHexes.push({
+          ...hex,
+          level_id: Number(projection.level_id),
+        });
+      }
       const mutableDungeonRoom = dungeonRooms[roomId] || {};
       dungeonRooms[roomId] = {
         ...mutableDungeonRoom,
@@ -257,6 +270,7 @@ export class CanonicalScopeResolver {
     next.map_visual_state ||= {};
     next.map_visual_state.topology ||= {};
     next.map_visual_state.topology.rooms = visualRooms;
+    next.map_visual_state.topology.hexes = selectedDistrictHexes;
     const scope = next?.map_visual_state?.map_meta?.h3_scope;
     if (activeRoomId) {
       next.map_visual_state.map_meta ||= {};
@@ -264,6 +278,11 @@ export class CanonicalScopeResolver {
       next.map_visual_state.map_meta.map_id = activeRoomId;
     }
     if (scope) {
+      const viewedProjection = Object.values(projections)[0] || null;
+      if (viewedProjection) {
+        scope.viewed_level_id = Number(viewedProjection.level_id);
+        scope.viewed_room_id = String(viewedProjection.runtime_dungeon_id || viewedProjection.surface_id || '');
+      }
       if (activeRoomId) {
         scope.dungeon_id = activeRoomId;
         scope.room_id = activeRoomId;

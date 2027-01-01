@@ -31,6 +31,7 @@ class NativeHexMovementService {
     ?array $participant = NULL,
     ?array $client_h3_path = NULL,
     ?array $client_destination = NULL,
+    ?array $client_path_steps = NULL,
   ): array {
     if ($client_h3_path !== NULL) {
       return $this->acceptClientPath(
@@ -40,6 +41,7 @@ class NativeHexMovementService {
         $actor_position,
         $client_h3_path,
         $client_destination,
+        $client_path_steps,
       );
     }
     $this->expandNativeH3MemoryBudget();
@@ -275,6 +277,7 @@ class NativeHexMovementService {
     array $actor_position,
     array $client_h3_path,
     ?array $client_destination,
+    ?array $client_path_steps,
   ): array {
     $target_h3 = strtolower(trim($target_h3));
     $normalized_path = [];
@@ -291,16 +294,26 @@ class NativeHexMovementService {
     if ($normalized_path === [] || end($normalized_path) !== $target_h3) {
       throw new \InvalidArgumentException('Client movement path must end at targetH3.');
     }
-    $destination_world_id = trim((string) ($client_destination['worldId'] ?? ($actor_position['world_id'] ?? '')));
-    $destination_level_id = array_key_exists('levelId', (array) $client_destination)
+    $structured_steps = NULL;
+    if ($client_path_steps !== NULL) {
+      $structured_steps = $this->normalizeClientPathSteps(
+        $normalized_path,
+        $client_path_steps,
+      );
+      $last_step = end($structured_steps);
+      $destination_world_id = (string) ($last_step['worldId'] ?? '');
+      $destination_level_id = (int) ($last_step['levelId'] ?? 0);
+    }
+    $destination_world_id ??= trim((string) ($client_destination['worldId'] ?? ($actor_position['world_id'] ?? '')));
+    $destination_level_id ??= array_key_exists('levelId', (array) $client_destination)
       ? (int) $client_destination['levelId']
       : (int) ($actor_position['level_id'] ?? 0);
     $destination = (new NativeRoomPositionResolver($this->database))->findTuple(
-      $campaign_id,
-      $destination_world_id,
-      $destination_level_id,
-      $target_h3,
-    );
+        $campaign_id,
+        $destination_world_id,
+        $destination_level_id,
+        $target_h3,
+      );
     if ($destination === NULL) {
       return [
         'error' => 'The destination hex is not available in the authoritative position index.',
@@ -319,9 +332,38 @@ class NativeHexMovementService {
         static fn(string $h3): array => ['h3_index_res14' => $h3],
         $normalized_path,
       ),
+      'path_steps' => $structured_steps,
       'destination' => $destination,
       'stage_timings_ms' => ['client_path_accept_ms' => 0.0],
     ];
+  }
+
+  /**
+   * Validate a client-planned route without replacing it with a server route.
+   */
+  private function normalizeClientPathSteps(
+    array $normalized_path,
+    array $path_steps,
+  ): array {
+    if (!array_is_list($path_steps) || count($path_steps) !== count($normalized_path)) {
+      throw new \InvalidArgumentException('Client movement path_steps must match path.');
+    }
+    $normalized = [];
+    foreach ($path_steps as $index => $step) {
+      if (!is_array($step)
+        || strtolower(trim((string) ($step['h14'] ?? ''))) !== $normalized_path[$index]
+        || !is_int($step['levelId'] ?? NULL)
+        || !is_string($step['worldId'] ?? NULL)
+        || trim($step['worldId']) === '') {
+        throw new \InvalidArgumentException('Client movement path step does not match the requested path.');
+      }
+      $normalized[] = [
+        'h14' => $normalized_path[$index],
+        'levelId' => $step['levelId'],
+        'worldId' => trim($step['worldId']),
+      ];
+    }
+    return $normalized;
   }
 
   /**

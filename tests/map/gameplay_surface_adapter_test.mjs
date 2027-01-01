@@ -161,6 +161,36 @@ test('GameplaySurfaceAdapter hides undiscovered cells in inactive rooms', () => 
   assert.equal(sourceArt.visible, false);
 });
 
+test('GameplaySurfaceAdapter renders the viewed layer without changing the active room', () => {
+  const adapter = mountedAdapter({
+    visualState: {
+      map_meta: {
+        map_id: 'level-0',
+        active_room_id: 'room-0',
+        h3_scope: { viewed_room_id: 'room--1' },
+      },
+      topology: {
+        rooms: [
+          {
+            room_id: 'room-0',
+            hexes: [{ q: 0, r: 0, terrain_type: 'grass', is_visible: true }],
+          },
+          {
+            room_id: 'room--1',
+            hexes: [{ q: 10, r: 0, terrain_type: 'rough_stone', is_visible: true }],
+          },
+        ],
+      },
+    },
+  });
+  const scene = new MapScene(adapter.loadScene());
+  const cells = new Map(scene.cells.map((cell) => [cell.cell_key, cell]));
+
+  assert.equal(cells.has('axial:0,0'), false);
+  assert.equal(cells.get('axial:10,0').terrain_type, 'rough_stone');
+  assert.match(scene.sceneId, /room--1/);
+});
+
 test('GameplaySurfaceAdapter builds an h3 district scene and skips invalid hexes', () => {
   const adapter = mountedAdapter({
     visualState: {

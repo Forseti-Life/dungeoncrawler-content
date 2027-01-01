@@ -81,6 +81,7 @@ export class MovementSystem extends System {
     // Movement range cache
     this.movementRangeCache = new Map();
     this.movementGridResolver = null;
+    this.surfaceGraphResolver = null;
   }
   
   /**
@@ -161,6 +162,13 @@ export class MovementSystem extends System {
 
   setMovementGridResolver(resolver) {
     this.movementGridResolver = typeof resolver === 'function' ? resolver : null;
+    this.clearCache();
+  }
+
+  setSurfaceGraphResolver(resolver) {
+    this.surfaceGraphResolver = resolver && typeof resolver === 'object'
+      ? resolver
+      : null;
     this.clearCache();
   }
   
@@ -246,16 +254,57 @@ export class MovementSystem extends System {
    * @returns {Array|null} - Array of {q, r} coordinates or null if no path
    */
   findPath(startQ, startR, endQ, endR, maxCost = Infinity) {
+    const start = { q: Number(startQ), r: Number(startR) };
+    const end = { q: Number(endQ), r: Number(endR) };
+    return this._findPath(start, end, maxCost, {
+      key: (node) => `${node.q}_${node.r}`,
+      neighbors: (node) => this.getNeighbors(node.q, node.r),
+      cell: (node) => this.movementGridResolver?.(node.q, node.r) || null,
+      cost: (node) => this.getTerrainCost(node.q, node.r),
+      heuristic: (node) => this.hexDistance(node.q, node.r, end.q, end.r),
+      output: (node) => ({ q: node.q, r: node.r }),
+    });
+  }
+
+  /**
+   * Find a route through exact H14 surfaces.
+   *
+   * The resolver owns native adjacency and live blockers; this method keeps
+   * the same A* implementation and movement budget as coordinate pathing.
+   */
+  findSurfacePath(start, end, maxCost = Infinity) {
+    const resolver = this.surfaceGraphResolver;
+    if (!resolver
+      || typeof resolver.key !== 'function'
+      || typeof resolver.neighbors !== 'function'
+      || typeof resolver.cost !== 'function'
+      || typeof resolver.cell !== 'function'
+      || typeof resolver.heuristic !== 'function') {
+      return null;
+    }
+    return this._findPath(start, end, maxCost, {
+      key: resolver.key,
+      neighbors: resolver.neighbors,
+      cell: resolver.cell,
+      cost: resolver.cost,
+      heuristic: (node) => resolver.heuristic(node, end),
+      output: (node) => ({ ...node }),
+    });
+  }
+
+  _findPath(start, end, maxCost, options) {
     const openSet = new PriorityQueue();
     const cameFrom = new Map();
     const gScore = new Map(); // Cost from start
     const fScore = new Map(); // Estimated total cost
-    
-    const startKey = `${startQ}_${startR}`;
-    const endKey = `${endQ}_${endR}`;
-    
+    const nodes = new Map();
+    const startKey = options.key(start);
+    const endKey = options.key(end);
+    if (!startKey || !endKey) return null;
+    nodes.set(startKey, start);
+
     gScore.set(startKey, 0);
-    fScore.set(startKey, this.hexDistance(startQ, startR, endQ, endR));
+    fScore.set(startKey, options.heuristic(start));
     openSet.enqueue(startKey, fScore.get(startKey));
     
     while (!openSet.isEmpty()) {
@@ -263,23 +312,25 @@ export class MovementSystem extends System {
       
       // Reached destination
       if (currentKey === endKey) {
-        return this.reconstructPath(cameFrom, currentKey);
+        return this._reconstructNodes(cameFrom, nodes, options.output, currentKey);
       }
-      
-      const [currentQ, currentR] = currentKey.split('_').map(Number);
-      const neighbors = this.getNeighbors(currentQ, currentR);
-      
+
+      const current = nodes.get(currentKey);
+      if (!current) continue;
+      const neighbors = options.neighbors(current, end) || [];
       for (const neighbor of neighbors) {
-        const neighborKey = `${neighbor.q}_${neighbor.r}`;
-        const terrainCost = this.getTerrainCost(neighbor.q, neighbor.r);
+        const neighborKey = options.key(neighbor);
+        if (!neighborKey) continue;
+        nodes.set(neighborKey, neighbor);
+        const terrainCost = options.cost(neighbor);
         
         // Skip impassable terrain
         if (terrainCost === Infinity) {
           continue;
         }
         
-        const currentCell = this.movementGridResolver?.(currentQ, currentR) || null;
-        const nextCell = this.movementGridResolver?.(neighbor.q, neighbor.r) || null;
+        const currentCell = options.cell(current);
+        const nextCell = options.cell(neighbor);
         const currentElevation = Number(currentCell?.elevationFt);
         const nextElevation = Number(nextCell?.elevationFt);
         if (Number.isFinite(currentElevation) && Number.isFinite(nextElevation)
@@ -302,7 +353,7 @@ export class MovementSystem extends System {
         cameFrom.set(neighborKey, currentKey);
         gScore.set(neighborKey, tentativeGScore);
         
-        const h = this.hexDistance(neighbor.q, neighbor.r, endQ, endR);
+        const h = options.heuristic(neighbor);
         fScore.set(neighborKey, tentativeGScore + h);
         openSet.enqueue(neighborKey, fScore.get(neighborKey), tentativeGScore);
       }
@@ -319,15 +370,27 @@ export class MovementSystem extends System {
    * @returns {Array} - Array of {q, r} coordinates
    */
   reconstructPath(cameFrom, currentKey) {
+    const nodes = new Map();
+    let cursor = currentKey;
+    while (cursor) {
+      const [q, r] = cursor.split('_').map(Number);
+      nodes.set(cursor, { q, r });
+      cursor = cameFrom.get(cursor);
+    }
+    return this._reconstructNodes(cameFrom, nodes, (node) => ({ q: node.q, r: node.r }), currentKey);
+  }
+
+  _reconstructNodes(cameFrom, nodes, output, currentKey) {
     const path = [];
     let current = currentKey;
-    
+
     while (current) {
-      const [q, r] = current.split('_').map(Number);
-      path.unshift({ q, r });
+      const node = nodes.get(current);
+      if (!node) return null;
+      path.unshift(output(node));
       current = cameFrom.get(current);
     }
-    
+
     return path;
   }
   

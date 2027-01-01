@@ -25,7 +25,7 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
   public function __construct(
     private readonly Connection $database,
     private readonly PublishedDistrictCopyService $copies,
-    private readonly ?ForestCavePopulationInterface $population = NULL,
+    private readonly ?DistrictPopulationInterface $population = NULL,
     private readonly ?ConnectorDefinitionService $connectors = NULL,
     private readonly ?DistrictElevationService $elevations = NULL,
     private readonly ?DistrictCompileValidationService $validator = NULL,

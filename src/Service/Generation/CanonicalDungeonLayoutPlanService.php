@@ -43,7 +43,8 @@ class CanonicalDungeonLayoutPlanService {
     // Existing occupancy must be resolved against the full library so a
     // required-room subset still knows where rooms already in the draft sit.
     $occupancy_library = $library;
-    if ($input['required_room_ids'] !== []) {
+    if ($input['required_room_ids'] !== []
+      && count($input['required_room_ids']) === $input['room_count']) {
       $required = array_fill_keys($input['required_room_ids'], TRUE);
       $library = array_values(array_filter($library, static fn(array $room): bool => isset($required[$room['room_id'] ?? ''])));
     }
@@ -110,8 +111,8 @@ class CanonicalDungeonLayoutPlanService {
       'seed' => $this->seed($arguments),
       'publication_ready' => !empty($arguments['publication_ready']),
     ];
-    if ($required !== [] && count($required) !== $input['room_count']) {
-      throw $this->exception('generation_input_invalid', [$this->finding('generation_input_invalid', '/required_room_ids', 'Required room IDs must be a list matching room_count.')], 400);
+    if ($required !== [] && count($required) > $input['room_count']) {
+      throw $this->exception('generation_input_invalid', [$this->finding('generation_input_invalid', '/room_count', 'room_count must include every required room.')], 400);
     }
     $input['required_room_ids'] = $required;
     return $input;
@@ -434,7 +435,7 @@ class CanonicalDungeonLayoutPlanService {
       sort($selected_ids);
       $required_ids = $input['required_room_ids'];
       sort($required_ids);
-      if ($selected_ids !== $required_ids) {
+      if (array_diff($required_ids, $selected_ids) !== []) {
         throw $this->nonconforming([$this->finding('required_missing', '/rooms', 'Generated dungeon must use every required room exactly once.')]);
       }
     }

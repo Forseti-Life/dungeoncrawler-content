@@ -75,6 +75,11 @@ console.log('\n=== HexTokenRenderer stacking visibility ===');
 const sourcePath = path.resolve(__dirname, '../js/v2/canvas/HexTokenRenderer.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
 
+const resolveEntityPositionSource = toFunction(
+  source,
+  '  _resolveEntityPosition(entity) {',
+  'function resolveEntityPosition(entity) {',
+);
 const getEntitiesAtHexSource = toFunction(source, '  _getEntitiesAtHex(q, r) {', 'function getEntitiesAtHex(q, r) {');
 const applyStackingVisibilityForHexSource = toFunction(
   source,
@@ -83,15 +88,17 @@ const applyStackingVisibilityForHexSource = toFunction(
 );
 
 const factory = new Function(`
+${resolveEntityPositionSource}
 ${getEntitiesAtHexSource}
 ${applyStackingVisibilityForHexSource}
 return {
+  resolveEntityPosition,
   getEntitiesAtHex,
   applyStackingVisibilityForHex,
 };
 `);
 
-const { getEntitiesAtHex, applyStackingVisibilityForHex } = factory();
+const { resolveEntityPosition, getEntitiesAtHex, applyStackingVisibilityForHex } = factory();
 
 {
   const pc = makeEntity('pc', 3, 4, 'player_character');
@@ -105,6 +112,7 @@ const { getEntitiesAtHex, applyStackingVisibilityForHex } = factory();
       ['rock', { dcEntity: rock, visible: true }],
     ]),
     _spreadExpandedHexKey: null,
+    _resolveEntityPosition: resolveEntityPosition,
     _getEntitiesAtHex: getEntitiesAtHex,
     _applyStackingVisibilityForHex: applyStackingVisibilityForHex,
   };
@@ -120,6 +128,27 @@ const { getEntitiesAtHex, applyStackingVisibilityForHex } = factory();
   assert(renderer._tokens.get('pc').visible === true, 'spread hover: character visible');
   assert(renderer._tokens.get('item').visible === true, 'spread hover: item visible');
   assert(renderer._tokens.get('rock').visible === true, 'spread hover: terrain visible');
+}
+
+{
+  const entity = makeEntity('pc', -1, 2, 'player_character');
+  const renderer = {
+    options: {
+      resolveEntityPosition: () => ({ q: 100, r: 20 }),
+    },
+    _tokens: new Map([['pc', { dcEntity: entity }]]),
+    _resolveEntityPosition: resolveEntityPosition,
+    _getEntitiesAtHex: getEntitiesAtHex,
+  };
+  const renderedPosition = resolveEntityPosition.call(renderer, entity);
+  assert(
+    renderedPosition.q === 100 && renderedPosition.r === 20,
+    'token position resolves stale local q/r into the rendered H14 frame',
+  );
+  assert(
+    getEntitiesAtHex.call(renderer, 100, 20).length === 1,
+    'hex interaction queries use the same rendered token frame',
+  );
 }
 
 console.log(`\nPassed: ${passed}`);

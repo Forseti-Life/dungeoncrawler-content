@@ -1233,10 +1233,8 @@ export class HexCanvas {
 
     const actorCell = String(scope.h3_index_res14 || '').trim().toLowerCase();
     const activeRoomId = String(mapVisualState?.map_meta?.active_room_id || '').trim();
-    if (this.currentRoomId && String(this.currentRoomId) !== activeRoomId) {
-      throw new Error('h3_tactical_scope_contract_violation:active_room_mismatch');
-    }
-    const activeRoom = rooms[activeRoomId];
+    const renderRoomId = String(scope.viewed_room_id || activeRoomId).trim();
+    const activeRoom = rooms[renderRoomId];
     const activeHexes = Array.isArray(activeRoom?.hexes) ? activeRoom.hexes : [];
     this._stairHexesByRoom = new Map(
       Object.entries(rooms).map(([roomId, room]) => [
@@ -1245,16 +1243,17 @@ export class HexCanvas {
       ]),
     );
     const actorHex = activeHexes.find((hex) => String(hex?.hex_id || '').trim().toLowerCase() === actorCell);
-    if (!actorCell || !activeRoomId || !actorHex) {
+    const referenceHex = actorHex || activeHexes[0];
+    if (!actorCell || !renderRoomId || !referenceHex) {
       throw new Error('h3_tactical_scope_contract_violation:actor_cell');
     }
 
-    const actorLocalQ = Number(actorHex.q);
-    const actorLocalR = Number(actorHex.r);
-    const actorLevelQ = actorHex.h3_tactical_q;
-    const actorLevelR = actorHex.h3_tactical_r;
-    if (![actorLocalQ, actorLocalR, actorLevelQ, actorLevelR].every(Number.isSafeInteger)) {
-      throw new Error(`h3_tactical_scope_contract_violation:actor_coordinates:${actorCell}`);
+    const referenceLocalQ = Number(referenceHex.q);
+    const referenceLocalR = Number(referenceHex.r);
+    const referenceLevelQ = referenceHex.h3_tactical_q;
+    const referenceLevelR = referenceHex.h3_tactical_r;
+    if (![referenceLocalQ, referenceLocalR, referenceLevelQ, referenceLevelR].every(Number.isSafeInteger)) {
+      throw new Error(`h3_tactical_scope_contract_violation:reference_coordinates:${actorCell}`);
     }
 
     const rotation = this._resolveH3LevelRotation(activeHexes);
@@ -1278,9 +1277,9 @@ export class HexCanvas {
           throw new Error(`h3_tactical_scope_contract_violation:cell_coordinates:${roomId}:${hexId}`);
         }
 
-        const relative = this._rotateH3Axial(levelQ - actorLevelQ, levelR - actorLevelR, inverseRotation);
-        const q = actorLocalQ + relative.q;
-        const r = actorLocalR + relative.r;
+        const relative = this._rotateH3Axial(levelQ - referenceLevelQ, levelR - referenceLevelR, inverseRotation);
+        const q = referenceLocalQ + relative.q;
+        const r = referenceLocalR + relative.r;
         if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r)) {
           throw new Error(`h3_tactical_scope_contract_violation:render_coordinates:${hexId}`);
         }
@@ -1302,6 +1301,20 @@ export class HexCanvas {
         if (existing) {
           if (existing.q !== q || existing.r !== r) {
             throw new Error(`h3_tactical_scope_contract_violation:conflicting_cell_position:${hexId}`);
+          }
+          const existingIsViewed = existing.roomHex.room_id === renderRoomId;
+          if (roomId === renderRoomId) {
+            existing.roomHex = {
+              ...hex,
+              movementObjects: Array.isArray(hex.objects) ? [...hex.objects] : [],
+              objects: hex.is_visible === false ? [] : (Array.isArray(hex.objects) ? [...hex.objects] : []),
+              room_id: roomId,
+              h3_scope_passive: false,
+            };
+            return;
+          }
+          if (existingIsViewed) {
+            return;
           }
           const seenObjects = new Set(
             existing.roomHex.objects.map((object) => String(object?.object_instance_id || '').trim()).filter(Boolean),
@@ -1333,17 +1346,6 @@ export class HexCanvas {
           });
           existing.roomHex.is_visible = existing.roomHex.is_visible || hex.is_visible !== false;
           existing.roomHex.is_discovered = existing.roomHex.is_discovered || hex.is_discovered !== false;
-          if (roomId === activeRoomId) {
-            existing.roomHex = {
-              ...hex,
-              objects: existing.roomHex.objects,
-              movementObjects: existing.roomHex.movementObjects,
-              is_visible: existing.roomHex.is_visible,
-              is_discovered: existing.roomHex.is_discovered,
-              room_id: roomId,
-              h3_scope_passive: false,
-            };
-          }
           return;
         }
 
@@ -1355,7 +1357,7 @@ export class HexCanvas {
             movementObjects: Array.isArray(hex.objects) ? [...hex.objects] : [],
             objects: hex.is_visible === false ? [] : (Array.isArray(hex.objects) ? [...hex.objects] : []),
             room_id: roomId,
-            h3_scope_passive: roomId !== activeRoomId,
+            h3_scope_passive: roomId !== renderRoomId,
           },
         });
       });

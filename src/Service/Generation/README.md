@@ -22,6 +22,11 @@ district-oriented pipeline and its boundaries.
 - `ForestCaveCanonicalPublisher` publishes generated forest/cave candidates
   through the room and dungeon editor services before campaign copies or actor
   population are committed. Existing published tuples are reused.
+- `ForestCaveDistrictProvisioner` adapts its district layout for
+  `DistrictPopulationInterface`. `DistrictPopulationService` uses the shared
+  actor candidate, placement, and instantiation pipeline, with the existing
+  Forest/Cave rule and receipt storage. Site generation inside a district is
+  separate and does not call this population service.
 - Authored canonical district copies load through
   `NativeH3DistrictLoader`'s queued authored-copy path. `materialize()` enqueues
   instead of copying inline, and `processQueuedJob()` validates the source and
@@ -61,3 +66,33 @@ truth for enabled executors and external entry points. A class in this
 directory is not by itself evidence that a route or worker is deployed.
 
 Focused generation tests are under `tests/src/Unit/Generation/`.
+
+## Future enhancement backlog
+
+The following are roadmap items, not current behavior:
+
+- **Conditional local terrain and obstacle transitions.** Support profile-level
+  probabilities based on neighboring R14 cells, for example
+  `P(tree | nearby trees, protected path, terrain)`, instead of selecting
+  forest wall and grass cells only from global district percentages.
+- **Cross-district R14 edge continuity.** Let same-level adjacent R10
+  districts exchange matching edge constraints so terrain and biome patterns
+  continue across a border. Current border handling validates/protects route
+  endpoints; it does not inspect the neighboring district's edge terrain.
+- **Tunable spatial distribution.** Expose a profile choice between clustered,
+  dispersed, and mixed obstacle placement while retaining seeded
+  reproducibility, global ratios, and passable connectivity.
+- **Profile-aware obstacle semantics.** Materialize generated obstacle
+  descriptions as canonical placeable definitions with renderable assets,
+  instead of representing every blocked forest cell only as wall terrain.
+- **Biome and elevation continuity.** Propagate compatible biome/elevation
+  transitions across district edges without weakening the canonical R14
+  identity, route, or level-transition contracts.
+- **Parity and perceptual validation.** Add fixtures that verify deterministic
+  output, connected passability, edge compatibility, and visibly meaningful
+  seed variation, not just matching aggregate percentages or changed hashes.
+
+Current forest generation uses global 20% wall/obstacle and 40% grass targets
+plus seeded region selection. Its use of neighboring R14 cells is currently
+topological: connectivity, protected routes, and transition endpoints. It is
+not a conditional-neighbor biome model.

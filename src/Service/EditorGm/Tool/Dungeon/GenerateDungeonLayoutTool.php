@@ -11,7 +11,10 @@ use Drupal\dungeoncrawler_content\Service\Generation\CanonicalDungeonLayoutPlanS
 use Drupal\dungeoncrawler_content\Service\Generation\GenerationVocabulary;
 
 /**
- * Generates a preview-only Dungeon Editor command plan.
+ * Compatibility wrapper for the former preview-only layout entry point.
+ *
+ * New callers and behavior belong in GenerateSiteTool / SiteGeneration.
+ * Keep this class only for existing direct tool callers; do not expand it.
  */
 final class GenerateDungeonLayoutTool implements EditorGmToolInterface {
 

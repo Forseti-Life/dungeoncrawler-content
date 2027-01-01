@@ -46,7 +46,7 @@ assert(
 files.forEach((file) => {
   const source = fs.readFileSync(path.join(root, file), 'utf8');
   assert(
-    source.includes('HexCanvas.js?v=20261227-movement-overlay-dispose-1'),
+    source.includes('HexCanvas.js?v=20270101-los-viewed-cell-2'),
     `${file} uses the updated HexCanvas asset version`,
   );
 });

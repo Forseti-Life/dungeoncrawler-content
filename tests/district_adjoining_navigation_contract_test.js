@@ -19,6 +19,7 @@ assert(template.includes('not separate canonical storage'), 'the sidebar identif
 assert(!statusCard.includes('adjoining_action'), 'district navigation links carry location only, not implicit actions');
 assert(statusCard.includes('row.exists ? `Open ${name}`'), 'existing districts open by name');
 assert(statusCard.includes('Create district ${relationship}'), 'missing districts expose create links');
+assert(statusCard.includes('row.direction'), 'border links use compass directions');
 assert(shell.includes('worldEditorUrl: this.urls.worldEditor'), 'the district shell supplies the world workflow URL');
 assert(shell.includes('districtEditorUrl: this.urls.districtEditor')
   && shell.includes('attachDistrictUrl')

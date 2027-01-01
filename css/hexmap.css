@@ -1622,26 +1622,6 @@
   height: 100%;
 }
 
-.hexmap-canvas-wrapper--planning-move,
-.hexmap-canvas-wrapper--planning-move canvas {
-  cursor: progress !important;
-}
-
-.hexmap-canvas-wrapper--planning-move::after {
-  content: 'Planning move...';
-  position: absolute;
-  z-index: 80;
-  top: var(--space-3);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 6px 10px;
-  border-radius: var(--radius-md);
-  background: rgba(15, 23, 42, 0.92);
-  color: var(--gray-100);
-  font-size: 0.875rem;
-  pointer-events: none;
-}
-
 .hexmap-container.dc-target-pick-active .hexmap-canvas-wrapper,
 .hexmap-container.dc-target-pick-active .hexmap-canvas-wrapper canvas {
   cursor: crosshair !important;

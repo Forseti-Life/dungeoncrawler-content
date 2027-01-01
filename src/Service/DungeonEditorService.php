@@ -1210,6 +1210,7 @@ class DungeonEditorService {
     string $draft_id,
     int $expected_revision,
     string $trace_id = '',
+    array $options = [],
   ): array {
     $trace_id = $trace_id !== '' ? substr($trace_id, 0, 64) : $draft_id;
     $draft = $this->getDraft($draft_id);
@@ -1258,10 +1259,26 @@ class DungeonEditorService {
           'placement_id' => (string) $placement['placement_id'],
         ]);
       }
+      $seed = isset($options['seed']) && trim((string) $options['seed']) !== ''
+        ? hash('sha256', 'manual-district-seed:' . trim((string) $options['seed']) . ':' . $draft_id)
+        : hash('sha256', $this->uuid->generate() . ':' . $draft_id . ':' . $expected_revision);
+      $wall_percent = (float) ($options['wall_percent'] ?? 20);
+      $grass_percent = (float) ($options['grass_percent'] ?? 40);
+      $route_width = (int) ($options['route_width'] ?? 3);
+      $distribution = (string) ($options['distribution'] ?? 'clustered');
+      if ($wall_percent < 0 || $grass_percent < 0 || $wall_percent + $grass_percent > 100
+        || $route_width < 1 || $route_width > 5
+        || !in_array($distribution, ['clustered', 'scattered'], TRUE)) {
+        throw new \InvalidArgumentException('district_generation_options_invalid');
+      }
       $metadata = array_replace($metadata, [
         'district_generation_profile_id' => 'forest_cave_private',
         'district_generation_theme' => 'forest',
-        'district_generation_seed' => hash('sha256', $this->uuid->generate() . ':' . $draft_id . ':' . $expected_revision),
+        'district_generation_seed' => $seed,
+        'district_generation_distribution' => $distribution,
+        'district_generation_wall_percent' => $wall_percent,
+        'district_generation_grass_percent' => $grass_percent,
+        'district_route_width' => $route_width,
         'base_terrain_type' => 'grass',
       ]);
       \Drupal::logger('dungeoncrawler_district_regeneration')->notice(
@@ -1374,8 +1391,34 @@ class DungeonEditorService {
       $level_id,
       $metadata['district_generation_seed'] ?? $draft_id,
     ], JSON_THROW_ON_ERROR));
-    $proposal = ForestCaveDistrictPlanner::plan($footprint, $entry, $transition_cells, $seed, $level_id);
+    $proposal = ForestCaveDistrictPlanner::plan(
+      $footprint,
+      $entry,
+      $transition_cells,
+      $seed,
+      $level_id,
+      [
+        'distribution' => (string) ($metadata['district_generation_distribution'] ?? 'clustered'),
+        'wall_percent' => (float) ($metadata['district_generation_wall_percent'] ?? 20),
+        'grass_percent' => (float) ($metadata['district_generation_grass_percent'] ?? 40),
+      ],
+    );
     $profile = (string) ($proposal['profile'] ?? 'forest');
+    $proposal_counts = array_count_values(array_column((array) ($proposal['cells'] ?? []), 'terrain_type'));
+    $this->logDistrictRegenerationCheckpoint(
+      'Planner checkpoint draft=@draft seed=@seed profile=@profile fingerprint=@fingerprint walls=@walls grass=@grass dirt=@dirt rough_stone=@rough_stone obstacles=@obstacles',
+      [
+        '@draft' => $draft_id,
+        '@seed' => substr($seed, 0, 12),
+        '@profile' => $profile,
+        '@fingerprint' => self::generatedTerrainFingerprint((array) ($proposal['cells'] ?? [])),
+        '@walls' => (int) ($proposal_counts['wall'] ?? 0),
+        '@grass' => (int) ($proposal_counts['grass'] ?? 0),
+        '@dirt' => (int) ($proposal_counts['dirt'] ?? 0),
+        '@rough_stone' => (int) ($proposal_counts['rough_stone'] ?? 0),
+        '@obstacles' => count((array) ($proposal['obstacles'] ?? [])),
+      ],
+    );
     $lighting = $level_id === 0 ? 'bright_light' : 'darkness';
     $overrides = is_array($metadata['district_hex_overrides'] ?? NULL) ? $metadata['district_hex_overrides'] : [];
     // Route endpoints in level space, using the same HexShapes::strip and
@@ -1386,7 +1429,7 @@ class DungeonEditorService {
     $border_cells = array_values(array_map('strval', array_column($border, 'cell')));
     $border_offsets = array_map(static fn(string $cell): array => H3SpatialHelper::h3CellOffset($entry, $cell), $border_cells);
     $origin_level = ['q' => 0, 'r' => 0];
-    $route_width = 3;
+    $route_width = max(1, min(5, (int) ($metadata['district_route_width'] ?? 3)));
     $route_path_terrain = $level_id === 0 ? 'dirt' : 'rough_stone';
     $route_blocked_terrain = 'wall';
     // Route corridors must stay on the actual district ground: the native
@@ -1621,64 +1664,13 @@ class DungeonEditorService {
       $route_keys[$key] = TRUE;
     }
     $route_note = 'Generated district navigation route.';
-    $all_keys = array_keys($street_hexes);
-    $target_wall_count = (int) round(count($all_keys) * 0.20);
-    $target_grass_count = (int) round(count($all_keys) * 0.40);
-    $wall_keys = [];
-    $wall_candidates = [];
-    foreach ($all_keys as $key) {
-      if (!isset($route_keys[$key])) {
-        $wall_candidates[] = $key;
-      }
-    }
-    usort($wall_candidates, static fn(string $left, string $right): int =>
-      strcmp(hash('sha256', $seed . ':district-wall:' . $left), hash('sha256', $seed . ':district-wall:' . $right))
-    );
-    $is_connected = static function (array $blocked) use ($ground_offsets): bool {
-      if (isset($blocked[HexShapes::key(['q' => 0, 'r' => 0])])) {
-        return FALSE;
-      }
-      $directions = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
-      $origin = HexShapes::key(['q' => 0, 'r' => 0]);
-      $seen = [$origin => TRUE];
-      $queue = [$origin];
-      for ($cursor = 0; $cursor < count($queue); $cursor++) {
-        [$q, $r] = array_map('intval', explode(':', $queue[$cursor]));
-        foreach ($directions as [$dq, $dr]) {
-          $key = ($q + $dq) . ':' . ($r + $dr);
-          if (!isset($ground_offsets[$key]) || isset($blocked[$key]) || isset($seen[$key])) {
-            continue;
-          }
-          $seen[$key] = TRUE;
-          $queue[] = $key;
-        }
-      }
-      return count($seen) === count($ground_offsets) - count($blocked);
-    };
-    foreach ($wall_candidates as $key) {
-      if (count($wall_keys) >= $target_wall_count) {
-        break;
-      }
-      $candidate = $wall_keys + [$key => TRUE];
-      if ($is_connected($candidate)) {
-        $wall_keys[$key] = TRUE;
-      }
-    }
-    $grass_candidates = array_values(array_filter(
-      $all_keys,
-      static fn(string $key): bool => !isset($wall_keys[$key]) && !isset($route_keys[$key]),
-    ));
-    usort($grass_candidates, static fn(string $left, string $right): int =>
-      strcmp(hash('sha256', $seed . ':district-grass:' . $left), hash('sha256', $seed . ':district-grass:' . $right))
-    );
-    $grass_keys = array_fill_keys(array_slice($grass_candidates, 0, $target_grass_count), TRUE);
-    $terrain_hexes = ['grass' => [], 'dirt' => [], 'wall' => []];
+    $terrain_hexes = [$route_path_terrain => []];
     foreach ($street_hexes as $key => $hex) {
-      $terrain = isset($wall_keys[$key])
-        ? 'wall'
-        : (isset($grass_keys[$key]) ? 'grass' : 'dirt');
-      if (($hex['terrain_type'] ?? '') !== $terrain || ($terrain === 'wall') !== (bool) !($hex['passable'] ?? TRUE)) {
-        $terrain_hexes[$terrain][] = ['q' => (int) $hex['q'], 'r' => (int) $hex['r']];
+      if (isset($route_keys[$key]) && ($hex['terrain_type'] ?? '') !== $route_path_terrain) {
+        $terrain_hexes[$route_path_terrain][] = [
+          'q' => (int) $hex['q'],
+          'r' => (int) $hex['r'],
+        ];
       }
     }
     $new_street_version = $version_id;
@@ -1691,6 +1683,16 @@ class DungeonEditorService {
       $built = $rooms->paintRoomTerrainMap((string) $street['room_id'], $terrain_changes, $route_note);
       $new_street_version = (string) ($built['version_id'] ?? $version_id);
     }
+    $this->logDistrictRegenerationCheckpoint(
+      'Route checkpoint draft=@draft profile=@profile route_cells=@route_cells repainted_cells=@repainted_cells street_version=@street_version',
+      [
+        '@draft' => $draft_id,
+        '@profile' => $profile,
+        '@route_cells' => count($route_keys),
+        '@repainted_cells' => array_sum(array_map('count', $terrain_hexes)),
+        '@street_version' => $new_street_version,
+      ],
+    );
     if ($route_elevation_override !== NULL) {
       $profile = [];
       foreach ($plan['path'] as $hex) {
@@ -1797,6 +1799,39 @@ class DungeonEditorService {
         throw new \DomainException('district_ground_generation_invalid: ' . $problem);
       }
     }
+    $this->logDistrictRegenerationCheckpoint(
+      'Persist checkpoint draft=@draft version=@version profile=@profile fingerprint=@fingerprint hexes=@hexes',
+      [
+        '@draft' => $draft_id,
+        '@version' => $version_id,
+        '@profile' => $profile,
+        '@fingerprint' => self::generatedTerrainFingerprint((array) ($placement_room['hexes'] ?? [])),
+        '@hexes' => count((array) ($placement_room['hexes'] ?? [])),
+      ],
+    );
+  }
+
+  private static function generatedTerrainFingerprint(array $hexes): string {
+    $cells = [];
+    foreach ($hexes as $hex) {
+      if (!is_array($hex)) {
+        continue;
+      }
+      $identity = (string) ($hex['h3_index'] ?? '');
+      if ($identity === '' && isset($hex['q'], $hex['r'])) {
+        $identity = (int) $hex['q'] . ':' . (int) $hex['r'];
+      }
+      $cells[] = $identity . '=' . (string) ($hex['terrain_type'] ?? '');
+    }
+    sort($cells, SORT_STRING);
+    return substr(hash('sha256', implode('|', $cells)), 0, 16);
+  }
+
+  private function logDistrictRegenerationCheckpoint(string $message, array $context): void {
+    if (!\Drupal::hasContainer()) {
+      return;
+    }
+    \Drupal::logger('dungeoncrawler_district_regeneration')->notice($message, $context);
   }
 
   /**
@@ -4310,6 +4345,7 @@ class DungeonEditorService {
         $targets[] = [
           'relationship' => 'border',
           'position' => $index,
+          'direction' => self::adjoiningDistrictDirection($cell, $neighbor),
           'h3_cell' => $neighbor,
           'level_id' => $level_id,
         ];
@@ -4332,16 +4368,24 @@ class DungeonEditorService {
     $context = trim((string) ($dungeon['metadata']['map_context_id'] ?? ''));
     return array_map(
       static function (array $target) use ($locations, $world_id, $context): array {
-        $existing = NULL;
+        $matches = [];
         foreach ($locations as $location) {
           if (($location['world_id'] ?? NULL) === $world_id
             && ($location['level_id'] ?? NULL) === $target['level_id']
-            && ($location['h3_cell'] ?? '') === $target['h3_cell']
-            && trim((string) ($location['map_context_id'] ?? '')) === $context) {
-            $existing = $location;
-            break;
+            && ($location['h3_cell'] ?? '') === $target['h3_cell']) {
+            $matches[] = $location;
           }
         }
+        usort($matches, static fn(array $left, array $right): int => [
+          trim((string) ($left['map_context_id'] ?? '')) === $context ? 0 : 1,
+          ($left['status'] ?? '') === 'published' ? 0 : 1,
+          (string) ($left['dungeon_id'] ?? ''),
+        ] <=> [
+          trim((string) ($right['map_context_id'] ?? '')) === $context ? 0 : 1,
+          ($right['status'] ?? '') === 'published' ? 0 : 1,
+          (string) ($right['dungeon_id'] ?? ''),
+        ]);
+        $existing = $matches[0] ?? NULL;
         return $target + [
           'world_id' => $world_id,
           'map_context_id' => trim((string) ($existing['map_context_id'] ?? $context)),
@@ -4353,6 +4397,20 @@ class DungeonEditorService {
       },
       $targets,
     );
+  }
+
+  private static function adjoiningDistrictDirection(string $origin, string $target): string {
+    $from = H3SpatialHelper::h3CellCenter($origin);
+    $to = H3SpatialHelper::h3CellCenter($target);
+    $from_lat = deg2rad((float) $from['latitude']);
+    $to_lat = deg2rad((float) $to['latitude']);
+    $delta_lng = deg2rad((float) $to['longitude'] - (float) $from['longitude']);
+    $y = sin($delta_lng) * cos($to_lat);
+    $x = cos($from_lat) * sin($to_lat)
+      - sin($from_lat) * cos($to_lat) * cos($delta_lng);
+    $bearing = fmod(rad2deg(atan2($y, $x)) + 360.0, 360.0);
+    $directions = ['N', 'NE', 'SE', 'S', 'SW', 'NW'];
+    return $directions[(int) floor(($bearing + 30.0) / 60.0) % 6];
   }
 
   /**

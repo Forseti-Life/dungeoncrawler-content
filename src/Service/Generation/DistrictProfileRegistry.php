@@ -43,6 +43,28 @@ final class DistrictProfileRegistry {
     'forest',
   ];
 
+  /**
+   * Profiles with an executable generation path.
+   *
+   * Declared profiles remain visible as planned options, but only implemented
+   * profiles may be selected by generation controls.
+   */
+  public const IMPLEMENTATION_STATUS = [
+    'dungeon' => 'planned',
+    'cave' => 'implemented',
+    'underground' => 'planned',
+    'crypt' => 'planned',
+    'underdark' => 'planned',
+    'demonic' => 'planned',
+    'ruins' => 'planned',
+    'mine' => 'planned',
+    'sewer' => 'planned',
+    'city' => 'planned',
+    'fortress' => 'planned',
+    'outpost' => 'planned',
+    'forest' => 'implemented',
+  ];
+
   public const DOWNWARD_OPENING_PROBABILITY_BY_PROFILE = [
     'dungeon' => 0,
     'cave' => 5,
@@ -397,6 +419,7 @@ final class DistrictProfileRegistry {
       'layout_algorithm' => self::LAYOUT_ALGORITHM_BY_DUNGEON_TYPE[$dungeon_type],
       'aliases' => self::aliasesFor($profile_id),
       'terrain_options' => self::TERRAIN_OPTIONS_BY_PROFILE[$profile_id] ?? ['stone_floor'],
+      'implementation_status' => self::IMPLEMENTATION_STATUS[$profile_id],
     ];
   }
 

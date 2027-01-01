@@ -18,6 +18,9 @@
  * Line-of-sight: delegated to the shell's single LOS rule (only hexes whose
  * projected objects carry blocks_sight=true — walls — block vision).
  *
+ * Sensory overlays use the server-provided hearing and scent range profiles
+ * and apply the same line-of-sight rule before drawing a subtle tint.
+ *
  * Fog is always drawn from the launch player character (the viewer), not
  * the selected entity.
  *
@@ -43,7 +46,15 @@ export class HexFogOfWar {
    * @param {import('../GameEventBus').GameEventBus} bus
    * @param {(fromQ:number, fromR:number, toQ:number, toR:number) => boolean} hasLineOfSight
    */
-  constructor(hexCanvas, bus, hasLineOfSight, resolveViewer, resolveSightKeys = null) {
+  constructor(
+    hexCanvas,
+    bus,
+    hasLineOfSight,
+    resolveViewer,
+    resolveSightKeys = null,
+    resolveSensoryArea = null,
+    resolveRenderedActorPosition = null,
+  ) {
     if (typeof hasLineOfSight !== 'function' || typeof resolveViewer !== 'function') {
       throw new TypeError('HexFogOfWar requires the shell hasLineOfSight rule and viewer resolver.');
     }
@@ -54,8 +65,16 @@ export class HexFogOfWar {
     this._resolveSightKeys = typeof resolveSightKeys === 'function'
       ? resolveSightKeys
       : null;
+    this._resolveSensoryArea = typeof resolveSensoryArea === 'function'
+      ? resolveSensoryArea
+      : this._resolveSightKeys;
+    this._resolveRenderedActorPosition = typeof resolveRenderedActorPosition === 'function'
+      ? resolveRenderedActorPosition
+      : null;
     /** @type {PIXI.Graphics|null} Active fog overlay */
     this._fogOverlay = null;
+    /** @type {PIXI.Graphics|null} Active hearing/scent overlay */
+    this._sensoryOverlay = null;
     this._lastActorCellKey = '';
     this._unsubs = [];
     this._enabled = true;
@@ -131,10 +150,9 @@ export class HexFogOfWar {
       return;
     }
 
-    const actorPos = positionOverride || entity.getComponent?.('PositionComponent');
+    const actorPos = this._resolveActorPosition(entity, positionOverride);
     if (!actorPos) {
       this._clearFog();
-      this._lastActorCellKey = `${actorPos.q}:${actorPos.r}`;
       return;
     }
 
@@ -142,16 +160,42 @@ export class HexFogOfWar {
 
     const visibleSet = this._computeVisibleSet(entity, actorPos, hexContainer);
     const fogOverlay = this._buildFogOverlay(hexContainer, visibleSet);
+    const sensorySets = this._computeSensorySets(entity, actorPos, hexContainer);
+    const sensoryOverlay = this._buildSensoryOverlay(hexContainer, sensorySets);
     console.info('[HexFogOfWar] H14 visibility refreshed', {
       actorQ: actorPos.q,
       actorR: actorPos.r,
       renderedHexes: hexContainer.children.filter((hex) => hex?.hexData).length,
       visibleHexes: visibleSet.size,
+      hearingHexes: sensorySets.hearing.size,
+      scentHexes: sensorySets.scent.size,
       fullDistrictScope: this.hexCanvas?.currentMapVisualState?.map_meta?.h3_scope?.full_district === true,
     });
 
     fxContainer.addChild(fogOverlay);
+    fxContainer.addChild(sensoryOverlay);
     this._fogOverlay = fogOverlay;
+    this._sensoryOverlay = sensoryOverlay;
+  }
+
+  _resolveActorPosition(entity, positionOverride = null) {
+    if (positionOverride) {
+      return this._assertPosition(positionOverride);
+    }
+    const fallback = entity?.getComponent?.('PositionComponent') || null;
+    const resolved = this._resolveRenderedActorPosition
+      ? this._resolveRenderedActorPosition(entity, fallback)
+      : fallback;
+    return resolved ? this._assertPosition(resolved) : null;
+  }
+
+  _assertPosition(position) {
+    const q = Number(position?.q);
+    const r = Number(position?.r);
+    if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r)) {
+      throw new TypeError('[HexFogOfWar] viewer position requires safe integer q/r coordinates.');
+    }
+    return { q, r };
   }
 
   /**
@@ -159,8 +203,13 @@ export class HexFogOfWar {
    * @private
    */
   _clearFog() {
-    const overlay = this._fogOverlay;
+    this._destroyOverlay(this._fogOverlay);
+    this._destroyOverlay(this._sensoryOverlay);
     this._fogOverlay = null;
+    this._sensoryOverlay = null;
+  }
+
+  _destroyOverlay(overlay) {
     if (!overlay) return;
     if (!overlay.destroyed) {
       overlay.parent?.removeChild(overlay);
@@ -201,6 +250,105 @@ export class HexFogOfWar {
     });
 
     return overlay;
+  }
+
+  _buildSensoryOverlay(hexContainer, sets) {
+    const overlay = new PIXI.Graphics();
+    overlay.interactive = false;
+    overlay.eventMode = 'none';
+    const colors = {
+      hearing: 0xfde68a,
+      scent: 0x93c5fd,
+      overlap: 0x93c5fd,
+    };
+    const alphas = {
+      hearing: 0.055,
+      scent: 0.055,
+      overlap: 0.075,
+    };
+
+    for (const child of hexContainer.children) {
+      const data = child?.hexData;
+      if (!data) continue;
+      const key = `${data.q}_${data.r}`;
+      const kind = sets.overlap.has(key)
+        ? 'overlap'
+        : (sets.hearing.has(key) ? 'hearing' : (sets.scent.has(key) ? 'scent' : null));
+      if (!kind) continue;
+      this._fillHex(overlay, data.q, data.r, colors[kind], alphas[kind]);
+    }
+    return overlay;
+  }
+
+  _fillHex(graphics, q, r, color, alpha) {
+    const hexCanvas = this.hexCanvas;
+    const hexSize = hexCanvas.config.hexSize;
+    const pos = hexCanvas.hexVisualPosition(q, r, hexSize);
+    graphics.beginFill(color, alpha);
+    graphics.lineStyle(0, 0x000000, 0);
+    for (let index = 0; index < 6; index += 1) {
+      const angle = (Math.PI / 3) * index;
+      const x = pos.x + hexSize * Math.cos(angle);
+      const y = pos.y + hexSize * Math.sin(angle);
+      index === 0 ? graphics.moveTo(x, y) : graphics.lineTo(x, y);
+    }
+    graphics.closePath();
+    graphics.endFill();
+  }
+
+  _computeSensorySets(entity, actorPos, hexContainer) {
+    const area = this._resolveSensoryArea
+      ? this._resolveSensoryArea(entity)
+      : null;
+    const hearing = this._computeSenseSet(
+      area,
+      'hearing',
+      'hearing_hex_keys',
+      actorPos,
+      hexContainer,
+    );
+    const scent = this._computeSenseSet(
+      area,
+      'scent',
+      'scent_hex_keys',
+      actorPos,
+      hexContainer,
+    );
+    const overlap = new Set([...hearing].filter((key) => scent.has(key)));
+    return { hearing, scent, overlap };
+  }
+
+  _computeSenseSet(area, sense, keyField, actorPos, hexContainer) {
+    const result = new Set();
+    const rangeFeet = Number(area?.sensory_config?.[sense]?.range_ft);
+    const rangeHexes = Number.isFinite(rangeFeet)
+      ? Math.max(0, Math.floor(rangeFeet / 5))
+      : null;
+    const h3Keys = new Set((Array.isArray(area?.[keyField]) ? area[keyField] : [])
+      .map((key) => String(key).trim().toLowerCase())
+      .filter(Boolean));
+    const legacyKeys = new Set((Array.isArray(area?.[keyField]) ? area[keyField] : [])
+      .map((key) => {
+        const match = /^(-?\d+):(-?\d+)$/.exec(String(key).trim());
+        return match ? `${match[1]}_${match[2]}` : '';
+      })
+      .filter(Boolean));
+
+    for (const child of hexContainer.children) {
+      const data = child?.hexData;
+      if (!data) continue;
+      const key = `${data.q}_${data.r}`;
+      const h3 = String(data.h3_index_res14 || data.h3_index || data.hex_id || '')
+        .trim()
+        .toLowerCase();
+      const inRange = rangeHexes !== null
+        ? hexDistance(actorPos.q, actorPos.r, data.q, data.r) <= rangeHexes
+        : (h3Keys.has(h3) || legacyKeys.has(key));
+      if (inRange && this._hasLineOfSight(actorPos.q, actorPos.r, data.q, data.r)) {
+        result.add(key);
+      }
+    }
+    return result;
   }
 
   /**

@@ -250,10 +250,9 @@ async function main() {
     'coordinator snapshots do not overwrite the selected client actor placement'
   );
   assert(
-    shellSource.includes('_setMovementPlanningFeedback(instanceId, true, targetH3)')
-      && shellSource.includes("hexmap-canvas-wrapper--planning-move")
-      && shellSource.includes('Planning movement with the server…'),
-    'movement click immediately shows pending cursor and status during server path planning'
+    !shellSource.includes('Planning movement with the server…')
+      && !shellSource.includes('hexmap-canvas-wrapper--planning-move'),
+    'client-authoritative movement has no planning spinner or server-wait overlay'
   );
   const fetchBridgeSource = fs.readFileSync(
     path.resolve(__dirname, '../js/v2/shell/GameShellFetchBridge.js'),

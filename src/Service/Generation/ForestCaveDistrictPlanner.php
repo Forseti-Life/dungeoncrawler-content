@@ -33,7 +33,7 @@ final class ForestCaveDistrictPlanner {
    * @param list<string> $transition_cells
    * @return array<string, mixed>
    */
-  public static function plan(array $footprint, string $entrance_cell, array $transition_cells, string $seed, int $level): array {
+  public static function plan(array $footprint, string $entrance_cell, array $transition_cells, string $seed, int $level, array $options = []): array {
     self::assertIdentity($seed, 'seed');
     $cells = self::validateCells($footprint, 'footprint', FALSE);
     $transitions = self::validateCells($transition_cells, 'transition cells', TRUE);
@@ -92,14 +92,36 @@ final class ForestCaveDistrictPlanner {
 
     $blocked = [];
     if ($level === 0) {
-      $wall_target = max(0, (int) round(count($cells) * 0.20));
+      $wall_percent = (float) ($options['wall_percent'] ?? 20);
+      $grass_percent = (float) ($options['grass_percent'] ?? 40);
+      $distribution = (string) ($options['distribution'] ?? 'clustered');
+      if (!is_finite($wall_percent) || !is_finite($grass_percent)
+        || $wall_percent < 0 || $grass_percent < 0
+        || $wall_percent + $grass_percent > 100
+        || !in_array($distribution, ['clustered', 'scattered'], TRUE)) {
+        throw new \InvalidArgumentException('district_generation_profile_options_invalid');
+      }
+      $wall_target = max(0, (int) round(count($cells) * $wall_percent / 100));
       $wall_candidates = array_values(array_filter(
         $cells,
         static fn(string $cell): bool => !isset($protected[$cell]),
       ));
-      usort($wall_candidates, static fn(string $left, string $right): int =>
-        strcmp(hash('sha256', $seed . ':forest-wall:' . $left), hash('sha256', $seed . ':forest-wall:' . $right))
-      );
+      if ($distribution === 'clustered') {
+        $wall_centers = self::regionCenters($wall_candidates, $neighbors, $seed, 'forest-wall-centers');
+        $wall_region_distance = self::regionDistances($neighbors, $wall_centers);
+        usort($wall_candidates, static fn(string $left, string $right): int => [
+          $wall_region_distance[$left] ?? PHP_INT_MAX,
+          hash('sha256', $seed . ':forest-wall:' . $left),
+        ] <=> [
+          $wall_region_distance[$right] ?? PHP_INT_MAX,
+          hash('sha256', $seed . ':forest-wall:' . $right),
+        ]);
+      }
+      else {
+        usort($wall_candidates, static fn(string $left, string $right): int =>
+          strcmp(hash('sha256', $seed . ':forest-wall:' . $left), hash('sha256', $seed . ':forest-wall:' . $right))
+        );
+      }
       $types = ['old_growth_tree', 'fallen_log', 'thorn_thicket', 'mossy_boulder'];
       foreach ($wall_candidates as $cell) {
         if (count($blocked) >= $wall_target) {
@@ -126,10 +148,23 @@ final class ForestCaveDistrictPlanner {
         ];
       }
       $open_cells = array_values(array_filter($cells, static fn(string $cell): bool => !isset($blocked[$cell])));
-      usort($open_cells, static fn(string $left, string $right): int =>
-        strcmp(hash('sha256', $seed . ':forest-grass:' . $left), hash('sha256', $seed . ':forest-grass:' . $right))
-      );
-      $grass_target = min(count($open_cells), (int) round(count($cells) * 0.40));
+      if ($distribution === 'clustered') {
+        $grass_centers = self::regionCenters($open_cells, $neighbors, $seed, 'forest-grass-centers');
+        $grass_region_distance = self::regionDistances($neighbors, $grass_centers);
+        usort($open_cells, static fn(string $left, string $right): int => [
+          $grass_region_distance[$left] ?? PHP_INT_MAX,
+          hash('sha256', $seed . ':forest-grass:' . $left),
+        ] <=> [
+          $grass_region_distance[$right] ?? PHP_INT_MAX,
+          hash('sha256', $seed . ':forest-grass:' . $right),
+        ]);
+      }
+      else {
+        usort($open_cells, static fn(string $left, string $right): int =>
+          strcmp(hash('sha256', $seed . ':forest-grass:' . $left), hash('sha256', $seed . ':forest-grass:' . $right))
+        );
+      }
+      $grass_target = min(count($open_cells), (int) round(count($cells) * $grass_percent / 100));
       $grass = array_fill_keys(array_slice($open_cells, 0, $grass_target), TRUE);
     }
 
@@ -170,6 +205,11 @@ final class ForestCaveDistrictPlanner {
       'entrance_cell' => $entrance_cell,
       'transition_cells' => $transitions,
       'protected_cells' => $protected_cells,
+      'generation_options' => [
+        'distribution' => (string) ($distribution ?? 'clustered'),
+        'wall_percent' => (float) ($wall_percent ?? 20),
+        'grass_percent' => (float) ($grass_percent ?? 40),
+      ],
       'cells' => $result_cells,
       'obstacles' => $obstacles,
     ];
@@ -286,6 +326,85 @@ final class ForestCaveDistrictPlanner {
       }
     }
     return count($seen) === count($neighbors) - count($blocked);
+  }
+
+  /**
+   * Chooses dispersed centers so equal-seeded totals produce coherent regions.
+   *
+   * @param list<string> $candidates
+   * @param array<string, list<string>> $neighbors
+   * @return list<string>
+   */
+  private static function regionCenters(array $candidates, array $neighbors, string $seed, string $domain): array {
+    if ($candidates === []) {
+      return [];
+    }
+    $ranked = $candidates;
+    usort($ranked, static fn(string $left, string $right): int =>
+      strcmp(hash('sha256', $seed . ':' . $domain . ':' . $left), hash('sha256', $seed . ':' . $domain . ':' . $right))
+    );
+    $target = min(count($ranked), max(2, (int) round(sqrt(count($neighbors)) / 4)));
+    $minimum_spacing = max(2, (int) floor(sqrt(count($neighbors) / max(1, $target)) / 2));
+    $centers = [];
+    $distances = [];
+    foreach ($ranked as $candidate) {
+      if (isset($distances[$candidate]) && $distances[$candidate] < $minimum_spacing) {
+        continue;
+      }
+      $centers[] = $candidate;
+      $distances = self::mergeRegionDistances($neighbors, [$candidate], $distances);
+      if (count($centers) >= $target) {
+        return $centers;
+      }
+    }
+    foreach ($ranked as $candidate) {
+      if (!in_array($candidate, $centers, TRUE)) {
+        $centers[] = $candidate;
+        if (count($centers) >= $target) {
+          break;
+        }
+      }
+    }
+    return $centers;
+  }
+
+  /**
+   * @param array<string, list<string>> $neighbors
+   * @param list<string> $centers
+   * @return array<string, int>
+   */
+  private static function regionDistances(array $neighbors, array $centers): array {
+    return self::mergeRegionDistances($neighbors, $centers, []);
+  }
+
+  /**
+   * @param array<string, list<string>> $neighbors
+   * @param list<string> $centers
+   * @param array<string, int> $existing
+   * @return array<string, int>
+   */
+  private static function mergeRegionDistances(array $neighbors, array $centers, array $existing): array {
+    $distances = $existing;
+    $queue = [];
+    foreach ($centers as $center) {
+      if (!isset($neighbors[$center])) {
+        continue;
+      }
+      $distances[$center] = 0;
+      $queue[] = $center;
+    }
+    for ($index = 0; $index < count($queue); $index++) {
+      $cell = $queue[$index];
+      $next_distance = $distances[$cell] + 1;
+      foreach ($neighbors[$cell] ?? [] as $neighbor) {
+        if (isset($distances[$neighbor]) && $distances[$neighbor] <= $next_distance) {
+          continue;
+        }
+        $distances[$neighbor] = $next_distance;
+        $queue[] = $neighbor;
+      }
+    }
+    return $distances;
   }
 
   /**

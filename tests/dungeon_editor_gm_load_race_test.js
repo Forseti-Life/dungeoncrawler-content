@@ -4,6 +4,7 @@ const path = require('node:path');
 const { stripModuleSyntax } = require('./helpers/js-module');
 
 globalThis.DungeonCrawlerPlacementTransform = {};
+globalThis.rememberEditorGmMessage = () => {};
 const source = stripModuleSyntax(fs.readFileSync(
   path.resolve(__dirname, '../js/v2/editor/DungeonEditorShell.js'),
   'utf8',
@@ -194,6 +195,8 @@ async function run() {
     },
   });
   await acceptingFirst;
+  await Promise.resolve();
+  await Promise.resolve();
 
   assert.equal(decisions.length, 2);
   assert.deepEqual(decisions.map(({ body }) => body.warning_id), ['first', 'second']);
@@ -203,7 +206,7 @@ async function run() {
 }
 
 run().then(() => {
-  console.log('Dungeon editor GM starts editable drafts, waits for loading, and queues warnings.');
+  console.log('Dungeon editor GM starts editable drafts, waits for loading, and saves warnings in background.');
 }).catch((error) => {
   console.error(error);
   process.exitCode = 1;

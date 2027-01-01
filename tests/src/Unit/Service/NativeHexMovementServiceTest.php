@@ -18,6 +18,149 @@ use Drupal\Tests\UnitTestCase;
  */
 class NativeHexMovementServiceTest extends UnitTestCase {
 
+  public function testStructuredClientPathValidatesCrossSurfaceEdge(): void {
+    $options = ['database' => ':memory:'];
+    $database = new Connection(Connection::open($options), $options);
+    $database->query("CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, world_id TEXT, level_id INTEGER)");
+    $database->query("CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)");
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
+    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER, is_active INTEGER)");
+    $start = '8e754e64992d6df';
+    $target = H3SpatialHelper::h3CellAtOffset($start, 1, 0);
+    foreach ([[0, 'upper', $start], [-1, 'lower', $target]] as [$level, $room, $h14]) {
+      $map = 'map-' . $room;
+      $database->insert('dc_campaign_maps')->fields([
+        'campaign_id' => 42,
+        'dungeon_id' => $map,
+        'world_id' => 'world',
+        'level_id' => $level,
+      ])->execute();
+      $layout = [
+        'metadata' => ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']],
+        'hexes' => [[
+          'q' => $level === 0 ? 0 : 1,
+          'r' => 0,
+          'h3_index_res14' => $h14,
+          'terrain_type' => $level === 0 ? 'grass' : 'rough_stone',
+          'elevation_ft' => 0,
+          'objects' => [],
+        ]],
+      ];
+      $database->insert('dc_campaign_districts')->fields([
+        'campaign_id' => 42,
+        'room_id' => $room,
+        'layout_data' => json_encode($layout, JSON_THROW_ON_ERROR),
+      ])->execute();
+      $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
+        'dungeon_id' => $map,
+        'room_id' => $room,
+        'h3_index' => $h14,
+        'cell_role' => 'room_hex',
+        'h3_resolution' => 14,
+        'source_q' => $level === 0 ? 0 : 1,
+        'source_r' => 0,
+      ])->execute();
+    }
+    $scopes = $this->createMock(NativeH3ScopeService::class);
+    $scopes->expects(self::never())->method('forResolvedActor');
+    $service = new NativeHexMovementService(
+      $database,
+      $scopes,
+      new MovementResolverService(new HexUtilityService()),
+    );
+    $result = $service->planMove(
+      42,
+      'actor',
+      $target,
+      1,
+      [
+        'id' => 1,
+        'instance_id' => 'actor',
+        'h3_index' => $start,
+        'dungeon_id' => 'map-upper',
+        'world_id' => 'world',
+        'level_id' => 0,
+        'level_q' => 0,
+        'level_r' => 0,
+      ],
+      client_h3_path: [$start, $target],
+      client_destination: ['worldId' => 'world', 'levelId' => -1],
+      client_path_steps: [
+        ['h14' => $start, 'worldId' => 'world', 'levelId' => 0],
+        ['h14' => $target, 'worldId' => 'world', 'levelId' => -1],
+      ],
+    );
+
+    $this->assertSame(-1, $result['destination']['level_id']);
+    $this->assertSame('map-lower', $result['destination']['dungeon_id']);
+    $this->assertSame($target, $result['destination']['h3_index_res14']);
+    $this->assertCount(2, $result['path_steps']);
+  }
+
+  public function testStructuredClientPathPreservesClientAuthority(): void {
+    $options = ['database' => ':memory:'];
+    $database = new Connection(Connection::open($options), $options);
+    $database->query("CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, world_id TEXT, level_id INTEGER)");
+    $database->query("CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)");
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
+    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER, is_active INTEGER)");
+    $start = '8e754e64992d6df';
+    $target = H3SpatialHelper::h3CellAtOffset($start, 1, 0);
+    foreach ([[0, 'upper', $start, 0], [-1, 'lower', $target, 6]] as [$level, $room, $h14, $elevation]) {
+      $map = 'map-' . $room;
+      $database->insert('dc_campaign_maps')->fields([
+        'campaign_id' => 42, 'dungeon_id' => $map, 'world_id' => 'world', 'level_id' => $level,
+      ])->execute();
+      $layout = [
+        'metadata' => ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']],
+        'hexes' => [[
+          'q' => $level === 0 ? 0 : 1, 'r' => 0, 'h3_index_res14' => $h14,
+          'terrain_type' => 'rough_stone', 'elevation_ft' => $elevation, 'objects' => [],
+        ]],
+      ];
+      $database->insert('dc_campaign_districts')->fields([
+        'campaign_id' => 42, 'room_id' => $room,
+        'layout_data' => json_encode($layout, JSON_THROW_ON_ERROR),
+      ])->execute();
+      $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
+        'dungeon_id' => $map, 'room_id' => $room, 'h3_index' => $h14,
+        'cell_role' => 'room_hex', 'h3_resolution' => 14,
+        'source_q' => $level === 0 ? 0 : 1, 'source_r' => 0,
+      ])->execute();
+    }
+    $service = new NativeHexMovementService(
+      $database,
+      $this->createMock(NativeH3ScopeService::class),
+      new MovementResolverService(new HexUtilityService()),
+    );
+    $actor = [
+      'id' => 1, 'instance_id' => 'actor', 'h3_index' => $start,
+      'dungeon_id' => 'map-upper', 'world_id' => 'world', 'level_id' => 0,
+      'level_q' => 0, 'level_r' => 0,
+    ];
+    $sixFeet = $service->planMove(
+      42, 'actor', $target, 1, $actor,
+      client_h3_path: [$start, $target],
+      client_destination: ['worldId' => 'world', 'levelId' => -1],
+      client_path_steps: [
+        ['h14' => $start, 'worldId' => 'world', 'levelId' => 0],
+        ['h14' => $target, 'worldId' => 'world', 'levelId' => -1],
+      ],
+    );
+    $this->assertSame(-1, $sixFeet['destination']['level_id']);
+
+    $sameCell = $service->planMove(
+      42, 'actor', $start, 1, $actor,
+      client_h3_path: [$start, $start],
+      client_destination: ['worldId' => 'world', 'levelId' => -1],
+      client_path_steps: [
+        ['h14' => $start, 'worldId' => 'world', 'levelId' => 0],
+        ['h14' => $start, 'worldId' => 'world', 'levelId' => -1],
+      ],
+    );
+    $this->assertSame('destination_not_indexed', $sameCell['code']);
+  }
+
   public function testClientPathIsAcceptedWithoutServerPathfinding(): void {
     $options = ['database' => ':memory:'];
     $database = new Connection(Connection::open($options), $options);

@@ -227,12 +227,8 @@ class MovementResolverService {
         $movement_scope = $prepared_rooms[$owner['room_key']]['movement'];
         $local_key = (int) $owner['local_hex']['q'] . ':' . (int) $owner['local_hex']['r'];
         $local_hex = $owner['hex'];
-        $terrain_blocked = !empty($local_hex['passable'])
-          ? FALSE
-          : in_array((string) $owner['terrain_type'], self::IMPASSABLE_TERRAIN_TYPES, TRUE);
-        if (array_key_exists('passable', $local_hex)) {
-          $terrain_blocked = empty($local_hex['passable']);
-        }
+        $terrain_blocked = in_array((string) $owner['terrain_type'], self::IMPASSABLE_TERRAIN_TYPES, TRUE)
+          || (array_key_exists('passable', $local_hex) && empty($local_hex['passable']));
         $owners[$level_key]['passable'] = !$object_blocked
           && !isset($movement_scope['blocked_hexes'][$local_key])
           && !$terrain_blocked;
@@ -777,13 +773,17 @@ class MovementResolverService {
     if ($this->hexObjectsBlockMovement($hex_data)) {
       return FALSE;
     }
-    // A hex present in the room set is walkable unless its terrain explicitly
-    // blocks movement, or an explicit passable flag says otherwise.
+    if (in_array($this->resolveHexTerrainType($hex_data), self::IMPASSABLE_TERRAIN_TYPES, TRUE)) {
+      return FALSE;
+    }
+
+    // A hex present in the room set is walkable unless an explicit passable
+    // flag says otherwise. Impassable terrain above always remains blocking.
     if (array_key_exists('passable', $hex_data)) {
       return !empty($hex_data['passable']);
     }
 
-    return !in_array($this->resolveHexTerrainType($hex_data), self::IMPASSABLE_TERRAIN_TYPES, TRUE);
+    return TRUE;
   }
 
   /**

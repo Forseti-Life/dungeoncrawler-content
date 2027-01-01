@@ -14,15 +14,15 @@ use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\Generation\ActorCandidateResolver;
 use Drupal\dungeoncrawler_content\Service\Generation\ActorInstantiationService;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictPopulationService;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictQueue;
-use Drupal\dungeoncrawler_content\Service\Generation\ForestCavePopulationService;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\sqlite\Driver\Database\sqlite\Connection;
 use Drupal\Tests\UnitTestCase;
 
-final class ForestCavePopulationServiceTest extends UnitTestCase {
+final class DistrictPopulationServiceTest extends UnitTestCase {
 
   public function testActorAuthorityPersistsSnapshotAndIsIdempotent(): void {
     [$db, $service, $request, $proposal, $definition] = $this->fixture();
@@ -162,7 +162,7 @@ final class ForestCavePopulationServiceTest extends UnitTestCase {
     $i = 0;
     $uuid->method('generate')->willReturnCallback(static function () use (&$i): string { return 'uuid-' . ++$i; });
     $authority = new ActorCommandProcessor($db, new DefinitionSchemaValidator(), $this->createMock(ActorDocumentConverter::class), $this->createMock(StateValidationService::class), $time, $uuid, new CampaignAuthorizationService($db, $membership));
-    $service = new ForestCavePopulationService(
+    $service = new DistrictPopulationService(
       $db,
       new ActorCandidateResolver($definitions),
       new ActorInstantiationService($db, $definitions, $authority),
