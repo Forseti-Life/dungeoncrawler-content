@@ -108,10 +108,20 @@
     <div id="hexmap-canvas-container" class="hexmap-canvas-wrapper" data-hexmap-canvas>
       <!-- PixiJS canvas will be inserted here -->
 
+      <div data-status="los-calculating" data-mode="cover" class="hexmap-los-calculating" role="status" aria-live="polite">
+        <span class="hexmap-los-calculating__animation" aria-hidden="true"></span>
+        <span
+          data-los-calculating-label
+          data-initial-label="{{ 'Loading campaign, hex logic, images, and line of sight…'|t }}"
+          data-refresh-label="{{ 'Calculating hex logic and line of sight…'|t }}"
+        >{{ 'Loading campaign, hex logic, images, and line of sight…'|t }}</span>
+      </div>
+
       <div class="hexmap-hud-overlays">
         <div class="hexmap-hud__actions">
           <button type="button" id="refocus-player" class="hexmap-hud__refocus">{{ 'Refocus on player'|t }}</button>
-          <button type="button" id="switch-map-level" class="hexmap-hud__refocus" hidden>{{ 'View Lower Level'|t }}</button>
+          <button type="button" id="switch-map-level-lower" class="hexmap-hud__refocus" hidden>{{ 'View Lower Level'|t }}</button>
+          <button type="button" id="switch-map-level-upper" class="hexmap-hud__refocus" hidden>{{ 'View Upper Level'|t }}</button>
           <button type="button" id="generate-districts" class="hexmap-hud__refocus hexmap-hud__generate" disabled hidden>{{ 'Generate Districts'|t }}</button>
         </div>
         <span data-status="zoom" class="hexmap-hud__zoom" hidden></span>

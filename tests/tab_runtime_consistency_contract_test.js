@@ -177,14 +177,14 @@ console.log('=== Monotonic ordering ===');
   assert(threw && /event_cursor_regressed/.test(threw.message), 'rejects regressed cursor at same version');
 })();
 
-console.log('=== Repeated failures escalate to read_only_desynced ===');
+console.log('=== Repeated failures remain degraded and non-blocking ===');
 (() => {
   const store = new RuntimeStateStore();
   store.noteSyncFailure({ code: 'state_read_failed' });
   assert(store.getSyncHealth() === 'degraded', 'single read failure -> degraded');
   store.noteSyncFailure({ code: 'state_read_failed' });
   store.noteSyncFailure({ code: 'state_read_failed' });
-  assert(store.getSyncHealth() === 'read_only_desynced', 'three read failures -> read_only_desynced');
+  assert(store.getSyncHealth() === 'degraded', 'repeated read failures remain degraded and never lock the client');
   store.noteSyncSuccess();
   assert(store.getSyncHealth() === 'healthy', 'success recovers to healthy');
 })();
@@ -195,9 +195,8 @@ console.log('=== ChatPanel unified cursor / no direct events fetch ===');
   assert(!/_roomEncounterEventCursorByRoom/.test(chat), 'ChatPanel private per-room cursor map removed');
   assert(!/\/api\/game\/\$\{encodeURIComponent\(context\.campaignId\)\}\/events\?since/.test(chat), 'ChatPanel no longer directly fetches /events');
   assert(!/setEncounterEventCursor|advanceEncounterEventCursor/.test(chat), 'ChatPanel private cursor mutators removed');
-  assert(/coordinator\.getRecentEvents\(200\)/.test(chat), 'ChatPanel projects the coordinator event buffer');
+  assert(/runtime:events-batch/.test(chat) && /handleCoordinatorEventBatch\s*\(/.test(chat), 'ChatPanel projects coordinator event batches');
   assert(/getCoordinatorEventCursor/.test(chat), 'ChatPanel reads the canonical coordinator cursor');
-  assert(/noteSyncFailure/.test(chat), 'ChatPanel escalates unavailable event projection to sync failure');
   assert(/assertUnifiedEventCursor/.test(chat), 'ChatPanel asserts room-chat/system-log zero cursor gap');
   assert(/\.sort\(\s*\n?\s*\(a, b\) => Number\(a\?\.id \|\| 0\) - Number\(b\?\.id \|\| 0\)/.test(chat), 'ChatPanel orders by canonical event id');
 })();
@@ -210,33 +209,29 @@ console.log('=== GameShell residual encounter-state cache removed ===');
   assert(!/latestEncounterState/.test(shell), 'GameShell latestEncounterState state key removed');
 })();
 
-console.log('=== Shell-level sync-health gate + banner ===');
+console.log('=== Shell-level sync-health status + banner ===');
 (() => {
   const shell = read('js/v2/GameShell.js');
   assert(/_applyRuntimeSyncHealth\s*\(/.test(shell), 'shell has a single sync-health gate method');
   assert(/isGameplayMutationBlockedBySync\s*\(/.test(shell), 'shell exposes a shared gameplay-mutation gate');
   assert(/game-shell__sync-banner/.test(shell), 'shell renders a sync-health banner');
   assert(/shell:sync-health/.test(shell), 'shell broadcasts one shared sync-health projection');
-  assert(/read_only_desynced[\s\S]{0,400}?blocked/i.test(shell), 'read_only_desynced blocks with explicit text');
-  // performCombatAction consults the shared gate before mutating.
+  assert(/gameplayBlocked = false/.test(shell), 'sync health never blocks client gameplay projection');
   const combatFn = shell.slice(shell.indexOf('async performCombatAction'));
-  assert(/guardGameplayMutation\(/.test(combatFn.slice(0, 1200)), 'performCombatAction blocks on the shared sync gate');
+  assert(!/guardGameplayMutation\(/.test(combatFn.slice(0, 1200)), 'performCombatAction has no synchronization gate');
   const css = read('css/hexmap.css');
-  assert(/game-shell--read-only-desynced/.test(css), 'CSS gates gameplay controls on read_only_desynced');
   assert(/game-shell__sync-banner/.test(css), 'CSS styles the shell sync banner');
 })();
 
-console.log('=== One-retry 422 resync behavior ===');
+console.log('=== Non-blocking 422 resync behavior ===');
 (() => {
   const shell = read('js/v2/GameShell.js');
   const region = shell.slice(shell.indexOf('async performCombatAction'), shell.indexOf('async performCombatAction') + 7000);
   assert(/State version mismatch/i.test(region), '422 path detects State version mismatch');
-  assert(/applyAuthoritativeUpdate\?\.\(payload\)/.test(region), 'resyncs once from the mismatch payload');
-  // Exactly one initial send + one retry send in the mismatch branch; the retry
-  // catch does not send again (it refreshes authoritative state and returns).
+  assert(/applyAuthoritativeUpdate\?\.\(payload\)/.test(region), 'applies the mismatch payload immediately');
   const sends = (region.match(/await sendWithCurrentStateVersion\(\)/g) || []).length;
-  assert(sends === 2, 'action sends exactly initial + one retry (no hidden retry loop)');
-  assert(/rejected after resync/.test(region), 'a rejected retry stops instead of looping');
+  assert(sends === 1, 'state-version mismatch never awaits an automatic retry');
+  assert(/void refreshAuthoritativeState\(\)/.test(region), 'authoritative refresh continues in the background');
 })();
 
 console.log('=== Coordinator observability counters ===');
@@ -278,20 +273,20 @@ console.log('=== Unified batch + bootstrap hydration + campaign identity wiring 
   assert(/_roomProjectedEventCursor/.test(chat) && /_systemLogProjectedEventCursor/.test(chat), 'ChatPanel records room + system projection cursors independently');
   const shell = read('js/v2/GameShell.js');
   assert(/_reportPanelRendersForCommittedSnapshot\s*\(/.test(shell), 'shell owns a per-panel render-telemetry projection');
-  assert(/guardGameplayMutation\s*\(/.test(shell), 'shell exposes the shared gameplay-mutation guard');
+  assert(/guardGameplayMutation\s*\(/.test(shell), 'shell retains a compatibility guard for legacy callers');
   const enc = read('js/v2/systems/EncounterSystem.js');
-  assert((enc.match(/guardGameplayMutation\?\.\(/g) || []).length >= 3, 'EncounterSystem gates coordinator + character-endpoint mutation paths');
+  assert(!/guardGameplayMutation\?\.\(/.test(enc), 'EncounterSystem never gates coordinator or character mutations on sync');
   const nav = read('js/v2/systems/NavigationSystem.js');
-  assert(/guardGameplayMutation\?\.\(/.test(nav), 'NavigationSystem gates authoritative transitions');
+  assert(!/guardGameplayMutation\?\.\(/.test(nav), 'NavigationSystem never gates transitions on sync');
   const merchant = read('js/v2/panels/MerchantPanel.js');
-  assert(/guardGameplayMutation\?\.\(/.test(merchant), 'MerchantPanel gates trades');
+  assert(!/guardGameplayMutation\?\.\(/.test(merchant), 'MerchantPanel never gates trades on sync');
   const inventory = read('js/v2/panels/InventoryPanel.js');
-  assert(/guardGameplayMutation\?\.\(/.test(inventory), 'InventoryPanel gates equip/unequip mutations');
+  assert(!/guardGameplayMutation\?\.\(/.test(inventory), 'InventoryPanel never gates equip/unequip on sync');
   const assembler = read('src/Service/RuntimeStateReadModelAssembler.php');
   assert(/public static function resolveSnapshotCampaignId/.test(assembler), 'assembler exposes a single campaign-identity resolver');
   assert(/resolveSnapshotCampaignId\(\$game_state, \$dungeon_data/.test(assembler), 'nested runtime_snapshot derives campaign id from dungeon_data');
   const css = read('css/hexmap.css');
-  assert(/data-merchant-action/.test(css) && /data-inventory-action/.test(css) && /data-navigate/.test(css), 'CSS gate covers merchant/inventory/navigation mutation controls');
+  assert(!/game-shell--read-only-desynced/.test(css), 'CSS has no synchronization class that disables gameplay controls');
 })();
 
 console.log('');

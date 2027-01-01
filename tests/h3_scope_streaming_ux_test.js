@@ -282,6 +282,207 @@ async function main() {
   assert(shellSource.includes('renderedHex?.hexData?.q ?? stepData?.q')
     && shellSource.includes('renderedHex?.hexData?.q ?? finalData?.q'),
     'cross-district movement animation uses rendered tactical coordinates, not room-local coordinates');
+  assert(shellSource.includes('this.canvas?.tokens?.getRenderedPosition?.(player)')
+    && shellSource.includes("this._actorMovesPending?.size > 0"),
+    'active movement camera follow anchors to the rendered token instead of snapping to the logical H14');
+  assert(shellSource.includes('resolveLosActorPosition')
+    && shellSource.includes('actorLevelOnView: false')
+    && shellSource.includes('resolveLosActorPosition,'),
+    'off-level shared token projection is separated from the LOS origin resolver');
+  assert(shellSource.includes('this.canvas?.tokens?.animatePath')
+    && shellSource.includes('optimistic-path-segment-complete'),
+    'same-level movement submits one continuous renderer path segment');
+  assert(shellSource.includes('  _applyViewedLevel() {')
+    && shellSource.includes('return this._applyCachedViewedLevel(merged);')
+    && !shellSource.slice(
+      shellSource.indexOf('  _applyViewedLevel() {'),
+      shellSource.indexOf('  _applyCachedViewedLevel(merged) {'),
+    ).includes('applyRuntimeStateBundle(merged)'),
+    'view-only level switches replace the scene without rebuilding actor entities or tokens');
+  const cachedViewStart = shellSource.indexOf('  _applyCachedViewedLevel(merged) {');
+  const cachedViewEnd = shellSource.indexOf('  _resolveSharedVerticalH14s()', cachedViewStart);
+  const cachedViewSource = shellSource.slice(cachedViewStart, cachedViewEnd);
+  assert(cachedViewSource.includes('hexCanvas.setScene({')
+    && !cachedViewSource.includes('setViewport')
+    && !cachedViewSource.includes('room:entities-changed')
+    && !cachedViewSource.includes('_syncGameplayMapScene'),
+    'view-only scene swaps preserve the current camera, token layer, and actor runtime');
+  assert(cachedViewSource.includes("this.bus?.emit?.('canvas:viewed-level-changed'"),
+    'view-only scene swaps explicitly invalidate LOS for the new viewed level');
+  assert(shellSource.includes('canvas.findHexByH3?.(actorH3)')
+    && shellSource.includes('if (!hex && canvas.currentMapVisualState?.map_meta?.h3_scope?.full_district === true)'),
+    'player focus anchors to the rendered actor H14 across view-level switches');
+  assert(shellSource.includes("this.bus.on('canvas:grid-rendered'")
+    && shellSource.includes('if (this._followPlayer) this._focusPlayer();'),
+    'player focus is reapplied after the newly viewed grid finishes rendering');
+  assert(shellSource.includes("this.bus.on('canvas:hex-contextmenu'")
+    && shellSource.includes('this._showHexContextMenuForHex(Number(q), Number(r)'),
+    'native right-click events open the gameplay hex action menu');
+  const { HexCanvas: RuntimeHexCanvas } = await import('../js/v2/canvas/HexCanvas.js');
+  const contextMenuEvents = [];
+  const contextCanvas = new RuntimeHexCanvas(null, {
+    emit: (name, payload) => contextMenuEvents.push({ name, payload }),
+  });
+  const canvasView = {
+    contains: () => false,
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 200, height: 100 }),
+  };
+  contextCanvas.app = {
+    view: canvasView,
+    renderer: { screen: { width: 400, height: 200 } },
+  };
+  contextCanvas.globalToAxial = (x, y) => ({ q: Math.round(x / 20), r: Math.round(y / 20) });
+  let prevented = false;
+  const handled = contextCanvas._handleContextMenuEvent({
+    target: canvasView,
+    clientX: 60,
+    clientY: 70,
+    preventDefault: () => { prevented = true; },
+  });
+  assert(handled && prevented
+    && contextMenuEvents[0]?.name === 'canvas:hex-contextmenu'
+    && contextMenuEvents[0]?.payload?.q === 5
+    && contextMenuEvents[0]?.payload?.r === 5,
+  'native DOM contextmenu is converted to one pixel-accurate gameplay event');
+  const { StatusPanel } = await import('../js/v2/panels/StatusPanel.js');
+  const losStatus = Object.create(StatusPanel.prototype);
+  losStatus._initialLoadPending = true;
+  losStatus._initialCanonicalReady = false;
+  losStatus._initialLosComplete = false;
+  losStatus._losCalculationActive = false;
+  losStatus._el = {
+    losCalculating: { hidden: true, dataset: {} },
+  };
+  losStatus.showLosCalculation(false);
+  assert(!losStatus._el.losCalculating.hidden,
+  'initial campaign loading keeps the LOS graphic visible before the first calculation');
+  assert(losStatus._el.losCalculating.dataset.mode === 'cover',
+  'initial campaign loading selects the full-canvas black cover mode');
+  losStatus.showLosCalculation(true);
+  assert(!losStatus._el.losCalculating.hidden
+    && losStatus._el.losCalculating.dataset.active === 'true'
+    && losStatus._el.losCalculating.dataset.mode === 'cover',
+  'LOS calculation activates the non-blocking canvas status');
+  losStatus.showInitialLoadReady();
+  losStatus.showLosCalculation(false);
+  assert(losStatus._el.losCalculating.hidden
+    && losStatus._el.losCalculating.dataset.active === 'false',
+  'LOS calculation status clears when visibility work completes');
+  losStatus.showLosCalculation(true);
+  assert(losStatus._el.losCalculating.hidden
+    && losStatus._el.losCalculating.dataset.active === 'false',
+  'post-movement LOS recalculation keeps the graphic hidden');
+  losStatus._initialLoadPending = true;
+  losStatus._initialCanonicalReady = false;
+  losStatus._initialLosComplete = false;
+  losStatus._losCalculationActive = false;
+  losStatus.showLosCalculation(false);
+  losStatus.showInitialLoadReady();
+  assert(losStatus._el.losCalculating.hidden,
+  'the initial campaign graphic clears after canonical load and LOS readiness');
+  const losTemplate = fs.readFileSync(path.resolve(__dirname, '../templates/hexmap-v2.html.twig'), 'utf8');
+  const losCss = fs.readFileSync(path.resolve(__dirname, '../css/hexmap.css'), 'utf8');
+  assert(losTemplate.includes('data-status="los-calculating"')
+    && losTemplate.includes('data-mode="cover"')
+    && losTemplate.includes('Loading campaign, hex logic, images, and line of sight')
+    && losCss.includes('.hexmap-los-calculating[data-mode="cover"]')
+    && losCss.includes('background: #000')
+    && losCss.includes('../images/hexmap/los-calculating.gif'),
+  'initial LOS status covers the map in black and uses the animated GIF');
+  assert(shellSource.includes('_rejectInvalidWaypoint')
+    && shellSource.includes("bus?.emit?.('map:invalid-waypoint'")
+    && fs.readFileSync(path.resolve(__dirname, '../js/v2/canvas/HexCanvas.js'), 'utf8')
+      .includes('showInvalidWaypoint(q, r)'),
+  'invalid waypoints emit a dedicated event and draw a red X marker');
+  const { HexFogOfWar } = await import('../js/v2/canvas/HexFogOfWar.js');
+  const chunkedFog = new HexFogOfWar(
+    {
+      currentMapVisualState: {
+        map_meta: { h3_scope: { full_district: true, level_id: 0, viewed_level_id: 0 } },
+      },
+    },
+    { on: () => () => {}, emit() {} },
+    () => true,
+    () => null,
+  );
+  chunkedFog._refreshGeneration = 9;
+  chunkedFog._resolveSightKeys = () => ({
+    level_id: 0,
+    sight_hex_keys: Array.from({ length: 513 }, (_, index) => `${index}:0`),
+  });
+  const chunkedVisible = await chunkedFog._computeVisibleSetAsync(
+    { id: 'viewer' },
+    { q: 0, r: 0 },
+    { children: Array.from({ length: 513 }, (_, index) => ({
+      hexData: { q: index, r: 0 },
+    })) },
+    9,
+  );
+  assert(chunkedVisible?.size === 21
+    && chunkedVisible.has('20_0')
+    && !chunkedVisible.has('21_0'),
+  'full-district LOS yields between batches without blocking the campaign UI');
+  chunkedFog._resolveSightKeys = () => ({ level_id: 0, sight_hex_keys: ['1:0'] });
+  const sourceCoordinateVisible = await chunkedFog._computeVisibleSetAsync(
+    { id: 'viewer' },
+    { q: 0, r: 0 },
+    { children: [{
+      hexData: { q: 100, r: 20, h3_index_res14: 'rendered-h14' },
+      roomHexData: { q: 1, r: 0, hex_id: 'rendered-h14' },
+    }] },
+    9,
+  );
+  assert(sourceCoordinateVisible?.has('100_20') === false,
+  'client LOS uses rendered tactical coordinates instead of server source coordinates');
+  chunkedFog._resolveSightKeys = () => ({ level_id: 0, sight_hex_keys: ['shared-h14'] });
+  const sharedUpper = await chunkedFog._computeVisibleSetAsync(
+    { id: 'viewer' },
+    { q: 0, r: 0 },
+    { children: [{ hexData: { q: 7, r: 3, h3_index_res14: 'shared-h14' } }] },
+    9,
+  );
+  const sharedLower = await chunkedFog._computeVisibleSetAsync(
+    { id: 'viewer' },
+    { q: 0, r: 0 },
+    { children: [{ hexData: { q: 7, r: 3, h3_index_res14: 'shared-h14' } }] },
+    9,
+  );
+  assert(sharedUpper?.has('7_3') && sharedLower?.has('7_3'),
+  'a shared H14 remains visible when the viewed level changes');
+  assert(shellSource.includes('if (this._actorMovesPending?.size > 0)')
+    && shellSource.includes('deferRefresh: Boolean('),
+  'cross-level view swaps preserve the moving token and defer the final LOS pass');
+  const { HexTokenRenderer } = await import('../js/v2/canvas/HexTokenRenderer.js');
+  const tokenListeners = {};
+  const movementTokenRenderer = new HexTokenRenderer({}, {
+    on(name, callback) {
+      tokenListeners[name] = callback;
+      return () => {};
+    },
+  });
+  let tokenClears = 0;
+  let tokenRebuilds = 0;
+  movementTokenRenderer._clearAll = () => { tokenClears += 1; };
+  movementTokenRenderer._rebuildAll = () => { tokenRebuilds += 1; };
+  movementTokenRenderer.init();
+  tokenListeners['canvas:movement-active']({ active: true });
+  tokenListeners['room:changed']({});
+  tokenListeners['room:entities-changed']({ entities: [] });
+  assert(tokenClears === 0 && tokenRebuilds === 0,
+  'cached-level view swaps retain the actor token during path animation');
+  tokenListeners['canvas:movement-active']({ active: false });
+  tokenListeners['room:changed']({});
+  assert(tokenClears === 1, 'a normal room transition still clears stale tokens');
+  assert(shellSource.includes('const gridRendered = this._waitForCanvasGridRender()')
+    && shellSource.includes('await gridRendered;'),
+    'cross-level movement waits for the selected level grid before resolving its next H14');
+  assert(shellSource.includes('this.mapController = controller;')
+    && shellSource.includes('this._focusPlayer(this._pendingFocusH3 || \'\')')
+    && shellSource.includes("this._pendingFocusH3 = '';"),
+    'player focus runs after the replacement map controller becomes authoritative');
+  assert(shellSource.includes('this._pendingFocusH3 = h3;')
+    && shellSource.includes('this._focusPlayer(h3);'),
+    'view-level switching retains the pre-switch actor H14 as the focus target');
   assert(shellSource.includes("console.info('[GameShell] H3 scope delivered'")
     && shellSource.includes("this.bus?.emit?.('map:h3-scope-delivery'"),
     'client logs origin, district, room, and H14 delivery totals');
@@ -307,6 +508,7 @@ async function main() {
     ['_updateH3ScopeDiagnostics(status = null, scope = null) {', 'updateH3ScopeDiagnostics'],
     ['_bindH3ScopeStripControls() {', 'bindH3ScopeStripControls'],
     ['_promptMissingDistrictFromScope(normalized = null, districtRows = null) {', 'promptMissingDistrictFromScope'],
+    ['_closestUngeneratedDistrict() {', 'closestUngeneratedDistrict'],
     ['_applyH3ScopeStatus(status) {', 'applyH3ScopeStatus'],
     ['_recordH3StageEvent(event = {}) {', 'recordH3StageEvent'],
     ['_renderH3JourneyProgress(scope = null) {', 'renderH3JourneyProgress'],
@@ -362,6 +564,23 @@ async function main() {
   shell._showH3ScopeStatus = () => {};
 
   assert(shell._isH3ScopePreparing() === true, 'shell reports preparing while loading');
+  shell._h3DistrictStates = [{
+    status: 'missing',
+    generation_required: true,
+    q: 1,
+    r: 0,
+    raw: {
+      status: 'missing',
+      generation_required: true,
+      target_h3: '8e2a134d4d9945f',
+      q: 1,
+      r: 0,
+    },
+  }];
+  assert(
+    shell._closestUngeneratedDistrict()?.targetH3 === '8e2a134d4d9945f',
+    'ungenerated adjacent district is selectable when availability is omitted and target uses snake case',
+  );
 
   const statusRows = [
     { district: 'r10-a', status: 'ready', raw: { name: 'North Keep', h3_r10: 'r10-a', status: 'ready', source_id: 'src-1', stage: 'ready', stages: [{ stage: 'discover', state: 'completed' }, { stage: 'queued', state: 'completed' }, { stage: 'copying', state: 'completed' }, { stage: 'indexed', state: 'completed' }, { stage: 'connectorizing', state: 'completed' }, { stage: 'ready', state: 'completed' }], canonical_source_kind: 'storyline-authored', generation_path: 'storyline_attachment', canonical_source_reason: 'Authored for this region', storyline_attachment_ids: ['attachment-7'], storyline_attachment_labels: ['North chapter'], realized_rooms: 2, realized_cells: 7, retryable: false, retryAfter: null } },
@@ -540,6 +759,25 @@ async function main() {
     ${canvasSource.replace('export class HexCanvas', 'class HexCanvas')}
     return HexCanvas;
   `)();
+  const neighborhoodCanvas = Object.create(HexCanvas.prototype);
+  neighborhoodCanvas._renderedHexByPosition = new Map();
+  for (let q = -25; q <= 25; q += 1) {
+    for (let r = -25; r <= 25; r += 1) {
+      neighborhoodCanvas._renderedHexByPosition.set(`${q}:${r}`, { hexData: { q, r } });
+    }
+  }
+  const neighborhood = neighborhoodCanvas.getRenderedHexesInRange(0, 0, 20);
+  assert(
+    neighborhood.length === 1261
+      && neighborhood.every(({ hexData }) => (
+        Math.max(
+          Math.abs(hexData.q),
+          Math.abs(hexData.r),
+          Math.abs(hexData.q + hexData.r),
+        ) <= 20
+      )),
+    '20-hex tactical lookup returns exactly the axial neighborhood from the coordinate index',
+  );
 
   const makeHex = (district, chunk) => ({
     roomHexData: { h3_r10: district, h3_chunk_res11: chunk, room_id: `room-${district}` },

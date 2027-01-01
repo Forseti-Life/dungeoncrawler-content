@@ -30,6 +30,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\EditorCanonicalGenerationPlan
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictCompileValidationService;
 use Drupal\dungeoncrawler_content\Service\Generation\DistrictSurfaceCompiler;
 use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictPlanner;
+use Drupal\dungeoncrawler_content\Service\Generation\ForestCaveDistrictProvisioner;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\dungeoncrawler_content\Service\DistrictElevationService;
 use Drupal\dungeoncrawler_content\Service\DistrictTraversalRepairService;
@@ -1419,7 +1420,17 @@ class DungeonEditorService {
         '@obstacles' => count((array) ($proposal['obstacles'] ?? [])),
       ],
     );
-    $lighting = $level_id === 0 ? 'bright_light' : 'darkness';
+    $opening_cells = [$entry];
+    foreach ((array) ($metadata['vertical_transitions'] ?? []) as $transition) {
+      if (!is_array($transition)) {
+        continue;
+      }
+      $transfer = (string) ($transition['transfer_h3'] ?? '');
+      if ($transfer !== '') {
+        $opening_cells[] = $transfer;
+      }
+    }
+    $dim_lighting_cells = ForestCaveDistrictProvisioner::openingLightingCells($opening_cells);
     $overrides = is_array($metadata['district_hex_overrides'] ?? NULL) ? $metadata['district_hex_overrides'] : [];
     // Route endpoints in level space, using the same HexShapes::strip and
     // DistrictGround rules as PrepareDistrictNavigationTool. The route runs
@@ -1510,7 +1521,7 @@ class DungeonEditorService {
         'terrain_type' => $cell['terrain_type'],
         'passable' => $blocked ? FALSE : TRUE,
         'elevation_ft' => $route_elevation_override !== NULL && isset($route_offsets[$offset_key]) ? $route_elevation_override : 0,
-        'lighting' => $lighting,
+        'lighting' => ForestCaveDistrictProvisioner::lightingForGeneratedCell($level_id, $h3, $dim_lighting_cells),
         'h3_index_res14' => $h3,
       ];
       $hexes[] = $hex;

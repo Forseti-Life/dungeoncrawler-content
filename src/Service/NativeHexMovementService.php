@@ -308,12 +308,20 @@ class NativeHexMovementService {
     $destination_level_id ??= array_key_exists('levelId', (array) $client_destination)
       ? (int) $client_destination['levelId']
       : (int) ($actor_position['level_id'] ?? 0);
-    $destination = (new NativeRoomPositionResolver($this->database))->findTuple(
-        $campaign_id,
-        $destination_world_id,
-        $destination_level_id,
-        $target_h3,
-      );
+    $destination = $this->normalizeClientDestination(
+      $target_h3,
+      $destination_world_id,
+      $destination_level_id,
+      $client_destination,
+    );
+    if ($destination === NULL) {
+      $destination = (new NativeRoomPositionResolver($this->database))->findTuple(
+          $campaign_id,
+          $destination_world_id,
+          $destination_level_id,
+          $target_h3,
+        );
+    }
     if ($destination === NULL) {
       return [
         'error' => 'The destination hex is not available in the authoritative position index.',
@@ -335,6 +343,37 @@ class NativeHexMovementService {
       'path_steps' => $structured_steps,
       'destination' => $destination,
       'stage_timings_ms' => ['client_path_accept_ms' => 0.0],
+    ];
+  }
+
+  /**
+   * Use the loaded canonical tuple when the client provides it completely.
+   */
+  private function normalizeClientDestination(
+    string $target_h3,
+    string $world_id,
+    int $level_id,
+    ?array $destination,
+  ): ?array {
+    if (!is_array($destination)
+      || !is_string($destination['dungeonId'] ?? NULL)
+      || trim($destination['dungeonId']) === ''
+      || !is_string($destination['roomId'] ?? NULL)
+      || trim($destination['roomId']) === ''
+      || !is_int($destination['q'] ?? NULL)
+      || !is_int($destination['r'] ?? NULL)) {
+      return NULL;
+    }
+    return [
+      'h3_index' => $target_h3,
+      'dungeon_id' => trim($destination['dungeonId']),
+      'room_id' => trim($destination['roomId']),
+      'q' => (int) $destination['q'],
+      'r' => (int) $destination['r'],
+      'level_q' => (int) $destination['q'],
+      'level_r' => (int) $destination['r'],
+      'world_id' => $world_id,
+      'level_id' => $level_id,
     ];
   }
 

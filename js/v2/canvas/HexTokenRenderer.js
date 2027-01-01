@@ -76,6 +76,7 @@ export class HexTokenRenderer {
     this._dragState = null;
     this._motions = new Map();
     this._motionFrame = null;
+    this._movementActive = false;
 
     this._unsubs = [];
   }
@@ -97,7 +98,10 @@ export class HexTokenRenderer {
   init() {
     this._unsubs.push(
       this.bus.on('room:entities-changed', ({ entities } = {}) => {
-        this._rebuildAll(entities ?? []);
+        if (!this._movementActive) this._rebuildAll(entities ?? []);
+      }),
+      this.bus.on('canvas:movement-active', ({ active } = {}) => {
+        this._movementActive = Boolean(active);
       }),
       this.bus.on('entity:selected', ({ entity } = {}) => {
         const prev = this._selectedId;
@@ -126,6 +130,7 @@ export class HexTokenRenderer {
         this._scheduleSpreadHoverClear(q, r);
       }),
       this.bus.on('room:changed', ({ transition } = {}) => {
+        if (this._movementActive) return;
         const transitionId = String(transition?.id || '').trim();
         if (transitionId && transitionId === this._lastRoomTransitionId) {
           return;
@@ -654,6 +659,8 @@ export class HexTokenRenderer {
     if (!token) return;
     const pos = this._resolveEntityPosition(entity);
     if (!pos) return;
+    const render = entity.getComponent?.('RenderComponent');
+    if (render) this._setFacingIndicator(token, render, this.hexCanvas.config.hexSize);
     const { x, y } = this.hexCanvas.hexVisualPosition(pos.q, pos.r, this.hexCanvas.config.hexSize);
     const key = this._motionKey(entity);
     token.zIndex = getZIndex(
@@ -671,11 +678,19 @@ export class HexTokenRenderer {
       token.x = token._baseX = x;
       token.y = token._baseY = y;
     } else {
-      const duration = Math.min(2500, Math.max(450, distance / (Math.sqrt(3) * this.hexCanvas.config.hexSize) * 450));
       this._motions.set(key, {
         token, entity, x: token.x, y: token.y,
-        fromX: token.x, fromY: token.y, toX: x, toY: y,
-        start: performance.now(), duration, waiters: previous?.waiters || [],
+        points: [
+          { x: token.x, y: token.y, q: null, r: null },
+          { x, y, q: Number(pos.q), r: Number(pos.r) },
+        ],
+        segmentLengths: [distance],
+        totalLength: distance,
+        traveled: 0,
+        segmentIndex: 0,
+        speed: Number(this.options?.pathSpeedPixelsPerSecond || 180),
+        lastTime: performance.now(),
+        waiters: previous?.waiters || [],
       });
       if (this._motionFrame === null) this._motionFrame = window.requestAnimationFrame((time) => this._advanceMotions(time));
     }
@@ -691,13 +706,107 @@ export class HexTokenRenderer {
     return String(entity?.instanceId || entity?.dcEntityRef || entity?.id || '');
   }
 
+  animatePath(entity, path = [], options = {}) {
+    const token = this._tokens.get(entity?.id);
+    if (!token || !Array.isArray(path) || path.length === 0) {
+      return Promise.resolve(false);
+    }
+    const key = this._motionKey(entity);
+    const previous = this._motions.get(key);
+    const points = [{
+      x: Number(token.x),
+      y: Number(token.y),
+      q: null,
+      r: null,
+      facing: null,
+      orientation: null,
+    }];
+    for (const step of path) {
+      const q = Number(step?.q);
+      const r = Number(step?.r);
+      if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r)) {
+        throw new TypeError('[HexTokenRenderer] path steps require safe integer q/r coordinates.');
+      }
+      const position = this.hexCanvas.hexVisualPosition(q, r, this.hexCanvas.config.hexSize);
+      points.push({
+        x: Number(position.x),
+        y: Number(position.y),
+        q,
+        r,
+        h3: String(step?.h3 || '').trim().toLowerCase(),
+        facing: Number.isInteger(step?.facing) ? Number(step.facing) : null,
+        orientation: typeof step?.orientation === 'string' ? step.orientation : null,
+      });
+    }
+    const segmentLengths = [];
+    let totalLength = 0;
+    for (let index = 1; index < points.length; index += 1) {
+      const length = Math.hypot(
+        Number(points[index].x) - Number(points[index - 1].x),
+        Number(points[index].y) - Number(points[index - 1].y),
+      );
+      segmentLengths.push(length);
+      totalLength += length;
+    }
+    if (totalLength < 0.01) {
+      const final = points.at(-1);
+      token.x = token._baseX = Number(final.x);
+      token.y = token._baseY = Number(final.y);
+      this._finishMotion(key);
+      return Promise.resolve(true);
+    }
+    const speed = Number.isFinite(Number(options.speed))
+      && Number(options.speed) > 0
+      ? Number(options.speed)
+      : Number(this.options?.pathSpeedPixelsPerSecond || 180);
+    return new Promise((resolve) => {
+      this._motions.set(key, {
+        token,
+        entity,
+        points,
+        segmentLengths,
+        totalLength,
+        traveled: 0,
+        segmentIndex: 0,
+        speed,
+        lastTime: performance.now(),
+        waiters: [...(previous?.waiters || []), resolve],
+      });
+      if (this._motionFrame === null) {
+        this._motionFrame = window.requestAnimationFrame((time) => this._advanceMotions(time));
+      }
+    });
+  }
+
   _advanceMotions(time) {
     this._motionFrame = null;
     for (const [key, motion] of this._motions) {
-      const progress = Math.min(1, Math.max(0, (time - motion.start) / motion.duration));
-      const eased = progress * progress * (3 - 2 * progress);
-      motion.x = motion.fromX + (motion.toX - motion.fromX) * eased;
-      motion.y = motion.fromY + (motion.toY - motion.fromY) * eased;
+      if (!Array.isArray(motion.points) || motion.points.length < 2) {
+        this._finishMotion(key);
+        continue;
+      }
+      const elapsed = Math.max(0, Number(time) - Number(motion.lastTime || time));
+      motion.lastTime = Number(time);
+      motion.traveled = Math.min(
+        motion.totalLength,
+        Number(motion.traveled || 0) + elapsed * Number(motion.speed || 180) / 1000,
+      );
+      let distanceOnPath = motion.traveled;
+      let segmentIndex = 0;
+      while (
+        segmentIndex < motion.segmentLengths.length - 1
+        && distanceOnPath > motion.segmentLengths[segmentIndex]
+      ) {
+        distanceOnPath -= motion.segmentLengths[segmentIndex];
+        segmentIndex += 1;
+      }
+      const segmentLength = motion.segmentLengths[segmentIndex] || 1;
+      const segmentProgress = Math.min(1, distanceOnPath / segmentLength);
+      const from = motion.points[segmentIndex];
+      const to = motion.points[segmentIndex + 1];
+      motion.segmentIndex = segmentIndex;
+      motion.x = from.x + (to.x - from.x) * segmentProgress;
+      motion.y = from.y + (to.y - from.y) * segmentProgress;
       motion.token.x = motion.token._baseX = motion.x;
       motion.token.y = motion.token._baseY = motion.y;
       motion.token.zIndex = getZIndex(
@@ -716,8 +825,11 @@ export class HexTokenRenderer {
         entity: motion.entity,
         q: rendered?.q,
         r: rendered?.r,
+        x: motion.x,
+        y: motion.y,
+        pathIndex: segmentIndex,
       });
-      if (progress === 1) this._finishMotion(key);
+      if (motion.traveled >= motion.totalLength) this._finishMotion(key);
     }
     if (this._motions.size) this._motionFrame = window.requestAnimationFrame((next) => this._advanceMotions(next));
   }
@@ -727,6 +839,13 @@ export class HexTokenRenderer {
     if (!motion) return;
     this._motions.delete(key);
     motion.waiters.forEach((resolve) => resolve());
+  }
+
+  cancelMotion(entity) {
+    const key = this._motionKey(entity);
+    if (!this._motions.has(key)) return false;
+    this._finishMotion(key);
+    return true;
   }
 
   waitForMotion(entity) {
@@ -1078,6 +1197,10 @@ export class HexTokenRenderer {
         const position = this._resolveEntityPosition(entity);
         return position && Number(position.q) === Number(q) && Number(position.r) === Number(r);
       });
+  }
+
+  getEntitiesAtHex(q, r) {
+    return this._getEntitiesAtHex(q, r);
   }
 
   _setEntitySpreadForHex(q, r, active) {

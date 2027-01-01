@@ -252,7 +252,7 @@ export function selectRailRuntimeSyncState(stateManager, phaseSnapshot = {}) {
     syncHealth,
     snapshotId,
     degraded: syncHealth === 'degraded' || syncHealth === 'read_only_desynced',
-    readOnlyDesynced: syncHealth === 'read_only_desynced',
+    readOnlyDesynced: false,
   };
 }
 
@@ -264,7 +264,7 @@ export function selectRailStatusLabel(turnEnvelope, isActorTurn, actionState, au
     turnEnvelope.encounterActive ? 'Encounter active' : 'Encounter unavailable',
     actionHydrationPending ? 'Syncing encounter actions' : '',
     runtimeSync?.syncHealth === 'degraded' ? 'Runtime sync degraded' : '',
-    runtimeSync?.syncHealth === 'read_only_desynced' ? 'Runtime desynced (read-only)' : '',
+    runtimeSync?.syncHealth === 'read_only_desynced' ? 'Runtime sync degraded' : '',
     turnEnvelope.hasServerTurn ? (isActorTurn ? 'Active turn' : `${actionState.currentTurnLabel}'s turn`) : '',
     actionState.actionText,
     actionState.movementText,

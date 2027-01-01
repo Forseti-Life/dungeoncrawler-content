@@ -180,12 +180,6 @@ export class NavigationSystem {
         return;
       }
 
-      // Shared shell-level desync gate: block authoritative navigation
-      // transitions (an active V2 gameplay mutation) when read-only desynced.
-      if (this.shell?.guardGameplayMutation?.('room navigation')) {
-        return;
-      }
-
       const authoritativeState = await this._getAuthoritativeCoordinatorState(coordinator, hexmap);
       const currentRoomId = String(
         authoritativeState?.activeRoomId
@@ -276,43 +270,19 @@ export class NavigationSystem {
           return;
         }
         if (/state version mismatch/i.test(serverError)) {
-          console.warn('[Navigation] transition state version mismatch, retrying with authoritative state', {
+          console.warn('[Navigation] transition state version mismatch; reconciliation continues in background', {
             roomId,
             connectionId,
             status: error?.status,
             error: serverError,
           });
-          const refreshedState = await this._getAuthoritativeCoordinatorState(coordinator, hexmap);
-          const retryActorId = String(refreshedState?.turnEntity || fallbackActorId || '').trim();
-          if (!retryActorId) {
-            if (optimisticApplied && currentRoomId && typeof hexmap.setActiveRoom === 'function') {
-              hexmap.setActiveRoom(currentRoomId, {
-                source: 'navigation-system',
-                phase: 'navigation-rollback',
-              });
-            }
-            this._appendChatLine('System', serverError, 'error');
-            return;
-          }
-          try {
-            result = await coordinator.api.sendAction('transition', retryActorId, params, {
-              stateVersion: refreshedState?.stateVersion ?? coordinator.phaseManager?.stateVersion,
+          if (typeof this.shell?.syncCoordinatorStateFromServer === 'function') {
+            void this.shell.syncCoordinatorStateFromServer(currentRoomId, {
+              reportBackendWait: false,
             });
-          } catch (retryError) {
-            if (optimisticApplied && currentRoomId && typeof hexmap.setActiveRoom === 'function') {
-              hexmap.setActiveRoom(currentRoomId, {
-                source: 'navigation-system',
-                phase: 'navigation-rollback',
-              });
-            }
-            const retryServerError = String(
-              retryError?.payload?.error
-              || retryError?.message
-              || serverError
-            ).trim();
-            this._appendChatLine('System', retryServerError, 'error');
-            return;
           }
+          this._appendChatLine('System', serverError, 'error');
+          return;
         } else {
           if (optimisticApplied && currentRoomId && typeof hexmap.setActiveRoom === 'function') {
             hexmap.setActiveRoom(currentRoomId, {
@@ -456,7 +426,9 @@ export class NavigationSystem {
             this.shell.loadRuntimeStateBundle(runtimeBundleQuery)
               .then(() => {
                 if (typeof this.shell?.syncCoordinatorStateFromServer === 'function') {
-                  return this.shell.syncCoordinatorStateFromServer(nextRoomId);
+                  void this.shell.syncCoordinatorStateFromServer(nextRoomId, {
+                    reportBackendWait: false,
+                  });
                 }
                 return true;
               })
@@ -470,7 +442,7 @@ export class NavigationSystem {
         }
       }
       if (nextRoomId) {
-        postTransitionTasks.push(this._reconcileAuthoritativeStateAfterTransition(coordinator, hexmap, nextRoomId));
+        void this._reconcileAuthoritativeStateAfterTransition(coordinator, hexmap, nextRoomId);
       }
       if (postTransitionTasks.length > 0) {
         await Promise.allSettled(postTransitionTasks);
@@ -1046,11 +1018,12 @@ export class NavigationSystem {
       );
       const resolvedRoomName = this.resolveRoomNameFromBundle(bundle, roomId);
       if (typeof this.shell?.syncCoordinatorStateFromServer === 'function') {
-        await this.shell.syncCoordinatorStateFromServer(roomId, {
+        void this.shell.syncCoordinatorStateFromServer(roomId, {
           actor: String(hexmap.launchCharacter?.instance_id
             || hexmap.launchCharacter?.instanceId
             || '').trim() || undefined,
           characterId: characterId || undefined,
+          reportBackendWait: false,
         });
       }
       this._appendChatLine('System', `🗺️ Traveling to ${resolvedRoomName}...`, 'system');
@@ -1214,42 +1187,11 @@ export class NavigationSystem {
   }
 
   async _getAuthoritativeCoordinatorState(coordinator, hexmap = null) {
-    if (!coordinator?.api?.getState) {
-      return {
-        stateVersion: coordinator?.phaseManager?.stateVersion ?? null,
-        activeRoomId: coordinator?.phaseManager?.activeRoomId ?? hexmap?.resolveActiveRoomId?.() ?? null,
-        turnEntity: coordinator?.phaseManager?.turn?.entity ?? null,
-      };
-    }
-    try {
-      const state = await coordinator.api.getState();
-      if (state?.success) {
-        coordinator.applyAuthoritativeUpdate?.(state);
-      }
-      return {
-        stateVersion: Number(state?.state_version ?? coordinator?.phaseManager?.stateVersion ?? 0) || 0,
-        activeRoomId: String(
-          state?.active_room_id
-          ?? state?.game_state?.active_room_id
-          ?? coordinator?.phaseManager?.activeRoomId
-          ?? hexmap?.resolveActiveRoomId?.()
-          ?? ''
-        ).trim() || null,
-        turnEntity: String(
-          state?.turn?.entity
-          ?? state?.game_state?.turn?.entity
-          ?? coordinator?.phaseManager?.turn?.entity
-          ?? ''
-        ).trim() || null,
-      };
-    } catch (error) {
-      console.warn('[Navigation] failed to fetch authoritative state before transition', error);
-      return {
-        stateVersion: coordinator?.phaseManager?.stateVersion ?? null,
-        activeRoomId: coordinator?.phaseManager?.activeRoomId ?? hexmap?.resolveActiveRoomId?.() ?? null,
-        turnEntity: coordinator?.phaseManager?.turn?.entity ?? null,
-      };
-    }
+    return {
+      stateVersion: coordinator?.phaseManager?.stateVersion ?? null,
+      activeRoomId: coordinator?.phaseManager?.activeRoomId ?? hexmap?.resolveActiveRoomId?.() ?? null,
+      turnEntity: coordinator?.phaseManager?.turn?.entity ?? null,
+    };
   }
 
   _beginActionRailRequest(button) {

@@ -6,6 +6,10 @@ function clone(value) {
     : JSON.parse(JSON.stringify(value));
 }
 
+function now() {
+  return globalThis.performance?.now?.() ?? Date.now();
+}
+
 export class CanonicalScopeResolver {
   constructor({ storage = null, fetchImpl = null } = {}) {
     this.storage = storage || new CanonicalPackageStorage();
@@ -130,12 +134,17 @@ export class CanonicalScopeResolver {
 
   async resolveActiveScope(query = {}) {
     const { force_manifest: forceManifest = false, ...manifestQuery } = query;
+    const scopeStartedAt = now();
+    const manifestStartedAt = now();
     const manifest = forceManifest
       ? await this.resolveManifest(manifestQuery)
       : (this.manifest || await this.resolveManifest(manifestQuery));
+    const manifestMs = now() - manifestStartedAt;
+    const projectionsStartedAt = now();
     const projectionResults = await Promise.all(
       manifest.districts.map((entry) => this.resolveProjection(entry, query)),
     );
+    const projectionsMs = now() - projectionsStartedAt;
     const active = {};
     const cached = {};
     for (const result of projectionResults) {
@@ -169,6 +178,9 @@ export class CanonicalScopeResolver {
         http_fetches: 0,
         active_r14: Number(manifest.active_r14_count || 0),
         cached_r14: Number(manifest.cached_r14_count || 0),
+        manifest_ms: Number(manifestMs.toFixed(2)),
+        projections_ms: Number(projectionsMs.toFixed(2)),
+        total_ms: Number((now() - scopeStartedAt).toFixed(2)),
       }),
     };
   }
@@ -182,20 +194,22 @@ export class CanonicalScopeResolver {
       ? Object.fromEntries(Object.entries({ ...cached, ...active })
         .filter(([, projection]) => Number(projection?.level_id) === viewedLevel))
       : active;
-    const dungeonRooms = next?.dungeon_payload?.rooms && typeof next.dungeon_payload.rooms === 'object'
+    const previousDungeonRooms = next?.dungeon_payload?.rooms && typeof next.dungeon_payload.rooms === 'object'
       ? next.dungeon_payload.rooms
       : {};
-    const visualRooms = next?.map_visual_state?.topology?.rooms
+    const previousVisualRooms = next?.map_visual_state?.topology?.rooms
       && typeof next.map_visual_state.topology.rooms === 'object'
       ? next.map_visual_state.topology.rooms
       : {};
+    const dungeonRooms = previousDungeonRooms;
+    const visualRooms = previousVisualRooms;
     const selectedDistrictHexes = [];
     for (const projection of Object.values(projections)) {
       const roomId = String(projection?.runtime_dungeon_id || projection?.surface_id || '').trim();
       if (!roomId || !projection?.layout || !Array.isArray(projection.layout.hexes)) {
         throw new Error('canonical_scope_runtime_merge_invalid');
       }
-      const mutableVisualRoom = visualRooms[roomId] || {};
+      const mutableVisualRoom = previousVisualRooms[roomId] || {};
       visualRooms[roomId] = {
         ...mutableVisualRoom,
         room_id: roomId,
@@ -207,6 +221,7 @@ export class CanonicalScopeResolver {
           ...hex,
           hex_id: String(hex.h3_index_res14 || hex.hex_id || '').toLowerCase(),
           room_id: roomId,
+          level_id: Number(projection.level_id),
           h3_tactical_q: Number(hex.h3_tactical_q),
           h3_tactical_r: Number(hex.h3_tactical_r),
         })),
@@ -217,7 +232,7 @@ export class CanonicalScopeResolver {
           level_id: Number(projection.level_id),
         });
       }
-      const mutableDungeonRoom = dungeonRooms[roomId] || {};
+      const mutableDungeonRoom = previousDungeonRooms[roomId] || {};
       dungeonRooms[roomId] = {
         ...mutableDungeonRoom,
         room_id: roomId,
@@ -287,6 +302,8 @@ export class CanonicalScopeResolver {
         scope.dungeon_id = activeRoomId;
         scope.room_id = activeRoomId;
       }
+      scope.full_district = true;
+      scope.scope_mode = 'district_ring';
       if (activeActorH3) {
         scope.h3_index_res14 = activeActorH3;
       }

@@ -307,6 +307,42 @@ export function _hexBlocksSight(room = null, q, r) {
   return String(roomHex?.terrain_type || '').toLowerCase() === 'wall';
 }
 
+/**
+ * Resolve an entity into the currently viewed vertical level.
+ *
+ * A level-mismatched entity remains renderable only when its H14 is a
+ * canonical shared vertical cell and that cell exists in the rendered level.
+ */
+export function _resolveEntityPositionForViewedLevel(
+  entity,
+  fallbackPosition,
+  renderedPosition,
+  entityH3,
+  viewedLevelId,
+  actorLevelId,
+  sharedVerticalH14s,
+) {
+  const entityLevel = Number(
+    entity?.placement?.level_id
+    ?? entity?.dcStatePayload?.placement?.level_id
+    ?? entity?.dcEntityPayload?.placement?.level_id
+    ?? actorLevelId
+  );
+  const viewedLevel = Number(viewedLevelId);
+  if (!Number.isInteger(entityLevel) || !Number.isInteger(viewedLevel)) {
+    throw new TypeError('[GameShell] rendered entity and viewed level require integer level IDs.');
+  }
+  if (entityLevel === viewedLevel) {
+    return renderedPosition || fallbackPosition;
+  }
+  const h3 = String(entityH3 || '').trim().toLowerCase();
+  return renderedPosition
+    && sharedVerticalH14s instanceof Set
+    && sharedVerticalH14s.has(h3)
+    ? renderedPosition
+    : null;
+}
+
 export function _hasLineOfSight(fromQ, fromR, toQ, toR, hexBlocksSight, movementSystem = null) {
   if (fromQ === toQ && fromR === toR) {
     return true;
@@ -515,7 +551,14 @@ export function _findLaunchPlayerEntity(entityManager, launchContext = {}, launc
     return entityType === 'player_character'
       || (launchCharacterId > 0 && campaignCharacterId === launchCharacterId);
   });
-  const launchCandidates = preferredPlayerEntities.length ? preferredPlayerEntities : playerEntities;
+  const exactLaunchCandidates = preferredPlayerEntities.filter((entity) => {
+    const metadata = entity?.dcStatePayload?.state?.metadata || entity?.dcStatePayload?.metadata || {};
+    return Number(metadata.campaign_character_id || metadata.character_id || entity?.dcCharacterId || 0)
+      === Number(launchCharacterId);
+  });
+  const launchCandidates = exactLaunchCandidates.length
+    ? exactLaunchCandidates
+    : (preferredPlayerEntities.length ? preferredPlayerEntities : playerEntities);
 
   const startQ = Number.isFinite(Number(launchContext?.start_q)) ? Number(launchContext.start_q) : 0;
   const startR = Number.isFinite(Number(launchContext?.start_r)) ? Number(launchContext.start_r) : 0;

@@ -141,6 +141,35 @@ console.log('\n=== Hexmap V2 input handler ===');
   assert(clicked?.payload?.entities?.length === 1 && clicked.payload.entities[0] === pc, 'click payload selects only the top (character) entity');
 }
 
+{
+  const bus = new TestBus();
+  const staleSourceEntity = makeEntity('player-1', 2, 3, 'player_character');
+  const hexCanvas = {
+    objectContainer: {
+      children: [{ dcEntity: staleSourceEntity }],
+    },
+  };
+  const renderedQueries = [];
+  const handler = new HexInputHandler(hexCanvas, bus, (q, r) => {
+    renderedQueries.push([q, r]);
+    return [];
+  });
+  handler.init();
+
+  bus.emit('canvas:hex-clicked', { q: 2, r: 3, button: 0 });
+  const clicked = bus.events.find((event) => event.name === 'hex:clicked');
+  assert(
+    renderedQueries.length === 1
+      && renderedQueries[0][0] === 2
+      && renderedQueries[0][1] === 3,
+    'input consults the rendered tactical entity index for the clicked hex',
+  );
+  assert(
+    Array.isArray(clicked?.payload?.entities) && clicked.payload.entities.length === 0,
+    'rendered tactical lookup ignores stale source coordinates on the actor token',
+  );
+}
+
 console.log(`\nPassed: ${passed}`);
 console.log(`Failed: ${failed}`);
 

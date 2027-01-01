@@ -141,8 +141,7 @@ export class RuntimeStateStore {
 
   noteSyncFailure(reason = {}) {
     this._consecutiveSyncFailures += 1;
-    const nextHealth = this._consecutiveSyncFailures >= 3 ? 'read_only_desynced' : 'degraded';
-    this.setSyncHealth(nextHealth, {
+    this.setSyncHealth('degraded', {
       ...reason,
       consecutiveFailures: this._consecutiveSyncFailures,
     });

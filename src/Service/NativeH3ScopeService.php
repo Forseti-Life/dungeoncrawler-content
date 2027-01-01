@@ -43,6 +43,7 @@ class NativeH3ScopeService {
     ?H3ScopeBudget $budget = NULL,
     bool $follow_actor_dungeon = FALSE,
     bool $full_district = FALSE,
+    bool $include_geometry = TRUE,
   ): ?array {
     if ($campaign_id <= 0 || $actor_id <= 0 || trim($dungeon_id) === '' || $uid <= 0) {
       throw new \InvalidArgumentException('H3 scope requires campaign, dungeon, actor, and user identities.');
@@ -69,6 +70,7 @@ class NativeH3ScopeService {
       NULL,
       [],
       FALSE,
+      $include_geometry,
     );
   }
 
@@ -285,6 +287,7 @@ class NativeH3ScopeService {
     ?array $resolved_actor = NULL,
     array $additional_h3_cells = [],
     bool $refresh_streaming = TRUE,
+    bool $include_geometry = TRUE,
   ): ?array {
     $dungeons = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['campaign_id', 'dungeon_id', 'world_id', 'level_id', 'map_context_id'])
@@ -516,28 +519,42 @@ class NativeH3ScopeService {
       array_merge([$district_r10], $scoped_dungeons['district_r10s']),
       TRUE,
     );
-    $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
-      ->fields('c', ['dungeon_id', 'room_id', 'h3_index', 'h3_chunk_res11', 'source_q', 'source_r'])
-      ->condition('dungeon_id', $dungeon_ids, 'IN')
-      ->condition('cell_role', 'room_hex')
-      ->condition('h3_resolution', 14);
-    if (!$full_district) {
-      $query->condition('h3_chunk_res11', array_keys($chunk_lookup), 'IN');
+    $rows = FALSE;
+    if ($include_geometry) {
+      $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+        ->fields('c', ['dungeon_id', 'room_id', 'h3_index', 'h3_chunk_res11', 'source_q', 'source_r'])
+        ->condition('dungeon_id', $dungeon_ids, 'IN')
+        ->condition('cell_role', 'room_hex')
+        ->condition('h3_resolution', 14);
+      if (!$full_district) {
+        $query->condition('h3_chunk_res11', array_keys($chunk_lookup), 'IN');
+      }
+      $rows = $query
+        ->range(0, H3ScopeBudget::MAX_GEOMETRIES + 1)
+        ->execute();
     }
-    $rows = $query
-      ->range(0, H3ScopeBudget::MAX_GEOMETRIES + 1)
-      ->execute();
     $cells = [];
     $room_dungeons = [];
     $district_positions = [];
     $derived_rows = [];
-    foreach ($dungeon_ids as $mapped_dungeon) {
-      $derived_rows = array_merge(
-        $derived_rows,
-        $this->derivedMapHexRows($campaign_id, (string) $mapped_dungeon, $chunk_lookup, $full_district),
-      );
+    if (!$include_geometry) {
+      $cells[$room_id][$position['h3_index']] = implode(':', [
+        $q,
+        $r,
+        0,
+        0,
+      ]);
+      $room_dungeons[$room_id] = (string) $position['dungeon_id'];
     }
-    while (($row = $rows->fetchAssoc()) !== FALSE) {
+    if ($include_geometry) {
+      foreach ($dungeon_ids as $mapped_dungeon) {
+        $derived_rows = array_merge(
+          $derived_rows,
+          $this->derivedMapHexRows($campaign_id, (string) $mapped_dungeon, $chunk_lookup, $full_district),
+        );
+      }
+    }
+    while ($rows !== FALSE && ($row = $rows->fetchAssoc()) !== FALSE) {
       $budget->reserve(geometries: 1, bindings: 1);
       $mapped_room = (string) $row['room_id'];
       $mapped_cell = strtolower((string) $row['h3_index']);
@@ -604,7 +621,9 @@ class NativeH3ScopeService {
         $display_position['r'],
       ]);
     }
-    $this->assertRoomAuthority($campaign_id, $dungeon_id, $cells, $budget);
+    if ($include_geometry) {
+      $this->assertRoomAuthority($campaign_id, $dungeon_id, $cells, $budget);
+    }
     $r14_hex_count = count($cells) > 0
       ? array_sum(array_map('count', $cells))
       : 0;

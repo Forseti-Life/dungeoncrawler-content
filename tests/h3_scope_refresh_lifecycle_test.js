@@ -182,6 +182,7 @@ async function run() {
     mapVisualState: { map_meta: { h3_scope: { display_resolution: 14 } } },
     isLiveCombatEncounterActive: () => false,
     findLaunchPlayerEntity: () => ({ id: 'player-1' }),
+    canMoveEntityOnMap: () => true,
     canDragEntityOnMap: () => true,
     _getStateValue: () => null,
     _hideHexContextMenu: () => {},

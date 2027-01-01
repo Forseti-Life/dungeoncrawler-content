@@ -16,6 +16,10 @@ export class StatusPanel {
     this._backendRequests = new Map();
     this._backendWaitTimer = null;
     this._backendWaitThresholdMs = 7000;
+    this._initialLoadPending = true;
+    this._initialCanonicalReady = false;
+    this._initialLosComplete = false;
+    this._losCalculationActive = false;
   }
 
   init() {
@@ -31,6 +35,7 @@ export class StatusPanel {
       hexInfo:       s('hex-info'),
       hexLegend:     s('hex-legend'),
       fullscreen:    s('fullscreen'),
+      losCalculating: s('los-calculating'),
       zoomLevel:     id('zoom-level') || s('zoom'),
     };
     this._el.unavailBanner = this._el.unavailBanner || this._ensureUnavailableBannerElement();
@@ -82,6 +87,8 @@ export class StatusPanel {
       this.bus.on('game:backend-request-end',   (d) => this.hideBackendWait(d)),
       this.bus.on('runtime:sync-health-changed', (d) => this.showRuntimeSyncStatus(d)),
       this.bus.on('runtime:event-stream-health-changed', (d) => this.showEventStreamStatus(d)),
+      this.bus.on('canvas:los-calculating', (d) => this.showLosCalculation(d?.active === true)),
+      this.bus.on('game:initial-load-ready', () => this.showInitialLoadReady()),
       this.bus.on('hex:hovered',             (d) => this.updateHoveredHex(d?.q ?? null, d?.r ?? null)),
       this.bus.on('hex:out',                 () => this.updateHoveredHex(null, null)),
       this.bus.on('hex:clicked',             (d) => this.updateSelectedHex(d?.q ?? 0, d?.r ?? 0)),
@@ -283,9 +290,9 @@ export class StatusPanel {
       return;
     }
     const labels = {
-      resyncing: 'Waiting on server to resynchronize game state. Actor responses and actions may be delayed.',
-      degraded: 'Game state is out of sync. Waiting on server for an authoritative update; refresh if this persists.',
-      read_only_desynced: 'Game actions are paused. Waiting on server to restore synchronized state; refresh if this persists.',
+      resyncing: 'Synchronizing authoritative server state in the background. Client controls remain available.',
+      degraded: 'Server state is resynchronizing in the background. Client controls remain available.',
+      read_only_desynced: 'Server state is resynchronizing in the background. Client controls remain available.',
     };
     if (labels[syncHealth]) {
       this.showBackendWait({ requestId, label: labels[syncHealth], priority: 20 });
@@ -303,6 +310,31 @@ export class StatusPanel {
         priority: 10,
       });
     }
+  }
+
+  showLosCalculation(active) {
+    this._losCalculationActive = active === true;
+    const element = this._el.losCalculating;
+    if (!element) return;
+    if (!this._losCalculationActive && this._initialCanonicalReady) {
+      this._initialLosComplete = true;
+    }
+    const coverActive = !this._initialLosComplete;
+    const label = element.querySelector?.('[data-los-calculating-label]') || null;
+    if (label) {
+      label.textContent = !this._initialLosComplete
+        ? (label.dataset?.initialLabel || 'Loading campaign, hex logic, images, and line of sight…')
+        : (label.dataset?.refreshLabel || 'Calculating hex logic and line of sight…');
+    }
+    element.dataset.mode = coverActive ? 'cover' : 'idle';
+    element.hidden = !coverActive;
+    element.dataset.active = element.hidden ? 'false' : 'true';
+  }
+
+  showInitialLoadReady() {
+    this._initialLoadPending = false;
+    this._initialCanonicalReady = true;
+    this.showLosCalculation(this._losCalculationActive);
   }
 
   /**

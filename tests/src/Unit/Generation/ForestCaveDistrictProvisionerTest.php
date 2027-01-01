@@ -94,6 +94,19 @@ final class ForestCaveDistrictProvisionerTest extends UnitTestCase {
     }
   }
 
+  public function testSubterraneanLightingIsDimOnlyNearOpenings(): void {
+    $entry = H3SpatialHelper::latLngToH3Index(35.0, -80.0, 14);
+    $nearby = H3SpatialHelper::h3GridDisk($entry, 1);
+    $near = $nearby[1];
+    $far = H3SpatialHelper::h3GridDisk($entry, 2)[18];
+    $dim = ForestCaveDistrictProvisioner::openingLightingCells([$entry]);
+
+    self::assertSame('bright_light', ForestCaveDistrictProvisioner::lightingForGeneratedCell(0, $entry, $dim));
+    self::assertSame('dim_light', ForestCaveDistrictProvisioner::lightingForGeneratedCell(-1, $entry, $dim));
+    self::assertSame('dim_light', ForestCaveDistrictProvisioner::lightingForGeneratedCell(-1, $near, $dim));
+    self::assertSame('darkness', ForestCaveDistrictProvisioner::lightingForGeneratedCell(-1, $far, $dim));
+  }
+
   public function testVerticalElevationUsesAdjacentCeilingAndExemptsSharedTransition(): void {
     $db = $this->database();
     $entry = H3SpatialHelper::latLngToH3Index(35.0, -80.0, 14);

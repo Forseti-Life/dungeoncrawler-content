@@ -236,7 +236,7 @@ final class NativeH3ScopeStreamingApiTest extends UnitTestCase {
     self::assertMatchesRegularExpression("/'streaming_status' => is_array\\(\\\$h3_scope\\['streaming_status'\\] \\?\\? NULL\\)/", $source);
     self::assertMatchesRegularExpression("/'chunk_status' => is_array\\(\\\$h3_scope\\['chunk_status'\\] \\?\\? NULL\\)/", $source);
     self::assertStringContainsString("'scope_mode' => (\$h3_scope['full_district'] ?? FALSE) ? 'district_ring' : 'chunk'", $source);
-    self::assertStringContainsString("TRUE,\n      TRUE,\n    );", $source);
+    self::assertStringContainsString("TRUE,\n      FALSE,\n      FALSE,\n    );", $source);
     self::assertStringContainsString('H3 scope @delivery origin=@origin mode=@mode', $source);
     self::assertStringContainsString("'@h14' => $h14_count", $source);
   }

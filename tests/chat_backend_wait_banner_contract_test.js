@@ -324,7 +324,7 @@ function labelTextOf(banner) {
     panel.init();
     bus.emit('game:backend-request-start', { requestId: 'old-load', label: 'Hydrating encounter state...' });
     bus.emit('runtime:sync-health-changed', { syncHealth: 'resyncing' });
-    assert(!dom.chatBanner.hidden && /resynchronize game state/.test(labelTextOf(dom.chatBanner)),
+    assert(!dom.chatBanner.hidden && /synchronizing authoritative server state/i.test(labelTextOf(dom.chatBanner)),
       'background resync is visible and takes priority over an older hydration request');
     assert(labelTextOf(dom.mapBanner) === labelTextOf(dom.chatBanner), 'sync status is identical in map and chat');
     panel._backendRequests.get('runtime-sync-health').startedAt = 1;
@@ -333,14 +333,14 @@ function labelTextOf(banner) {
       'continued synchronization preserves the slow-wait timer');
     bus.emit('runtime:event-stream-health-changed', { eventStreamHealth: 'degraded' });
     bus.emit('runtime:event-stream-health-changed', { eventStreamHealth: 'healthy' });
-    assert(/out of sync/.test(labelTextOf(dom.chatBanner)),
+    assert(/controls remain available/i.test(labelTextOf(dom.chatBanner)),
       'event-stream recovery cannot clear an authoritative synchronization warning');
     bus.emit('runtime:sync-health-changed', { syncHealth: 'read_only_desynced' });
-    assert(/actions are paused/.test(labelTextOf(dom.chatBanner)),
-      'read-only synchronization explicitly explains why actions are unavailable');
+    assert(/controls remain available/i.test(labelTextOf(dom.chatBanner)),
+      'severe synchronization remains visible without disabling client controls');
     bus.emit('runtime:sync-health-changed', { syncHealth: 'degraded' });
     bus.emit('game:backend-request-end', { requestId: 'old-load' });
-    assert(!dom.chatBanner.hidden && /out of sync/.test(labelTextOf(dom.chatBanner)),
+    assert(!dom.chatBanner.hidden && /controls remain available/i.test(labelTextOf(dom.chatBanner)),
       'ordinary request completion cannot hide an unresolved synchronization notice');
     bus.emit('runtime:event-stream-health-changed', { eventStreamHealth: 'degraded' });
     bus.emit('game:backend-request-start', { requestId: 'other-load', label: 'Loading room...' });

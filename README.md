@@ -212,6 +212,24 @@ publication-validation gate. Surface and cave copies may share exactly the
 same native H3 cells without sharing mutable campaign rows or H3 storage.
 All callers use `PublishedDistrictCopyService::runtimeDistrictId()`; native
 movement remains authoritative on `(campaign, world, level, H3)`.
+Client perception is equally level-qualified: sight, hearing, and scent keys
+from one signed level are never projected onto another viewed level. An actor
+whose H14 is canonically shared across levels remains visible in the matching
+cell on each active level, while only that shared cell receives current sight
+on the actor's off-level projection.
+Gameplay LOS is client-owned and limited to 100 feet (20 H14 steps). Movement
+animates each contiguous level path in one continuous token motion while the
+camera follows the token's rendered position; authoritative LOS is recalculated
+once after movement instead of during intermediate animation frames.
+LOS origins and exploration history are strictly level-qualified. Shared H14
+tokens can remain visible while another level is viewed, but that projection
+does not become a LOS origin or discover cells on the viewed level. The
+browser exploration store is split directly by viewer and signed level
+(`dc:explored-h14:<viewer>:level:<level>`), with no shared cross-level keyspace.
+Manual upper/lower-level viewing swaps only the rendered scene. It preserves
+the current camera transform, actor entity, token instance, and logical
+placement. This avoids both a new `fit_bounds` viewport and actor rehydration,
+so a shared H14 view change cannot move the player on screen.
 The copy also initializes published room items through the existing inventory
 owner, including adjacent districts, before play can consume the room.
 

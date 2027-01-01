@@ -2276,7 +2276,8 @@ class HexMapController extends ControllerBase {
       $display_resolution,
       $this->h3ScopeBudget ??= new H3ScopeBudget(),
       TRUE,
-      TRUE,
+      FALSE,
+      FALSE,
     );
     if ($scope === NULL) {
       throw new \RuntimeException('The actor has no native H3 position in this dungeon.');

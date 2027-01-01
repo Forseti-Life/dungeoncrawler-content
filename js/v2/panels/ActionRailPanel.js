@@ -15,7 +15,7 @@ import {
   levelUpLabel,
   levelUpSheetHref,
 } from '../utils/level-up-ui-utils.js';
-import { buildActionRailContext } from '../services/action-rail-context-service.js?v=20260819-v2-action-rail-api-authority-1';
+import { buildActionRailContext } from '../services/action-rail-context-service.js?v=20270101-los-calculation-status-1';
 import { buildNavigateActionRailPanel } from '../services/action-rail-navigate-panel-service.js?v=20261024-campaign-storylines-1';
 import {
   getActionRailDirectRoute,
@@ -1369,13 +1369,6 @@ export class ActionRailPanel {
     if (this.isEncounterActionLockedForContext(context)) {
       return true;
     }
-    if (context?.runtimeSync?.readOnlyDesynced) {
-      return true;
-    }
-    if (context?.runtimeSync?.degraded && context?.encounterActive && context?.awaitingHydration) {
-      return true;
-    }
-
     if (!context?.encounterActive || !this.shouldEnforceEncounterBudgets(context)) {
       return false;
     }
@@ -1511,9 +1504,6 @@ export class ActionRailPanel {
   }
 
   renderActionRailEmptyState(context) {
-    if (context?.runtimeSync?.readOnlyDesynced) {
-      return `<div class="action-rail__empty"><p>Runtime sync is desynced. Actions are blocked until authoritative state recovers.</p></div>`;
-    }
     if (context?.runtimeSync?.degraded) {
       return `<div class="action-rail__empty"><p>Runtime sync is degraded. Some actions may wait for hydration, but direct actions remain available when your turn data is loaded.</p></div>`;
     }
@@ -2055,12 +2045,6 @@ export class ActionRailPanel {
   resolveActionRailDisabledWaitMessage(context, button) {
     if (!context?.actorRef) {
       return 'Waiting on actor for character selection.';
-    }
-    if (context?.runtimeSync?.readOnlyDesynced) {
-      return 'Waiting on server for authoritative state resync.';
-    }
-    if (context?.runtimeSync?.degraded && context?.encounterActive && context?.awaitingHydration) {
-      return 'Waiting on server for encounter hydration sync.';
     }
     if (context?.automationState?.active) {
       return 'Waiting on narrator for automation step completion.';
@@ -2887,30 +2871,6 @@ export class ActionRailPanel {
       return;
     }
     const context = this.getActionRailContext();
-    if (context?.runtimeSync?.readOnlyDesynced) {
-      this.bus.emit('chat:system-message', {
-        text: 'Action blocked: runtime sync is desynced and currently read-only.',
-        speaker: 'System',
-        kind: 'error',
-        view: 'room',
-        channel: 'room',
-        source: 'action-rail-sync-guard',
-        authority: 'authoritative',
-      });
-      return;
-    }
-    if (context?.runtimeSync?.degraded && context?.encounterActive && context?.awaitingHydration) {
-      this.bus.emit('chat:system-message', {
-        text: 'Action temporarily blocked: encounter action hydration is still syncing.',
-        speaker: 'System',
-        kind: 'warning',
-        view: 'room',
-        channel: 'room',
-        source: 'action-rail-sync-guard',
-        authority: 'authoritative',
-      });
-      return;
-    }
     const targetRequired = this.isActionRailTargetPickRequired(actionType, button);
     if (isActionRailSelectableAction(actionType)
       && !targetRequired

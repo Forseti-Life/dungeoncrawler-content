@@ -10,9 +10,12 @@ export class HexInputHandler {
    * @param {import('./HexCanvas').HexCanvas} hexCanvas
    * @param {import('../GameEventBus').GameEventBus} bus
    */
-  constructor(hexCanvas, bus) {
+  constructor(hexCanvas, bus, resolveEntitiesAtHex = null) {
     this.hexCanvas = hexCanvas;
     this.bus = bus;
+    this._resolveEntitiesAtHex = typeof resolveEntitiesAtHex === 'function'
+      ? resolveEntitiesAtHex
+      : null;
     this._unsubs = [];
   }
 
@@ -69,6 +72,9 @@ export class HexInputHandler {
   }
 
   _getEntitiesAtHex(q, r) {
+    if (this._resolveEntitiesAtHex) {
+      return this._resolveEntitiesAtHex(Number(q), Number(r));
+    }
     const objectContainer = this.hexCanvas?.objectContainer;
     if (!objectContainer || !Number.isFinite(Number(q)) || !Number.isFinite(Number(r))) {
       return [];

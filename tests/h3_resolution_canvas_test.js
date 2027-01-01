@@ -122,6 +122,12 @@ class Text {
     losShell.hasLineOfSight(0, 0, 2, 0) === false,
     'full-district LOS cannot bypass a viewed-layer blocker through another movement surface',
   );
+  renderedCells.set('1:0', { h3_index_res14: 'clear', elevation_ft: 0, terrain_type: 'floor' });
+  assert(losShell.hasLineOfSight(0, 0, 2, 0) === true,
+    'full-district LOS continues through clear loaded cells without a range cap');
+  renderedCells.delete('1:0');
+  assert(losShell.hasLineOfSight(0, 0, 2, 0) === false,
+    'full-district LOS stops at the first unloaded tactical cell');
 }
 
 const pointerHandlers = {};
@@ -226,14 +232,20 @@ console.log('\n=== H3 resolution canvas ===');
       h3_scope: {
         h3_index_res14: 'actor-cell-not-in-view',
         viewed_room_id: 'viewed',
+        viewed_level_id: -1,
       },
     },
     topology: {
       rooms: {
         viewed: {
           hexes: [
-            { hex_id: 'viewed-a', q: 0, r: 0, h3_tactical_q: 10, h3_tactical_r: 20, objects: [] },
-            { hex_id: 'viewed-b', q: 1, r: 0, h3_tactical_q: 10, h3_tactical_r: 21, objects: [] },
+            { hex_id: 'viewed-a', level_id: -1, q: 0, r: 0, h3_tactical_q: 10, h3_tactical_r: 20, objects: [] },
+            { hex_id: 'viewed-b', level_id: -1, q: 1, r: 0, h3_tactical_q: 10, h3_tactical_r: 21, objects: [] },
+          ],
+        },
+        'actor-room': {
+          hexes: [
+            { hex_id: 'stale-upper', level_id: 0, q: 0, r: 0, h3_tactical_q: 10, h3_tactical_r: 20, objects: [] },
           ],
         },
       },
@@ -241,7 +253,9 @@ console.log('\n=== H3 resolution canvas ===');
     },
     occupants: { entities: [] },
   }, 30, 1);
-  assert(rendered.length === 2, 'view-only layer renders without requiring the actor H14 in that layer');
+  assert(rendered.length === 2
+    && rendered.every(({ hex }) => hex.level_id === -1),
+  'view-only layer excludes stale actor-level rooms while retaining actor authority');
 }
 
 {

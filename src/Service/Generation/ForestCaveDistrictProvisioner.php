@@ -733,13 +733,25 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
       }
     }
     $obstacles = array_column($proposal['obstacles'], NULL, 'h3_index');
+    $opening_cells = [$entry];
+    foreach ($vertical_transitions as $transition) {
+      $transfer = (string) ($transition['transfer_h3'] ?? '');
+      if ($transfer !== '') {
+        $opening_cells[] = $transfer;
+      }
+    }
+    $dim_lighting_cells = self::openingLightingCells($opening_cells);
     $hexes = [];
     foreach ($proposal['cells'] as $cell) {
       $hex = H3SpatialHelper::h3CellOffset($entry, $cell['h3_index']) + [
         'terrain_type' => $cell['terrain_type'],
         'passable' => $cell['passable'],
         'elevation_ft' => $elevations[$cell['h3_index']] ?? 0,
-        'lighting' => $request['level_id'] === 0 ? 'bright_light' : 'darkness',
+        'lighting' => self::lightingForGeneratedCell(
+          (int) $request['level_id'],
+          (string) $cell['h3_index'],
+          $dim_lighting_cells,
+        ),
       ];
       if (isset($obstacles[$cell['h3_index']])) {
         $obstacle = $obstacles[$cell['h3_index']];
@@ -814,6 +826,35 @@ final class ForestCaveDistrictProvisioner implements ForestCaveDistrictProvision
         'entrance_placement' => $placement,
       ],
     ];
+  }
+
+  /**
+   * @param list<string> $opening_cells
+   *
+   * @return array<string, true>
+   */
+  public static function openingLightingCells(array $opening_cells): array {
+    $dim = [];
+    foreach ($opening_cells as $opening) {
+      $opening = strtolower(trim((string) $opening));
+      if ($opening === '') {
+        continue;
+      }
+      foreach (H3SpatialHelper::h3GridDisk($opening, 1) as $h3) {
+        $dim[strtolower($h3)] = TRUE;
+      }
+    }
+    return $dim;
+  }
+
+  /**
+   * @param array<string, true> $dim_lighting_cells
+   */
+  public static function lightingForGeneratedCell(int $level_id, string $h3, array $dim_lighting_cells): string {
+    if ($level_id === 0) {
+      return 'bright_light';
+    }
+    return isset($dim_lighting_cells[strtolower(trim($h3))]) ? 'dim_light' : 'darkness';
   }
 
 }

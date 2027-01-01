@@ -1,4 +1,4 @@
-import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20270101-los-viewed-cell-2';
+import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20270101-los-performance-1';
 import { GameEventBus } from './v2/GameEventBus.js';
 import { MapController } from './v2/map/MapController.js?v=20261225-gate7-1';
 import { WorldSurfaceAdapter } from './v2/map/WorldSurfaceAdapter.js?v=20261227-world-camera-center-1';

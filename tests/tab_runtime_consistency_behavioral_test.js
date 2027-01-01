@@ -14,7 +14,7 @@
  *   - interleaved state failure + successful event poll preserving desync
  *   - ChatPanel refreshes system-log from the accepted batch cursor with an
  *     independently-recorded room/system zero-gap assertion
- *   - the shared shell gate blocks representative direct gameplay mutations
+ *   - synchronization never blocks direct gameplay mutations
  */
 
 // Minimal browser globals used by the imported runtime modules at call time.
@@ -68,9 +68,9 @@ function baseResponse(overrides = {}) {
     assert(store.getEventStreamHealth() === 'healthy', 'successful event poll recovers only the event-stream signal');
     store.noteSyncFailure();
     store.noteSyncFailure();
-    assert(store.getSyncHealth() === 'read_only_desynced', 'three authoritative failures escalate to read_only_desynced');
+    assert(store.getSyncHealth() === 'degraded', 'three authoritative failures remain background-degraded');
     store.noteEventStreamSuccess();
-    assert(store.getSyncHealth() === 'read_only_desynced', 'event poll success cannot recover from authoritative desync');
+    assert(store.getSyncHealth() === 'degraded', 'event poll success cannot recover authoritative degradation');
     store.commitFromResponse(baseResponse());
     assert(store.getSyncHealth() === 'healthy', 'only a valid canonical snapshot commit recovers authoritative health');
   })();
@@ -89,8 +89,8 @@ function baseResponse(overrides = {}) {
     store.noteEventStreamSuccess();
     store.noteSyncFailure();            // 2 -> degraded
     store.noteEventStreamSuccess();
-    store.noteSyncFailure();            // 3 -> read_only_desynced
-    assert(store.getSyncHealth() === 'read_only_desynced', 'interleaved successful event polls never reset authoritative failure count');
+    store.noteSyncFailure();            // 3 -> still degraded
+    assert(store.getSyncHealth() === 'degraded', 'interleaved successful event polls never reset authoritative failure count');
   })();
 
   console.log('=== Finding 3: idempotent event ingestion dedupe ===');
@@ -177,7 +177,7 @@ function baseResponse(overrides = {}) {
     assert(gapCase.r === 11 && gapCase.sl === 12, 'a real projection drift produces a non-zero gap (not the same value passed twice)');
   })();
 
-  console.log('=== Finding 5: shared shell gate blocks representative direct mutations ===');
+  console.log('=== Finding 5: synchronization never blocks direct mutations ===');
   (() => {
     const shell = Object.create(GameShell.prototype);
     let health = 'read_only_desynced';
@@ -185,21 +185,22 @@ function baseResponse(overrides = {}) {
     const busEmits = [];
     shell.bus = { emit: (n, p) => busEmits.push({ n, p }) };
 
-    assert(shell.isGameplayMutationBlockedBySync() === true, 'shell reports mutation blocked when read_only_desynced');
-    assert(shell.guardGameplayMutation('this action') === true, 'shared gate blocks the mutation');
-    assert(busEmits.some((e) => e.n === 'chat:system-message' && /blocked/i.test(e.p.text)), 'blocked mutation shows a visible explanation');
+    assert(shell.isGameplayMutationBlockedBySync() === false, 'shell never reports sync health as a client mutation block');
+    assert(shell.guardGameplayMutation('this action') === false, 'shared compatibility guard remains non-blocking');
     health = 'healthy';
     assert(shell.guardGameplayMutation('this action') === false, 'shared gate allows mutation when healthy');
   })();
 
   await (async () => {
     const enc = Object.create(EncounterSystem.prototype);
+    enc._coordinatorActionLocks = new Map();
     enc.shell = { guardGameplayMutation: () => true };
+    enc._refreshSystemLogView = () => {};
     let sent = false;
     const coordinator = { api: { sendAction: async () => { sent = true; return { success: true }; } } };
     const result = await enc._sendCoordinatorActionWithResync(coordinator, 'strike', 'pc-1', {});
-    assert(result && result.blockedBySync === true, 'EncounterSystem direct mutation is blocked by the shared gate');
-    assert(sent === false, 'no authoritative request is issued while blocked');
+    assert(result && result.success === true, 'EncounterSystem sends through the non-blocking compatibility gate');
+    assert(sent === true, 'a sync health value never prevents a client request');
   })();
 
   console.log('=== Visible synchronization and retry lifecycle ===');
@@ -209,7 +210,7 @@ function baseResponse(overrides = {}) {
     const shell = Object.create(GameShell.prototype);
     shell.container = { querySelector: () => null, closest: () => root };
     shell._renderRuntimeSyncBanner('resyncing');
-    assert(!banner.hidden && /Waiting on server/.test(banner.textContent),
+    assert(!banner.hidden && /controls remain available/i.test(banner.textContent),
       'nested shell containers show a visible informational resync banner');
     shell._renderRuntimeSyncBanner('healthy');
     assert(banner.hidden && banner.textContent === '', 'committed healthy state clears the shell notice');
@@ -241,17 +242,19 @@ function baseResponse(overrides = {}) {
     };
     const pending = shell.syncCoordinatorStateFromServer('crypt');
     const key = shell._coordinatorStateSyncInFlightKey;
-    assert(events.some(e => e.name === 'game:backend-request-start' && /synchronize/.test(e.data.label)),
-      'room/actor reconciliation reports a server wait before the request completes');
+    assert(!events.some(e => e.name === 'game:backend-request-start'),
+      'room/actor reconciliation remains silent and background-only by default');
     assert(await shell.syncCoordinatorStateFromServer('crypt') === false
       && shell._coordinatorStateSyncInFlightKey === key, 'a duplicate sync cannot release the active request lock');
     resolveState({ success: true, active_room_id: 'crypt', action_contract: { actor_id: 'pc-1' } });
+    assert(await pending === true, 'the authoritative reconciliation still applies normally');
     await Promise.resolve();
     const finishQueued = resolveState;
     finishQueued({ success: true, active_room_id: 'crypt', action_contract: { actor_id: 'pc-1' } });
-    assert(await pending === true, 'the authoritative reconciliation still applies normally');
-    assert(events.filter(e => e.name === 'game:backend-request-end').length === 2,
-      'a duplicate movement resync is coalesced into one trailing authoritative hydration');
+    await Promise.resolve();
+    await Promise.resolve();
+    assert(!events.some(e => e.name === 'game:backend-request-start' || e.name === 'game:backend-request-end'),
+      'background reconciliation never creates a client waiting state');
     assert(appliedSnapshots === 2,
       'the trailing hydration applies the post-second-move authoritative snapshot');
     const older = shell.syncCoordinatorStateFromServer('lab');
@@ -270,7 +273,6 @@ function baseResponse(overrides = {}) {
 
   await (async () => {
     const events = [];
-    let finishRetry;
     let calls = 0;
     const enc = Object.create(EncounterSystem.prototype);
     enc._coordinatorActionLocks = new Map();
@@ -281,39 +283,22 @@ function baseResponse(overrides = {}) {
     const coordinator = {
       campaignId: 849,
       phaseManager: { stateVersion: 7 },
-      runtimeStateStore: { setSyncHealth() {} },
+      runtimeStateStore: { setSyncHealth() {}, noteSyncFailure() {} },
       applyAuthoritativeUpdate() {},
       api: { sendAction: async () => {
         calls++;
-        if (calls === 1) {
-          throw Object.assign(new Error('state version mismatch'), {
-            status: 422, payload: { error: 'state version mismatch', game_state: {} },
-          });
-        }
-        return new Promise(resolve => { finishRetry = resolve; });
+        throw Object.assign(new Error('state version mismatch'), {
+          status: 422, payload: { error: 'state version mismatch', game_state: {} },
+        });
       } },
     };
     const pending = enc._sendCoordinatorActionWithResync(coordinator, 'strike', 'pc-1', {});
     await Promise.resolve();
-    await Promise.resolve();
-    assert(events.some(e => e.name === 'game:backend-request-start' && /retry your action/.test(e.data.label)),
-      'state-version recovery explains the automatic retry while it is in flight');
-    finishRetry({ success: true });
-    assert((await pending).success && calls === 2, 'recovery still retries at most once');
-    assert(events.some(e => e.name === 'game:backend-request-end' && e.data.source === 'encounter-resync'),
-      'the action retry clears its own waiting status');
-    calls = 0;
-    coordinator.api.sendAction = async () => {
-      calls++;
-      throw Object.assign(new Error('state version mismatch'), {
-        status: 422, payload: { error: 'state version mismatch', game_state: {} },
-      });
-    };
-    const failure = await enc._sendCoordinatorActionWithResync(coordinator, 'strike', 'pc-1', {});
-    assert(failure.success === false && /state version mismatch/.test(failure.error) && calls === 2,
-      'a rejected retry remains an explicit failure rather than retrying indefinitely');
-    assert(events.filter(e => e.name === 'game:backend-request-end').length === 2,
-      'a failed retry also releases its own waiting status');
+    const failure = await pending;
+    assert(failure.success === false && /state version mismatch/.test(failure.error) && calls === 1,
+      'state-version mismatch fails promptly without an awaited automatic retry');
+    assert(!events.some(e => e.name === 'game:backend-request-start' || e.name === 'game:backend-request-end'),
+      'state reconciliation never creates a client waiting state');
   })();
 
   console.log('=== Finding 8: shell-owned projection reports each in-scope panel on commit ===');

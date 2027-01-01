@@ -112,6 +112,8 @@ export class HexCanvas {
     this._resolutionSelect = null;
     /** @type {PIXI.Container|null} Hexes leaving the loaded scope, fading out. */
     this._fadeOutContainer = null;
+    this._renderedHexByPosition = new Map();
+    this._renderedHexByH3 = new Map();
     this._hexFades = new Set();
     this._hexFadeTick = null;
 
@@ -142,6 +144,8 @@ export class HexCanvas {
     this._leaveHandler = null;
     this._contextMenuHandler = null;
     this._panEnabled = true;
+    this._invalidWaypointMarker = null;
+    this._invalidWaypointTimer = null;
 
     // World-space hover inspector UI
     this._hoverHexOutline = null;
@@ -172,24 +176,8 @@ export class HexCanvas {
     this._buildSceneLayers();
     this._bindH3ScopeStatus();
     this._setupPanZoom();
-    this._contextMenuHandler = (event) => {
-      event.preventDefault();
-      const rect = this.app?.view?.getBoundingClientRect?.();
-      const screen = this.app?.renderer?.screen;
-      if (!rect || !screen || rect.width <= 0 || rect.height <= 0) return;
-      const globalX = (event.clientX - rect.left) * (screen.width / rect.width);
-      const globalY = (event.clientY - rect.top) * (screen.height / rect.height);
-      const axial = this.globalToAxial(globalX, globalY);
-      if (axial) {
-        this.bus.emit('canvas:hex-contextmenu', {
-          q: axial.q,
-          r: axial.r,
-          clientX: event.clientX,
-          clientY: event.clientY,
-        });
-      }
-    };
-    this.app?.view?.addEventListener('contextmenu', this._contextMenuHandler);
+    this._contextMenuHandler = (event) => this._handleContextMenuEvent(event);
+    this.container?.addEventListener('contextmenu', this._contextMenuHandler);
     this.generateHexGrid();
     this.drawCompassRose();
 
@@ -213,8 +201,14 @@ export class HexCanvas {
         this.app.view.removeEventListener('mouseleave', this._leaveHandler);
       }
       if (this._contextMenuHandler) {
-        this.app.view.removeEventListener('contextmenu', this._contextMenuHandler);
+        this.container?.removeEventListener('contextmenu', this._contextMenuHandler);
       }
+      if (this._invalidWaypointTimer !== null) {
+        globalThis.clearTimeout(this._invalidWaypointTimer);
+        this._invalidWaypointTimer = null;
+      }
+      this._invalidWaypointMarker?.destroy?.({ children: true });
+      this._invalidWaypointMarker = null;
       this.app.destroy(true, { children: true, texture: true, baseTexture: true });
       this.app = null;
     }
@@ -299,6 +293,28 @@ export class HexCanvas {
 
   setPanEnabled(enabled) {
     this._panEnabled = enabled !== false;
+  }
+
+  _handleContextMenuEvent(event) {
+    const view = this.app?.view;
+    if (event?.target && view && event.target !== view && !view.contains?.(event.target)) {
+      return;
+    }
+    event?.preventDefault?.();
+    const rect = view?.getBoundingClientRect?.();
+    const screen = this.app?.renderer?.screen;
+    if (!rect || !screen || rect.width <= 0 || rect.height <= 0) return false;
+    const globalX = (event.clientX - rect.left) * (screen.width / rect.width);
+    const globalY = (event.clientY - rect.top) * (screen.height / rect.height);
+    const axial = this.globalToAxial(globalX, globalY);
+    if (!axial) return false;
+    this.bus.emit('canvas:hex-contextmenu', {
+      q: axial.q,
+      r: axial.r,
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+    return true;
   }
 
   globalToWorldPoint(globalX, globalY) {
@@ -534,6 +550,8 @@ export class HexCanvas {
     if (this._h3ScopeStatus) this._h3ScopeStatus = null;
     this._h3RenderedDistricts = new Map();
     this._geographicHoverGraphic = null;
+    this._renderedHexByPosition = new Map();
+    this._renderedHexByH3 = new Map();
     this.backgroundContainer?.removeChildren().forEach((child) => child.destroy({ children: true }));
     const previousHexes = this.hexContainer.removeChildren();
     this._hexVisualOffsets.clear();
@@ -1234,10 +1252,16 @@ export class HexCanvas {
     const actorCell = String(scope.h3_index_res14 || '').trim().toLowerCase();
     const activeRoomId = String(mapVisualState?.map_meta?.active_room_id || '').trim();
     const renderRoomId = String(scope.viewed_room_id || activeRoomId).trim();
-    const activeRoom = rooms[renderRoomId];
+    const viewedLevel = Number(scope.viewed_level_id ?? scope.level_id);
+    const renderRooms = Object.fromEntries(Object.entries(rooms).filter(([roomId, room]) => {
+      if (roomId === renderRoomId || !Number.isInteger(viewedLevel)) return true;
+      const levelId = Number(room?.hexes?.[0]?.level_id);
+      return Number.isInteger(levelId) && levelId === viewedLevel;
+    }));
+    const activeRoom = renderRooms[renderRoomId];
     const activeHexes = Array.isArray(activeRoom?.hexes) ? activeRoom.hexes : [];
     this._stairHexesByRoom = new Map(
-      Object.entries(rooms).map(([roomId, room]) => [
+      Object.entries(renderRooms).map(([roomId, room]) => [
         roomId,
         _indexRoomHexes(Array.isArray(room?.hexes) ? room.hexes : []),
       ]),
@@ -1262,7 +1286,7 @@ export class HexCanvas {
     const renderedPositions = new Map();
     const roomCells = new Map();
 
-    Object.entries(rooms).forEach(([roomId, room]) => {
+    Object.entries(renderRooms).forEach(([roomId, room]) => {
       const hexes = Array.isArray(room?.hexes) ? room.hexes : [];
       hexes.forEach((hex) => {
         const hexId = String(hex?.hex_id || '').trim().toLowerCase();
@@ -1826,6 +1850,8 @@ export class HexCanvas {
     } catch (error) {
       if (serial !== this._sourceMapSerial) return;
       this.hexContainer.removeChildren().forEach((child) => child.destroy({ children: true }));
+      this._renderedHexByPosition.clear();
+      this._renderedHexByH3.clear();
       this._hexVisualOffsets.clear();
       roomHexes.forEach((hex) => this._createHex(
         Number(hex.q), Number(hex.r), this.config.hexSize,
@@ -2199,11 +2225,29 @@ export class HexCanvas {
    * @returns {PIXI.Graphics|null}
    */
   findHexByCoords(q, r) {
-    return (
-      this.hexContainer?.children.find(
-        (c) => c.hexData && c.hexData.q === q && c.hexData.r === r
-      ) ?? null
-    );
+    return this._renderedHexByPosition?.get(`${Number(q)}:${Number(r)}`) || null;
+  }
+
+  getRenderedHexesInRange(q, r, radius) {
+    const originQ = Number(q);
+    const originR = Number(r);
+    const range = Number(radius);
+    if (!Number.isSafeInteger(originQ)
+      || !Number.isSafeInteger(originR)
+      || !Number.isSafeInteger(range)
+      || range < 0) {
+      throw new TypeError('[HexCanvas] rendered hex range requires integer q/r and a non-negative integer radius.');
+    }
+    const hexes = [];
+    for (let dq = -range; dq <= range; dq += 1) {
+      const drMin = Math.max(-range, -dq - range);
+      const drMax = Math.min(range, -dq + range);
+      for (let dr = drMin; dr <= drMax; dr += 1) {
+        const hex = this._renderedHexByPosition.get(`${originQ + dq}:${originR + dr}`);
+        if (hex) hexes.push(hex);
+      }
+    }
+    return hexes;
   }
 
   findHexByH3(h3Index) {
@@ -2211,13 +2255,7 @@ export class HexCanvas {
     if (!normalizedH3) {
       return null;
     }
-    return this.hexContainer?.children.find(
-      (child) => String(
-        child.roomHexData?.hex_id
-        || child.roomHexData?.h3_index_res14
-        || ''
-      ).trim().toLowerCase() === normalizedH3
-    ) ?? null;
+    return this._renderedHexByH3?.get(normalizedH3) || null;
   }
 
   /**
@@ -2648,6 +2686,7 @@ export class HexCanvas {
     if (typeof document === 'undefined') {
       return;
     }
+
     let x = Number(clientX);
     let y = Number(clientY);
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
@@ -2668,6 +2707,41 @@ export class HexCanvas {
     radiation.setAttribute('aria-hidden', 'true');
     document.body.appendChild(radiation);
     window.setTimeout(() => radiation.remove(), 650);
+  }
+
+  showInvalidWaypoint(q, r) {
+    const container = this.fxContainer;
+    if (!container || !window.PIXI) return;
+    if (this._invalidWaypointTimer !== null) {
+      globalThis.clearTimeout(this._invalidWaypointTimer);
+      this._invalidWaypointTimer = null;
+    }
+    if (this._invalidWaypointMarker) {
+      this._invalidWaypointMarker.parent?.removeChild?.(this._invalidWaypointMarker);
+      this._invalidWaypointMarker.destroy?.({ children: true });
+      this._invalidWaypointMarker = null;
+    }
+    const pos = this.hexVisualPosition(Number(q), Number(r), this.config.hexSize);
+    if (!pos) return;
+    const marker = new PIXI.Graphics();
+    const arm = Math.max(12, this.config.hexSize * 0.42);
+    marker.lineStyle(5, 0xef4444, 1);
+    marker.drawCircle(pos.x, pos.y, arm * 1.25);
+    marker.moveTo(pos.x - arm, pos.y - arm);
+    marker.lineTo(pos.x + arm, pos.y + arm);
+    marker.moveTo(pos.x + arm, pos.y - arm);
+    marker.lineTo(pos.x - arm, pos.y + arm);
+    marker.endFill();
+    container.addChild(marker);
+    this._invalidWaypointMarker = marker;
+    this._invalidWaypointTimer = globalThis.setTimeout(() => {
+      marker.parent?.removeChild?.(marker);
+      marker.destroy?.({ children: true });
+      if (this._invalidWaypointMarker === marker) {
+        this._invalidWaypointMarker = null;
+      }
+      this._invalidWaypointTimer = null;
+    }, 900);
   }
 
   /**
@@ -2721,6 +2795,25 @@ export class HexCanvas {
     hex.y = pos.y + visualOffset;
     hex.hexData = { q, r };
     hex.roomHexData = roomHex;
+    if (q !== null && r !== null
+      && Number.isSafeInteger(Number(q)) && Number.isSafeInteger(Number(r))) {
+      if (!(this._renderedHexByPosition instanceof Map)) {
+        this._renderedHexByPosition = new Map();
+      }
+      this._renderedHexByPosition.set(`${Number(q)}:${Number(r)}`, hex);
+    }
+    const h3Index = String(
+      roomHex?.hex_id
+      || roomHex?.h3_index_res14
+      || roomHex?.h3_index
+      || ''
+    ).trim().toLowerCase();
+    if (h3Index) {
+      if (!(this._renderedHexByH3 instanceof Map)) {
+        this._renderedHexByH3 = new Map();
+      }
+      this._renderedHexByH3.set(h3Index, hex);
+    }
     hex.visualElevationOffset = visualOffset;
     this._hexVisualOffsets.set(`${Number(q)}:${Number(r)}`, visualOffset);
     hex.zIndex = this.elevationZIndex(boundedElevation, pos.y);

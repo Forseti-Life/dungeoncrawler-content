@@ -84,7 +84,14 @@ class NativeHexMovementServiceTest extends UnitTestCase {
         'level_r' => 0,
       ],
       client_h3_path: [$start, $target],
-      client_destination: ['worldId' => 'world', 'levelId' => -1],
+      client_destination: [
+        'worldId' => 'world',
+        'levelId' => -1,
+        'dungeonId' => 'map-lower',
+        'roomId' => 'lower',
+        'q' => 1,
+        'r' => 0,
+      ],
       client_path_steps: [
         ['h14' => $start, 'worldId' => 'world', 'levelId' => 0],
         ['h14' => $target, 'worldId' => 'world', 'levelId' => -1],
@@ -95,6 +102,48 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     $this->assertSame('map-lower', $result['destination']['dungeon_id']);
     $this->assertSame($target, $result['destination']['h3_index_res14']);
     $this->assertCount(2, $result['path_steps']);
+  }
+
+  public function testClientCanonicalDestinationDoesNotRequireServerIndex(): void {
+    $options = ['database' => ':memory:'];
+    $database = new Connection(Connection::open($options), $options);
+    $service = new NativeHexMovementService(
+      $database,
+      $this->createMock(NativeH3ScopeService::class),
+      new MovementResolverService(new HexUtilityService()),
+    );
+    $start = '8e754e64992d6df';
+    $target = H3SpatialHelper::h3CellAtOffset($start, 1, 0);
+
+    $result = $service->planMove(
+      42,
+      'actor',
+      $target,
+      PHP_INT_MAX,
+      [
+        'id' => 1,
+        'instance_id' => 'actor',
+        'h3_index' => $start,
+        'dungeon_id' => 'origin-map',
+        'world_id' => 'world',
+        'level_id' => 0,
+        'level_q' => 0,
+        'level_r' => 0,
+      ],
+      client_h3_path: [$start, $target],
+      client_destination: [
+        'worldId' => 'world',
+        'levelId' => -1,
+        'dungeonId' => 'loaded-lower-map',
+        'roomId' => 'loaded-lower-room',
+        'q' => 1,
+        'r' => 0,
+      ],
+    );
+
+    $this->assertSame('loaded-lower-map', $result['destination']['dungeon_id']);
+    $this->assertSame('loaded-lower-room', $result['destination']['room_id']);
+    $this->assertSame(-1, $result['destination']['level_id']);
   }
 
   public function testStructuredClientPathPreservesClientAuthority(): void {

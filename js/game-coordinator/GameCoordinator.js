@@ -18,12 +18,12 @@
  *   if (this.gameCoordinator.handleHexClick(q, r)) return;
  */
 
-import { GameCoordinatorApi } from './GameCoordinatorApi.js?v=20261231-sse-transport-1';
+import { GameCoordinatorApi } from './GameCoordinatorApi.js?v=20270101-los-calculation-status-1';
 import { PhaseManager } from './PhaseManager.js';
 import { NarrationOverlay } from './NarrationOverlay.js';
 import { ExplorationPhaseHandler } from './phases/ExplorationPhaseHandler.js';
 import { EncounterPhaseHandler } from './phases/EncounterPhaseHandler.js';
-import { RuntimeStateStore } from './RuntimeStateStore.js?v=20260909-tab-runtime-consistency-1';
+import { RuntimeStateStore } from './RuntimeStateStore.js?v=20270101-nonblocking-sync-1';
 import { CampaignDeltaApplier } from './CampaignDeltaApplier.js?v=20261231-movement-delta-1';
 
 export class GameCoordinator {

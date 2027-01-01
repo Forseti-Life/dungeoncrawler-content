@@ -490,8 +490,10 @@ class CampaignEntityController extends ControllerBase {
     $start_h3 = NULL;
     $dungeon_id = NULL;
     $delta_event = NULL;
+    $movement_facing = NULL;
+    $movement_orientation = NULL;
     if (array_key_exists('targetH3', $data)) {
-      $expected_keys = ['moveId', 'actorId', 'targetH3', 'path', 'path_steps', 'destination'];
+      $expected_keys = ['moveId', 'actorId', 'targetH3', 'path', 'path_steps', 'destination', 'facing', 'orientation'];
       $unexpected_keys = array_values(array_diff(array_keys($data), $expected_keys));
       if ($unexpected_keys !== []
         || !is_string($data['moveId'] ?? NULL)
@@ -503,17 +505,36 @@ class CampaignEntityController extends ControllerBase {
         || !is_array($data['path'] ?? NULL)
         || $data['path'] === []
         || (array_key_exists('path_steps', $data) && !is_array($data['path_steps']))
+        || (array_key_exists('facing', $data) && !is_int($data['facing']))
+        || (array_key_exists('orientation', $data)
+          && !in_array($data['orientation'], ['n', 'ne', 'se', 's', 'sw', 'nw'], TRUE))
         || (array_key_exists('destination', $data)
           && (!is_array($data['destination'])
             || !is_string($data['destination']['worldId'] ?? NULL)
             || trim((string) $data['destination']['worldId']) === ''
-            || !is_int($data['destination']['levelId'] ?? NULL)))) {
+            || !is_int($data['destination']['levelId'] ?? NULL)
+            || (array_key_exists('dungeonId', $data['destination'])
+              && (!is_string($data['destination']['dungeonId'])
+                || trim($data['destination']['dungeonId']) === ''))
+            || (array_key_exists('roomId', $data['destination'])
+              && (!is_string($data['destination']['roomId'])
+                || trim($data['destination']['roomId']) === ''))
+            || (array_key_exists('q', $data['destination'])
+              && !is_int($data['destination']['q']))
+            || (array_key_exists('r', $data['destination'])
+              && !is_int($data['destination']['r']))))) {
         return new JsonResponse([
           'success' => FALSE,
           'code' => 'invalid_move',
           'error' => 'H3 movement requires moveId, actorId, targetH3, and a client-planned path.',
         ], 400);
       }
+      $movement_facing = array_key_exists('facing', $data)
+        ? ((int) $data['facing'] + 6) % 6
+        : NULL;
+      $movement_orientation = is_string($data['orientation'] ?? NULL)
+        ? strtolower($data['orientation'])
+        : NULL;
       $target_h3 = strtolower(trim($data['targetH3']));
       $start_h3 = '';
       $dungeon_id = NULL;
@@ -684,6 +705,8 @@ class CampaignEntityController extends ControllerBase {
             'h3_index_res14' => (string) $target_h3,
             'world_id' => (string) ($native_position['world_id'] ?? ''),
             'level_id' => (int) ($native_position['level_id'] ?? 0),
+            ...($movement_facing !== NULL ? ['facing' => $movement_facing] : []),
+            ...($movement_orientation !== NULL ? ['orientation' => $movement_orientation] : []),
           ],
         ];
       }
@@ -696,7 +719,14 @@ class CampaignEntityController extends ControllerBase {
         if (!is_array($existing_state)) {
           $existing_state = [];
         }
-        
+
+        if (isset($existing_state['placement'], $new_state_data['placement'])
+          && is_array($existing_state['placement']) && is_array($new_state_data['placement'])) {
+          $new_state_data['placement'] = array_merge(
+            $existing_state['placement'],
+            $new_state_data['placement'],
+          );
+        }
         // Merge new state with existing state.
         $merged_state = array_merge($existing_state, $new_state_data);
         unset($merged_state['position']);
@@ -747,6 +777,8 @@ class CampaignEntityController extends ControllerBase {
               'dungeon_id' => (string) ($native_position['dungeon_id'] ?? ''),
               'local_hex' => (array) ($native_position['local_hex'] ?? []),
               'path' => $response_path,
+              'facing' => $movement_facing,
+              'orientation' => $movement_orientation,
               'state_revision' => $move_revision,
             ],
           ),

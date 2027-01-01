@@ -87,6 +87,16 @@ console.log('\n=== Hexmap V2 fog state ===');
     && refreshed[0].position.q === 3
     && refreshed[0].position.r === 5,
   'LOS refresh follows the rendered player cell and ignores duplicates/static objects');
+
+  bus.emit('canvas:movement-active', { entity: viewer, active: true });
+  bus.emit('canvas:actor-motion', { entity: viewer, q: 3, r: 6 });
+  bus.emit('entity:moved', { entity: viewer });
+  assert(refreshed.length === 1, 'client path animation does not trigger full-map LOS rebuilds per step');
+
+  bus.emit('canvas:movement-active', { entity: viewer, active: false });
+  assert(refreshed.length === 2
+    && refreshed[1].entity === viewer,
+  'LOS refreshes once when client movement settles');
 }
 
 console.log(`\nPassed: ${passed}`);

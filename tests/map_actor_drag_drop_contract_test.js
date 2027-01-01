@@ -61,6 +61,39 @@ assert(
   'GameShell limits drag authority to GM mode, the controlled player character, or controlled followers and respects combat turn ownership'
 );
 
+const canDragStart = shellSource.indexOf('  canMoveEntityOnMap(entity) {');
+const canDragEnd = shellSource.indexOf('\n  canResyncCoordinatorForSelectedEntity(', canDragStart);
+const CanDrag = new Function(
+  `return class {${shellSource.slice(canDragStart, canDragEnd)}};`,
+)();
+const canDrag = CanDrag.prototype;
+const nativeScopeShell = {
+  mapVisualState: { map_meta: { h3_scope: { full_district: true } } },
+  activeCampaignMode: 'player',
+  campaignAccess: { current_mode: 'player' },
+  isFollowerLikeEntity: () => false,
+  isActorEntity: () => true,
+  resolveActiveRoomId: () => 'canonical:h3-district',
+  resolveLaunchCharacterStateId: () => 42,
+  getEntityCharacterId: () => 42,
+  isControlledFollowerEntity: () => false,
+  isCombatDragActorTurn: () => true,
+};
+const hydratedActor = {
+  dcStatePayload: {
+    placement: { room_id: 'authored-room-uuid' },
+  },
+};
+assert(
+  canDrag.canMoveEntityOnMap.call(nativeScopeShell, hydratedActor),
+  'native H3 movement ignores legacy authored-room identity after coordinator hydration',
+);
+delete nativeScopeShell.mapVisualState.map_meta.h3_scope;
+assert(
+  !canDrag.canMoveEntityOnMap.call(nativeScopeShell, hydratedActor),
+  'legacy room scenes still enforce exact active-room membership',
+);
+
 assert(
   shellSource.includes('this.bus?.emit(\'entity:selected\', { entity });')
     && shellSource.includes('if (!suppressCoordinatorResync && this.canResyncCoordinatorForSelectedEntity(entity)) {')

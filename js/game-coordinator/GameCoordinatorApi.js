@@ -19,11 +19,12 @@ const jsonHeaders = {
  * @param {string} url
  * @returns {Promise<object>}
  */
-async function getJson(url) {
+async function getJson(url, options = {}) {
   const res = await fetch(url, {
     method: 'GET',
     headers: { 'Accept': 'application/json' },
     credentials: 'include',
+    signal: options.signal,
   });
   if (!res.ok) {
     const text = await res.text();
@@ -128,7 +129,9 @@ export class GameCoordinatorApi {
       params.set('character_id', String(Number(options.characterId)));
     }
     const query = params.toString();
-    return getJson(`${this.baseUrl}/state${query ? `?${query}` : ''}`);
+    return getJson(`${this.baseUrl}/state${query ? `?${query}` : ''}`, {
+      signal: options.signal,
+    });
   }
 
   /**

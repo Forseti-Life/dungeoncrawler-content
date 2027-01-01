@@ -899,11 +899,6 @@ export class EncounterSystem {
     }
 
     try {
-    // Shared shell-level desync gate covers both the coordinator and the
-    // character-endpoint skill mutation paths.
-    if (this.shell?.guardGameplayMutation?.('this action')) {
-      return;
-    }
     const context = this._getActionRailContext();
     const characterId = Number(context.characterId || 0) || 0;
     const skillName = String(button.dataset.skillName || '').replace(/_/g, ' ').trim();
@@ -1007,11 +1002,6 @@ export class EncounterSystem {
     }
 
     try {
-    // Shared shell-level desync gate covers both the coordinator and the
-    // character-endpoint spell mutation paths.
-    if (this.shell?.guardGameplayMutation?.('this action')) {
-      return;
-    }
     const context = this._getActionRailContext();
     const hexmap = context.hexmap;
     if (!hexmap || !context.characterId) {
@@ -1548,11 +1538,6 @@ export class EncounterSystem {
     }
 
     try {
-    // Shared shell-level desync gate covers both the coordinator and the
-    // character-endpoint feat mutation paths.
-    if (this.shell?.guardGameplayMutation?.('this action')) {
-      return;
-    }
     const context = this._getActionRailContext();
     const featName = button.dataset.featName || 'feat action';
     const actionCost = getActionRailCost(button.dataset.actionCost, 1);
@@ -1741,12 +1726,6 @@ export class EncounterSystem {
       return { success: false, error: 'Coordinator API unavailable.' };
     }
 
-    // Shared shell-level desync gate: block authoritative gameplay mutation when
-    // the runtime is read-only desynced, before any request is issued.
-    if (this.shell?.guardGameplayMutation?.('this action')) {
-      return { success: false, error: 'Runtime is desynced (read-only). Resync required before actions.', blockedBySync: true };
-    }
-
     const lockKey = this._buildCoordinatorActionLockKey(coordinator, actorRef);
     if (lockKey && this._coordinatorActionLocks.has(lockKey)) {
       const lock = this._coordinatorActionLocks.get(lockKey) || {};
@@ -1812,15 +1791,15 @@ export class EncounterSystem {
         });
       }
       if (result?.success) {
-        try {
-          await this._refreshEncounterServerStateFromApi();
-        } catch (syncError) {
+        void Promise.resolve()
+          .then(() => this._refreshEncounterServerStateFromApi())
+          .catch((syncError) => {
           console.warn('[EncounterSystem] encounter state refresh failed after action', {
             type,
             actorRef,
             message: String(syncError?.message || syncError || ''),
           });
-        }
+          });
         this._refreshSystemLogView();
       }
       return result;
@@ -1850,93 +1829,41 @@ export class EncounterSystem {
       if (!isStateVersionMismatch) {
         return fallbackResult;
       }
-      this.bus?.emit?.('game:backend-request-start', {
-        requestId: lockKey,
-        label: 'Waiting on server to resynchronize game state and retry your action...',
-        source: 'encounter-resync',
-        priority: 15,
-      });
       coordinator?.runtimeStateStore?.setSyncHealth?.('resyncing', {
         code: 'state_version_mismatch',
         actionType: type,
       });
 
-      let hasAuthoritativeState = false;
       if (payload?.game_state) {
         coordinator.applyAuthoritativeUpdate?.(payload);
         this.announceGameState(payload.game_state);
-        hasAuthoritativeState = true;
       } else {
-        try {
-          const fallbackRuntimeContext = this.shell?.resolveLaunchCharacterRuntimeContext?.() || {};
-          const refreshActorRef = normalizeAuthoritativeStateActorRef(actorRef, { runtimeContext: fallbackRuntimeContext });
-          const refreshed = await coordinator.api.getState({ actor: refreshActorRef || undefined });
-          if (refreshed?.success && refreshed?.game_state) {
-            coordinator.applyAuthoritativeUpdate?.(refreshed);
-            this.announceGameState(refreshed.game_state);
-            hasAuthoritativeState = true;
-          }
-        } catch (refreshError) {
-          if (type === 'cast_spell') {
+        const fallbackRuntimeContext = this.shell?.resolveLaunchCharacterRuntimeContext?.() || {};
+        const refreshActorRef = normalizeAuthoritativeStateActorRef(actorRef, { runtimeContext: fallbackRuntimeContext });
+        void coordinator.api.getState({ actor: refreshActorRef || undefined })
+          .then((refreshed) => {
+            if (refreshed?.success && refreshed?.game_state) {
+              coordinator.applyAuthoritativeUpdate?.(refreshed);
+              this.announceGameState(refreshed.game_state);
+            }
+          })
+          .catch((refreshError) => {
+            coordinator?.runtimeStateStore?.noteSyncFailure?.({
+              code: 'resync_failed',
+              actionType: type,
+              status: Number(refreshError?.status || 0) || null,
+            });
+            if (type !== 'cast_spell') return;
             console.warn('[EncounterSystem] coordinator mismatch refresh failed', {
-              type,
-              actorRef,
+            type,
+            actorRef,
               status: Number(refreshError?.status || 0) || null,
               message: String(refreshError?.message || ''),
             });
-          }
-        }
-      }
-
-      if (!hasAuthoritativeState) {
-        coordinator?.runtimeStateStore?.noteSyncFailure?.({
-          code: 'resync_failed',
-          actionType: type,
-        });
-        return fallbackResult;
-      }
-
-      try {
-        const retryResult = await sendWithCurrentStateVersion();
-        if (type === 'cast_spell') {
-          console.info('[EncounterSystem] coordinator action retry response', {
-            type,
-            actorRef,
-            elapsedMs: Date.now() - requestStartedAt,
-            success: Boolean(retryResult?.success),
-            error: retryResult?.error || null,
-            result: retryResult,
           });
-        }
-        if (retryResult?.success) {
-          // Recovery of authoritative sync health is commit-gated: like the
-          // normal success path, the caller routes this result through the
-          // canonical commit (applyAuthoritativeUpdate -> RuntimeStateStore),
-          // which recovers health only on a valid snapshot. We do NOT force a
-          // non-commit recovery here (honors the single-authority rule).
-          this._refreshSystemLogView();
-        }
-        return retryResult;
-      } catch (retryError) {
-        coordinator?.runtimeStateStore?.noteSyncFailure?.({
-          code: 'resync_retry_failed',
-          actionType: type,
-          status: Number(retryError?.status || 0) || null,
-        });
-        if (type === 'cast_spell') {
-          console.warn('[EncounterSystem] coordinator action retry threw', {
-            type,
-            actorRef,
-            elapsedMs: Date.now() - requestStartedAt,
-            status: Number(retryError?.status || 0) || null,
-            message: String(retryError?.message || ''),
-            payload: retryError?.payload || null,
-          });
-        }
-        return this._toCoordinatorFailureResult(retryError);
       }
+      return fallbackResult;
     } finally {
-      this.bus?.emit?.('game:backend-request-end', { requestId: lockKey, source: 'encounter-resync' });
       if (lockKey) {
         this._coordinatorActionLocks.delete(lockKey);
         this.bus?.emit?.('encounter:action-lock-changed', {

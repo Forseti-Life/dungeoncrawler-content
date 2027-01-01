@@ -107,7 +107,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $scope = ['room_id' => 'room', 'q' => 2, 'r' => 3];
     $scope_service = $this->createMock(NativeH3ScopeService::class);
     $scope_service->expects($this->exactly(2))->method('forActor')
-      ->with(7, 'map', 8, 9, 14, $this->isInstanceOf(H3ScopeBudget::class), TRUE)
+      ->with(7, 'map', 8, 9, 14, $this->isInstanceOf(H3ScopeBudget::class), TRUE, FALSE, FALSE)
       ->willReturn($scope);
     $account = $this->createMock(AccountInterface::class);
     $account->method('id')->willReturn(9);

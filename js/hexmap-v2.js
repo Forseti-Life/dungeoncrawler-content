@@ -15,9 +15,12 @@
  * During Phase 10 parallel testing it runs alongside the old hexmap library.
  */
 
-import { GameShell } from './v2/GameShell.js?v=20270101-client-path-motion-1';
+import { installClientDebug } from './v2/logging/ClientDebug.js?v=20270101-client-console-enabled-1';
+import { GameShell } from './v2/GameShell.js?v=20270101-native-h3-movement-authority-1';
 
-const HEXMAP_V2_ENTRY_VERSION = '20270101-client-path-motion-1';
+installClientDebug();
+
+const HEXMAP_V2_ENTRY_VERSION = '20270101-native-h3-movement-authority-1';
 
 function enforceBackendWaitDock(wrapper) {
   if (!(wrapper instanceof HTMLElement)) {

@@ -254,6 +254,27 @@ console.log('\n=== Hexmap V2 legacy service parity helpers ===');
 }
 
 {
+  const otherPlayer = makeEntity(14, {
+    PositionComponent: { q: 4, r: 2 },
+    CombatComponent: { team: 'player', isPlayerTeam: () => true },
+  }, {
+    dcCharacterId: 56,
+    dcStatePayload: { entity_type: 'player_character', metadata: { character_id: 56, team: 'player' } },
+  });
+  const launchPlayer = makeEntity(15, {
+    PositionComponent: { q: 5, r: 2 },
+    CombatComponent: { team: 'player', isPlayerTeam: () => true },
+  }, {
+    dcCharacterId: 55,
+    dcStatePayload: { entity_type: 'player_character', metadata: { character_id: 55, team: 'player' } },
+  });
+  const entity = helpers._findLaunchPlayerEntity({
+    getEntitiesWith() { return [otherPlayer, launchPlayer]; },
+  }, { start_q: 4, start_r: 2 }, 55);
+  assert(entity?.id === 15, 'launch character identity outranks another player occupying the start hex');
+}
+
+{
   const familiarOnStartHex = makeEntity(12, {
     PositionComponent: { q: 4, r: 2 },
     CombatComponent: { team: 'player', isPlayerTeam: () => true },
